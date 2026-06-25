@@ -7,8 +7,7 @@ FROM ${BASE_IMAGE_NAME}:${BASE_IMAGE_TAG}
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
 ### Create a barebones entrypoint that is conditionally updated throughout the Dockerfile
-RUN echo "#!/usr/bin/env bash" >> /entrypoint.bash && \
-    chmod +x /entrypoint.bash
+RUN echo "#!/usr/bin/env bash" >> /entrypoint.bash && chmod +x /entrypoint.bash
 
 ### Install dependencies
 RUN apt-get update && \
@@ -62,8 +61,7 @@ WORKDIR ${WORKSPACE}
 COPY . "${WORKSPACE}"
 
 ### Build the project
-RUN source /entrypoint.bash -- && \
-    cargo build --release --all-targets
+RUN source /entrypoint.bash -- && cargo build --release --all-targets
 
 ### Set the default command
 CMD ["bash"]
