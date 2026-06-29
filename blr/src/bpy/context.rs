@@ -2,7 +2,7 @@
 //!
 //! Tier 1: the RNA-backed members present on the generated `blr_sys` `Context` type are exposed
 //! as thin wrappers delegating to [`blr_sys::bpy::types::ContextMethods`] (also re-exported here
-//! so callers may use it directly). Tier 2: the ~101 members populated dynamically per editor
+//! so callers may use it directly). Tier 2: the ~98 members populated dynamically per editor
 //! area / mode that are absent from the RNA `Context` live in [`super::context_manifest`].
 use crate::result::Result;
 use blr_sys::bpy::types::{
