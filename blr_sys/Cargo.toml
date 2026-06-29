@@ -10,6 +10,10 @@ readme.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 version.workspace = true
+# The pinned RNA dump and the regeneration tooling are only needed to *re*generate
+# `generated/blr.rs` (which is itself committed and shipped); downstream consumers do
+# not need them, so keep them out of the published package.
+exclude = ["schema/", "tools/"]
 
 [dependencies]
 # Optional: the generated bindings call into pyo3 at runtime. Behind the `python`

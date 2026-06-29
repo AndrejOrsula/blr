@@ -118,7 +118,10 @@ impl ObjectExt for Object {
     fn new_pointcloud(py: Python, location: [f64; 3], rotation: [f64; 3]) -> Result<Object> {
         Self::force_object_mode(py)?;
         let kwargs = transform_kwargs(py, location, rotation)?;
-        bpy::ops_call(py, "object", "pointcloud_add", &kwargs)?;
+        // `object.pointcloud_add` only registers when the experimental point-cloud preference is
+        // enabled; `object.pointcloud_random_add` is the always-available operator in Blender 5.2
+        // and takes the same align/location/rotation/scale arguments.
+        bpy::ops_call(py, "object", "pointcloud_random_add", &kwargs)?;
         active_object_required(py)
     }
 
