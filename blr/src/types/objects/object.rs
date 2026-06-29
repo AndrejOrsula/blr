@@ -13,7 +13,8 @@ use crate::{
     result::Result,
 };
 use blr_sys::bpy::types::{
-    BlendDataMethods, Light_type, Object, ObjectMethods, Object_mode, Object_type, ViewLayerMethods,
+    BlendDataMethods, Constraint, Constraint_type, Light_type, Modifier, ModifierMethods,
+    Modifier_type, Object, ObjectMethods, Object_mode, Object_type, ViewLayerMethods,
 };
 use nalgebra::UnitQuaternion;
 use pyo3::{intern, prelude::*, types::PyDict};
@@ -57,6 +58,26 @@ pub trait ObjectExt: Sized {
     fn set_mode(&self, py: Python, mode: Object_mode) -> Result<()>;
     fn set_origin(&self, py: Python, r#type: OriginType, center: OriginCenter) -> Result<()>;
     fn force_object_mode(py: Python) -> Result<()>;
+
+    /// Adds a modifier of the given type and returns the newly created modifier.
+    fn add_modifier(&self, py: Python, modifier_type: Modifier_type) -> Result<Modifier>;
+    /// Removes the given modifier from this object's modifier stack.
+    fn remove_modifier(&self, py: Python, modifier: &Modifier) -> Result<()>;
+    /// Removes every modifier from this object's modifier stack.
+    fn clear_modifiers(&self, py: Python) -> Result<()>;
+
+    /// Parents this object to `parent`. With `keep_transform`, the object keeps its current world
+    /// transform (Blender's `matrix_parent_inverse` is set to the parent's inverse world matrix).
+    fn parent_to(&self, py: Python, parent: &Object, keep_transform: bool) -> Result<()>;
+    /// Clears this object's parent (sets `parent` to `None`).
+    fn clear_parent(&self, py: Python) -> Result<()>;
+
+    /// Adds a constraint of the given type to this object and returns it.
+    fn add_constraint(&self, py: Python, constraint_type: Constraint_type) -> Result<Constraint>;
+    /// Removes the given constraint from this object.
+    fn remove_constraint(&self, py: Python, constraint: &Constraint) -> Result<()>;
+    /// Removes every constraint from this object.
+    fn clear_constraints(&self, py: Python) -> Result<()>;
 }
 
 /// Builds the `align`/`location`/`rotation`/`scale` keyword set shared by `object.*_add` ops.
@@ -227,6 +248,79 @@ impl ObjectExt for Object {
         if let Some(object) = Self::from_active(py)? {
             object.set_mode(py, Object_mode::Object)?;
         }
+        Ok(())
+    }
+
+    fn add_modifier(&self, py: Python, modifier_type: Modifier_type) -> Result<Modifier> {
+        self.set_active(py)?;
+        let kwargs = PyDict::new(py);
+        kwargs.set_item(intern!(py, "type"), modifier_type.as_py_name())?;
+        bpy::ops_call(py, "object", "modifier_add", &kwargs)?;
+        // `object.modifier_add` appends to the active object's stack; the new modifier is the last.
+        self.modifiers(py)?
+            .iter(py)?
+            .pop()
+            .ok_or_else(|| BlError::ValueError("modifier_add did not add a modifier".to_string()))
+    }
+
+    fn remove_modifier(&self, py: Python, modifier: &Modifier) -> Result<()> {
+        self.set_active(py)?;
+        let kwargs = PyDict::new(py);
+        kwargs.set_item(intern!(py, "modifier"), modifier.name(py)?)?;
+        bpy::ops_call(py, "object", "modifier_remove", &kwargs)?;
+        Ok(())
+    }
+
+    fn clear_modifiers(&self, py: Python) -> Result<()> {
+        self.set_active(py)?;
+        for modifier in self.modifiers(py)?.iter(py)? {
+            let kwargs = PyDict::new(py);
+            kwargs.set_item(intern!(py, "modifier"), modifier.name(py)?)?;
+            bpy::ops_call(py, "object", "modifier_remove", &kwargs)?;
+        }
+        Ok(())
+    }
+
+    fn parent_to(&self, py: Python, parent: &Object, keep_transform: bool) -> Result<()> {
+        let child = self.bind(py);
+        child.setattr(intern!(py, "parent"), parent.bind(py))?;
+        if keep_transform {
+            // Keep the world transform: matrix_parent_inverse = parent.matrix_world.inverted().
+            let inverse = parent
+                .bind(py)
+                .getattr(intern!(py, "matrix_world"))?
+                .call_method0(intern!(py, "inverted"))?;
+            child.setattr(intern!(py, "matrix_parent_inverse"), inverse)?;
+        }
+        Ok(())
+    }
+
+    fn clear_parent(&self, py: Python) -> Result<()> {
+        self.bind(py).setattr(intern!(py, "parent"), py.None())?;
+        Ok(())
+    }
+
+    fn add_constraint(&self, py: Python, constraint_type: Constraint_type) -> Result<Constraint> {
+        // No `object.constraint_remove` operator exists, so constraints are managed entirely via
+        // the `object.constraints` collection data-API (whose `new` returns the new constraint).
+        let constraint = self
+            .bind(py)
+            .getattr(intern!(py, "constraints"))?
+            .call_method1(intern!(py, "new"), (constraint_type.as_py_name(),))?;
+        Ok(constraint.extract()?)
+    }
+
+    fn remove_constraint(&self, py: Python, constraint: &Constraint) -> Result<()> {
+        self.bind(py)
+            .getattr(intern!(py, "constraints"))?
+            .call_method1(intern!(py, "remove"), (constraint.bind(py),))?;
+        Ok(())
+    }
+
+    fn clear_constraints(&self, py: Python) -> Result<()> {
+        self.bind(py)
+            .getattr(intern!(py, "constraints"))?
+            .call_method0(intern!(py, "clear"))?;
         Ok(())
     }
 }
