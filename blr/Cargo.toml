@@ -36,3 +36,8 @@ glam = ["dep:glam"]
 name = "blr"
 path = "src/lib.rs"
 crate-type = ["rlib"]
+
+[package.metadata.docs.rs]
+# Build docs with every feature (notably `glam`) so the optional math conversions appear.
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]

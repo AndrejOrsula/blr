@@ -67,15 +67,15 @@ impl MeshExt for Mesh {
         let bound = self.bind(py);
         // `from_pydata` is a non-RNA Python convenience method, hence the dynamic call.
         bound.call_method1(intern!(py, "from_pydata"), (vertices, edges, faces))?;
-        let valid: bool = bound
+        let had_invalid_geometry: bool = bound
             .call_method1(intern!(py, "validate"), (false, true))?
             .extract()?;
-        if valid {
-            Ok(self)
-        } else {
+        if had_invalid_geometry {
             Err(BlError::ValueError(format!(
-                "Mesh '{name}' cannot be created from the provided data"
+                "Mesh '{name}' contained invalid geometry that could not be used"
             )))
+        } else {
+            Ok(self)
         }
     }
 

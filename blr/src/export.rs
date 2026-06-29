@@ -15,7 +15,7 @@ macro_rules! to_kwargs {
     ($self:ident, $py:ident, [$($field:ident),* $(,)?]) => {{
         let dict = ::pyo3::types::PyDict::new($py);
         $( dict.set_item(::pyo3::intern!($py, stringify!($field)), $self.$field.clone())?; )*
-        ::std::result::Result::Ok(dict)
+        ::std::result::Result::<_, BlError>::Ok(dict)
     }};
 }
 
@@ -60,19 +60,23 @@ pub trait BlendExport: Sized {
         }
 
         match filepath.extension() {
-            Some(valid_extr)
-                if Self::EXTENSIONS
-                    .iter()
-                    .any(|ext| ext.eq_ignore_ascii_case(valid_extr.to_str().unwrap())) =>
-            {
-                Ok(filepath.into())
+            Some(ext) => {
+                let ext = ext.to_str().ok_or_else(|| {
+                    BlError::ValueError(format!(
+                        "File extension is not valid UTF-8: '{}'",
+                        filepath.display()
+                    ))
+                })?;
+                if Self::EXTENSIONS.iter().any(|e| e.eq_ignore_ascii_case(ext)) {
+                    Ok(filepath.into())
+                } else {
+                    Err(BlError::ValueError(format!(
+                        "Invalid file extension (expected: '{expected_ext}', actual: '{ext}')",
+                        expected_ext = self.extension(),
+                    )))
+                }
             }
-            Some(invalid_ext) => Err(BlError::ValueError(format!(
-                "Invalid file extension (expected: '{expected_ext}', actual: '{invalid_ext}')",
-                expected_ext = self.extension(),
-                invalid_ext = invalid_ext.to_str().unwrap()
-            ))),
-            _ => Ok(filepath.with_extension(self.extension())),
+            None => Ok(filepath.with_extension(self.extension())),
         }
     }
 }
@@ -95,7 +99,12 @@ impl BlendExporter {
         match filepath.extension() {
             Some(extension) => {
                 let ext = extension.to_ascii_lowercase();
-                let ext = ext.to_str().unwrap();
+                let Some(ext) = ext.to_str() else {
+                    return Err(BlError::ValueError(format!(
+                        "File extension is not valid UTF-8: '{}'",
+                        filepath.display()
+                    )));
+                };
                 match ext {
                     ext if AbcExporter::EXTENSIONS.contains(&ext) => {
                         Ok(Self::Abc(AbcExporter::default()))
@@ -168,7 +177,6 @@ pub struct AbcExporter {
     pub sh_open: f32,
     pub sh_close: f32,
     pub selected: bool,
-    pub visible_objects_only: bool,
     pub flatten: bool,
     pub uvs: bool,
     pub packuv: bool,
@@ -212,7 +220,6 @@ impl Default for AbcExporter {
             sh_open: 0.0,
             sh_close: 1.0,
             selected: false,
-            visible_objects_only: false,
             flatten: false,
             uvs: true,
             packuv: true,
@@ -261,7 +268,6 @@ impl BlendExport for AbcExporter {
                 sh_open,
                 sh_close,
                 selected,
-                visible_objects_only,
                 flatten,
                 uvs,
                 packuv,
@@ -598,7 +604,8 @@ pub struct GltfExporter {
     #[builder(setter(into))]
     pub export_materials: String,
     pub export_original_specular: bool,
-    pub export_colors: bool,
+    #[builder(setter(into))]
+    pub export_vertex_color: String,
     pub export_attributes: bool,
     pub use_mesh_edges: bool,
     pub use_mesh_vertices: bool,
@@ -677,7 +684,7 @@ impl Default for GltfExporter {
             export_tangents: false,
             export_materials: "EXPORT".to_string(),
             export_original_specular: false,
-            export_colors: true,
+            export_vertex_color: "MATERIAL".to_string(),
             export_attributes: false,
             use_mesh_edges: false,
             use_mesh_vertices: false,
@@ -764,7 +771,7 @@ impl BlendExport for GltfExporter {
                 export_tangents,
                 export_materials,
                 export_original_specular,
-                export_colors,
+                export_vertex_color,
                 export_attributes,
                 use_mesh_edges,
                 use_mesh_vertices,
@@ -816,27 +823,31 @@ impl BlendExport for GltfExporter {
 #[derive(Debug, Clone, Builder, IntoBuilder)]
 #[builder(default, build_fn(private, name = "fallible_build", error = "BlError"))]
 pub struct ObjExporter {
-    pub use_selection: bool,
-    pub use_animation: bool,
-    pub use_mesh_modifiers: bool,
-    pub use_edges: bool,
-    pub use_smooth_groups: bool,
-    pub use_smooth_groups_bitflags: bool,
-    pub use_normals: bool,
-    pub use_uvs: bool,
-    pub use_materials: bool,
-    pub use_triangles: bool,
-    pub use_nurbs: bool,
-    pub use_vertex_groups: bool,
-    pub use_blen_objects: bool,
-    pub group_by_object: bool,
-    pub group_by_material: bool,
-    pub keep_vertex_order: bool,
-    pub global_scale: f32,
+    pub export_selected_objects: bool,
+    pub export_animation: bool,
+    pub start_frame: i32,
+    pub end_frame: i32,
+    pub apply_modifiers: bool,
+    pub apply_transform: bool,
+    #[builder(setter(into))]
+    pub export_eval_mode: String,
+    pub export_uv: bool,
+    pub export_normals: bool,
+    pub export_colors: bool,
+    pub export_materials: bool,
+    pub export_pbr_extensions: bool,
     #[builder(setter(into))]
     pub path_mode: String,
-    pub axis_forward: DirectionXYZ,
-    pub axis_up: DirectionXYZ,
+    pub export_triangulated_mesh: bool,
+    pub export_curves_as_nurbs: bool,
+    pub export_object_groups: bool,
+    pub export_material_groups: bool,
+    pub export_vertex_groups: bool,
+    pub export_smooth_groups: bool,
+    pub smooth_group_bitflags: bool,
+    pub global_scale: f32,
+    pub forward_axis: DirectionXYZ,
+    pub up_axis: DirectionXYZ,
 }
 
 impl ObjExporterBuilder {
@@ -849,26 +860,29 @@ impl ObjExporterBuilder {
 impl Default for ObjExporter {
     fn default() -> Self {
         Self {
-            use_selection: false,
-            use_animation: false,
-            use_mesh_modifiers: true,
-            use_edges: true,
-            use_smooth_groups: false,
-            use_smooth_groups_bitflags: false,
-            use_normals: true,
-            use_uvs: true,
-            use_materials: true,
-            use_triangles: false,
-            use_nurbs: false,
-            use_vertex_groups: false,
-            use_blen_objects: true,
-            group_by_object: false,
-            group_by_material: false,
-            keep_vertex_order: false,
-            global_scale: 1.0,
+            export_selected_objects: false,
+            export_animation: false,
+            start_frame: -2_147_483_648,
+            end_frame: 2_147_483_647,
+            apply_modifiers: true,
+            apply_transform: false,
+            export_eval_mode: "DAG_EVAL_VIEWPORT".to_string(),
+            export_uv: true,
+            export_normals: true,
+            export_colors: false,
+            export_materials: true,
+            export_pbr_extensions: false,
             path_mode: "AUTO".to_string(),
-            axis_forward: DirectionXYZ::PosY,
-            axis_up: DirectionXYZ::PosZ,
+            export_triangulated_mesh: false,
+            export_curves_as_nurbs: false,
+            export_object_groups: false,
+            export_material_groups: false,
+            export_vertex_groups: false,
+            export_smooth_groups: false,
+            smooth_group_bitflags: false,
+            global_scale: 1.0,
+            forward_axis: DirectionXYZ::PosY,
+            up_axis: DirectionXYZ::PosZ,
         }
     }
 }
@@ -885,32 +899,39 @@ impl BlendExport for ObjExporter {
     }
 
     fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
-        to_kwargs!(
+        let dict = to_kwargs!(
             self,
             py,
             [
-                use_selection,
-                use_animation,
-                use_mesh_modifiers,
-                use_edges,
-                use_smooth_groups,
-                use_smooth_groups_bitflags,
-                use_normals,
-                use_uvs,
-                use_materials,
-                use_triangles,
-                use_nurbs,
-                use_vertex_groups,
-                use_blen_objects,
-                group_by_object,
-                group_by_material,
-                keep_vertex_order,
-                global_scale,
+                export_selected_objects,
+                export_animation,
+                start_frame,
+                end_frame,
+                apply_modifiers,
+                apply_transform,
+                export_eval_mode,
+                export_uv,
+                export_normals,
+                export_colors,
+                export_materials,
+                export_pbr_extensions,
                 path_mode,
-                axis_forward,
-                axis_up,
+                export_triangulated_mesh,
+                export_curves_as_nurbs,
+                export_object_groups,
+                export_material_groups,
+                export_vertex_groups,
+                export_smooth_groups,
+                smooth_group_bitflags,
+                global_scale,
             ]
-        )
+        )?;
+        dict.set_item(
+            intern!(py, "forward_axis"),
+            self.forward_axis.as_axis_enum(),
+        )?;
+        dict.set_item(intern!(py, "up_axis"), self.up_axis.as_axis_enum())?;
+        Ok(dict)
     }
 }
 
@@ -918,15 +939,18 @@ impl BlendExport for ObjExporter {
 #[derive(Debug, Clone, Builder, IntoBuilder)]
 #[builder(default, build_fn(private, name = "fallible_build", error = "BlError"))]
 pub struct PlyExporter {
-    pub use_ascii: bool,
-    pub use_selection: bool,
-    pub use_mesh_modifiers: bool,
-    pub use_normals: bool,
-    pub use_uv_coords: bool,
-    pub use_colors: bool,
+    pub ascii_format: bool,
+    pub export_selected_objects: bool,
+    pub apply_modifiers: bool,
+    pub export_uv: bool,
+    pub export_normals: bool,
+    #[builder(setter(into))]
+    pub export_colors: String,
+    pub export_attributes: bool,
+    pub export_triangulated_mesh: bool,
     pub global_scale: f32,
-    pub axis_forward: DirectionXYZ,
-    pub axis_up: DirectionXYZ,
+    pub forward_axis: DirectionXYZ,
+    pub up_axis: DirectionXYZ,
 }
 
 impl PlyExporterBuilder {
@@ -939,15 +963,17 @@ impl PlyExporterBuilder {
 impl Default for PlyExporter {
     fn default() -> Self {
         Self {
-            use_ascii: false,
-            use_selection: false,
-            use_mesh_modifiers: true,
-            use_normals: true,
-            use_uv_coords: true,
-            use_colors: true,
+            ascii_format: false,
+            export_selected_objects: false,
+            apply_modifiers: true,
+            export_uv: true,
+            export_normals: true,
+            export_colors: "SRGB".to_string(),
+            export_attributes: true,
+            export_triangulated_mesh: false,
             global_scale: 1.0,
-            axis_forward: DirectionXYZ::PosY,
-            axis_up: DirectionXYZ::PosZ,
+            forward_axis: DirectionXYZ::PosY,
+            up_axis: DirectionXYZ::PosZ,
         }
     }
 }
@@ -964,21 +990,27 @@ impl BlendExport for PlyExporter {
     }
 
     fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
-        to_kwargs!(
+        let dict = to_kwargs!(
             self,
             py,
             [
-                use_ascii,
-                use_selection,
-                use_mesh_modifiers,
-                use_normals,
-                use_uv_coords,
-                use_colors,
+                ascii_format,
+                export_selected_objects,
+                apply_modifiers,
+                export_uv,
+                export_normals,
+                export_colors,
+                export_attributes,
+                export_triangulated_mesh,
                 global_scale,
-                axis_forward,
-                axis_up,
             ]
-        )
+        )?;
+        dict.set_item(
+            intern!(py, "forward_axis"),
+            self.forward_axis.as_axis_enum(),
+        )?;
+        dict.set_item(intern!(py, "up_axis"), self.up_axis.as_axis_enum())?;
+        Ok(dict)
     }
 }
 
@@ -986,16 +1018,16 @@ impl BlendExport for PlyExporter {
 #[derive(Debug, Clone, Builder, IntoBuilder)]
 #[builder(default, build_fn(private, name = "fallible_build", error = "BlError"))]
 pub struct StlExporter {
-    pub use_selection: bool,
+    pub export_selected_objects: bool,
     pub global_scale: f32,
     pub use_scene_unit: bool,
-    pub ascii: bool,
-    pub use_mesh_modifiers: bool,
+    pub ascii_format: bool,
+    pub use_batch: bool,
+    pub apply_modifiers: bool,
     #[builder(setter(into))]
-    pub batch_mode: String,
-    pub global_space: [[f32; 4]; 4],
-    pub axis_forward: DirectionXYZ,
-    pub axis_up: DirectionXYZ,
+    pub evaluation_mode: String,
+    pub forward_axis: DirectionXYZ,
+    pub up_axis: DirectionXYZ,
 }
 
 impl StlExporterBuilder {
@@ -1008,20 +1040,15 @@ impl StlExporterBuilder {
 impl Default for StlExporter {
     fn default() -> Self {
         Self {
-            use_selection: false,
+            export_selected_objects: false,
             global_scale: 1.0,
             use_scene_unit: false,
-            ascii: false,
-            use_mesh_modifiers: true,
-            batch_mode: "OFF".to_string(),
-            global_space: [
-                [1.0, 0.0, 0.0, 0.0],
-                [0.0, 1.0, 0.0, 0.0],
-                [0.0, 0.0, 1.0, 0.0],
-                [0.0, 0.0, 0.0, 1.0],
-            ],
-            axis_forward: DirectionXYZ::PosY,
-            axis_up: DirectionXYZ::PosZ,
+            ascii_format: false,
+            use_batch: false,
+            apply_modifiers: true,
+            evaluation_mode: "DAG_EVAL_VIEWPORT".to_string(),
+            forward_axis: DirectionXYZ::PosY,
+            up_axis: DirectionXYZ::PosZ,
         }
     }
 }
@@ -1038,21 +1065,25 @@ impl BlendExport for StlExporter {
     }
 
     fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
-        to_kwargs!(
+        let dict = to_kwargs!(
             self,
             py,
             [
-                use_selection,
+                export_selected_objects,
                 global_scale,
                 use_scene_unit,
-                ascii,
-                use_mesh_modifiers,
-                batch_mode,
-                global_space,
-                axis_forward,
-                axis_up,
+                ascii_format,
+                use_batch,
+                apply_modifiers,
+                evaluation_mode,
             ]
-        )
+        )?;
+        dict.set_item(
+            intern!(py, "forward_axis"),
+            self.forward_axis.as_axis_enum(),
+        )?;
+        dict.set_item(intern!(py, "up_axis"), self.up_axis.as_axis_enum())?;
+        Ok(dict)
     }
 }
 
@@ -1061,7 +1092,6 @@ impl BlendExport for StlExporter {
 #[builder(default, build_fn(private, name = "fallible_build", error = "BlError"))]
 pub struct UsdExporter {
     pub selected_objects_only: bool,
-    pub visible_objects_only: bool,
     pub export_animation: bool,
     pub export_hair: bool,
     pub export_uvmaps: bool,
@@ -1071,7 +1101,8 @@ pub struct UsdExporter {
     #[builder(setter(into))]
     pub evaluation_mode: String,
     pub generate_preview_surface: bool,
-    pub export_textures: bool,
+    #[builder(setter(into))]
+    pub export_textures_mode: String,
     pub overwrite_textures: bool,
     #[builder(setter(into))]
     pub root_prim_path: String,
@@ -1088,7 +1119,6 @@ impl Default for UsdExporter {
     fn default() -> Self {
         Self {
             selected_objects_only: false,
-            visible_objects_only: true,
             export_animation: false,
             export_hair: false,
             export_uvmaps: true,
@@ -1097,7 +1127,7 @@ impl Default for UsdExporter {
             use_instancing: false,
             evaluation_mode: "RENDER".to_string(),
             generate_preview_surface: true,
-            export_textures: true,
+            export_textures_mode: "NEW".to_string(),
             overwrite_textures: false,
             root_prim_path: String::new(),
         }
@@ -1121,7 +1151,6 @@ impl BlendExport for UsdExporter {
             py,
             [
                 selected_objects_only,
-                visible_objects_only,
                 export_animation,
                 export_hair,
                 export_uvmaps,
@@ -1130,7 +1159,7 @@ impl BlendExport for UsdExporter {
                 use_instancing,
                 evaluation_mode,
                 generate_preview_surface,
-                export_textures,
+                export_textures_mode,
                 overwrite_textures,
                 root_prim_path,
             ]

@@ -18,6 +18,10 @@ mod tests {
     #[test]
     #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
     fn blr() -> BlResult<()> {
+        // The workspace intentionally builds pyo3 without `auto-initialize` (incompatible with
+        // Blender's static-only libpython), so the embedded interpreter must be started explicitly
+        // before the first `Python::attach`.
+        Python::initialize();
         Python::attach(|py| {
             thread_safety(py)?;
             parse_version(py)?;
@@ -91,6 +95,7 @@ mod tests {
         export_default_from_extension(blend)?;
         export_with_builder(blend)?;
         export_invalid_filepath(blend);
+        export_removed_formats(blend);
 
         fn export_default(blend: &BlendProject) -> BlResult<()> {
             // Arrange
@@ -113,14 +118,12 @@ mod tests {
                 Ok(())
             }
             test_with::<AbcExporter>(blend, dirpath)?;
-            test_with::<DaeExporter>(blend, dirpath)?;
             test_with::<FbxExporter>(blend, dirpath)?;
             test_with::<GltfExporter>(blend, dirpath)?;
             test_with::<ObjExporter>(blend, dirpath)?;
             test_with::<PlyExporter>(blend, dirpath)?;
             test_with::<StlExporter>(blend, dirpath)?;
             test_with::<UsdExporter>(blend, dirpath)?;
-            test_with::<X3dExporter>(blend, dirpath)?;
             Ok(())
         }
 
@@ -144,14 +147,12 @@ mod tests {
                 Ok(())
             }
             test_with::<AbcExporter>(blend, dirpath)?;
-            test_with::<DaeExporter>(blend, dirpath)?;
             test_with::<FbxExporter>(blend, dirpath)?;
             test_with::<GltfExporter>(blend, dirpath)?;
             test_with::<ObjExporter>(blend, dirpath)?;
             test_with::<PlyExporter>(blend, dirpath)?;
             test_with::<StlExporter>(blend, dirpath)?;
             test_with::<UsdExporter>(blend, dirpath)?;
-            test_with::<X3dExporter>(blend, dirpath)?;
             Ok(())
         }
 
@@ -178,14 +179,12 @@ mod tests {
                 };
             }
             test_with!(AbcExporter);
-            test_with!(DaeExporter);
             test_with!(FbxExporter);
             test_with!(GltfExporter);
             test_with!(ObjExporter);
             test_with!(PlyExporter);
             test_with!(StlExporter);
             test_with!(UsdExporter);
-            test_with!(X3dExporter);
             Ok(())
         }
 
@@ -209,6 +208,20 @@ mod tests {
             // Act + Assert (invalid filepath - no extension)
             let result = blend.export_default(dirpath.join("test"));
             assert!(result.is_err());
+        }
+
+        /// COLLADA (.dae) and X3D (.x3d) were removed in Blender 5.2; their exporters must
+        /// report the format as unsupported instead of writing a file.
+        fn export_removed_formats(blend: &BlendProject) {
+            let dir = tempdir().unwrap();
+            let dirpath = dir.path();
+
+            assert!(blend
+                .export(DaeExporter::default(), dirpath.join("test.dae"))
+                .is_err());
+            assert!(blend
+                .export(X3dExporter::default(), dirpath.join("test.x3d"))
+                .is_err());
         }
 
         Ok(())

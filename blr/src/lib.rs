@@ -1,4 +1,5 @@
 //! Rust bindings for the Python API of Blender.
+#![cfg_attr(docsrs, feature(doc_cfg))]
 // PORT (pyo3 0.29 + blr_sys): modules are re-enabled chunk-by-chunk as they are ported.
 pub mod bpy;
 pub mod enums;

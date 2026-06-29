@@ -27,3 +27,8 @@ pyo3 = { version = "0.29", optional = true, features = ["abi3-py310"] }
 [features]
 default = []
 python = ["dep:pyo3"]
+
+[package.metadata.docs.rs]
+# The generated bindings only exist under the `python` feature; document them on docs.rs.
+features = ["python"]
+rustdoc-args = ["--cfg", "docsrs"]

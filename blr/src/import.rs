@@ -11,7 +11,7 @@ macro_rules! to_kwargs {
     ($self:ident, $py:ident, [$($field:ident),* $(,)?]) => {{
         let dict = ::pyo3::types::PyDict::new($py);
         $( dict.set_item(::pyo3::intern!($py, stringify!($field)), $self.$field.clone())?; )*
-        ::std::result::Result::Ok(dict)
+        ::std::result::Result::<_, BlError>::Ok(dict)
     }};
 }
 
@@ -72,7 +72,12 @@ impl BlendImporter {
         match filepath.extension() {
             Some(extension) => {
                 let ext = extension.to_ascii_lowercase();
-                let ext = ext.to_str().unwrap();
+                let Some(ext) = ext.to_str() else {
+                    return Err(BlError::ValueError(format!(
+                        "File extension is not valid UTF-8: '{}'",
+                        filepath.display()
+                    )));
+                };
                 match ext {
                     ext if AbcImporter::EXTENSIONS.contains(&ext) => {
                         Ok(Self::Abc(AbcImporter::default()))
@@ -429,20 +434,24 @@ impl BlendImport for ObjImporter {
     }
 
     fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
-        to_kwargs!(
+        let dict = to_kwargs!(
             self,
             py,
             [
                 global_scale,
                 clamp_size,
-                forward_axis,
-                up_axis,
                 use_split_objects,
                 use_split_groups,
                 import_vertex_groups,
                 validate_meshes,
             ]
-        )
+        )?;
+        dict.set_item(
+            intern!(py, "forward_axis"),
+            self.forward_axis.as_axis_enum(),
+        )?;
+        dict.set_item(intern!(py, "up_axis"), self.up_axis.as_axis_enum())?;
+        Ok(dict)
     }
 }
 
@@ -470,8 +479,8 @@ pub struct StlImporter {
     pub global_scale: f32,
     pub use_scene_unit: bool,
     pub use_facet_normal: bool,
-    pub axis_forward: DirectionXYZ,
-    pub axis_up: DirectionXYZ,
+    pub forward_axis: DirectionXYZ,
+    pub up_axis: DirectionXYZ,
 }
 
 impl StlImporterBuilder {
@@ -487,8 +496,8 @@ impl Default for StlImporter {
             global_scale: 1.0,
             use_scene_unit: false,
             use_facet_normal: false,
-            axis_forward: DirectionXYZ::PosY,
-            axis_up: DirectionXYZ::PosZ,
+            forward_axis: DirectionXYZ::PosY,
+            up_axis: DirectionXYZ::PosZ,
         }
     }
 }
@@ -501,17 +510,13 @@ impl BlendImport for StlImporter {
     }
 
     fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
-        to_kwargs!(
-            self,
-            py,
-            [
-                global_scale,
-                use_scene_unit,
-                use_facet_normal,
-                axis_forward,
-                axis_up,
-            ]
-        )
+        let dict = to_kwargs!(self, py, [global_scale, use_scene_unit, use_facet_normal,])?;
+        dict.set_item(
+            intern!(py, "forward_axis"),
+            self.forward_axis.as_axis_enum(),
+        )?;
+        dict.set_item(intern!(py, "up_axis"), self.up_axis.as_axis_enum())?;
+        Ok(dict)
     }
 }
 
@@ -545,8 +550,8 @@ pub struct UsdImporter {
     pub import_meshes: bool,
     pub import_volumes: bool,
     pub import_shapes: bool,
-    pub import_subdiv: bool,
-    pub import_instance_proxies: bool,
+    pub import_subdivision: bool,
+    pub support_scene_instancing: bool,
     pub import_visible_only: bool,
     pub create_collection: bool,
     pub read_mesh_uvs: bool,
@@ -589,8 +594,8 @@ impl Default for UsdImporter {
             import_meshes: true,
             import_volumes: true,
             import_shapes: true,
-            import_subdiv: false,
-            import_instance_proxies: true,
+            import_subdivision: false,
+            support_scene_instancing: true,
             import_visible_only: true,
             create_collection: false,
             read_mesh_uvs: true,
@@ -632,8 +637,8 @@ impl BlendImport for UsdImporter {
                 import_meshes,
                 import_volumes,
                 import_shapes,
-                import_subdiv,
-                import_instance_proxies,
+                import_subdivision,
+                support_scene_instancing,
                 import_visible_only,
                 create_collection,
                 read_mesh_uvs,

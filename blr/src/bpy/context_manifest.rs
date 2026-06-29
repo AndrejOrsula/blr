@@ -12,8 +12,10 @@
 //!
 //! Pinned 5.2 deltas vs. earlier Blender: the sequencer `Sequence` was renamed `Strip`
 //! (`active_strip`/`strips`/`selected_strips`/`selected_editable_strips`/`sequencer_scene`), and
-//! the legacy Grease Pencil v2 context members were removed (only `grease_pencil` and the
-//! annotation members remain).
+//! the legacy per-layer/-frame/-stroke Grease Pencil v2 context members were removed. The surviving
+//! grease-pencil members are `grease_pencil`, the Properties-editor `gpencil`, and the annotation
+//! members (`annotation_data` is still `bGPdata`-backed, hence typed `GreasePencil`, per Blender's
+//! `context_type_map`).
 use crate::result::Result;
 use blr_sys::bpy::types::{
     Action, AnnotationLayer, Armature, AssetLibraryReference, AssetRepresentation, Bone, Brush,
@@ -146,8 +148,10 @@ ctx_opt!(dynamic_paint, DynamicPaintModifier, "dynamic_paint");
 ctx_opt!(fluid, FluidModifier, "fluid");
 ctx_opt!(soft_body, SoftBodyModifier, "soft_body");
 
-// --- Bones (singular). `active_bone` is `EditBone | Bone`; typed to `Bone` (object/pose mode). ---
-ctx_opt!(active_bone, Bone, "active_bone");
+// --- Bones (singular). `active_bone` is polymorphic in 5.2 (`EditBone` in armature edit mode,
+// `Bone` otherwise), so it is exposed as a raw handle the caller can downcast; the mode-specific
+// `edit_bone`/`bone` accessors below stay typed. ---
+ctx_stub!(active_bone, "active_bone");
 ctx_opt!(edit_bone, EditBone, "edit_bone");
 ctx_opt!(bone, Bone, "bone");
 ctx_opt!(pose_bone, PoseBone, "pose_bone");

@@ -24,9 +24,10 @@ use std::path::{Path, PathBuf};
 ///
 /// # Remarks
 ///
-/// The Python API of Blender is not thread-safe. Therefore, this type is neither `Send` nor `Sync`.
-/// Furthermore, this type is a singleton, i.e. there can only be one instance of this type in the
-/// current process to ensure the thread-safety of the Python API of Blender.
+/// The Python API of Blender is not thread-safe. Therefore, this type is neither `Send` nor `Sync`,
+/// and every instance is pinned to the thread on which the first `BlendProject` was created:
+/// constructing one from any other thread returns an error. (There is no single-instance limit —
+/// multiple `BlendProject`s may coexist on that one thread.)
 ///
 /// Therefore, the following examples fail to compile:
 ///
@@ -50,16 +51,12 @@ pub struct BlendProject {
 }
 
 impl BlendProject {
-    /// Returns a new instance of `BlendProject` for the given Blender project file.
-    ///
-    /// # Arguments
-    ///
-    /// * `filepath` - The path to the Blender project file.
+    /// Returns a new empty `BlendProject` loaded from Blender's factory settings.
     ///
     /// # Errors
     ///
     /// Returns an error if the requirements for the Python API of Blender are not met
-    /// or if the singleton of this type is already instantiated in the current process.
+    /// or if called from a thread other than the one that first instantiated this type.
     /// Furthermore, exceptions from the Python API of Blender are propagated.
     pub fn empty(py: Python) -> Result<Self> {
         crate::thread_safety::ensure_thread_safety()?;
@@ -82,7 +79,7 @@ impl BlendProject {
     /// # Errors
     ///
     /// Returns an error if the requirements for the Python API of Blender are not met
-    /// or if the singleton of this type is already instantiated in the current process.
+    /// or if called from a thread other than the one that first instantiated this type.
     /// Error is also returned if the given `filepath` does not point to a valid file.
     /// Furthermore, exceptions from the Python API of Blender are propagated.
     pub fn open(&self, py: Python, filepath: impl AsRef<Path>) -> Result<Self> {
@@ -125,7 +122,7 @@ impl BlendProject {
         Ok(filepath)
     }
 
-    /// Imports the current Blender project to a given `filepath` using a given `importer`.
+    /// Imports an asset from a given `filepath` into the current Blender project using a given `importer`.
     ///
     /// # Arguments
     ///
@@ -140,8 +137,8 @@ impl BlendProject {
         importer.import(filepath)
     }
 
-    /// Imports the current Blender project to a given `filepath`. The importer is determined
-    /// by the file extension of the given `filepath` and used with default settings.
+    /// Imports an asset into the current Blender project from a given `filepath`. The importer is
+    /// determined by the file extension of the given `filepath` and used with default settings.
     ///
     /// # Arguments
     ///
@@ -209,7 +206,7 @@ impl BlendProject {
             Some(invalid_ext) if !invalid_ext.eq_ignore_ascii_case("blend") => {
                 Err(BlError::ValueError(format!(
                     "Invalid file extension (expected: 'blend', actual: '{invalid_ext}')",
-                    invalid_ext = invalid_ext.to_str().unwrap()
+                    invalid_ext = invalid_ext.to_string_lossy()
                 )))
             }
             _ => Ok(filepath.with_extension("blend")),
@@ -223,7 +220,7 @@ impl Default for BlendProject {
     /// # Panics
     ///
     /// The instantiation panics if the requirements for the Python API of Blender are not met
-    /// or if the singleton of this type is already instantiated in the current process.
+    /// or if called from a thread other than the one that first instantiated this type.
     /// Furthermore, exceptions from the Python API of Blender are propagated.
     fn default() -> Self {
         crate::thread_safety::ensure_thread_safety().unwrap();

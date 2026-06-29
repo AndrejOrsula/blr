@@ -137,6 +137,7 @@ pub fn rgba_to_vec4(rgba: [f64; 4]) -> Vector4<f64> {
 
 /// `glam` (f64) conversions, gated behind the `glam` feature.
 #[cfg(feature = "glam")]
+#[cfg_attr(docsrs, doc(cfg(feature = "glam")))]
 pub mod glam_conv {
     use glam::{DMat4, DQuat, DVec3, DVec4};
 

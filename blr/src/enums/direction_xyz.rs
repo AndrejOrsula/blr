@@ -13,6 +13,27 @@ pub enum DirectionXYZ {
     NegZ,
 }
 
+impl DirectionXYZ {
+    /// Identifier accepted by Blender's C++ IO operators (`wm.obj_export`/`wm.obj_import`,
+    /// `wm.ply_export`, `wm.stl_export`/`wm.stl_import`), whose `forward_axis`/`up_axis` enums
+    /// spell the negative axes `NEGATIVE_X` rather than the FBX/legacy `-X` form that [`Display`]
+    /// (and so [`IntoPyObject`]) emits.
+    ///
+    /// [`Display`]: std::fmt::Display
+    /// [`IntoPyObject`]: pyo3::IntoPyObject
+    #[must_use]
+    pub fn as_axis_enum(&self) -> &'static str {
+        match self {
+            Self::PosX => "X",
+            Self::PosY => "Y",
+            Self::PosZ => "Z",
+            Self::NegX => "NEGATIVE_X",
+            Self::NegY => "NEGATIVE_Y",
+            Self::NegZ => "NEGATIVE_Z",
+        }
+    }
+}
+
 impl TryFrom<&str> for DirectionXYZ {
     type Error = BlError;
 
