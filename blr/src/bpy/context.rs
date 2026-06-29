@@ -6,9 +6,9 @@
 //! area / mode that are absent from the RNA `Context` live in [`super::context_manifest`].
 use crate::result::Result;
 use blr_sys::bpy::types::{
-    Area, AssetRepresentation, BlendData, Collection, Context, Context_mode, Depsgraph,
-    GizmoGroup, LayerCollection, Preferences, Region, RegionView3D, Scene, Screen, Space,
-    ToolSettings, ViewLayer, Window, WindowManager, WorkSpace,
+    Area, AssetRepresentation, BlendData, Collection, Context, Context_mode, Depsgraph, GizmoGroup,
+    LayerCollection, Preferences, Region, RegionView3D, Scene, Screen, Space, ToolSettings,
+    ViewLayer, Window, WindowManager, WorkSpace,
 };
 use pyo3::{intern, prelude::*};
 

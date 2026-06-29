@@ -26,7 +26,9 @@ pub fn background(py: Python) -> Result<bool> {
 }
 
 pub fn factory_startup(py: Python) -> Result<bool> {
-    Ok(app(py)?.getattr(intern!(py, "factory_startup"))?.extract()?)
+    Ok(app(py)?
+        .getattr(intern!(py, "factory_startup"))?
+        .extract()?)
 }
 
 pub fn version_cycle(py: Python) -> Result<String> {

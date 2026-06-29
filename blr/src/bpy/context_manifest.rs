@@ -94,12 +94,20 @@ ctx_opt!(pose_object, Object, "pose_object");
 
 // --- Objects (plural) ---
 ctx_vec!(selected_objects, Object, "selected_objects");
-ctx_vec!(selected_editable_objects, Object, "selected_editable_objects");
+ctx_vec!(
+    selected_editable_objects,
+    Object,
+    "selected_editable_objects"
+);
 ctx_vec!(visible_objects, Object, "visible_objects");
 ctx_vec!(selectable_objects, Object, "selectable_objects");
 ctx_vec!(editable_objects, Object, "editable_objects");
 ctx_vec!(objects_in_mode, Object, "objects_in_mode");
-ctx_vec!(objects_in_mode_unique_data, Object, "objects_in_mode_unique_data");
+ctx_vec!(
+    objects_in_mode_unique_data,
+    Object,
+    "objects_in_mode_unique_data"
+);
 
 // --- Object data-blocks ---
 ctx_opt!(mesh, Mesh, "mesh");
@@ -124,7 +132,11 @@ ctx_opt!(texture_slot, TextureSlot, "texture_slot");
 ctx_opt!(brush, Brush, "brush");
 ctx_opt!(line_style, FreestyleLineStyle, "line_style");
 ctx_opt!(particle_system, ParticleSystem, "particle_system");
-ctx_opt!(particle_system_editable, ParticleSystem, "particle_system_editable");
+ctx_opt!(
+    particle_system_editable,
+    ParticleSystem,
+    "particle_system_editable"
+);
 ctx_opt!(particle_settings, ParticleSettings, "particle_settings");
 
 // --- Physics modifiers ---
@@ -147,7 +159,11 @@ ctx_vec!(selected_editable_bones, EditBone, "selected_editable_bones");
 ctx_vec!(editable_bones, EditBone, "editable_bones");
 ctx_vec!(visible_bones, EditBone, "visible_bones");
 ctx_vec!(selected_pose_bones, PoseBone, "selected_pose_bones");
-ctx_vec!(selected_pose_bones_from_active_object, PoseBone, "selected_pose_bones_from_active_object");
+ctx_vec!(
+    selected_pose_bones_from_active_object,
+    PoseBone,
+    "selected_pose_bones_from_active_object"
+);
 ctx_vec!(visible_pose_bones, PoseBone, "visible_pose_bones");
 
 // --- Nodes ---
@@ -173,19 +189,35 @@ ctx_vec!(selected_nla_strips, NlaStrip, "selected_nla_strips");
 ctx_opt!(active_action, Action, "active_action");
 ctx_opt!(active_editable_fcurve, FCurve, "active_editable_fcurve");
 ctx_vec!(selected_visible_actions, Action, "selected_visible_actions");
-ctx_vec!(selected_editable_actions, Action, "selected_editable_actions");
+ctx_vec!(
+    selected_editable_actions,
+    Action,
+    "selected_editable_actions"
+);
 ctx_vec!(visible_fcurves, FCurve, "visible_fcurves");
 ctx_vec!(editable_fcurves, FCurve, "editable_fcurves");
 ctx_vec!(selected_visible_fcurves, FCurve, "selected_visible_fcurves");
-ctx_vec!(selected_editable_fcurves, FCurve, "selected_editable_fcurves");
-ctx_vec!(selected_editable_keyframes, Keyframe, "selected_editable_keyframes");
+ctx_vec!(
+    selected_editable_fcurves,
+    FCurve,
+    "selected_editable_fcurves"
+);
+ctx_vec!(
+    selected_editable_keyframes,
+    Keyframe,
+    "selected_editable_keyframes"
+);
 
 // --- Grease Pencil v3 + legacy annotations ---
 ctx_opt!(grease_pencil, GreasePencil, "grease_pencil");
 ctx_opt!(gpencil, GreasePencil, "gpencil");
 ctx_opt!(annotation_data, GreasePencil, "annotation_data");
 ctx_opt!(annotation_data_owner, ID, "annotation_data_owner");
-ctx_opt!(active_annotation_layer, AnnotationLayer, "active_annotation_layer");
+ctx_opt!(
+    active_annotation_layer,
+    AnnotationLayer,
+    "active_annotation_layer"
+);
 
 // --- Editor edit-targets ---
 ctx_opt!(edit_image, Image, "edit_image");
@@ -195,11 +227,19 @@ ctx_opt!(edit_text, Text, "edit_text");
 
 // --- Assets / files / IDs ---
 ctx_opt!(active_file, FileSelectEntry, "active_file");
-ctx_opt!(asset_library_reference, AssetLibraryReference, "asset_library_reference");
+ctx_opt!(
+    asset_library_reference,
+    AssetLibraryReference,
+    "asset_library_reference"
+);
 ctx_vec!(selected_assets, AssetRepresentation, "selected_assets");
 ctx_vec!(selected_files, FileSelectEntry, "selected_files");
 ctx_vec!(selected_ids, ID, "selected_ids");
-ctx_vec!(selected_movieclip_tracks, MovieTrackingTrack, "selected_movieclip_tracks");
+ctx_vec!(
+    selected_movieclip_tracks,
+    MovieTrackingTrack,
+    "selected_movieclip_tracks"
+);
 
 // --- Misc IDs / UI ---
 ctx_opt!(id, ID, "id");

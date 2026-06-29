@@ -14,9 +14,12 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  MSRV: "1.70"
-  PYTHON_VERSION: "3.10"
-  BPY_VERSION: "3.6.0"
+  # Minimum supported Rust version. nalgebra 0.35 pulls an edition-2024 dependency,
+  # which requires Rust >= 1.85; this is pinned to match the sibling gymnasium_rs.
+  MSRV: "1.92"
+  # Any interpreter >= 3.10 satisfies the pyo3 `abi3-py310` build. 3.13 mirrors the
+  # CPython bundled with Blender 5.2.
+  PYTHON_VERSION: "3.13"
   CARGO_TERM_COLOR: always
   LIB_PACKAGE_NAME: blr
 
@@ -62,12 +65,15 @@ jobs:
           toolchain: ${{ matrix.toolchain }}
           components: clippy
 
+      # A Python interpreter is required only to satisfy the pyo3 `abi3-py310` build;
+      # `bpy` itself is NOT installed here. The bindings are generated for Blender 5.2,
+      # for which no PyPI `bpy` wheel exists yet, so the tests that execute against a
+      # live `bpy` are marked `#[ignore]` and run separately inside the Blender 5.2
+      # container (`cargo test -- --ignored`). Everything below only compiles the
+      # generated/hand code and runs the runtime-independent tests.
       - uses: actions/setup-python@v6
         with:
           python-version: ${{ env.PYTHON_VERSION }}
-
-      ## Install dependencies
-      - run: python -m pip install bpy==${{ env.BPY_VERSION }}
 
       ## cargo check
       - name: cargo check
@@ -77,7 +83,7 @@ jobs:
       - name: cargo check --all-features
         run: cargo check --workspace --all-targets --all-features --verbose
 
-      ## cargo test
+      ## cargo test (runtime `bpy` tests are `#[ignore]`d; see note above)
       - name: cargo test
         run: cargo test --workspace --all-targets --verbose
       - name: cargo test --no-default-features
@@ -120,6 +126,52 @@ jobs:
           files: lcov.info
           fail_ci_if_error: false
 
+  # Verify the committed generated bindings still match the pinned RNA schema by
+  # regenerating them through pyo3_bindgen and diffing (the `BLR_CHECK_GENERATED`
+  # gate in blr_sys/tests/generated_drift.rs). pyo3_bindgen is a separate private
+  # repository, so this job only runs when a read token is provided via the
+  # `PYO3_BINDGEN_PAT` secret; without it every step is skipped and the job is a
+  # green no-op (e.g. on forks). `dev` is the ref that produced the checked-in
+  # artifact and is therefore the drift source of truth.
+  drift:
+    needs: rustfmt
+    runs-on: ubuntu-latest
+    env:
+      PYO3_BINDGEN_PAT: ${{ secrets.PYO3_BINDGEN_PAT }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: blr
+      - name: Check out pyo3_bindgen (drift source of truth)
+        if: ${{ env.PYO3_BINDGEN_PAT != '' }}
+        uses: actions/checkout@v4
+        with:
+          repository: AndrejOrsula/pyo3_bindgen
+          ref: dev
+          token: ${{ secrets.PYO3_BINDGEN_PAT }}
+          path: pyo3_bindgen
+      - uses: dtolnay/rust-toolchain@stable
+        if: ${{ env.PYO3_BINDGEN_PAT != '' }}
+      - uses: Swatinem/rust-cache@v2
+        if: ${{ env.PYO3_BINDGEN_PAT != '' }}
+        with:
+          workspaces: |
+            blr
+            pyo3_bindgen
+      - uses: actions/setup-python@v6
+        if: ${{ env.PYO3_BINDGEN_PAT != '' }}
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      ## Regenerate from schema/rna_5_2.json and diff against generated/blr.rs.
+      - name: Verify generated bindings match the pinned schema
+        if: ${{ env.PYO3_BINDGEN_PAT != '' }}
+        working-directory: blr
+        env:
+          BLR_CHECK_GENERATED: "1"
+          PYO3_BINDGEN_MANIFEST_DIR: ${{ github.workspace }}/pyo3_bindgen/Cargo.toml
+        run: cargo test -p blr_sys --test generated_drift -- --nocapture
+
   deny:
     runs-on: ubuntu-latest
     steps:
@@ -133,6 +185,7 @@ jobs:
     needs:
       - cargo
       - deny
+      - drift
     runs-on: ubuntu-latest
     env:
       CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}

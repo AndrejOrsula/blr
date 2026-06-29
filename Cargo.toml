@@ -16,13 +16,12 @@ keywords = ["3D", "blend", "blender"]
 license = "MIT OR Apache-2.0"
 readme = "README.md"
 repository = "https://github.com/AndrejOrsula/blr"
-rust-version = "1.70"
+rust-version = "1.92"
 version = "0.1.0"
 
 [workspace.dependencies]
 builder_derive_more = { version = "0.1" }
 derive_builder = { version = "0.20" }
-derive_more = { version = "2.1" }
 nalgebra = { version = "0.35" }
 pyo3 = { version = "0.29", features = ["abi3-py310", "auto-initialize"] }
 semver = { version = "1" }

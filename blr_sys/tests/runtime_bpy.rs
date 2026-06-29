@@ -28,6 +28,7 @@ use blr_sys::bpy::types::{
 };
 
 #[test]
+#[ignore = "requires a live bpy 5.2 runtime; run with `--ignored` inside the bpy container"]
 fn runtime_bpy_typed_reads() {
     // Explicitly embed + initialize the bundled interpreter. (We cannot rely on the
     // `auto-initialize` feature: pyo3's build script refuses it against Blender's
@@ -148,7 +149,10 @@ fn run(py: Python<'_>) -> PyResult<()> {
     // Negative downcast: the mesh is NOT an Object, so the checked downcast must
     // cleanly return None (proves the isinstance gate, not a blind reinterpret).
     let not_obj: Option<Object> = mesh.try_downcast::<Object>(py)?;
-    println!("[downcast] Mesh.try_downcast::<Object>() = {:?} (expected None)", not_obj.is_some());
+    println!(
+        "[downcast] Mesh.try_downcast::<Object>() = {:?} (expected None)",
+        not_obj.is_some()
+    );
     assert!(not_obj.is_none(), "a Mesh must not masquerade as an Object");
 
     println!("================ ALL TYPED RUNTIME READS PASSED ================\n");

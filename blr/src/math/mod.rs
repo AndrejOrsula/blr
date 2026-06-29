@@ -211,7 +211,10 @@ mod tests {
             approx(back[i], wxyz[i]);
         }
         // Identity.
-        assert_eq!(quat_to_wxyz(&quat_from_wxyz([1.0, 0.0, 0.0, 0.0])), [1.0, 0.0, 0.0, 0.0]);
+        assert_eq!(
+            quat_to_wxyz(&quat_from_wxyz([1.0, 0.0, 0.0, 0.0])),
+            [1.0, 0.0, 0.0, 0.0]
+        );
     }
 
     #[test]

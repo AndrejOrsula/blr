@@ -92,8 +92,14 @@ fn smoke_exporter_dispatch_and_operators() {
     ));
 
     // Supported formats map to a verified operator.
-    assert_eq!(ObjExporter::default().operator().unwrap(), ("wm", "obj_export"));
-    assert_eq!(SvgImporter::default().operator().unwrap(), ("import_curve", "svg"));
+    assert_eq!(
+        ObjExporter::default().operator().unwrap(),
+        ("wm", "obj_export")
+    );
+    assert_eq!(
+        SvgImporter::default().operator().unwrap(),
+        ("import_curve", "svg")
+    );
 
     // COLLADA / X3D were removed in Blender 5.2 and are reported as unsupported.
     assert!(DaeExporter::default().operator().is_err());

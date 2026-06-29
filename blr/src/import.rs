@@ -163,9 +163,17 @@ impl BlendImport for AbcImporter {
     }
 
     fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
-        to_kwargs!(self, py, [
-            scale, set_frame_range, validate_meshes, always_add_cache_reader, is_sequence,
-        ])
+        to_kwargs!(
+            self,
+            py,
+            [
+                scale,
+                set_frame_range,
+                validate_meshes,
+                always_add_cache_reader,
+                is_sequence,
+            ]
+        )
     }
 }
 
@@ -289,13 +297,33 @@ impl BlendImport for FbxImporter {
     }
 
     fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
-        to_kwargs!(self, py, [
-            use_manual_orientation, global_scale, bake_space_transform, use_custom_normals,
-            colors_type, use_image_search, use_alpha_decals, decal_offset, use_anim, anim_offset,
-            use_subsurf, use_custom_props, use_custom_props_enum_as_string, ignore_leaf_bones,
-            force_connect_children, automatic_bone_orientation, primary_bone_axis,
-            secondary_bone_axis, use_prepost_rot, axis_forward, axis_up,
-        ])
+        to_kwargs!(
+            self,
+            py,
+            [
+                use_manual_orientation,
+                global_scale,
+                bake_space_transform,
+                use_custom_normals,
+                colors_type,
+                use_image_search,
+                use_alpha_decals,
+                decal_offset,
+                use_anim,
+                anim_offset,
+                use_subsurf,
+                use_custom_props,
+                use_custom_props_enum_as_string,
+                ignore_leaf_bones,
+                force_connect_children,
+                automatic_bone_orientation,
+                primary_bone_axis,
+                secondary_bone_axis,
+                use_prepost_rot,
+                axis_forward,
+                axis_up,
+            ]
+        )
     }
 }
 
@@ -342,10 +370,18 @@ impl BlendImport for GltfImporter {
     }
 
     fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
-        to_kwargs!(self, py, [
-            export_import_convert_lighting_mode, import_pack_images, merge_vertices, import_shading,
-            bone_heuristic, guess_original_bind_pose,
-        ])
+        to_kwargs!(
+            self,
+            py,
+            [
+                export_import_convert_lighting_mode,
+                import_pack_images,
+                merge_vertices,
+                import_shading,
+                bone_heuristic,
+                guess_original_bind_pose,
+            ]
+        )
     }
 }
 
@@ -393,10 +429,20 @@ impl BlendImport for ObjImporter {
     }
 
     fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
-        to_kwargs!(self, py, [
-            global_scale, clamp_size, forward_axis, up_axis, use_split_objects, use_split_groups,
-            import_vertex_groups, validate_meshes,
-        ])
+        to_kwargs!(
+            self,
+            py,
+            [
+                global_scale,
+                clamp_size,
+                forward_axis,
+                up_axis,
+                use_split_objects,
+                use_split_groups,
+                import_vertex_groups,
+                validate_meshes,
+            ]
+        )
     }
 }
 
@@ -455,9 +501,17 @@ impl BlendImport for StlImporter {
     }
 
     fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
-        to_kwargs!(self, py, [
-            global_scale, use_scene_unit, use_facet_normal, axis_forward, axis_up,
-        ])
+        to_kwargs!(
+            self,
+            py,
+            [
+                global_scale,
+                use_scene_unit,
+                use_facet_normal,
+                axis_forward,
+                axis_up,
+            ]
+        )
     }
 }
 
@@ -565,14 +619,39 @@ impl BlendImport for UsdImporter {
     }
 
     fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
-        to_kwargs!(self, py, [
-            scale, set_frame_range, import_cameras, import_curves, import_lights, import_materials,
-            import_meshes, import_volumes, import_shapes, import_subdiv, import_instance_proxies,
-            import_visible_only, create_collection, read_mesh_uvs, read_mesh_colors, prim_path_mask,
-            import_guide, import_proxy, import_render, import_all_materials, import_usd_preview,
-            set_material_blend, light_intensity_scale, mtl_name_collision_mode, import_textures_mode,
-            import_textures_dir, tex_name_collision_mode,
-        ])
+        to_kwargs!(
+            self,
+            py,
+            [
+                scale,
+                set_frame_range,
+                import_cameras,
+                import_curves,
+                import_lights,
+                import_materials,
+                import_meshes,
+                import_volumes,
+                import_shapes,
+                import_subdiv,
+                import_instance_proxies,
+                import_visible_only,
+                create_collection,
+                read_mesh_uvs,
+                read_mesh_colors,
+                prim_path_mask,
+                import_guide,
+                import_proxy,
+                import_render,
+                import_all_materials,
+                import_usd_preview,
+                set_material_blend,
+                light_intensity_scale,
+                mtl_name_collision_mode,
+                import_textures_mode,
+                import_textures_dir,
+                tex_name_collision_mode,
+            ]
+        )
     }
 }
 

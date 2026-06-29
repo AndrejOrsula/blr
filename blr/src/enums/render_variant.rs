@@ -42,16 +42,22 @@ impl<'py> ::pyo3::IntoPyObject<'py> for RenderVariant {
     type Target = ::pyo3::types::PyString;
     type Output = ::pyo3::Bound<'py, ::pyo3::types::PyString>;
     type Error = ::std::convert::Infallible;
-    fn into_pyobject(self, py: ::pyo3::Python<'py>) -> ::std::result::Result<Self::Output, Self::Error> {
+    fn into_pyobject(
+        self,
+        py: ::pyo3::Python<'py>,
+    ) -> ::std::result::Result<Self::Output, Self::Error> {
         ::pyo3::IntoPyObject::into_pyobject(self.to_string(), py)
     }
 }
 
-impl<'a, 'py> ::pyo3::IntoPyObject<'py> for &'a RenderVariant {
+impl<'py> ::pyo3::IntoPyObject<'py> for &RenderVariant {
     type Target = ::pyo3::types::PyString;
     type Output = ::pyo3::Bound<'py, ::pyo3::types::PyString>;
     type Error = ::std::convert::Infallible;
-    fn into_pyobject(self, py: ::pyo3::Python<'py>) -> ::std::result::Result<Self::Output, Self::Error> {
+    fn into_pyobject(
+        self,
+        py: ::pyo3::Python<'py>,
+    ) -> ::std::result::Result<Self::Output, Self::Error> {
         ::pyo3::IntoPyObject::into_pyobject((*self).to_string(), py)
     }
 }

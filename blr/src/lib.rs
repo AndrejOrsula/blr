@@ -12,8 +12,8 @@ pub mod utils;
 /// Prelude module for the blr crate that re-exports the most commonly used items.
 pub mod prelude {
     pub use crate::bpy;
-    pub use crate::project::BlendProject;
     pub use crate::error::BlError;
+    pub use crate::project::BlendProject;
     pub use crate::result::BlResult;
     pub use crate::types::{
         MeshExt, MeshPrimitivesExt, ObjectExt, ObjectPrimitivesExt, ViewLayerExt,

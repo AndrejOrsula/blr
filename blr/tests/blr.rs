@@ -16,6 +16,7 @@ mod tests {
 
     /// All tests must be run sequentially because the Python API of Blender is not thread-safe
     #[test]
+    #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
     fn blr() -> BlResult<()> {
         Python::attach(|py| {
             thread_safety(py)?;

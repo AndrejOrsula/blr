@@ -12,7 +12,7 @@
 // callable on a descendant, because `ObjectMethods: IDMethods` and the depth-3
 // chain `CompositorNodeZcombineMethods: CompositorNodeMethods: NodeInternalMethods:
 // NodeMethods` are emitted as supertrait bounds, with empty per-ancestor impls.
-use blr_sys::bpy::types::{IDMethods, NodeMethods, Object, CompositorNodeZcombine};
+use blr_sys::bpy::types::{CompositorNodeZcombine, IDMethods, NodeMethods, Object};
 
 /// `name` / `name_full` / `users` are declared on the `ID` ancestor (NOT on `Object`);
 /// callable here only because `Object: ObjectMethods: IDMethods` and `Object` carries

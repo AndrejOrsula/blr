@@ -7,8 +7,6 @@ pub mod objects;
 pub mod scene;
 pub mod temp_override;
 
-pub use objects::{
-    Mesh, MeshExt, MeshPrimitivesExt, Object, ObjectExt, ObjectPrimitivesExt,
-};
+pub use objects::{Mesh, MeshExt, MeshPrimitivesExt, Object, ObjectExt, ObjectPrimitivesExt};
 pub use scene::{Scene, Screen, SpaceView3D, ViewLayer, ViewLayerExt, Window, World};
 pub use temp_override::TempOverride;

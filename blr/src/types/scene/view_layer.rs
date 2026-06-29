@@ -9,7 +9,7 @@ pub use blr_sys::bpy::types::ViewLayerMethods;
 /// Ergonomic extension methods for [`ViewLayer`].
 pub trait ViewLayerExt: Sized {
     /// Adds a new (empty-of-overrides) view layer to the active scene and returns it.
-    fn new(py: Python) -> Result<ViewLayer>;
+    fn new(py: Python) -> Result<Self>;
     /// Adds a new view layer copied from the active one.
     fn new_copy(py: Python) -> Result<ViewLayer>;
     /// Adds a new, empty view layer.

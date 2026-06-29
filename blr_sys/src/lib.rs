@@ -8,10 +8,11 @@
 //!
 //! ## Status
 //!
-//! Crate scaffolded; the generated artifact ([`generated`]) is a placeholder until the
-//! `pyo3_bindgen` external schema-source seam (CR1) lands — see `generated/README.md`
-//! and `blr/docs/PYO3_BINDGEN_CHANGE_REQUESTS.md`. Real output: 1865 newtypes + a
-//! trait-supertrait hierarchy + typed accessors + enums for Blender 5.2.0 LTS.
+//! Generated against **Blender 5.2 LTS** (`schema/rna_5_2.json`): 1865 newtypes with a
+//! trait-supertrait inheritance hierarchy, checked up/downcasts, typed collections, enums
+//! (including flag-sets), fixed-size vectors/matrices, and operators. The generated bindings
+//! live behind the `python` feature (off by default so the workspace builds without a Python
+//! toolchain). Regenerate via the `generate` example — see `generated/README.md`.
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
 #[cfg(feature = "python")]

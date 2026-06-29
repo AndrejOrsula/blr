@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 
 /// Borrows the `bpy.utils` module.
 fn utils(py: Python<'_>) -> Result<Bound<'_, PyAny>> {
-    Ok(py.import(intern!(py, "bpy"))?.getattr(intern!(py, "utils"))?)
+    Ok(py
+        .import(intern!(py, "bpy"))?
+        .getattr(intern!(py, "utils"))?)
 }
 
 pub fn register_class(py: Python, cls: &Bound<'_, PyAny>) -> Result<()> {
@@ -68,7 +70,9 @@ pub fn unregister_tool(py: Python, tool_cls: &Bound<'_, PyAny>) -> Result<()> {
 }
 
 pub fn blend_paths(py: Python) -> Result<Vec<PathBuf>> {
-    Ok(utils(py)?.call_method0(intern!(py, "blend_paths"))?.extract()?)
+    Ok(utils(py)?
+        .call_method0(intern!(py, "blend_paths"))?
+        .extract()?)
 }
 
 pub fn resource_path(py: Python, r#type: &str) -> Result<PathBuf> {
@@ -110,7 +114,9 @@ pub fn load_scripts(py: Python, reload_scripts: bool, refresh_scripts: bool) -> 
 }
 
 pub fn script_paths(py: Python) -> Result<Vec<PathBuf>> {
-    Ok(utils(py)?.call_method0(intern!(py, "script_paths"))?.extract()?)
+    Ok(utils(py)?
+        .call_method0(intern!(py, "script_paths"))?
+        .extract()?)
 }
 
 pub fn script_path_user(py: Python) -> Result<Vec<PathBuf>> {

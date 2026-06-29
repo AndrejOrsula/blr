@@ -5,7 +5,7 @@
 //! from `MeshMethods`), so it is reached via `getattr` + call.
 use crate::{bpy, error::BlError, result::Result, types::objects::object::ObjectExt};
 use blr_sys::bpy::types::{
-    BlendDataMethods, IDMethods, Mesh, Object, Object_mode, Object_type, ObjectMethods,
+    BlendDataMethods, IDMethods, Mesh, Object, ObjectMethods, Object_mode, Object_type,
 };
 use pyo3::{intern, prelude::*};
 
@@ -19,6 +19,10 @@ pub trait MeshExt: Sized {
     /// Returns the mesh data-block of the active object.
     fn try_from_active(py: Python) -> Result<Mesh>;
     /// Fills this mesh from raw vertex/edge/face data and validates it.
+    ///
+    /// Consumes and returns `self`; mirrors bpy's `Mesh.from_pydata`, hence the `from_`
+    /// prefix on a method that takes `self`.
+    #[allow(clippy::wrong_self_convention)]
     fn from_data(
         self,
         py: Python,
@@ -46,7 +50,10 @@ impl MeshExt for Mesh {
     fn try_from_active(py: Python) -> Result<Mesh> {
         let object = <Object as ObjectExt>::from_active(py)?
             .ok_or_else(|| BlError::ValueError("There is no active object".to_string()))?;
-        Ok(object.bind(py).getattr(intern!(py, "data"))?.extract::<Mesh>()?)
+        Ok(object
+            .bind(py)
+            .getattr(intern!(py, "data"))?
+            .extract::<Mesh>()?)
     }
 
     fn from_data(
@@ -76,7 +83,8 @@ impl MeshExt for Mesh {
         let mesh_name = self.name_full(py)?;
         let mut parents = Vec::new();
         for object in bpy::data(py)?.objects(py)?.iter(py)? {
-            if matches!(object.r#type(py)?, Object_type::Mesh) && mesh_name.contains(&object.name_full(py)?)
+            if matches!(object.r#type(py)?, Object_type::Mesh)
+                && mesh_name.contains(&object.name_full(py)?)
             {
                 parents.push(object);
             }
@@ -87,7 +95,8 @@ impl MeshExt for Mesh {
     fn find_parent_object(&self, py: Python) -> Result<Option<Object>> {
         let mesh_name = self.name_full(py)?;
         for object in bpy::data(py)?.objects(py)?.iter(py)? {
-            if matches!(object.r#type(py)?, Object_type::Mesh) && mesh_name.contains(&object.name_full(py)?)
+            if matches!(object.r#type(py)?, Object_type::Mesh)
+                && mesh_name.contains(&object.name_full(py)?)
             {
                 return Ok(Some(object));
             }

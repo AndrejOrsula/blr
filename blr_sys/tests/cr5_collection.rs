@@ -20,10 +20,7 @@ use blr_sys::bpy::types::{BlendData, BlendDataMethods, Modifier, Object, ObjectM
 /// `BlendData.objects` is a keyed collection of `Object`: exercise the full
 /// ergonomic surface — length, integer indexing, string-keyed lookup, and
 /// iteration — with the element typed as `Object` throughout.
-fn cr5_keyed_collection(
-    py: ::pyo3::marker::Python<'_>,
-    data: &BlendData,
-) -> ::pyo3::PyResult<()> {
+fn cr5_keyed_collection(py: ::pyo3::marker::Python<'_>, data: &BlendData) -> ::pyo3::PyResult<()> {
     // The getter returns the typed wrapper, NOT a plain `Vec<Object>`.
     let objects: PyCollection<Object> = data.objects(py)?;
 

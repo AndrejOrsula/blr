@@ -20,10 +20,7 @@ use blr_sys::bpy::types::{
 
 /// CR7 1-D: `Object.location` is a fixed 3-element float array, so the getter
 /// returns `[f64; 3]` (NOT an untyped `Vec`) and the setter takes `&[f64; 3]`.
-fn cr7_one_dimensional_array(
-    py: ::pyo3::marker::Python<'_>,
-    obj: &Object,
-) -> ::pyo3::PyResult<()> {
+fn cr7_one_dimensional_array(py: ::pyo3::marker::Python<'_>, obj: &Object) -> ::pyo3::PyResult<()> {
     let location: [f64; 3] = obj.location(py)?;
     obj.set_location(py, &location)?; // proves `&[f64; 3]: IntoPyObject`
     Ok(())

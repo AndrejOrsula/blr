@@ -1,13 +1,13 @@
 //! Generator for `blr_sys`: pinned RNA dump -> generic SchemaIr -> `pyo3_bindgen` emit.
 //!
 //! Pipeline:
-//!   1. `python3 tools/build_schema_ir.py schema/rna_5_2.json <tmp>/schema_ir.json`
-//!      — the Blender-RNA -> generic-IR translation. Lives in blr (the zero-Blender
-//!        invariant keeps `pyo3_bindgen` Blender-free). Validated: 14/14 schema counts
-//!        reconcile + per-CR consumability audit passes.
-//!   2. `pyo3_bindgen --ir <tmp>/schema_ir.json -o generated/blr.rs --report ...`
-//!      — the GENERIC SchemaIr -> Rust emit, via the `pyo3_bindgen` external
-//!        schema-source seam (CR1, the `--ir` flag; landed).
+//! 1. `python3 tools/build_schema_ir.py schema/rna_5_2.json <tmp>/schema_ir.json` — the
+//!    Blender-RNA -> generic-IR translation. Lives in blr (the zero-Blender invariant keeps
+//!    `pyo3_bindgen` Blender-free). Validated: 14/14 schema counts reconcile + per-CR
+//!    consumability audit passes.
+//! 2. `pyo3_bindgen --ir <tmp>/schema_ir.json -o generated/blr.rs --report ...` — the
+//!    GENERIC SchemaIr -> Rust emit, via the `pyo3_bindgen` external schema-source seam
+//!    (CR1, the `--ir` flag; landed).
 //!
 //! ```bash
 //! cargo run -p blr_sys --example generate            # regenerate generated/blr.rs

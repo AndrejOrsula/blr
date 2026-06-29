@@ -9,7 +9,16 @@
   <a href="https://codecov.io/gh/AndrejOrsula/blr">                           <img alt="codecov.io" src="https://codecov.io/gh/AndrejOrsula/blr/branch/main/graph/badge.svg"></a>
 </p>
 
-Rust interface for the Python API of [Blender](https://www.blender.org). The interface is facilitated via [PyO3](https://pyo3.rs).
+Rust interface for the Python API of [Blender](https://www.blender.org), facilitated via [PyO3](https://pyo3.rs). The type layer is **generated** from Blender's own RNA schema with [`pyo3_bindgen`](https://github.com/AndrejOrsula/pyo3_bindgen), then wrapped in a hand-written idiomatic API. The bindings target **Blender 5.2 LTS**.
+
+## Architecture
+
+`blr` is a two-crate workspace:
+
+- **[`blr_sys`](blr_sys)** — the raw, generated binding layer. `pyo3_bindgen` emits it from the pinned RNA schema (`blr_sys/schema/rna_5_2.json`), producing 1865 newtypes that mirror `bpy.types` with a trait-based inheritance hierarchy (`ObjectMethods: IdMethods: …`), checked up/downcasts, typed collections (`PyCollection<T>`), enums (including flag-sets), fixed-size vectors/matrices (`[f64; N]` / `[[f64; N]; M]`), and operators. It is generated, never hand-edited, and drift-checked against the schema.
+- **[`blr`](blr)** — the hand-written idiomatic layer on top: a [`BlendProject`](blr/src/project.rs) workflow facade, ergonomic extension traits over the generated newtypes (`ObjectExt`, `MeshExt`, `ViewLayerExt`, primitive constructors), a typed math layer, the dynamic `bpy.context` member manifest, and file export/import.
+
+This mirrors the `gymnasium_sys` / `gymnasium` split of the sibling [`gymnasium_rs`](https://github.com/AndrejOrsula/gymnasium_rs) project.
 
 ## Instructions
 
@@ -20,6 +29,45 @@ Add `blr` as a Rust dependency to your [`Cargo.toml`](https://doc.rust-lang.org/
 ```toml
 [dependencies]
 blr = { version = "0.1" }
+```
+
+#### Features
+
+- **`glam`** *(optional)* — adds [`glam`](https://docs.rs/glam) conversions to the math layer. [`nalgebra`](https://docs.rs/nalgebra) is the always-on default backend.
+
+#### Runtime
+
+`blr` calls into a live `bpy` at runtime, so a Blender Python environment must be importable — either Blender's bundled interpreter or the [`bpy`](https://pypi.org/project/bpy) wheel (`pip install bpy`). See the [Docker](#-docker) workflow below for a reproducible setup.
+
+#### Example
+
+```rust
+use blr::export::GltfExporter;
+use blr::prelude::*;
+use blr::types::Object;
+use blr_sys::bpy::types::Light_type;
+use pyo3::prelude::*;
+
+fn main() -> BlResult<()> {
+    Python::attach(|py| {
+        // Start from an empty scene; add a cube and a light.
+        let project = BlendProject::empty(py)?;
+        let cube = Object::new_mesh_primitive_cube(py, 1.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
+        let _light = Object::new_light(py, Light_type::Point, [0.0, 0.0, 5.0], [0.0; 3])?;
+
+        // Transform through the typed math layer.
+        cube.translate(py, [1.0, 2.0, 3.0])?;
+        cube.rotate_euler(py, [0.0, 0.0, std::f64::consts::FRAC_PI_4])?;
+
+        // Query the active object from the dynamic context.
+        let _active: Option<Object> = bpy::context_manifest::active_object(py)?;
+
+        // Export to glTF and save the project.
+        project.export(GltfExporter::default(), "scene.glb")?;
+        project.save(py, "scene.blend")?;
+        Ok(())
+    })
+}
 ```
 
 <details>
@@ -71,9 +119,20 @@ To join a running Docker container from another terminal, you can use [`.docker/
 
 </details>
 
+### Regenerating `blr_sys`
+
+The generated bindings are checked in. To regenerate them from the pinned schema (requires a sibling [`pyo3_bindgen`](https://github.com/AndrejOrsula/pyo3_bindgen) checkout):
+
+```bash
+cargo run -p blr_sys --example generate            # regenerate generated/blr.rs
+cargo run -p blr_sys --example generate -- --check # verify the committed output is fresh
+```
+
+The `BLR_CHECK_GENERATED=1` drift gate enforces the same check from `cargo test`.
+
 ## Status
 
-This project is in early development, and as such, many features are missing and the API is not yet stable. The initial implementation targets Blender `3.6`, but it will be updated to `4.x` in the future.
+This project is in early development: the API is not yet stable and coverage of the idiomatic hand layer is growing. The generated `blr_sys` type layer covers the full Blender 5.2 RNA surface and has been validated against a live `bpy` 5.2 runtime; some long-tail conveniences in the hand layer are still stubbed (marked `TODO(port)`).
 
 ## License
 

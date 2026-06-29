@@ -24,10 +24,9 @@ impl TempOverride {
 impl Drop for TempOverride {
     fn drop(&mut self) {
         let _ = Python::attach(|py| -> PyResult<()> {
-            self.inner.bind(py).call_method1(
-                intern!(py, "__exit__"),
-                (py.None(), py.None(), py.None()),
-            )?;
+            self.inner
+                .bind(py)
+                .call_method1(intern!(py, "__exit__"), (py.None(), py.None(), py.None()))?;
             Ok(())
         });
     }

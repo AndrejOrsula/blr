@@ -206,7 +206,7 @@ impl BlendProject {
         }
 
         match filepath.extension() {
-            Some(invalid_ext) if invalid_ext.to_ascii_lowercase() != "blend" => {
+            Some(invalid_ext) if !invalid_ext.eq_ignore_ascii_case("blend") => {
                 Err(BlError::ValueError(format!(
                     "Invalid file extension (expected: 'blend', actual: '{invalid_ext}')",
                     invalid_ext = invalid_ext.to_str().unwrap()

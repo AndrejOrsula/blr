@@ -13,7 +13,7 @@ use crate::{
     result::Result,
 };
 use blr_sys::bpy::types::{
-    BlendDataMethods, Light_type, Object, Object_mode, Object_type, ObjectMethods, ViewLayerMethods,
+    BlendDataMethods, Light_type, Object, ObjectMethods, Object_mode, Object_type, ViewLayerMethods,
 };
 use nalgebra::UnitQuaternion;
 use pyo3::{intern, prelude::*, types::PyDict};

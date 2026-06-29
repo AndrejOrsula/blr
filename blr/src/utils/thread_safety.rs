@@ -14,9 +14,7 @@ pub fn bpy_thread_id() -> Option<std::thread::ThreadId> {
 /// Returns false otherwise if called from a different thread.
 #[must_use]
 pub fn is_current_thread_bpy_safe() -> bool {
-    bpy_thread_id().map_or(true, |bpy_thread_id| {
-        std::thread::current().id() == bpy_thread_id
-    })
+    bpy_thread_id().is_none_or(|bpy_thread_id| std::thread::current().id() == bpy_thread_id)
 }
 
 /// Ensures the Python API of Blender is only ever instantiated from a single thread.
