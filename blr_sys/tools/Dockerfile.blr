@@ -1,0 +1,15 @@
+# Toolchain container for building Blender 5.2 bpy module (host gcc 11.4 < required 14).
+# Ubuntu 24.04 + gcc-14 + Blender's authoritative Debian build-dep list
+# (from build_files/build_environment/install_linux_packages.py).
+FROM ubuntu:24.04
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      gcc-14 g++-14 \
+      build-essential cmake ninja-build make git git-lfs python3 \
+      libx11-dev libxxf86vm-dev libxcursor-dev libxi-dev libxrandr-dev \
+      libxinerama-dev libxkbcommon-dev libwayland-dev libdecor-0-dev \
+      wayland-protocols libdbus-1-dev libgl-dev libegl-dev \
+      libsm6 libice6 \
+    && rm -rf /var/lib/apt/lists/*
+ENV CC=gcc-14
+ENV CXX=g++-14

@@ -1,0 +1,29 @@
+[package]
+name = "blr_sys"
+authors.workspace = true
+categories.workspace = true
+description = "Generated raw PyO3 bindings for Blender's Python API (bpy), emitted from the pinned RNA schema via pyo3_bindgen"
+edition.workspace = true
+keywords.workspace = true
+license.workspace = true
+readme.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+version.workspace = true
+
+[dependencies]
+# Optional: the generated bindings call into pyo3 at runtime. Behind the `python`
+# feature so the crate (and the workspace) build without a Python toolchain.
+# NOTE: the pyo3 0.20 -> 0.29 + MSRV 1.83 bump (D11) lands with the blr reshape,
+# not with this scaffold; default features pull no pyo3.
+#
+# `auto-initialize` is intentionally NOT inherited from the workspace here: pyo3's
+# build script hard-errors when `auto-initialize` is combined with a static-only
+# libpython (`Py_ENABLE_SHARED=0`), which is exactly how Blender's bundled CPython
+# ships (`libpython3.13.a`, no `.so`). The runtime-proof test instead calls
+# `Python::initialize()` explicitly before `Python::attach`. `abi3-py310` is kept.
+pyo3 = { version = "0.29", optional = true, features = ["abi3-py310"] }
+
+[features]
+default = []
+python = ["dep:pyo3"]

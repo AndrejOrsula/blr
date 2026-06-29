@@ -1,22 +1,37 @@
-//! Low-level "unsafe" bindings for the Python module of Blender ([`bpy`](https://docs.blender.org/api/latest/)).
+//! Low-level bindings for the Python module of Blender ([`bpy`](https://docs.blender.org/api/latest/)).
+//!
+//! PORT (pyo3 0.29 + blr_sys): `bpy.data`, `bpy.types` and `bpy.ops` are provided by the
+//! generated [`blr_sys`] crate. `app`, `context`, `utils` keep hand bindings, ported to the
+//! pyo3 0.29 `Bound` API; `context` additionally carries a Blender-specific dynamic-member
+//! manifest ([`context_manifest`]) for the members absent from the RNA `Context` type.
 #![allow(clippy::too_many_arguments)]
-
-use crate::{
-    enums::{
-        Alignment, AxisXYZ, ContextMode, LightType, MeshSelectMode, ModifierType, ObjectMode,
-        ObjectType, OriginCenter, OriginType, SnapElement, TransformOrientation,
-    },
-    types::{Collection, Materials, NodeTrees, Object, ObjectCollection, ViewLayer},
-};
-use pyo3::{types::PyDict, PyAny};
-use pyo3_macros_more::bind_python;
-use std::{
-    collections::HashSet,
-    path::{Path, PathBuf},
-};
 
 pub mod app;
 pub mod context;
-pub mod data;
-pub mod ops;
+pub mod context_manifest;
 pub mod utils;
+
+// Generated entry point + newtypes from `blr_sys`.
+pub use blr_sys::bpy::data;
+pub use blr_sys::bpy::types::*;
+
+use pyo3::{intern, prelude::*, types::PyDict};
+
+/// Calls a Blender operator `bpy.ops.<module>.<op>(**kwargs)` via dynamic attribute access.
+///
+/// `blr_sys` emits operators as all-positional, every-argument-required functions, which makes
+/// them unusable for the sparse/builder-style calls this crate performs. Going through
+/// `getattr` + a keyword dict lets Python fill operator defaults for the omitted fields.
+pub(crate) fn ops_call<'py>(
+    py: Python<'py>,
+    module: &str,
+    op: &str,
+    kwargs: &Bound<'py, PyDict>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let function = py
+        .import(intern!(py, "bpy"))?
+        .getattr(intern!(py, "ops"))?
+        .getattr(module)?
+        .getattr(op)?;
+    function.call((), Some(kwargs))
+}

@@ -1,4 +1,3 @@
-use crate::{error::BlError, result::Result, BlendProject};
 use std::sync::Mutex;
 
 /// Static that indicates the thread in which the Python API of Blender is instantiated.
@@ -20,24 +19,23 @@ pub fn is_current_thread_bpy_safe() -> bool {
     })
 }
 
-impl BlendProject {
-    pub(crate) fn ensure_thread_safety() -> Result<()> {
-        let mut bpy_thread_id = BPY_THREAD_ID.lock().unwrap();
-        match *bpy_thread_id {
-            Some(current_thread_id) => {
-                if current_thread_id != std::thread::current().id() {
-                    return Err(BlError::ValueError(
-                        "Cannot re-instantiate the Python API of Blender in a new thread after it has been \
-                         instantiated in a different thread."
-                            .to_string(),
-                    ));
-                }
-            }
-            None => {
-                *bpy_thread_id = Some(std::thread::current().id());
+/// Ensures the Python API of Blender is only ever instantiated from a single thread.
+pub(crate) fn ensure_thread_safety() -> crate::result::Result<()> {
+    let mut bpy_thread_id = BPY_THREAD_ID.lock().unwrap();
+    match *bpy_thread_id {
+        Some(current_thread_id) => {
+            if current_thread_id != std::thread::current().id() {
+                return Err(crate::error::BlError::ValueError(
+                    "Cannot re-instantiate the Python API of Blender in a new thread after it has been \
+                     instantiated in a different thread."
+                        .to_string(),
+                ));
             }
         }
-
-        Ok(())
+        None => {
+            *bpy_thread_id = Some(std::thread::current().id());
+        }
     }
+
+    Ok(())
 }

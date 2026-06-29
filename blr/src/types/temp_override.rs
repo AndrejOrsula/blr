@@ -1,38 +1,34 @@
+//! RAII wrapper around `bpy.context.temp_override(**overrides)`.
 use crate::{bpy, result::Result};
-use pyo3::{intern, types::PyDict, PyAny, Python};
+use pyo3::{intern, prelude::*, types::PyDict};
 
+/// RAII guard that enters `bpy.context.temp_override(**overrides)` on construction and exits it on
+/// drop. `temp_override` is a Python *method* on `bpy.context` (not an RNA property), so it is
+/// reached via `getattr` and driven through `__enter__` / `__exit__`.
 #[repr(transparent)]
-#[derive(derive_more::Deref)]
-pub struct TempOverride<'py>(&'py PyAny);
+pub struct TempOverride {
+    inner: Py<PyAny>,
+}
 
-impl<'py> TempOverride<'py> {
-    pub fn new(py: Python<'py>, overrides: &'py PyDict) -> Result<Self> {
-        let temp_override: Self = bpy::context::fn_temp_override(py)?
-            .call((), Some(overrides))?
-            .into();
-        temp_override.enter(py)?;
-        Ok(temp_override)
-    }
-
-    fn enter(&'py self, py: Python<'py>) -> Result<()> {
-        self.call_method0(intern!(py, "__enter__"))?;
-        Ok(())
-    }
-
-    fn exit(&'py self, py: Python<'py>) -> Result<()> {
-        self.call_method0(intern!(py, "__exit__"))?;
-        Ok(())
+impl TempOverride {
+    /// Enters a temporary context override built from `overrides`.
+    pub fn new<'py>(py: Python<'py>, overrides: &Bound<'py, PyDict>) -> Result<Self> {
+        let inner = bpy::context::fn_temp_override(py)?.call((), Some(overrides))?;
+        inner.call_method0(intern!(py, "__enter__"))?;
+        Ok(Self {
+            inner: inner.unbind(),
+        })
     }
 }
 
-impl<'py> Drop for TempOverride<'py> {
+impl Drop for TempOverride {
     fn drop(&mut self) {
-        Python::with_gil(|py| self.exit(py)).unwrap();
-    }
-}
-
-impl<'py> From<&'py PyAny> for TempOverride<'py> {
-    fn from(value: &'py PyAny) -> Self {
-        Self(value)
+        let _ = Python::attach(|py| -> PyResult<()> {
+            self.inner.bind(py).call_method1(
+                intern!(py, "__exit__"),
+                (py.None(), py.None(), py.None()),
+            )?;
+            Ok(())
+        });
     }
 }

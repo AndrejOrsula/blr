@@ -9,7 +9,7 @@ pub fn verify_bpy_requirements() -> Result<()> {
 
     // Version of Python
     let req_python = VersionReq::parse(REQ_SEMVER_PYTHON).unwrap();
-    let python_version: Version = Python::with_gil(|py| {
+    let python_version: Version = Python::attach(|py| {
         let python_version = py.version_info();
         Version::new(
             u64::from(python_version.major),
@@ -24,7 +24,7 @@ pub fn verify_bpy_requirements() -> Result<()> {
     }
 
     // Check if `bpy` module can be imported
-    Python::with_gil(|py| -> Result<()> {
+    Python::attach(|py| -> Result<()> {
         PyModule::import(py, "bpy")?;
         Ok(())
     })
@@ -36,7 +36,7 @@ pub fn verify_bpy_requirements() -> Result<()> {
 
     // Version of `bpy` module
     let req_bpy = VersionReq::parse(REQ_SEMVER_BPY).unwrap();
-    let bpy_version = pyo3::Python::with_gil(bpy_version)?;
+    let bpy_version = pyo3::Python::attach(bpy_version)?;
     if !req_bpy.matches(&bpy_version) {
         return Err(BlError::DependencyError(format!(
             "The required version of the Python module of Blender (`bpy`) is \"{REQ_SEMVER_BPY}\" but the current version is \"{bpy_version}\""

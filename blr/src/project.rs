@@ -6,7 +6,7 @@ use crate::{
     import::{BlendImport, BlendImporter},
     result::Result,
 };
-use pyo3::Python;
+use pyo3::{intern, prelude::*, types::PyDict};
 use std::path::{Path, PathBuf};
 
 /// Blender project using the Python API of Blender.
@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 /// ```no_run
 /// use blr::BlendProject;
 ///
-/// let blender_project = pyo3::Python::with_gil(|py| {
+/// let blender_project = pyo3::Python::attach(|py| {
 ///    BlendProject::empty(py).unwrap()
 /// });
 /// ```
@@ -62,9 +62,11 @@ impl BlendProject {
     /// or if the singleton of this type is already instantiated in the current process.
     /// Furthermore, exceptions from the Python API of Blender are propagated.
     pub fn empty(py: Python) -> Result<Self> {
-        Self::ensure_thread_safety()?;
+        crate::thread_safety::ensure_thread_safety()?;
 
-        bpy::ops::wm::read_factory_settings(py, true)?;
+        let kwargs = PyDict::new(py);
+        kwargs.set_item(intern!(py, "use_empty"), true)?;
+        bpy::ops_call(py, "wm", "read_factory_settings", &kwargs)?;
 
         Ok(Self {
             no_send_sync: std::marker::PhantomData,
@@ -84,7 +86,7 @@ impl BlendProject {
     /// Error is also returned if the given `filepath` does not point to a valid file.
     /// Furthermore, exceptions from the Python API of Blender are propagated.
     pub fn open(&self, py: Python, filepath: impl AsRef<Path>) -> Result<Self> {
-        Self::ensure_thread_safety()?;
+        crate::thread_safety::ensure_thread_safety()?;
 
         let filepath = filepath.as_ref();
         if !filepath.is_file() {
@@ -94,7 +96,9 @@ impl BlendProject {
             )));
         }
 
-        bpy::ops::wm::open_mainfile(py, filepath)?;
+        let kwargs = PyDict::new(py);
+        kwargs.set_item(intern!(py, "filepath"), filepath)?;
+        bpy::ops_call(py, "wm", "open_mainfile", &kwargs)?;
 
         Ok(Self {
             no_send_sync: std::marker::PhantomData,
@@ -114,7 +118,9 @@ impl BlendProject {
     pub fn save(&self, py: Python, filepath: impl AsRef<Path>) -> Result<PathBuf> {
         let filepath = Self::check_save_filepath(filepath)?;
 
-        bpy::ops::wm::save_mainfile(py, filepath.as_ref())?;
+        let kwargs = PyDict::new(py);
+        kwargs.set_item(intern!(py, "filepath"), filepath.as_path())?;
+        bpy::ops_call(py, "wm", "save_mainfile", &kwargs)?;
 
         Ok(filepath)
     }
@@ -220,10 +226,12 @@ impl Default for BlendProject {
     /// or if the singleton of this type is already instantiated in the current process.
     /// Furthermore, exceptions from the Python API of Blender are propagated.
     fn default() -> Self {
-        Self::ensure_thread_safety().unwrap();
+        crate::thread_safety::ensure_thread_safety().unwrap();
 
-        Python::with_gil(|py| {
-            bpy::ops::wm::read_factory_settings(py, false).unwrap();
+        Python::attach(|py| {
+            let kwargs = PyDict::new(py);
+            kwargs.set_item(intern!(py, "use_empty"), false).unwrap();
+            bpy::ops_call(py, "wm", "read_factory_settings", &kwargs).unwrap();
         });
 
         Self {

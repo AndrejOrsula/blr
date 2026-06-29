@@ -1,9 +1,9 @@
 use crate::{result::Result, BlError};
 use pyo3::{
+    prelude::*,
     types::{PyDict, PyModule},
-    Python,
 };
-use std::{fs::read_to_string, path::Path};
+use std::{ffi::CString, fs::read_to_string, path::Path};
 
 /// Run Python code that uses the Python API of Blender (`bpy`).
 ///
@@ -12,11 +12,11 @@ use std::{fs::read_to_string, path::Path};
 ///
 /// # Examples
 ///
-/// ```
+/// ```no_run
 /// use blr::utils::python::run_bpy_code;
 /// use pyo3::Python;
 ///
-/// Python::with_gil(|py| {
+/// Python::attach(|py| {
 ///    run_bpy_code(py, "print(f'Blender version: {bpy.app.version}')").unwrap();
 /// });
 /// ```
@@ -27,7 +27,7 @@ use std::{fs::read_to_string, path::Path};
 ///
 /// let code = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/python/test.py"));
 ///
-/// Python::with_gil(|py| {
+/// Python::attach(|py| {
 ///   run_bpy_code(py, code).unwrap();
 /// });
 /// ```
@@ -37,7 +37,10 @@ pub fn run_bpy_code(py: Python, code: &str) -> Result<()> {
     globals.set_item("bpy", PyModule::import(py, "bpy")?)?;
 
     // Run the code
-    py.run(code, Some(globals), None)?;
+    let code = CString::new(code).map_err(|err| {
+        BlError::ValueError(format!("Python code contains an interior NUL byte: {err}"))
+    })?;
+    py.run(code.as_c_str(), Some(&globals), None)?;
 
     Ok(())
 }
@@ -52,7 +55,7 @@ pub fn run_bpy_code(py: Python, code: &str) -> Result<()> {
 /// use blr::utils::python::run_bpy_script;
 /// use pyo3::Python;
 ///
-/// Python::with_gil(|py| {
+/// Python::attach(|py| {
 ///    run_bpy_script(py, &"test.py").unwrap();
 /// });
 /// ```

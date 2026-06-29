@@ -1,0 +1,84 @@
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+};
+
+const GENERATED_DIR: &str = "generated";
+const BINDINGS: &str = "blr.rs";
+
+fn main() {
+    let manifest_dir = PathBuf::from(
+        env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR should be set by Cargo"),
+    );
+    let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR should be set by Cargo"));
+
+    copy_generated_artifact(
+        &manifest_dir.join(GENERATED_DIR).join(BINDINGS),
+        &out_dir.join(BINDINGS),
+    );
+
+    configure_embedded_python_link();
+}
+
+/// Link configuration for *embedding* a relocated, statically-built CPython (e.g.
+/// Blender's bundled `python3.13`, where `libpython3.13.a` is compiled **without**
+/// `-fPIC` and ships at a path unrelated to the stale `sysconfig` `LIBDIR`).
+///
+/// This is entirely opt-in and only affects the final executable link of this
+/// crate's own targets (tests / examples / bins) — never proc-macros or build
+/// scripts — so ordinary `--features python` builds are unchanged unless the env
+/// knobs below are set:
+///
+/// * `BLR_SYS_PYLIB_DIR` — directory containing `libpython3.13.a`; emitted as an
+///   extra native link-search path so the linker can actually find the archive.
+/// * `BLR_SYS_EMBED_NOPIE=1` — link the test/example/bin executables as non-PIE
+///   with `--export-dynamic`, which is required because the static `libpython.a`
+///   carries absolute (`R_X86_64_32`) relocations and because the embedded
+///   interpreter's C extensions (`bpy`, lib-dynload `*.so`) resolve Python C-API
+///   symbols from the host executable.
+fn configure_embedded_python_link() {
+    println!("cargo:rerun-if-env-changed=BLR_SYS_PYLIB_DIR");
+    println!("cargo:rerun-if-env-changed=BLR_SYS_EMBED_NOPIE");
+
+    if env::var_os("CARGO_FEATURE_PYTHON").is_none() {
+        return;
+    }
+
+    if let Some(lib_dir) = env::var_os("BLR_SYS_PYLIB_DIR") {
+        println!(
+            "cargo:rustc-link-search=native={}",
+            Path::new(&lib_dir).display()
+        );
+    }
+
+    if env::var_os("BLR_SYS_EMBED_NOPIE").is_some() {
+        // `-arg-tests` scopes these to integration-test executables only, so ordinary
+        // library / proc-macro (PIC) builds are untouched. (Restricted to `tests`
+        // because that is the only executable target this crate exposes.)
+        println!("cargo:rustc-link-arg-tests=-no-pie");
+        println!("cargo:rustc-link-arg-tests=-Wl,--export-dynamic");
+        // A statically-linked CPython pulls in its interpreter's transitive system
+        // dependencies (these come from python's `sysconfig` `LIBS`/`SYSLIBS`, which a
+        // hand-written `PYO3_CONFIG_FILE` does not carry). All are folded into glibc on
+        // modern Linux except `-lm`, but listing them is harmless and order-robust.
+        for lib in ["pthread", "dl", "util", "m"] {
+            println!("cargo:rustc-link-lib=dylib={lib}");
+        }
+    }
+}
+
+fn copy_generated_artifact(source: &Path, destination: &Path) {
+    println!("cargo:rerun-if-changed={}", source.display());
+    let bytes = fs::read(source).unwrap_or_else(|error| {
+        panic!(
+            "failed to read generated blr_sys artifact '{}': {error}",
+            source.display()
+        )
+    });
+    fs::write(destination, bytes).unwrap_or_else(|error| {
+        panic!(
+            "failed to stage generated blr_sys artifact '{}': {error}",
+            destination.display()
+        )
+    });
+}

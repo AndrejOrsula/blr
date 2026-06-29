@@ -1,9 +1,7 @@
+//! Scene-related type aliases (repointed at the generated `blr_sys` newtypes) and ergonomics.
 pub mod view_layer;
 
-pub use view_layer::ViewLayer;
+pub use view_layer::ViewLayerExt;
 
-pub type Scene<'py> = &'py pyo3::PyAny;
-pub type Screen<'py> = &'py pyo3::PyAny;
-pub type SpaceView3D<'py> = &'py pyo3::PyAny;
-pub type Window<'py> = &'py pyo3::PyAny;
-pub type World<'py> = &'py pyo3::PyAny;
+// Repointed at the generated `blr_sys` newtypes (previously `&'py PyAny` aliases).
+pub use blr_sys::bpy::types::{Scene, Screen, SpaceView3D, ViewLayer, Window, World};

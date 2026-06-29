@@ -3,32 +3,42 @@
 use crate::{bpy, enums::DirectionXYZ, error::BlError, macros::enum_wrap_inner_fn, result::Result};
 use builder_derive_more::IntoBuilder;
 use derive_builder::Builder;
-use pyo3::{
-    intern,
-    types::{IntoPyDict, PyAny},
-    Python,
-};
+use pyo3::{intern, prelude::*, types::PyDict};
 use std::{
     convert::From,
     fmt::Debug,
     path::{Path, PathBuf},
 };
 
-pub trait BlendExport: IntoPyDict + Sized {
+/// Builds a keyword dict from the named operator-level fields of `self`.
+macro_rules! to_kwargs {
+    ($self:ident, $py:ident, [$($field:ident),* $(,)?]) => {{
+        let dict = ::pyo3::types::PyDict::new($py);
+        $( dict.set_item(::pyo3::intern!($py, stringify!($field)), $self.$field.clone())?; )*
+        ::std::result::Result::Ok(dict)
+    }};
+}
+
+pub trait BlendExport: Sized {
     const EXTENSIONS: &'static [&'static str];
 
     fn extension(&self) -> &str;
 
-    fn fn_export(py: Python) -> Result<&PyAny>;
+    /// The `(bpy.ops module, operator)` pair, or an error for formats with no Blender 5.2 operator.
+    fn operator(&self) -> Result<(&'static str, &'static str)>;
+
+    /// Builds the operator keyword arguments (operator-level fields only; `filepath` is appended
+    /// by [`export`](Self::export)).
+    fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>>;
 
     fn export(self, filepath: impl AsRef<Path>) -> Result<PathBuf> {
         let filepath = self.check_export_filepath(filepath)?;
+        let (module, operator) = self.operator()?;
 
-        Python::with_gil(|py| -> Result<()> {
-            let kwargs = self.into_py_dict(py);
-            kwargs.set_item(intern!(py, "filepath"), &filepath)?;
-
-            Self::fn_export(py)?.call((), Some(kwargs))?;
+        Python::attach(|py| -> Result<()> {
+            let kwargs = self.to_kwargs(py)?;
+            kwargs.set_item(intern!(py, "filepath"), filepath.as_path())?;
+            bpy::ops_call(py, module, operator, &kwargs)?;
             Ok(())
         })?;
 
@@ -148,7 +158,7 @@ impl BlendExporter {
 }
 
 /// <https://docs.blender.org/api/latest/bpy.ops.wm.html>
-#[derive(Debug, Clone, Builder, IntoBuilder, pyo3_derive_more::IntoPyDict)]
+#[derive(Debug, Clone, Builder, IntoBuilder)]
 #[builder(default, build_fn(private, name = "fallible_build", error = "BlError"))]
 pub struct AbcExporter {
     pub start: i32,
@@ -235,13 +245,23 @@ impl BlendExport for AbcExporter {
         Self::EXTENSIONS[0]
     }
 
-    fn fn_export(py: Python) -> Result<&PyAny> {
-        Ok(bpy::ops::wm::fn_alembic_export(py)?)
+    fn operator(&self) -> Result<(&'static str, &'static str)> {
+        Ok(("wm", "alembic_export"))
+    }
+
+    fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
+        to_kwargs!(self, py, [
+            start, end, xsamples, gsamples, sh_open, sh_close, selected, visible_objects_only,
+            flatten, uvs, packuv, normals, vcolors, orcos, face_sets, subdiv_schema, apply_subdiv,
+            curves_as_mesh, use_instancing, global_scale, triangulate, quad_method, ngon_method,
+            export_hair, export_particles, export_custom_properties, as_background_job,
+            evaluation_mode, init_scene_frame_range,
+        ])
     }
 }
 
 /// <https://docs.blender.org/api/latest/bpy.ops.wm.html>
-#[derive(Debug, Clone, Builder, IntoBuilder, pyo3_derive_more::IntoPyDict)]
+#[derive(Debug, Clone, Builder, IntoBuilder)]
 #[builder(default, build_fn(private, name = "fallible_build", error = "BlError"))]
 pub struct DaeExporter {
     #[builder(setter(into))]
@@ -336,13 +356,20 @@ impl BlendExport for DaeExporter {
         Self::EXTENSIONS[0]
     }
 
-    fn fn_export(py: Python) -> Result<&PyAny> {
-        Ok(bpy::ops::wm::fn_collada_export(py)?)
+    fn operator(&self) -> Result<(&'static str, &'static str)> {
+        // TODO(port): COLLADA (.dae) export was removed in Blender 5.2 (no operator exists).
+        Err(BlError::ValueError(
+            "COLLADA (.dae) export is not supported in Blender 5.2".to_string(),
+        ))
+    }
+
+    fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
+        Ok(PyDict::new(py))
     }
 }
 
 /// <https://docs.blender.org/api/latest/bpy.ops.export_scene.html>
-#[derive(Debug, Clone, Builder, IntoBuilder, pyo3_derive_more::IntoPyDict)]
+#[derive(Debug, Clone, Builder, IntoBuilder)]
 #[builder(default, build_fn(private, name = "fallible_build", error = "BlError"))]
 pub struct FbxExporter {
     pub use_selection: bool,
@@ -458,13 +485,27 @@ impl BlendExport for FbxExporter {
         Self::EXTENSIONS[0]
     }
 
-    fn fn_export(py: Python) -> Result<&PyAny> {
-        Ok(bpy::ops::export_scene::fn_fbx(py)?)
+    fn operator(&self) -> Result<(&'static str, &'static str)> {
+        Ok(("export_scene", "fbx"))
+    }
+
+    fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
+        to_kwargs!(self, py, [
+            use_selection, use_visible, use_active_collection, global_scale, apply_unit_scale,
+            apply_scale_options, use_space_transform, bake_space_transform, object_types,
+            use_mesh_modifiers, use_mesh_modifiers_render, mesh_smooth_type, colors_type,
+            prioritize_active_color, use_subsurf, use_mesh_edges, use_tspace, use_triangles,
+            use_custom_props, add_leaf_bones, primary_bone_axis, secondary_bone_axis,
+            use_armature_deform_only, armature_nodetype, bake_anim, bake_anim_use_all_bones,
+            bake_anim_use_nla_strips, bake_anim_use_all_actions, bake_anim_force_startend_keying,
+            bake_anim_step, bake_anim_simplify_factor, path_mode, embed_textures, batch_mode,
+            use_batch_own_dir, use_metadata, axis_forward, axis_up,
+        ])
     }
 }
 
 /// <https://docs.blender.org/api/latest/bpy.ops.export_scene.html>
-#[derive(Debug, Clone, Builder, IntoBuilder, pyo3_derive_more::IntoPyDict)]
+#[derive(Debug, Clone, Builder, IntoBuilder)]
 #[builder(default, build_fn(private, name = "fallible_build", error = "BlError"))]
 pub struct GltfExporter {
     #[builder(setter(into))]
@@ -632,13 +673,39 @@ impl BlendExport for GltfExporter {
         }
     }
 
-    fn fn_export(py: Python) -> Result<&PyAny> {
-        Ok(bpy::ops::export_scene::fn_gltf(py)?)
+    fn operator(&self) -> Result<(&'static str, &'static str)> {
+        Ok(("export_scene", "gltf"))
+    }
+
+    fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
+        to_kwargs!(self, py, [
+            export_import_convert_lighting_mode, gltf_export_id, export_format, ui_tab,
+            export_copyright, export_image_format, export_texture_dir, export_jpeg_quality,
+            export_keep_originals, export_texcoords, export_normals,
+            export_draco_mesh_compression_enable, export_draco_mesh_compression_level,
+            export_draco_position_quantization, export_draco_normal_quantization,
+            export_draco_texcoord_quantization, export_draco_color_quantization,
+            export_draco_generic_quantization, export_tangents, export_materials,
+            export_original_specular, export_colors, export_attributes, use_mesh_edges,
+            use_mesh_vertices, export_cameras, use_selection, use_visible, use_renderable,
+            use_active_collection_with_nested, use_active_collection, use_active_scene,
+            export_extras, export_yup, export_apply, export_animations, export_frame_range,
+            export_frame_step, export_force_sampling, export_animation_mode,
+            export_nla_strips_merged_animation_name, export_def_bones,
+            export_hierarchy_flatten_bones, export_optimize_animation_size,
+            export_optimize_animation_keep_anim_armature, export_optimize_animation_keep_anim_object,
+            export_negative_frame, export_anim_slide_to_zero, export_bake_animation,
+            export_anim_single_armature, export_reset_pose_bones, export_current_frame,
+            export_rest_position_armature, export_anim_scene_split_object, export_skins,
+            export_all_influences, export_morph, export_morph_normal, export_morph_tangent,
+            export_morph_animation, export_morph_reset_sk_data, export_lights, export_nla_strips,
+            will_save_settings,
+        ])
     }
 }
 
 /// <https://docs.blender.org/api/latest/bpy.ops.export_scene.html>
-#[derive(Debug, Clone, Builder, IntoBuilder, pyo3_derive_more::IntoPyDict)]
+#[derive(Debug, Clone, Builder, IntoBuilder)]
 #[builder(default, build_fn(private, name = "fallible_build", error = "BlError"))]
 pub struct ObjExporter {
     pub use_selection: bool,
@@ -705,13 +772,22 @@ impl BlendExport for ObjExporter {
         Self::EXTENSIONS[0]
     }
 
-    fn fn_export(py: Python) -> Result<&PyAny> {
-        Ok(bpy::ops::export_scene::fn_obj(py)?)
+    fn operator(&self) -> Result<(&'static str, &'static str)> {
+        Ok(("wm", "obj_export"))
+    }
+
+    fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
+        to_kwargs!(self, py, [
+            use_selection, use_animation, use_mesh_modifiers, use_edges, use_smooth_groups,
+            use_smooth_groups_bitflags, use_normals, use_uvs, use_materials, use_triangles,
+            use_nurbs, use_vertex_groups, use_blen_objects, group_by_object, group_by_material,
+            keep_vertex_order, global_scale, path_mode, axis_forward, axis_up,
+        ])
     }
 }
 
 /// <https://docs.blender.org/api/latest/bpy.ops.export_mesh.html>
-#[derive(Debug, Clone, Builder, IntoBuilder, pyo3_derive_more::IntoPyDict)]
+#[derive(Debug, Clone, Builder, IntoBuilder)]
 #[builder(default, build_fn(private, name = "fallible_build", error = "BlError"))]
 pub struct PlyExporter {
     pub use_ascii: bool,
@@ -755,13 +831,20 @@ impl BlendExport for PlyExporter {
         Self::EXTENSIONS[0]
     }
 
-    fn fn_export(py: Python) -> Result<&PyAny> {
-        Ok(bpy::ops::export_mesh::fn_ply(py)?)
+    fn operator(&self) -> Result<(&'static str, &'static str)> {
+        Ok(("wm", "ply_export"))
+    }
+
+    fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
+        to_kwargs!(self, py, [
+            use_ascii, use_selection, use_mesh_modifiers, use_normals, use_uv_coords, use_colors,
+            global_scale, axis_forward, axis_up,
+        ])
     }
 }
 
 /// <https://docs.blender.org/api/latest/bpy.ops.export_mesh.html>
-#[derive(Debug, Clone, Builder, IntoBuilder, pyo3_derive_more::IntoPyDict)]
+#[derive(Debug, Clone, Builder, IntoBuilder)]
 #[builder(default, build_fn(private, name = "fallible_build", error = "BlError"))]
 pub struct StlExporter {
     pub use_selection: bool,
@@ -811,13 +894,20 @@ impl BlendExport for StlExporter {
         Self::EXTENSIONS[0]
     }
 
-    fn fn_export(py: Python) -> Result<&PyAny> {
-        Ok(bpy::ops::export_mesh::fn_stl(py)?)
+    fn operator(&self) -> Result<(&'static str, &'static str)> {
+        Ok(("wm", "stl_export"))
+    }
+
+    fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
+        to_kwargs!(self, py, [
+            use_selection, global_scale, use_scene_unit, ascii, use_mesh_modifiers, batch_mode,
+            global_space, axis_forward, axis_up,
+        ])
     }
 }
 
 /// <https://docs.blender.org/api/latest/bpy.ops.wm.html>
-#[derive(Debug, Clone, Builder, IntoBuilder, pyo3_derive_more::IntoPyDict)]
+#[derive(Debug, Clone, Builder, IntoBuilder)]
 #[builder(default, build_fn(private, name = "fallible_build", error = "BlError"))]
 pub struct UsdExporter {
     pub selected_objects_only: bool,
@@ -871,13 +961,21 @@ impl BlendExport for UsdExporter {
         Self::EXTENSIONS[0]
     }
 
-    fn fn_export(py: Python) -> Result<&PyAny> {
-        Ok(bpy::ops::wm::fn_usd_export(py)?)
+    fn operator(&self) -> Result<(&'static str, &'static str)> {
+        Ok(("wm", "usd_export"))
+    }
+
+    fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
+        to_kwargs!(self, py, [
+            selected_objects_only, visible_objects_only, export_animation, export_hair,
+            export_uvmaps, export_normals, export_materials, use_instancing, evaluation_mode,
+            generate_preview_surface, export_textures, overwrite_textures, root_prim_path,
+        ])
     }
 }
 
 /// <https://docs.blender.org/api/latest/bpy.ops.export_scene.html>
-#[derive(Debug, Clone, Builder, IntoBuilder, pyo3_derive_more::IntoPyDict)]
+#[derive(Debug, Clone, Builder, IntoBuilder)]
 #[builder(default, build_fn(private, name = "fallible_build", error = "BlError"))]
 pub struct X3dExporter {
     pub use_selection: bool,
@@ -928,7 +1026,14 @@ impl BlendExport for X3dExporter {
         Self::EXTENSIONS[0]
     }
 
-    fn fn_export(py: Python) -> Result<&PyAny> {
-        Ok(bpy::ops::export_scene::fn_x3d(py)?)
+    fn operator(&self) -> Result<(&'static str, &'static str)> {
+        // TODO(port): X3D export was removed in Blender 5.2 (no operator exists).
+        Err(BlError::ValueError(
+            "X3D (.x3d) export is not supported in Blender 5.2".to_string(),
+        ))
+    }
+
+    fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
+        Ok(PyDict::new(py))
     }
 }

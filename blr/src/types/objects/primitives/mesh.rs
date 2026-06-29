@@ -1,526 +1,425 @@
+//! Mesh primitive constructors (ergonomics over `bpy.ops.mesh.primitive_*_add`).
+#![allow(clippy::too_many_arguments)]
 use crate::{
     bpy,
     enums::Alignment,
+    error::BlError,
     result::Result,
-    types::{Mesh, Object},
+    types::objects::{mesh::MeshExt, object::ObjectExt},
 };
-use pyo3::Python;
+use blr_sys::bpy::types::{Mesh, Object};
+use pyo3::{intern, prelude::*, types::PyDict};
 
-impl Object {
-    pub fn new_mesh_primitive_circle(
+/// Builds a keyword dict from string-literal keys.
+macro_rules! kw {
+    ($py:ident { $($key:literal : $value:expr),* $(,)? }) => {{
+        let dict = PyDict::new($py);
+        $( dict.set_item(intern!($py, $key), $value)?; )*
+        dict
+    }};
+}
+
+fn active_object_required(py: Python) -> Result<Object> {
+    <Object as ObjectExt>::from_active(py)?
+        .ok_or_else(|| BlError::ValueError("There is no active object".to_string()))
+}
+
+/// Constructs new objects from mesh primitives (each leaves the new object active).
+pub trait ObjectPrimitivesExt: Sized {
+    fn new_mesh_primitive_circle(
         py: Python,
         vertices: u32,
-        radius: f32,
+        radius: f64,
         fill_type: &str,
         calc_uvs: bool,
-        location: [f32; 3],
-        rotation: [f32; 3],
-        scale: [f32; 3],
-    ) -> Result<Self> {
-        Self::force_object_mode(py)?;
-        bpy::ops::mesh::primitive_circle_add(
-            py,
-            vertices,
-            radius,
-            fill_type,
-            calc_uvs,
-            false,
-            Alignment::World,
-            location,
-            rotation,
-            scale,
-        )?;
-        Self::from_active(py)
-    }
-
-    pub fn new_mesh_primitive_cone(
+        location: [f64; 3],
+        rotation: [f64; 3],
+        scale: [f64; 3],
+    ) -> Result<Object>;
+    fn new_mesh_primitive_cone(
         py: Python,
         vertices: u32,
-        radius1: f32,
-        radius2: f32,
-        depth: f32,
+        radius1: f64,
+        radius2: f64,
+        depth: f64,
         end_fill_type: &str,
         calc_uvs: bool,
-        location: [f32; 3],
-        rotation: [f32; 3],
-        scale: [f32; 3],
-    ) -> Result<Self> {
-        Self::force_object_mode(py)?;
-        bpy::ops::mesh::primitive_cone_add(
-            py,
-            vertices,
-            radius1,
-            radius2,
-            depth,
-            end_fill_type,
-            calc_uvs,
-            false,
-            Alignment::World,
-            location,
-            rotation,
-            scale,
-        )?;
-        Self::from_active(py)
-    }
-
-    pub fn new_mesh_primitive_cube(
+        location: [f64; 3],
+        rotation: [f64; 3],
+        scale: [f64; 3],
+    ) -> Result<Object>;
+    fn new_mesh_primitive_cube(
         py: Python,
-        size: f32,
+        size: f64,
         calc_uvs: bool,
-        location: [f32; 3],
-        rotation: [f32; 3],
-        scale: [f32; 3],
-    ) -> Result<Self> {
-        Self::force_object_mode(py)?;
-        bpy::ops::mesh::primitive_cube_add(
-            py,
-            size,
-            calc_uvs,
-            false,
-            Alignment::World,
-            location,
-            rotation,
-            scale,
-        )?;
-        Self::from_active(py)
-    }
-
-    pub fn new_mesh_primitive_cylinder(
+        location: [f64; 3],
+        rotation: [f64; 3],
+        scale: [f64; 3],
+    ) -> Result<Object>;
+    fn new_mesh_primitive_cylinder(
         py: Python,
         vertices: u32,
-        radius: f32,
-        depth: f32,
+        radius: f64,
+        depth: f64,
         end_fill_type: &str,
         calc_uvs: bool,
-        location: [f32; 3],
-        rotation: [f32; 3],
-        scale: [f32; 3],
-    ) -> Result<Self> {
-        Self::force_object_mode(py)?;
-        bpy::ops::mesh::primitive_cylinder_add(
-            py,
-            vertices,
-            radius,
-            depth,
-            end_fill_type,
-            calc_uvs,
-            false,
-            Alignment::World,
-            location,
-            rotation,
-            scale,
-        )?;
-        Self::from_active(py)
-    }
-
-    pub fn new_mesh_primitive_grid(
+        location: [f64; 3],
+        rotation: [f64; 3],
+        scale: [f64; 3],
+    ) -> Result<Object>;
+    fn new_mesh_primitive_grid(
         py: Python,
         x_subdivisions: u32,
         y_subdivisions: u32,
-        size: f32,
+        size: f64,
         calc_uvs: bool,
-        location: [f32; 3],
-        rotation: [f32; 3],
-        scale: [f32; 3],
-    ) -> Result<Self> {
-        Self::force_object_mode(py)?;
-        bpy::ops::mesh::primitive_grid_add(
-            py,
-            x_subdivisions,
-            y_subdivisions,
-            size,
-            calc_uvs,
-            false,
-            Alignment::World,
-            location,
-            rotation,
-            scale,
-        )?;
-        Self::from_active(py)
-    }
-
-    pub fn new_mesh_primitive_ico_sphere(
+        location: [f64; 3],
+        rotation: [f64; 3],
+        scale: [f64; 3],
+    ) -> Result<Object>;
+    fn new_mesh_primitive_ico_sphere(
         py: Python,
         subdivisions: u32,
-        radius: f32,
+        radius: f64,
         calc_uvs: bool,
-        location: [f32; 3],
-        rotation: [f32; 3],
-        scale: [f32; 3],
-    ) -> Result<Self> {
-        Self::force_object_mode(py)?;
-        bpy::ops::mesh::primitive_ico_sphere_add(
-            py,
-            subdivisions,
-            radius,
-            calc_uvs,
-            false,
-            Alignment::World,
-            location,
-            rotation,
-            scale,
-        )?;
-        Self::from_active(py)
-    }
-
-    pub fn new_mesh_primitive_monkey(
+        location: [f64; 3],
+        rotation: [f64; 3],
+        scale: [f64; 3],
+    ) -> Result<Object>;
+    fn new_mesh_primitive_monkey(
         py: Python,
-        size: f32,
+        size: f64,
         calc_uvs: bool,
-        location: [f32; 3],
-        rotation: [f32; 3],
-        scale: [f32; 3],
-    ) -> Result<Self> {
-        Self::force_object_mode(py)?;
-        bpy::ops::mesh::primitive_monkey_add(
-            py,
-            size,
-            calc_uvs,
-            false,
-            Alignment::World,
-            location,
-            rotation,
-            scale,
-        )?;
-        Self::from_active(py)
-    }
-
-    pub fn new_mesh_primitive_plane(
+        location: [f64; 3],
+        rotation: [f64; 3],
+        scale: [f64; 3],
+    ) -> Result<Object>;
+    fn new_mesh_primitive_plane(
         py: Python,
-        size: f32,
+        size: f64,
         calc_uvs: bool,
-        location: [f32; 3],
-        rotation: [f32; 3],
-        scale: [f32; 3],
-    ) -> Result<Self> {
-        Self::force_object_mode(py)?;
-        bpy::ops::mesh::primitive_plane_add(
-            py,
-            size,
-            calc_uvs,
-            false,
-            Alignment::World,
-            location,
-            rotation,
-            scale,
-        )?;
-        Self::from_active(py)
-    }
-
-    pub fn new_mesh_primitive_torus(
+        location: [f64; 3],
+        rotation: [f64; 3],
+        scale: [f64; 3],
+    ) -> Result<Object>;
+    fn new_mesh_primitive_torus(
         py: Python,
-        location: [f32; 3],
-        rotation: [f32; 3],
+        location: [f64; 3],
+        rotation: [f64; 3],
         major_segments: u32,
         minor_segments: u32,
         mode: &str,
-        major_radius: f32,
-        minor_radius: f32,
-        abso_major_rad: f32,
-        abso_minor_rad: f32,
+        major_radius: f64,
+        minor_radius: f64,
+        abso_major_rad: f64,
+        abso_minor_rad: f64,
         generate_uvs: bool,
-    ) -> Result<Self> {
-        Self::force_object_mode(py)?;
-        bpy::ops::mesh::primitive_torus_add(
-            py,
-            Alignment::World,
-            location,
-            rotation,
-            major_segments,
-            minor_segments,
-            mode,
-            major_radius,
-            minor_radius,
-            abso_major_rad,
-            abso_minor_rad,
-            generate_uvs,
-        )?;
-        Self::from_active(py)
-    }
-
-    pub fn new_mesh_primitive_uv_sphere(
+    ) -> Result<Object>;
+    fn new_mesh_primitive_uv_sphere(
         py: Python,
         segments: u32,
-
         ring_count: u32,
-        radius: f32,
+        radius: f64,
         calc_uvs: bool,
-        location: [f32; 3],
-        rotation: [f32; 3],
-        scale: [f32; 3],
-    ) -> Result<Self> {
+        location: [f64; 3],
+        rotation: [f64; 3],
+        scale: [f64; 3],
+    ) -> Result<Object>;
+}
+
+impl ObjectPrimitivesExt for Object {
+    fn new_mesh_primitive_circle(
+        py: Python,
+        vertices: u32,
+        radius: f64,
+        fill_type: &str,
+        calc_uvs: bool,
+        location: [f64; 3],
+        rotation: [f64; 3],
+        scale: [f64; 3],
+    ) -> Result<Object> {
         Self::force_object_mode(py)?;
-        bpy::ops::mesh::primitive_uv_sphere_add(
-            py,
-            segments,
-            ring_count,
-            radius,
-            calc_uvs,
-            false,
-            Alignment::World,
-            location,
-            rotation,
-            scale,
-        )?;
-        Self::from_active(py)
+        let kwargs = kw!(py {
+            "vertices": vertices, "radius": radius, "fill_type": fill_type,
+            "calc_uvs": calc_uvs, "enter_editmode": false, "align": Alignment::World,
+            "location": location, "rotation": rotation, "scale": scale,
+        });
+        bpy::ops_call(py, "mesh", "primitive_circle_add", &kwargs)?;
+        active_object_required(py)
+    }
+
+    fn new_mesh_primitive_cone(
+        py: Python,
+        vertices: u32,
+        radius1: f64,
+        radius2: f64,
+        depth: f64,
+        end_fill_type: &str,
+        calc_uvs: bool,
+        location: [f64; 3],
+        rotation: [f64; 3],
+        scale: [f64; 3],
+    ) -> Result<Object> {
+        Self::force_object_mode(py)?;
+        let kwargs = kw!(py {
+            "vertices": vertices, "radius1": radius1, "radius2": radius2, "depth": depth,
+            "end_fill_type": end_fill_type, "calc_uvs": calc_uvs, "enter_editmode": false,
+            "align": Alignment::World, "location": location, "rotation": rotation, "scale": scale,
+        });
+        bpy::ops_call(py, "mesh", "primitive_cone_add", &kwargs)?;
+        active_object_required(py)
+    }
+
+    fn new_mesh_primitive_cube(
+        py: Python,
+        size: f64,
+        calc_uvs: bool,
+        location: [f64; 3],
+        rotation: [f64; 3],
+        scale: [f64; 3],
+    ) -> Result<Object> {
+        Self::force_object_mode(py)?;
+        let kwargs = kw!(py {
+            "size": size, "calc_uvs": calc_uvs, "enter_editmode": false,
+            "align": Alignment::World, "location": location, "rotation": rotation, "scale": scale,
+        });
+        bpy::ops_call(py, "mesh", "primitive_cube_add", &kwargs)?;
+        active_object_required(py)
+    }
+
+    fn new_mesh_primitive_cylinder(
+        py: Python,
+        vertices: u32,
+        radius: f64,
+        depth: f64,
+        end_fill_type: &str,
+        calc_uvs: bool,
+        location: [f64; 3],
+        rotation: [f64; 3],
+        scale: [f64; 3],
+    ) -> Result<Object> {
+        Self::force_object_mode(py)?;
+        let kwargs = kw!(py {
+            "vertices": vertices, "radius": radius, "depth": depth, "end_fill_type": end_fill_type,
+            "calc_uvs": calc_uvs, "enter_editmode": false, "align": Alignment::World,
+            "location": location, "rotation": rotation, "scale": scale,
+        });
+        bpy::ops_call(py, "mesh", "primitive_cylinder_add", &kwargs)?;
+        active_object_required(py)
+    }
+
+    fn new_mesh_primitive_grid(
+        py: Python,
+        x_subdivisions: u32,
+        y_subdivisions: u32,
+        size: f64,
+        calc_uvs: bool,
+        location: [f64; 3],
+        rotation: [f64; 3],
+        scale: [f64; 3],
+    ) -> Result<Object> {
+        Self::force_object_mode(py)?;
+        let kwargs = kw!(py {
+            "x_subdivisions": x_subdivisions, "y_subdivisions": y_subdivisions, "size": size,
+            "calc_uvs": calc_uvs, "enter_editmode": false, "align": Alignment::World,
+            "location": location, "rotation": rotation, "scale": scale,
+        });
+        bpy::ops_call(py, "mesh", "primitive_grid_add", &kwargs)?;
+        active_object_required(py)
+    }
+
+    fn new_mesh_primitive_ico_sphere(
+        py: Python,
+        subdivisions: u32,
+        radius: f64,
+        calc_uvs: bool,
+        location: [f64; 3],
+        rotation: [f64; 3],
+        scale: [f64; 3],
+    ) -> Result<Object> {
+        Self::force_object_mode(py)?;
+        let kwargs = kw!(py {
+            "subdivisions": subdivisions, "radius": radius, "calc_uvs": calc_uvs,
+            "enter_editmode": false, "align": Alignment::World,
+            "location": location, "rotation": rotation, "scale": scale,
+        });
+        bpy::ops_call(py, "mesh", "primitive_ico_sphere_add", &kwargs)?;
+        active_object_required(py)
+    }
+
+    fn new_mesh_primitive_monkey(
+        py: Python,
+        size: f64,
+        calc_uvs: bool,
+        location: [f64; 3],
+        rotation: [f64; 3],
+        scale: [f64; 3],
+    ) -> Result<Object> {
+        Self::force_object_mode(py)?;
+        let kwargs = kw!(py {
+            "size": size, "calc_uvs": calc_uvs, "enter_editmode": false,
+            "align": Alignment::World, "location": location, "rotation": rotation, "scale": scale,
+        });
+        bpy::ops_call(py, "mesh", "primitive_monkey_add", &kwargs)?;
+        active_object_required(py)
+    }
+
+    fn new_mesh_primitive_plane(
+        py: Python,
+        size: f64,
+        calc_uvs: bool,
+        location: [f64; 3],
+        rotation: [f64; 3],
+        scale: [f64; 3],
+    ) -> Result<Object> {
+        Self::force_object_mode(py)?;
+        let kwargs = kw!(py {
+            "size": size, "calc_uvs": calc_uvs, "enter_editmode": false,
+            "align": Alignment::World, "location": location, "rotation": rotation, "scale": scale,
+        });
+        bpy::ops_call(py, "mesh", "primitive_plane_add", &kwargs)?;
+        active_object_required(py)
+    }
+
+    fn new_mesh_primitive_torus(
+        py: Python,
+        location: [f64; 3],
+        rotation: [f64; 3],
+        major_segments: u32,
+        minor_segments: u32,
+        mode: &str,
+        major_radius: f64,
+        minor_radius: f64,
+        abso_major_rad: f64,
+        abso_minor_rad: f64,
+        generate_uvs: bool,
+    ) -> Result<Object> {
+        Self::force_object_mode(py)?;
+        let kwargs = kw!(py {
+            "align": Alignment::World, "location": location, "rotation": rotation,
+            "major_segments": major_segments, "minor_segments": minor_segments, "mode": mode,
+            "major_radius": major_radius, "minor_radius": minor_radius,
+            "abso_major_rad": abso_major_rad, "abso_minor_rad": abso_minor_rad,
+            "generate_uvs": generate_uvs,
+        });
+        bpy::ops_call(py, "mesh", "primitive_torus_add", &kwargs)?;
+        active_object_required(py)
+    }
+
+    fn new_mesh_primitive_uv_sphere(
+        py: Python,
+        segments: u32,
+        ring_count: u32,
+        radius: f64,
+        calc_uvs: bool,
+        location: [f64; 3],
+        rotation: [f64; 3],
+        scale: [f64; 3],
+    ) -> Result<Object> {
+        Self::force_object_mode(py)?;
+        let kwargs = kw!(py {
+            "segments": segments, "ring_count": ring_count, "radius": radius, "calc_uvs": calc_uvs,
+            "enter_editmode": false, "align": Alignment::World,
+            "location": location, "rotation": rotation, "scale": scale,
+        });
+        bpy::ops_call(py, "mesh", "primitive_uv_sphere_add", &kwargs)?;
+        active_object_required(py)
     }
 }
 
-impl Mesh {
-    pub fn add_primitive_circle(
+/// Adds mesh primitives to an existing mesh (entering the parent object's edit mode first).
+pub trait MeshPrimitivesExt: Sized {
+    fn add_primitive_circle(
         &self,
         py: Python,
         vertices: u32,
-        radius: f32,
+        radius: f64,
         fill_type: &str,
         calc_uvs: bool,
-        location: [f32; 3],
-        rotation: [f32; 3],
-        scale: [f32; 3],
-    ) -> Result<()> {
-        self.set_edit_mode(py)?;
-        Ok(bpy::ops::mesh::primitive_circle_add(
-            py,
-            vertices,
-            radius,
-            fill_type,
-            calc_uvs,
-            false,
-            Alignment::World,
-            location,
-            rotation,
-            scale,
-        )?)
-    }
-
-    pub fn add_primitive_cone(
+        location: [f64; 3],
+        rotation: [f64; 3],
+        scale: [f64; 3],
+    ) -> Result<()>;
+    fn add_primitive_cube(
         &self,
         py: Python,
-        vertices: u32,
-        radius1: f32,
-        radius2: f32,
-        depth: f32,
-        end_fill_type: &str,
+        size: f64,
         calc_uvs: bool,
-        location: [f32; 3],
-        rotation: [f32; 3],
-        scale: [f32; 3],
-    ) -> Result<()> {
-        self.set_edit_mode(py)?;
-        Ok(bpy::ops::mesh::primitive_cone_add(
-            py,
-            vertices,
-            radius1,
-            radius2,
-            depth,
-            end_fill_type,
-            calc_uvs,
-            false,
-            Alignment::World,
-            location,
-            rotation,
-            scale,
-        )?)
-    }
-
-    pub fn add_primitive_cube(
-        &self,
-        py: Python,
-        size: f32,
-        calc_uvs: bool,
-        location: [f32; 3],
-        rotation: [f32; 3],
-        scale: [f32; 3],
-    ) -> Result<()> {
-        self.set_edit_mode(py)?;
-        Ok(bpy::ops::mesh::primitive_cube_add(
-            py,
-            size,
-            calc_uvs,
-            false,
-            Alignment::World,
-            location,
-            rotation,
-            scale,
-        )?)
-    }
-
-    pub fn add_primitive_cylinder(
-        &self,
-        py: Python,
-        vertices: u32,
-        radius: f32,
-        depth: f32,
-        end_fill_type: &str,
-        calc_uvs: bool,
-        location: [f32; 3],
-        rotation: [f32; 3],
-        scale: [f32; 3],
-    ) -> Result<()> {
-        self.set_edit_mode(py)?;
-        Ok(bpy::ops::mesh::primitive_cylinder_add(
-            py,
-            vertices,
-            radius,
-            depth,
-            end_fill_type,
-            calc_uvs,
-            false,
-            Alignment::World,
-            location,
-            rotation,
-            scale,
-        )?)
-    }
-
-    pub fn add_primitive_grid(
-        &self,
-        py: Python,
-        x_subdivisions: u32,
-        y_subdivisions: u32,
-        size: f32,
-        calc_uvs: bool,
-        location: [f32; 3],
-        rotation: [f32; 3],
-        scale: [f32; 3],
-    ) -> Result<()> {
-        self.set_edit_mode(py)?;
-        Ok(bpy::ops::mesh::primitive_grid_add(
-            py,
-            x_subdivisions,
-            y_subdivisions,
-            size,
-            calc_uvs,
-            false,
-            Alignment::World,
-            location,
-            rotation,
-            scale,
-        )?)
-    }
-
-    pub fn add_primitive_ico_sphere(
-        &self,
-        py: Python,
-        subdivisions: u32,
-        radius: f32,
-        calc_uvs: bool,
-        location: [f32; 3],
-        rotation: [f32; 3],
-        scale: [f32; 3],
-    ) -> Result<()> {
-        self.set_edit_mode(py)?;
-        Ok(bpy::ops::mesh::primitive_ico_sphere_add(
-            py,
-            subdivisions,
-            radius,
-            calc_uvs,
-            false,
-            Alignment::World,
-            location,
-            rotation,
-            scale,
-        )?)
-    }
-
-    pub fn add_primitive_monkey(
-        &self,
-        py: Python,
-        size: f32,
-        calc_uvs: bool,
-        location: [f32; 3],
-        rotation: [f32; 3],
-        scale: [f32; 3],
-    ) -> Result<()> {
-        self.set_edit_mode(py)?;
-        Ok(bpy::ops::mesh::primitive_monkey_add(
-            py,
-            size,
-            calc_uvs,
-            false,
-            Alignment::World,
-            location,
-            rotation,
-            scale,
-        )?)
-    }
-
-    pub fn add_primitive_plane(
-        &self,
-        py: Python,
-        size: f32,
-        calc_uvs: bool,
-        location: [f32; 3],
-        rotation: [f32; 3],
-        scale: [f32; 3],
-    ) -> Result<()> {
-        self.set_edit_mode(py)?;
-        Ok(bpy::ops::mesh::primitive_plane_add(
-            py,
-            size,
-            calc_uvs,
-            false,
-            Alignment::World,
-            location,
-            rotation,
-            scale,
-        )?)
-    }
-
-    pub fn add_primitive_torus(
-        &self,
-        py: Python,
-        location: [f32; 3],
-        rotation: [f32; 3],
-        major_segments: u32,
-        minor_segments: u32,
-        mode: &str,
-        major_radius: f32,
-        minor_radius: f32,
-        abso_major_rad: f32,
-        abso_minor_rad: f32,
-        generate_uvs: bool,
-    ) -> Result<()> {
-        self.set_edit_mode(py)?;
-        Ok(bpy::ops::mesh::primitive_torus_add(
-            py,
-            Alignment::World,
-            location,
-            rotation,
-            major_segments,
-            minor_segments,
-            mode,
-            major_radius,
-            minor_radius,
-            abso_major_rad,
-            abso_minor_rad,
-            generate_uvs,
-        )?)
-    }
-
-    pub fn add_primitive_uv_sphere(
+        location: [f64; 3],
+        rotation: [f64; 3],
+        scale: [f64; 3],
+    ) -> Result<()>;
+    fn add_primitive_uv_sphere(
         &self,
         py: Python,
         segments: u32,
         ring_count: u32,
-        radius: f32,
+        radius: f64,
         calc_uvs: bool,
-        location: [f32; 3],
-        rotation: [f32; 3],
-        scale: [f32; 3],
+        location: [f64; 3],
+        rotation: [f64; 3],
+        scale: [f64; 3],
+    ) -> Result<()>;
+}
+
+impl MeshPrimitivesExt for Mesh {
+    fn add_primitive_circle(
+        &self,
+        py: Python,
+        vertices: u32,
+        radius: f64,
+        fill_type: &str,
+        calc_uvs: bool,
+        location: [f64; 3],
+        rotation: [f64; 3],
+        scale: [f64; 3],
     ) -> Result<()> {
         self.set_edit_mode(py)?;
-        Ok(bpy::ops::mesh::primitive_uv_sphere_add(
-            py,
-            segments,
-            ring_count,
-            radius,
-            calc_uvs,
-            false,
-            Alignment::World,
-            location,
-            rotation,
-            scale,
-        )?)
+        let kwargs = kw!(py {
+            "vertices": vertices, "radius": radius, "fill_type": fill_type,
+            "calc_uvs": calc_uvs, "enter_editmode": false, "align": Alignment::World,
+            "location": location, "rotation": rotation, "scale": scale,
+        });
+        bpy::ops_call(py, "mesh", "primitive_circle_add", &kwargs)?;
+        Ok(())
+    }
+
+    fn add_primitive_cube(
+        &self,
+        py: Python,
+        size: f64,
+        calc_uvs: bool,
+        location: [f64; 3],
+        rotation: [f64; 3],
+        scale: [f64; 3],
+    ) -> Result<()> {
+        self.set_edit_mode(py)?;
+        let kwargs = kw!(py {
+            "size": size, "calc_uvs": calc_uvs, "enter_editmode": false,
+            "align": Alignment::World, "location": location, "rotation": rotation, "scale": scale,
+        });
+        bpy::ops_call(py, "mesh", "primitive_cube_add", &kwargs)?;
+        Ok(())
+    }
+
+    fn add_primitive_uv_sphere(
+        &self,
+        py: Python,
+        segments: u32,
+        ring_count: u32,
+        radius: f64,
+        calc_uvs: bool,
+        location: [f64; 3],
+        rotation: [f64; 3],
+        scale: [f64; 3],
+    ) -> Result<()> {
+        self.set_edit_mode(py)?;
+        let kwargs = kw!(py {
+            "segments": segments, "ring_count": ring_count, "radius": radius, "calc_uvs": calc_uvs,
+            "enter_editmode": false, "align": Alignment::World,
+            "location": location, "rotation": rotation, "scale": scale,
+        });
+        bpy::ops_call(py, "mesh", "primitive_uv_sphere_add", &kwargs)?;
+        Ok(())
     }
 }

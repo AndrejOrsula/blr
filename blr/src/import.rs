@@ -3,27 +3,37 @@
 use crate::{bpy, enums::DirectionXYZ, error::BlError, macros::enum_wrap_inner_fn, result::Result};
 use builder_derive_more::IntoBuilder;
 use derive_builder::Builder;
-use pyo3::{
-    intern,
-    types::{IntoPyDict, PyAny},
-    Python,
-};
+use pyo3::{intern, prelude::*, types::PyDict};
 use std::{convert::From, fmt::Debug, path::Path};
 
-pub trait BlendImport: IntoPyDict + Sized {
+/// Builds a keyword dict from the named operator-level fields of `self`.
+macro_rules! to_kwargs {
+    ($self:ident, $py:ident, [$($field:ident),* $(,)?]) => {{
+        let dict = ::pyo3::types::PyDict::new($py);
+        $( dict.set_item(::pyo3::intern!($py, stringify!($field)), $self.$field.clone())?; )*
+        ::std::result::Result::Ok(dict)
+    }};
+}
+
+pub trait BlendImport: Sized {
     const EXTENSIONS: &'static [&'static str];
 
-    fn fn_import(py: Python) -> Result<&PyAny>;
+    /// The `(bpy.ops module, operator)` pair, or an error for formats with no Blender 5.2 operator.
+    fn operator(&self) -> Result<(&'static str, &'static str)>;
+
+    /// Builds the operator keyword arguments (operator-level fields only; `filepath` is appended
+    /// by [`import`](Self::import)).
+    fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>>;
 
     fn import(self, filepath: impl AsRef<Path>) -> Result<()> {
         let filepath = filepath.as_ref();
         self.check_import_filepath(filepath)?;
+        let (module, operator) = self.operator()?;
 
-        Python::with_gil(|py| -> Result<()> {
-            let kwargs = self.into_py_dict(py);
+        Python::attach(|py| -> Result<()> {
+            let kwargs = self.to_kwargs(py)?;
             kwargs.set_item(intern!(py, "filepath"), filepath)?;
-
-            Self::fn_import(py)?.call((), Some(kwargs))?;
+            bpy::ops_call(py, module, operator, &kwargs)?;
             Ok(())
         })?;
 
@@ -116,7 +126,7 @@ impl BlendImporter {
 }
 
 /// <https://docs.blender.org/api/latest/bpy.ops.wm.html>
-#[derive(Debug, Clone, Builder, IntoBuilder, pyo3_derive_more::IntoPyDict)]
+#[derive(Debug, Clone, Builder, IntoBuilder)]
 #[builder(default, build_fn(private, name = "fallible_build", error = "BlError"))]
 pub struct AbcImporter {
     pub scale: f32,
@@ -148,13 +158,19 @@ impl Default for AbcImporter {
 impl BlendImport for AbcImporter {
     const EXTENSIONS: &'static [&'static str] = &["abc"];
 
-    fn fn_import(py: Python) -> Result<&PyAny> {
-        Ok(bpy::ops::wm::fn_alembic_import(py)?)
+    fn operator(&self) -> Result<(&'static str, &'static str)> {
+        Ok(("wm", "alembic_import"))
+    }
+
+    fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
+        to_kwargs!(self, py, [
+            scale, set_frame_range, validate_meshes, always_add_cache_reader, is_sequence,
+        ])
     }
 }
 
 /// <https://docs.blender.org/api/latest/bpy.ops.wm.html>
-#[derive(Debug, Clone, Builder, IntoBuilder, pyo3_derive_more::IntoPyDict)]
+#[derive(Debug, Clone, Builder, IntoBuilder)]
 #[builder(default, build_fn(private, name = "fallible_build", error = "BlError"))]
 pub struct DaeImporter {
     pub import_units: bool,
@@ -190,13 +206,20 @@ impl Default for DaeImporter {
 impl BlendImport for DaeImporter {
     const EXTENSIONS: &'static [&'static str] = &["dae"];
 
-    fn fn_import(py: Python) -> Result<&PyAny> {
-        Ok(bpy::ops::wm::fn_collada_import(py)?)
+    fn operator(&self) -> Result<(&'static str, &'static str)> {
+        // TODO(port): COLLADA (.dae) import was removed in Blender 5.2 (no operator exists).
+        Err(BlError::ValueError(
+            "COLLADA (.dae) import is not supported in Blender 5.2".to_string(),
+        ))
+    }
+
+    fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
+        Ok(PyDict::new(py))
     }
 }
 
 /// <https://docs.blender.org/api/latest/bpy.ops.import_scene.html>
-#[derive(Debug, Clone, Builder, IntoBuilder, pyo3_derive_more::IntoPyDict)]
+#[derive(Debug, Clone, Builder, IntoBuilder)]
 #[builder(default, build_fn(private, name = "fallible_build", error = "BlError"))]
 pub struct FbxImporter {
     pub use_manual_orientation: bool,
@@ -261,13 +284,23 @@ impl Default for FbxImporter {
 impl BlendImport for FbxImporter {
     const EXTENSIONS: &'static [&'static str] = &["fbx"];
 
-    fn fn_import(py: Python) -> Result<&PyAny> {
-        Ok(bpy::ops::import_scene::fn_fbx(py)?)
+    fn operator(&self) -> Result<(&'static str, &'static str)> {
+        Ok(("import_scene", "fbx"))
+    }
+
+    fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
+        to_kwargs!(self, py, [
+            use_manual_orientation, global_scale, bake_space_transform, use_custom_normals,
+            colors_type, use_image_search, use_alpha_decals, decal_offset, use_anim, anim_offset,
+            use_subsurf, use_custom_props, use_custom_props_enum_as_string, ignore_leaf_bones,
+            force_connect_children, automatic_bone_orientation, primary_bone_axis,
+            secondary_bone_axis, use_prepost_rot, axis_forward, axis_up,
+        ])
     }
 }
 
 /// <https://docs.blender.org/api/latest/bpy.ops.import_scene.html>
-#[derive(Debug, Clone, Builder, IntoBuilder, pyo3_derive_more::IntoPyDict)]
+#[derive(Debug, Clone, Builder, IntoBuilder)]
 #[builder(default, build_fn(private, name = "fallible_build", error = "BlError"))]
 pub struct GltfImporter {
     #[builder(setter(into))]
@@ -304,13 +337,20 @@ impl Default for GltfImporter {
 impl BlendImport for GltfImporter {
     const EXTENSIONS: &'static [&'static str] = &["gltf", "glb"];
 
-    fn fn_import(py: Python) -> Result<&PyAny> {
-        Ok(bpy::ops::import_scene::fn_gltf(py)?)
+    fn operator(&self) -> Result<(&'static str, &'static str)> {
+        Ok(("import_scene", "gltf"))
+    }
+
+    fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
+        to_kwargs!(self, py, [
+            export_import_convert_lighting_mode, import_pack_images, merge_vertices, import_shading,
+            bone_heuristic, guess_original_bind_pose,
+        ])
     }
 }
 
 /// <https://docs.blender.org/api/latest/bpy.ops.import_scene.html>
-#[derive(Debug, Clone, Builder, IntoBuilder, pyo3_derive_more::IntoPyDict)]
+#[derive(Debug, Clone, Builder, IntoBuilder)]
 #[builder(default, build_fn(private, name = "fallible_build", error = "BlError"))]
 pub struct ObjImporter {
     pub global_scale: f32,
@@ -348,26 +388,37 @@ impl Default for ObjImporter {
 impl BlendImport for ObjImporter {
     const EXTENSIONS: &'static [&'static str] = &["obj", "mtl"];
 
-    fn fn_import(py: Python) -> Result<&PyAny> {
-        Ok(bpy::ops::import_scene::fn_obj(py)?)
+    fn operator(&self) -> Result<(&'static str, &'static str)> {
+        Ok(("wm", "obj_import"))
+    }
+
+    fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
+        to_kwargs!(self, py, [
+            global_scale, clamp_size, forward_axis, up_axis, use_split_objects, use_split_groups,
+            import_vertex_groups, validate_meshes,
+        ])
     }
 }
 
 /// <https://docs.blender.org/api/latest/bpy.ops.import_mesh.html>
-#[derive(Debug, Clone, Builder, IntoBuilder, pyo3_derive_more::IntoPyDict, Default)]
+#[derive(Debug, Clone, Builder, IntoBuilder, Default)]
 #[builder(default, build_fn(private, name = "fallible_build", error = "BlError"))]
 pub struct PlyImporter {}
 
 impl BlendImport for PlyImporter {
     const EXTENSIONS: &'static [&'static str] = &["ply"];
 
-    fn fn_import(py: Python) -> Result<&PyAny> {
-        Ok(bpy::ops::import_mesh::fn_ply(py)?)
+    fn operator(&self) -> Result<(&'static str, &'static str)> {
+        Ok(("wm", "ply_import"))
+    }
+
+    fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
+        Ok(PyDict::new(py))
     }
 }
 
 /// <https://docs.blender.org/api/latest/bpy.ops.import_mesh.html>
-#[derive(Debug, Clone, Builder, IntoBuilder, pyo3_derive_more::IntoPyDict)]
+#[derive(Debug, Clone, Builder, IntoBuilder)]
 #[builder(default, build_fn(private, name = "fallible_build", error = "BlError"))]
 pub struct StlImporter {
     pub global_scale: f32,
@@ -399,26 +450,36 @@ impl Default for StlImporter {
 impl BlendImport for StlImporter {
     const EXTENSIONS: &'static [&'static str] = &["stl"];
 
-    fn fn_import(py: Python) -> Result<&PyAny> {
-        Ok(bpy::ops::import_mesh::fn_stl(py)?)
+    fn operator(&self) -> Result<(&'static str, &'static str)> {
+        Ok(("wm", "stl_import"))
+    }
+
+    fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
+        to_kwargs!(self, py, [
+            global_scale, use_scene_unit, use_facet_normal, axis_forward, axis_up,
+        ])
     }
 }
 
 /// <https://docs.blender.org/api/latest/bpy.ops.import_curve.html>
-#[derive(Debug, Clone, Builder, IntoBuilder, pyo3_derive_more::IntoPyDict, Default)]
+#[derive(Debug, Clone, Builder, IntoBuilder, Default)]
 #[builder(default, build_fn(private, name = "fallible_build", error = "BlError"))]
 pub struct SvgImporter {}
 
 impl BlendImport for SvgImporter {
     const EXTENSIONS: &'static [&'static str] = &["svg"];
 
-    fn fn_import(py: Python) -> Result<&PyAny> {
-        Ok(bpy::ops::import_curve::fn_svg(py)?)
+    fn operator(&self) -> Result<(&'static str, &'static str)> {
+        Ok(("import_curve", "svg"))
+    }
+
+    fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
+        Ok(PyDict::new(py))
     }
 }
 
 /// <https://docs.blender.org/api/latest/bpy.ops.wm.html>
-#[derive(Debug, Clone, Builder, IntoBuilder, pyo3_derive_more::IntoPyDict)]
+#[derive(Debug, Clone, Builder, IntoBuilder)]
 #[builder(default, build_fn(private, name = "fallible_build", error = "BlError"))]
 pub struct UsdImporter {
     pub scale: f32,
@@ -499,13 +560,24 @@ impl Default for UsdImporter {
 impl BlendImport for UsdImporter {
     const EXTENSIONS: &'static [&'static str] = &["usd", "usda", "usdc", "usdz"];
 
-    fn fn_import(py: Python) -> Result<&PyAny> {
-        Ok(bpy::ops::wm::fn_usd_import(py)?)
+    fn operator(&self) -> Result<(&'static str, &'static str)> {
+        Ok(("wm", "usd_import"))
+    }
+
+    fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
+        to_kwargs!(self, py, [
+            scale, set_frame_range, import_cameras, import_curves, import_lights, import_materials,
+            import_meshes, import_volumes, import_shapes, import_subdiv, import_instance_proxies,
+            import_visible_only, create_collection, read_mesh_uvs, read_mesh_colors, prim_path_mask,
+            import_guide, import_proxy, import_render, import_all_materials, import_usd_preview,
+            set_material_blend, light_intensity_scale, mtl_name_collision_mode, import_textures_mode,
+            import_textures_dir, tex_name_collision_mode,
+        ])
     }
 }
 
 /// <https://docs.blender.org/api/latest/bpy.ops.import_scene.html>
-#[derive(Debug, Clone, Builder, IntoBuilder, pyo3_derive_more::IntoPyDict)]
+#[derive(Debug, Clone, Builder, IntoBuilder)]
 #[builder(default, build_fn(private, name = "fallible_build", error = "BlError"))]
 pub struct X3dImporter {
     pub axis_forward: DirectionXYZ,
@@ -531,7 +603,14 @@ impl Default for X3dImporter {
 impl BlendImport for X3dImporter {
     const EXTENSIONS: &'static [&'static str] = &["x3d", "wrl"];
 
-    fn fn_import(py: Python) -> Result<&PyAny> {
-        Ok(bpy::ops::import_scene::fn_x3d(py)?)
+    fn operator(&self) -> Result<(&'static str, &'static str)> {
+        // TODO(port): X3D import was removed in Blender 5.2 (no operator exists).
+        Err(BlError::ValueError(
+            "X3D (.x3d/.wrl) import is not supported in Blender 5.2".to_string(),
+        ))
+    }
+
+    fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
+        to_kwargs!(self, py, [axis_forward, axis_up])
     }
 }

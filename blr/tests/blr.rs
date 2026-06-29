@@ -17,7 +17,7 @@ mod tests {
     /// All tests must be run sequentially because the Python API of Blender is not thread-safe
     #[test]
     fn blr() -> BlResult<()> {
-        Python::with_gil(|py| {
+        Python::attach(|py| {
             thread_safety(py)?;
             parse_version(py)?;
             let blend = setup_scene(py)?;

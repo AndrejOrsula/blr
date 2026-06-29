@@ -39,14 +39,28 @@ impl fmt::Display for OriginType {
     }
 }
 
-impl pyo3::FromPyObject<'_> for OriginType {
-    fn extract(value: &pyo3::PyAny) -> pyo3::PyResult<Self> {
-        Ok(value.str()?.to_str()?.try_into()?)
+impl<'py> ::pyo3::FromPyObject<'_, 'py> for OriginType {
+    type Error = ::pyo3::PyErr;
+    fn extract(obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>) -> ::pyo3::PyResult<Self> {
+        let s: ::std::string::String = ::pyo3::types::PyAnyMethods::extract(&obj.to_owned())?;
+        Self::try_from(s.as_str()).map_err(::std::convert::Into::into)
     }
 }
 
-impl pyo3::ToPyObject for OriginType {
-    fn to_object(&self, py: pyo3::Python<'_>) -> pyo3::PyObject {
-        self.to_string().to_object(py)
+impl<'py> ::pyo3::IntoPyObject<'py> for OriginType {
+    type Target = ::pyo3::types::PyString;
+    type Output = ::pyo3::Bound<'py, ::pyo3::types::PyString>;
+    type Error = ::std::convert::Infallible;
+    fn into_pyobject(self, py: ::pyo3::Python<'py>) -> ::std::result::Result<Self::Output, Self::Error> {
+        ::pyo3::IntoPyObject::into_pyobject(self.to_string(), py)
+    }
+}
+
+impl<'a, 'py> ::pyo3::IntoPyObject<'py> for &'a OriginType {
+    type Target = ::pyo3::types::PyString;
+    type Output = ::pyo3::Bound<'py, ::pyo3::types::PyString>;
+    type Error = ::std::convert::Infallible;
+    fn into_pyobject(self, py: ::pyo3::Python<'py>) -> ::std::result::Result<Self::Output, Self::Error> {
+        ::pyo3::IntoPyObject::into_pyobject((*self).to_string(), py)
     }
 }
