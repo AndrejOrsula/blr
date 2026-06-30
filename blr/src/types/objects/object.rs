@@ -13,9 +13,11 @@ use crate::{
     result::Result,
 };
 use blr_sys::bpy::types::{
-    BlendDataMethods, Constraint, Constraint_type, Light_type, Modifier, ModifierMethods,
-    Modifier_type, Object, ObjectMethods, Object_mode, Object_type, ViewLayerMethods,
+    BlendDataMethods, Camera, Constraint, Constraint_type, Light, Light_type, Material, Modifier,
+    ModifierMethods, Modifier_type, Object, ObjectMethods, Object_mode, Object_type,
+    ViewLayerMethods,
 };
+use blr_sys::PyObjectBase;
 use nalgebra::UnitQuaternion;
 use pyo3::{intern, prelude::*, types::PyDict};
 
@@ -78,6 +80,25 @@ pub trait ObjectExt: Sized {
     fn remove_constraint(&self, py: Python, constraint: &Constraint) -> Result<()>;
     /// Removes every constraint from this object.
     fn clear_constraints(&self, py: Python) -> Result<()>;
+    /// Appends a material to this object's data, creating a new material slot.
+    fn add_material(&self, py: Python, material: &Material) -> Result<()>;
+
+    /// Inserts a keyframe on the given RNA `data_path` (e.g. `"location"`, `"rotation_euler"`,
+    /// `"scale"`) at `frame` (or the current frame when `None`). Returns whether a keyframe was
+    /// inserted.
+    fn insert_keyframe(&self, py: Python, data_path: &str, frame: Option<i32>) -> Result<bool>;
+    /// Deletes the keyframe on the given RNA `data_path` at `frame` (or the current frame when
+    /// `None`). Returns whether a keyframe was deleted.
+    fn delete_keyframe(&self, py: Python, data_path: &str, frame: Option<i32>) -> Result<bool>;
+    /// Keyframes the full transform (`location`, `rotation_euler`, `scale`) at `frame` (or the
+    /// current frame when `None`); convenient for recording pose trajectories. Assumes the
+    /// default Euler rotation mode.
+    fn keyframe_transform(&self, py: Python, frame: Option<i32>) -> Result<()>;
+
+    /// Returns this object's [`Camera`] data-block, erroring if the object is not a camera.
+    fn camera_data(&self, py: Python) -> Result<Camera>;
+    /// Returns this object's [`Light`] data-block, erroring if the object is not a light.
+    fn light_data(&self, py: Python) -> Result<Light>;
 }
 
 /// Builds the `align`/`location`/`rotation`/`scale` keyword set shared by `object.*_add` ops.
@@ -322,5 +343,60 @@ impl ObjectExt for Object {
             .getattr(intern!(py, "constraints"))?
             .call_method0(intern!(py, "clear"))?;
         Ok(())
+    }
+
+    fn add_material(&self, py: Python, material: &Material) -> Result<()> {
+        // Append onto `object.data.materials` (the data-block's material collection) so a new
+        // slot is created; `active_material` would only overwrite the active slot.
+        self.bind(py)
+            .getattr(intern!(py, "data"))?
+            .getattr(intern!(py, "materials"))?
+            .call_method1(intern!(py, "append"), (material.bind(py),))?;
+        Ok(())
+    }
+
+    fn insert_keyframe(&self, py: Python, data_path: &str, frame: Option<i32>) -> Result<bool> {
+        // `keyframe_insert` is a bpy_struct method (not emitted by the generated bindings) with an
+        // optional `frame`, so call it dynamically with a keyword dict.
+        let kwargs = PyDict::new(py);
+        kwargs.set_item(intern!(py, "data_path"), data_path)?;
+        if let Some(frame) = frame {
+            kwargs.set_item(intern!(py, "frame"), frame)?;
+        }
+        let inserted =
+            self.bind(py)
+                .call_method(intern!(py, "keyframe_insert"), (), Some(&kwargs))?;
+        Ok(inserted.extract()?)
+    }
+
+    fn delete_keyframe(&self, py: Python, data_path: &str, frame: Option<i32>) -> Result<bool> {
+        let kwargs = PyDict::new(py);
+        kwargs.set_item(intern!(py, "data_path"), data_path)?;
+        if let Some(frame) = frame {
+            kwargs.set_item(intern!(py, "frame"), frame)?;
+        }
+        let deleted =
+            self.bind(py)
+                .call_method(intern!(py, "keyframe_delete"), (), Some(&kwargs))?;
+        Ok(deleted.extract()?)
+    }
+
+    fn keyframe_transform(&self, py: Python, frame: Option<i32>) -> Result<()> {
+        for data_path in ["location", "rotation_euler", "scale"] {
+            self.insert_keyframe(py, data_path, frame)?;
+        }
+        Ok(())
+    }
+
+    fn camera_data(&self, py: Python) -> Result<Camera> {
+        // `object.data` is the base `ID`; the checked downcast errors (TypeError) if this object
+        // is not a camera, rather than silently wrapping a non-camera data-block.
+        Ok(self.data(py)?.downcast::<Camera>(py)?)
+    }
+
+    fn light_data(&self, py: Python) -> Result<Light> {
+        // Downcasts to the `Light` base, which every light subtype (point/sun/spot/area)
+        // satisfies; subtype-specific properties need a further downcast to that subtype.
+        Ok(self.data(py)?.downcast::<Light>(py)?)
     }
 }

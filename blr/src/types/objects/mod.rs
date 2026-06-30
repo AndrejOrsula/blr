@@ -4,11 +4,15 @@
 //! by `blr_sys` (`PyObjectBase::downcast::<T>()`). Surviving hand ergonomics live in
 //! [`object`], [`mesh`] and [`primitives`], implemented as extension traits over the generated
 //! [`Object`] / [`Mesh`] newtypes.
+pub mod camera;
+pub mod light;
 pub mod mesh;
 pub mod object;
 pub mod primitives;
 
 pub use blr_sys::bpy::types::{Mesh, Object};
+pub use camera::{Camera, CameraExt, Camera_type};
+pub use light::{Light, LightExt};
 pub use mesh::MeshExt;
 pub use object::ObjectExt;
 pub use primitives::{MeshPrimitivesExt, ObjectPrimitivesExt};
