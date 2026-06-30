@@ -6,16 +6,29 @@
 //! [`Light`] from a light object via
 //! [`ObjectExt::light_data`](super::object::ObjectExt::light_data).
 use crate::result::Result;
+use blr_sys::PyObjectBase;
 use pyo3::{intern, prelude::*};
 
-// Re-exported (publicly) so callers can name the type and reach the generated `color` /
-// `specular_factor` setters via `blr::types::*` without importing from `blr_sys`.
-pub use blr_sys::bpy::types::{Light, LightMethods};
+// Re-exported (publicly) so callers can name the base + subtype types and reach the generated
+// `color`/`specular_factor` (base) and subtype setters via `blr::types::*` without importing from
+// `blr_sys`. The subtype method traits (SunLightMethods, ...) are in the prelude.
+pub use blr_sys::bpy::types::{AreaLight, Light, LightMethods, PointLight, SpotLight, SunLight};
 
 /// Ergonomic extension methods for the generated [`Light`] data-block newtype.
+///
+/// The `as_*_light` accessors checked-downcast to a concrete subtype so its subtype-specific
+/// generated setters (e.g. `SunLight::set_angle`, `SpotLight::set_spot_size`) become reachable.
 pub trait LightExt: Sized {
     /// Sets the light's power (watts; irradiance in W/m² for sun lamps).
     fn set_energy(&self, py: Python, energy: f64) -> Result<()>;
+    /// Downcasts to the concrete [`SunLight`], erroring if this light is not a sun.
+    fn as_sun_light(&self, py: Python) -> Result<SunLight>;
+    /// Downcasts to the concrete [`SpotLight`], erroring if this light is not a spot.
+    fn as_spot_light(&self, py: Python) -> Result<SpotLight>;
+    /// Downcasts to the concrete [`AreaLight`], erroring if this light is not an area light.
+    fn as_area_light(&self, py: Python) -> Result<AreaLight>;
+    /// Downcasts to the concrete [`PointLight`], erroring if this light is not a point light.
+    fn as_point_light(&self, py: Python) -> Result<PointLight>;
 }
 
 impl LightExt for Light {
@@ -25,5 +38,21 @@ impl LightExt for Light {
         // concrete subtype at runtime, so set it dynamically.
         self.bind(py).setattr(intern!(py, "energy"), energy)?;
         Ok(())
+    }
+
+    fn as_sun_light(&self, py: Python) -> Result<SunLight> {
+        Ok(self.downcast::<SunLight>(py)?)
+    }
+
+    fn as_spot_light(&self, py: Python) -> Result<SpotLight> {
+        Ok(self.downcast::<SpotLight>(py)?)
+    }
+
+    fn as_area_light(&self, py: Python) -> Result<AreaLight> {
+        Ok(self.downcast::<AreaLight>(py)?)
+    }
+
+    fn as_point_light(&self, py: Python) -> Result<PointLight> {
+        Ok(self.downcast::<PointLight>(py)?)
     }
 }

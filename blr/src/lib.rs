@@ -20,10 +20,20 @@ pub mod prelude {
         CameraExt, LightExt, MaterialExt, MeshExt, MeshPrimitivesExt, ObjectExt,
         ObjectPrimitivesExt, SceneExt, ViewLayerExt, WorldExt,
     };
+    // Generated per-type method traits (the getters/setters) for the newtypes the ergonomics
+    // above hand back, so `use blr::prelude::*` makes the full generated API usable on an obtained
+    // newtype without importing from `blr_sys`. `IDMethods`/`PyObjectBase` are the shared
+    // supertraits (inherited `name`, the checked `downcast`, ...).
     pub use crate::utils::{
         thread_safety::{bpy_thread_id, is_current_thread_bpy_safe},
         version::{bpy_version, bpy_version_major, bpy_version_minor, bpy_version_patch},
     };
+    pub use blr_sys::bpy::types::{
+        AreaLightMethods, CameraMethods, ConstraintMethods, IDMethods, LightMethods,
+        MaterialMethods, MeshMethods, ModifierMethods, ObjectMethods, PointLightMethods,
+        SceneMethods, SpotLightMethods, SunLightMethods, ViewLayerMethods, WorldMethods,
+    };
+    pub use blr_sys::PyObjectBase;
 }
 
 pub use enums::*;

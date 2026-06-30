@@ -10,9 +10,9 @@ pub mod temp_override;
 
 pub use material::{Material, MaterialExt};
 pub use objects::{
-    Camera, CameraExt, Camera_type, Constraint, Constraint_type, Light, LightExt, Light_type, Mesh,
-    MeshExt, MeshPrimitivesExt, Modifier, Modifier_type, Object, ObjectExt, ObjectPrimitivesExt,
-    Object_mode, Object_type,
+    AreaLight, Camera, CameraExt, Camera_type, Constraint, Constraint_type, Light, LightExt,
+    Light_type, Mesh, MeshExt, MeshPrimitivesExt, Modifier, Modifier_type, Object, ObjectExt,
+    ObjectPrimitivesExt, Object_mode, Object_type, PointLight, SpotLight, SunLight,
 };
 pub use scene::{
     ImageFormatSettings_file_format, Scene, SceneExt, Screen, SpaceView3D, ViewLayer, ViewLayerExt,

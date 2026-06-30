@@ -15,7 +15,7 @@ pub use blr_sys::bpy::types::{
     Object_type,
 };
 pub use camera::{Camera, CameraExt, Camera_type};
-pub use light::{Light, LightExt};
+pub use light::{AreaLight, Light, LightExt, PointLight, SpotLight, SunLight};
 pub use mesh::MeshExt;
 pub use object::ObjectExt;
 pub use primitives::{MeshPrimitivesExt, ObjectPrimitivesExt};
