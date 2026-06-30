@@ -10,7 +10,10 @@ pub mod mesh;
 pub mod object;
 pub mod primitives;
 
-pub use blr_sys::bpy::types::{Mesh, Object};
+pub use blr_sys::bpy::types::{
+    Constraint, Constraint_type, Light_type, Mesh, Modifier, Modifier_type, Object, Object_mode,
+    Object_type,
+};
 pub use camera::{Camera, CameraExt, Camera_type};
 pub use light::{Light, LightExt};
 pub use mesh::MeshExt;

@@ -17,7 +17,8 @@ pub mod prelude {
     pub use crate::project::BlendProject;
     pub use crate::result::BlResult;
     pub use crate::types::{
-        MeshExt, MeshPrimitivesExt, ObjectExt, ObjectPrimitivesExt, ViewLayerExt,
+        CameraExt, LightExt, MaterialExt, MeshExt, MeshPrimitivesExt, ObjectExt,
+        ObjectPrimitivesExt, SceneExt, ViewLayerExt, WorldExt,
     };
     pub use crate::utils::{
         thread_safety::{bpy_thread_id, is_current_thread_bpy_safe},

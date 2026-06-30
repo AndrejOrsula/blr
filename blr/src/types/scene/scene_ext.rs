@@ -5,7 +5,8 @@
 //! files in a few typed calls, e.g. for capturing renders as observations.
 use crate::{bpy, error::BlError, result::Result};
 use blr_sys::bpy::types::{
-    ImageFormatSettingsMethods, RenderSettingsMethods, Scene, SceneMethods, World, WorldMethods,
+    ImageFormatSettingsMethods, Object, RenderSettingsMethods, Scene, SceneMethods, World,
+    WorldMethods,
 };
 use pyo3::{intern, prelude::*, types::PyDict};
 use std::path::Path;
@@ -50,6 +51,8 @@ pub trait SceneExt: Sized {
     /// Returns the scene's [`World`], creating a new node-based one and assigning it if the scene
     /// has none (factory-empty scenes have no world). Useful before configuring the environment.
     fn ensure_world(&self, py: Python) -> Result<World>;
+    /// Sets the scene's active camera (`scene.camera`) — the camera rendered by `render_to_file`.
+    fn set_camera(&self, py: Python, camera: &Object) -> Result<()>;
 }
 
 impl SceneExt for Scene {
@@ -135,5 +138,11 @@ impl SceneExt for Scene {
         world.set_use_nodes(py, true)?;
         self.set_world(py, &world)?;
         Ok(world)
+    }
+
+    fn set_camera(&self, py: Python, camera: &Object) -> Result<()> {
+        self.bind(py)
+            .setattr(intern!(py, "camera"), camera.bind(py))?;
+        Ok(())
     }
 }
