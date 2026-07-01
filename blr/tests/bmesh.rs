@@ -58,4 +58,45 @@ mod tests {
             Ok(())
         })
     }
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
+    fn bmesh_ops_edit_chain() -> BlResult<()> {
+        Python::initialize();
+        Python::attach(|py| -> BlResult<()> {
+            let mesh: Mesh = py
+                .import(intern!(py, "bpy"))?
+                .getattr(intern!(py, "data"))?
+                .getattr(intern!(py, "meshes"))?
+                .call_method1(intern!(py, "new"), ("OpsQuad",))?
+                .extract()?;
+
+            // Base quad (built through the construction API).
+            let mut bm = BMesh::new(py)?;
+            let v0 = bm.add_vert(py, [0.0, 0.0, 0.0])?;
+            let v1 = bm.add_vert(py, [1.0, 0.0, 0.0])?;
+            let v2 = bm.add_vert(py, [1.0, 1.0, 0.0])?;
+            let v3 = bm.add_vert(py, [0.0, 1.0, 0.0])?;
+            bm.add_face(py, &[v0, v1, v2, v3])?;
+
+            // Extrude the face, then translate only the new verts (the headline chain).
+            let faces = bm.all_faces(py)?;
+            let extruded = bm.extrude_faces(py, &faces)?;
+            bm.translate(py, [0.0, 0.0, 1.0], &extruded.verts(py))?;
+
+            // Bevel all edges.
+            let edges = bm.all_edges(py)?;
+            let beveled = bm.bevel(py, &edges, 0.1, 2, Affect::Edges)?;
+            assert!(!beveled.is_empty(), "bevel should create geometry");
+
+            // Write back and assert the mesh grew beyond the original 4 verts / 1 face.
+            bm.to_mesh(py, &mesh)?;
+            let bound = mesh.bind(py);
+            let n_verts = bound.getattr(intern!(py, "vertices"))?.len()?;
+            let n_polys = bound.getattr(intern!(py, "polygons"))?.len()?;
+            assert!(n_verts > 4, "editing should add vertices, got {n_verts}");
+            assert!(n_polys > 1, "editing should add polygons, got {n_polys}");
+            Ok(())
+        })
+    }
 }
