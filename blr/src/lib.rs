@@ -1,6 +1,7 @@
 //! Rust bindings for the Python API of Blender.
 #![cfg_attr(docsrs, feature(doc_cfg))]
 // PORT (pyo3 0.29 + blr_sys): modules are re-enabled chunk-by-chunk as they are ported.
+pub mod bmesh;
 pub mod bpy;
 pub mod enums;
 pub mod export;
@@ -12,6 +13,7 @@ pub mod utils;
 
 /// Prelude module for the blr crate that re-exports the most commonly used items.
 pub mod prelude {
+    pub use crate::bmesh::{BMesh, BmVert};
     pub use crate::bpy;
     pub use crate::error::BlError;
     pub use crate::project::BlendProject;
@@ -36,6 +38,7 @@ pub mod prelude {
     pub use blr_sys::PyObjectBase;
 }
 
+pub use bmesh::{BMesh, BmVert};
 pub use enums::*;
 pub use project::BlendProject;
 pub use types::*;
