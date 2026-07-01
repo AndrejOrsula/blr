@@ -99,4 +99,39 @@ mod tests {
             Ok(())
         })
     }
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
+    fn bmesh_cleanup_chain() -> BlResult<()> {
+        Python::initialize();
+        Python::attach(|py| -> BlResult<()> {
+            let mesh: Mesh = py
+                .import(intern!(py, "bpy"))?
+                .getattr(intern!(py, "data"))?
+                .getattr(intern!(py, "meshes"))?
+                .call_method1(intern!(py, "new"), ("CleanupQuad",))?
+                .extract()?;
+
+            // Base quad (construction API).
+            let mut bm = BMesh::new(py)?;
+            let v0 = bm.add_vert(py, [0.0, 0.0, 0.0])?;
+            let v1 = bm.add_vert(py, [1.0, 0.0, 0.0])?;
+            let v2 = bm.add_vert(py, [1.0, 1.0, 0.0])?;
+            let v3 = bm.add_vert(py, [0.0, 1.0, 0.0])?;
+            bm.add_face(py, &[v0, v1, v2, v3])?;
+
+            // Triangulate the quad, then recalc normals over the whole mesh.
+            let faces = bm.all_faces(py)?;
+            let tris = bm.triangulate(py, &faces, QuadMethod::Beauty, NgonMethod::Beauty)?;
+            assert!(!tris.is_empty(), "triangulate should create geometry");
+            let all = bm.all_faces(py)?;
+            bm.recalc_face_normals(py, &all)?;
+
+            // Write back; the quad must have become 2 triangles.
+            bm.to_mesh(py, &mesh)?;
+            let n_polys = mesh.bind(py).getattr(intern!(py, "polygons"))?.len()?;
+            assert_eq!(n_polys, 2, "quad triangulates to 2 tris, got {n_polys}");
+            Ok(())
+        })
+    }
 }

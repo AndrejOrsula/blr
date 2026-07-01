@@ -10,8 +10,15 @@
 //! token), then write it into an existing [`Mesh`] data-block with [`BMesh::to_mesh`].
 use crate::{error::BlError, result::Result};
 use blr_sys::bpy::types::Mesh;
-use pyo3::{intern, prelude::*, types::PyDict};
+use pyo3::{
+    intern,
+    prelude::*,
+    types::{PyDict, PyList},
+};
 use std::collections::HashSet;
+
+mod ops;
+pub use ops::{Affect, DeleteContext, NgonMethod, QuadMethod};
 
 /// Partitions an iterable of bmesh elements into a [`BmGeom`] by element kind, deduping by wrapper
 /// identity (`as_ptr`). Shared by every operator that returns geometry: it collapses each op's
@@ -245,48 +252,6 @@ impl BmGeom {
     }
 }
 
-/// Which elements [`BMesh::bevel`] operates on (`bmesh.ops.bevel(affect=…)`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Affect {
-    Edges,
-    Vertices,
-}
-
-impl Affect {
-    fn as_str(self) -> &'static str {
-        match self {
-            Affect::Edges => "EDGES",
-            Affect::Vertices => "VERTICES",
-        }
-    }
-}
-
-/// The removal mode for [`BMesh::delete`] (`bmesh.ops.delete(context=…)`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DeleteContext {
-    Verts,
-    Edges,
-    Faces,
-    EdgesFaces,
-    FacesOnly,
-    FacesKeepBoundary,
-    TaggedOnly,
-}
-
-impl DeleteContext {
-    fn as_str(self) -> &'static str {
-        match self {
-            DeleteContext::Verts => "VERTS",
-            DeleteContext::Edges => "EDGES",
-            DeleteContext::Faces => "FACES",
-            DeleteContext::EdgesFaces => "EDGES_FACES",
-            DeleteContext::FacesOnly => "FACES_ONLY",
-            DeleteContext::FacesKeepBoundary => "FACES_KEEP_BOUNDARY",
-            DeleteContext::TaggedOnly => "TAGGED_ONLY",
-        }
-    }
-}
-
 impl BMesh {
     /// Snapshots a live bmesh collection (`bm.<coll>`, e.g. `"verts"`) into owned handles.
     fn snapshot(&self, py: Python, coll: &str) -> Result<Vec<Py<PyAny>>> {
@@ -337,74 +302,16 @@ impl BMesh {
         })?;
         let mut all: Vec<Bound<PyAny>> = Vec::new();
         for (_key, value) in dict.iter() {
-            if let Ok(iter) = value.try_iter() {
-                for elem in iter {
+            // Harvest only list-valued entries. Some ops (e.g. triangulate) also return dict-valued
+            // metadata (face_map / face_map_double) whose iteration would yield spurious "result"
+            // elements; those are not geometry, so skip any non-list value.
+            if value.is_instance_of::<PyList>() {
+                for elem in value.try_iter()? {
                     all.push(elem?);
                 }
             }
         }
         partition(py, all)
-    }
-
-    /// Extrudes the faces in `geom` (`extrude_face_region(geom=geom.faces)`), returning the created
-    /// geometry (new faces, edges, verts). Non-face elements in `geom` are ignored.
-    pub fn extrude_faces(&mut self, py: Python, geom: &BmGeom) -> Result<BmGeom> {
-        let kwargs = PyDict::new(py);
-        kwargs.set_item(intern!(py, "geom"), geom.faces_bound(py))?;
-        self.run_op_returning(py, "extrude_face_region", &kwargs)
-    }
-
-    /// Subdivides the edges in `geom` with `cuts` cuts per edge
-    /// (`subdivide_edges(edges=geom.edges, cuts=cuts, use_grid_fill=True)`), returning the affected
-    /// geometry. Non-edge elements in `geom` are ignored.
-    pub fn subdivide_edges(&mut self, py: Python, geom: &BmGeom, cuts: i32) -> Result<BmGeom> {
-        let kwargs = PyDict::new(py);
-        kwargs.set_item(intern!(py, "edges"), geom.edges_bound(py))?;
-        kwargs.set_item(intern!(py, "cuts"), cuts)?;
-        kwargs.set_item(intern!(py, "use_grid_fill"), true)?;
-        self.run_op_returning(py, "subdivide_edges", &kwargs)
-    }
-
-    /// Bevels the elements in `geom` — its edges or its verts per `affect`
-    /// (`bevel(geom=…, offset=offset, segments=segments, affect=…)`), returning the created
-    /// geometry.
-    pub fn bevel(
-        &mut self,
-        py: Python,
-        geom: &BmGeom,
-        offset: f64,
-        segments: i32,
-        affect: Affect,
-    ) -> Result<BmGeom> {
-        let elems = match affect {
-            Affect::Edges => geom.edges_bound(py),
-            Affect::Vertices => geom.verts_bound(py),
-        };
-        let kwargs = PyDict::new(py);
-        kwargs.set_item(intern!(py, "geom"), elems)?;
-        kwargs.set_item(intern!(py, "offset"), offset)?;
-        kwargs.set_item(intern!(py, "segments"), segments)?;
-        kwargs.set_item(intern!(py, "affect"), affect.as_str())?;
-        self.run_op_returning(py, "bevel", &kwargs)
-    }
-
-    /// Insets the faces in `geom` as one region
-    /// (`inset_region(faces=geom.faces, thickness=thickness, depth=depth)`), returning the created
-    /// faces. Non-face elements in `geom` are ignored. Insetting a region with no boundary (e.g.
-    /// every face of a closed mesh) creates no geometry and returns an empty [`BmGeom`] — check
-    /// [`BmGeom::is_empty`].
-    pub fn inset_faces(
-        &mut self,
-        py: Python,
-        geom: &BmGeom,
-        thickness: f64,
-        depth: f64,
-    ) -> Result<BmGeom> {
-        let kwargs = PyDict::new(py);
-        kwargs.set_item(intern!(py, "faces"), geom.faces_bound(py))?;
-        kwargs.set_item(intern!(py, "thickness"), thickness)?;
-        kwargs.set_item(intern!(py, "depth"), depth)?;
-        self.run_op_returning(py, "inset_region", &kwargs)
     }
 
     /// Calls an in-place `bmesh.ops` operator (one that returns no geometry, e.g. translate/delete).
@@ -414,24 +321,6 @@ impl BMesh {
             .getattr(intern!(py, "ops"))?;
         ops.call_method(name, (self.obj.bind(py),), Some(kwargs))?;
         Ok(())
-    }
-
-    /// Translates the vertices in `geom` by `vec` (`translate(vec=vec, verts=geom.verts)`).
-    /// In-place; non-vertex elements in `geom` are ignored.
-    pub fn translate(&mut self, py: Python, vec: [f64; 3], geom: &BmGeom) -> Result<()> {
-        let kwargs = PyDict::new(py);
-        kwargs.set_item(intern!(py, "vec"), vec)?;
-        kwargs.set_item(intern!(py, "verts"), geom.verts_bound(py))?;
-        self.run_op_inplace(py, "translate", &kwargs)
-    }
-
-    /// Deletes every element in `geom` under the given `context`
-    /// (`delete(geom=all-elements, context=…)`). Destructive; in-place.
-    pub fn delete(&mut self, py: Python, geom: &BmGeom, context: DeleteContext) -> Result<()> {
-        let kwargs = PyDict::new(py);
-        kwargs.set_item(intern!(py, "geom"), geom.all(py))?;
-        kwargs.set_item(intern!(py, "context"), context.as_str())?;
-        self.run_op_inplace(py, "delete", &kwargs)
     }
 }
 

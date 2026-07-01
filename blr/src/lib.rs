@@ -13,7 +13,7 @@ pub mod utils;
 
 /// Prelude module for the blr crate that re-exports the most commonly used items.
 pub mod prelude {
-    pub use crate::bmesh::{Affect, BMesh, BmGeom, BmVert, DeleteContext};
+    pub use crate::bmesh::{Affect, BMesh, BmGeom, BmVert, DeleteContext, NgonMethod, QuadMethod};
     pub use crate::bpy;
     pub use crate::error::BlError;
     pub use crate::project::BlendProject;
@@ -38,7 +38,7 @@ pub mod prelude {
     pub use blr_sys::PyObjectBase;
 }
 
-pub use bmesh::{Affect, BMesh, BmGeom, BmVert, DeleteContext};
+pub use bmesh::{Affect, BMesh, BmGeom, BmVert, DeleteContext, NgonMethod, QuadMethod};
 pub use enums::*;
 pub use project::BlendProject;
 pub use types::*;

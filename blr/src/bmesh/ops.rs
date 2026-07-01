@@ -1,0 +1,240 @@
+//! bmesh editing operators over `bmesh.ops`.
+//!
+//! These are `impl BMesh` methods kept separate from the core handle/`BmGeom` machinery in the
+//! parent module. As a child module, `ops` can call the parent's module-private helpers
+//! (`run_op_returning`, `run_op_inplace`) and touch `BmGeom`'s private accessors.
+use super::{BMesh, BmGeom};
+use crate::result::Result;
+use pyo3::{intern, prelude::*, types::PyDict};
+
+/// Which elements [`BMesh::bevel`] operates on (`bmesh.ops.bevel(affect=…)`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Affect {
+    Edges,
+    Vertices,
+}
+
+impl Affect {
+    fn as_str(self) -> &'static str {
+        match self {
+            Affect::Edges => "EDGES",
+            Affect::Vertices => "VERTICES",
+        }
+    }
+}
+
+/// The removal mode for [`BMesh::delete`] (`bmesh.ops.delete(context=…)`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeleteContext {
+    Verts,
+    Edges,
+    Faces,
+    EdgesFaces,
+    FacesOnly,
+    FacesKeepBoundary,
+    TaggedOnly,
+}
+
+impl DeleteContext {
+    fn as_str(self) -> &'static str {
+        match self {
+            DeleteContext::Verts => "VERTS",
+            DeleteContext::Edges => "EDGES",
+            DeleteContext::Faces => "FACES",
+            DeleteContext::EdgesFaces => "EDGES_FACES",
+            DeleteContext::FacesOnly => "FACES_ONLY",
+            DeleteContext::FacesKeepBoundary => "FACES_KEEP_BOUNDARY",
+            DeleteContext::TaggedOnly => "TAGGED_ONLY",
+        }
+    }
+}
+
+/// The quad-splitting method for [`BMesh::triangulate`] (`triangulate(quad_method=…)`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QuadMethod {
+    Beauty,
+    Fixed,
+    Alternate,
+    ShortEdge,
+    LongEdge,
+}
+
+impl QuadMethod {
+    fn as_str(self) -> &'static str {
+        match self {
+            QuadMethod::Beauty => "BEAUTY",
+            QuadMethod::Fixed => "FIXED",
+            QuadMethod::Alternate => "ALTERNATE",
+            QuadMethod::ShortEdge => "SHORT_EDGE",
+            QuadMethod::LongEdge => "LONG_EDGE",
+        }
+    }
+}
+
+/// The ngon-splitting method for [`BMesh::triangulate`] (`triangulate(ngon_method=…)`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NgonMethod {
+    Beauty,
+    EarClip,
+}
+
+impl NgonMethod {
+    fn as_str(self) -> &'static str {
+        match self {
+            NgonMethod::Beauty => "BEAUTY",
+            NgonMethod::EarClip => "EAR_CLIP",
+        }
+    }
+}
+
+impl BMesh {
+    /// Extrudes the faces in `geom` (`extrude_face_region(geom=geom.faces)`), returning the created
+    /// geometry (new faces, edges, verts). Non-face elements in `geom` are ignored.
+    pub fn extrude_faces(&mut self, py: Python, geom: &BmGeom) -> Result<BmGeom> {
+        let kwargs = PyDict::new(py);
+        kwargs.set_item(intern!(py, "geom"), geom.faces_bound(py))?;
+        self.run_op_returning(py, "extrude_face_region", &kwargs)
+    }
+
+    /// Subdivides the edges in `geom` with `cuts` cuts per edge
+    /// (`subdivide_edges(edges=geom.edges, cuts=cuts, use_grid_fill=True)`), returning the affected
+    /// geometry. Non-edge elements in `geom` are ignored.
+    pub fn subdivide_edges(&mut self, py: Python, geom: &BmGeom, cuts: i32) -> Result<BmGeom> {
+        let kwargs = PyDict::new(py);
+        kwargs.set_item(intern!(py, "edges"), geom.edges_bound(py))?;
+        kwargs.set_item(intern!(py, "cuts"), cuts)?;
+        kwargs.set_item(intern!(py, "use_grid_fill"), true)?;
+        self.run_op_returning(py, "subdivide_edges", &kwargs)
+    }
+
+    /// Bevels the elements in `geom` — its edges or its verts per `affect`
+    /// (`bevel(geom=…, offset=offset, segments=segments, affect=…)`), returning the created
+    /// geometry.
+    pub fn bevel(
+        &mut self,
+        py: Python,
+        geom: &BmGeom,
+        offset: f64,
+        segments: i32,
+        affect: Affect,
+    ) -> Result<BmGeom> {
+        let elems = match affect {
+            Affect::Edges => geom.edges_bound(py),
+            Affect::Vertices => geom.verts_bound(py),
+        };
+        let kwargs = PyDict::new(py);
+        kwargs.set_item(intern!(py, "geom"), elems)?;
+        kwargs.set_item(intern!(py, "offset"), offset)?;
+        kwargs.set_item(intern!(py, "segments"), segments)?;
+        kwargs.set_item(intern!(py, "affect"), affect.as_str())?;
+        self.run_op_returning(py, "bevel", &kwargs)
+    }
+
+    /// Insets the faces in `geom` as one region
+    /// (`inset_region(faces=geom.faces, thickness=thickness, depth=depth)`), returning the created
+    /// faces. Non-face elements in `geom` are ignored. Insetting a region with no boundary (e.g.
+    /// every face of a closed mesh) creates no geometry and returns an empty [`BmGeom`] — check
+    /// [`BmGeom::is_empty`].
+    pub fn inset_faces(
+        &mut self,
+        py: Python,
+        geom: &BmGeom,
+        thickness: f64,
+        depth: f64,
+    ) -> Result<BmGeom> {
+        let kwargs = PyDict::new(py);
+        kwargs.set_item(intern!(py, "faces"), geom.faces_bound(py))?;
+        kwargs.set_item(intern!(py, "thickness"), thickness)?;
+        kwargs.set_item(intern!(py, "depth"), depth)?;
+        self.run_op_returning(py, "inset_region", &kwargs)
+    }
+
+    /// Translates the vertices in `geom` by `vec` (`translate(vec=vec, verts=geom.verts)`).
+    /// In-place; non-vertex elements in `geom` are ignored.
+    pub fn translate(&mut self, py: Python, vec: [f64; 3], geom: &BmGeom) -> Result<()> {
+        let kwargs = PyDict::new(py);
+        kwargs.set_item(intern!(py, "vec"), vec)?;
+        kwargs.set_item(intern!(py, "verts"), geom.verts_bound(py))?;
+        self.run_op_inplace(py, "translate", &kwargs)
+    }
+
+    /// Deletes every element in `geom` under the given `context`
+    /// (`delete(geom=all-elements, context=…)`). Destructive; in-place.
+    pub fn delete(&mut self, py: Python, geom: &BmGeom, context: DeleteContext) -> Result<()> {
+        let kwargs = PyDict::new(py);
+        kwargs.set_item(intern!(py, "geom"), geom.all(py))?;
+        kwargs.set_item(intern!(py, "context"), context.as_str())?;
+        self.run_op_inplace(py, "delete", &kwargs)
+    }
+
+    /// Dissolves (merges) the faces in `geom` into as few faces as possible
+    /// (`dissolve_faces(faces=geom.faces, use_verts=use_verts)`), returning the resulting region
+    /// faces. `use_verts` also removes vertices left interior to the merged region. Non-face
+    /// elements in `geom` are ignored.
+    pub fn dissolve_faces(&mut self, py: Python, geom: &BmGeom, use_verts: bool) -> Result<BmGeom> {
+        let kwargs = PyDict::new(py);
+        kwargs.set_item(intern!(py, "faces"), geom.faces_bound(py))?;
+        kwargs.set_item(intern!(py, "use_verts"), use_verts)?;
+        self.run_op_returning(py, "dissolve_faces", &kwargs)
+    }
+
+    /// Dissolves the edges in `geom`
+    /// (`dissolve_edges(edges=geom.edges, use_verts=use_verts, use_face_split=use_face_split)`),
+    /// returning the resulting region geometry. Non-edge elements in `geom` are ignored.
+    pub fn dissolve_edges(
+        &mut self,
+        py: Python,
+        geom: &BmGeom,
+        use_verts: bool,
+        use_face_split: bool,
+    ) -> Result<BmGeom> {
+        let kwargs = PyDict::new(py);
+        kwargs.set_item(intern!(py, "edges"), geom.edges_bound(py))?;
+        kwargs.set_item(intern!(py, "use_verts"), use_verts)?;
+        kwargs.set_item(intern!(py, "use_face_split"), use_face_split)?;
+        self.run_op_returning(py, "dissolve_edges", &kwargs)
+    }
+
+    /// Dissolves the vertices in `geom`
+    /// (`dissolve_verts(verts=geom.verts, use_face_split=use_face_split,
+    /// use_boundary_tear=use_boundary_tear)`). In-place; non-vertex elements in `geom` are ignored.
+    pub fn dissolve_verts(
+        &mut self,
+        py: Python,
+        geom: &BmGeom,
+        use_face_split: bool,
+        use_boundary_tear: bool,
+    ) -> Result<()> {
+        let kwargs = PyDict::new(py);
+        kwargs.set_item(intern!(py, "verts"), geom.verts_bound(py))?;
+        kwargs.set_item(intern!(py, "use_face_split"), use_face_split)?;
+        kwargs.set_item(intern!(py, "use_boundary_tear"), use_boundary_tear)?;
+        self.run_op_inplace(py, "dissolve_verts", &kwargs)
+    }
+
+    /// Triangulates the faces in `geom`
+    /// (`triangulate(faces=geom.faces, quad_method=…, ngon_method=…)`), returning the created faces
+    /// and edges. Non-face elements in `geom` are ignored. The bmesh `face_map`/`face_map_double`
+    /// mappings in the raw result are discarded (they are not geometry).
+    pub fn triangulate(
+        &mut self,
+        py: Python,
+        geom: &BmGeom,
+        quad_method: QuadMethod,
+        ngon_method: NgonMethod,
+    ) -> Result<BmGeom> {
+        let kwargs = PyDict::new(py);
+        kwargs.set_item(intern!(py, "faces"), geom.faces_bound(py))?;
+        kwargs.set_item(intern!(py, "quad_method"), quad_method.as_str())?;
+        kwargs.set_item(intern!(py, "ngon_method"), ngon_method.as_str())?;
+        self.run_op_returning(py, "triangulate", &kwargs)
+    }
+
+    /// Recalculates outward-consistent normals for the faces in `geom`
+    /// (`recalc_face_normals(faces=geom.faces)`). In-place; non-face elements in `geom` are ignored.
+    pub fn recalc_face_normals(&mut self, py: Python, geom: &BmGeom) -> Result<()> {
+        let kwargs = PyDict::new(py);
+        kwargs.set_item(intern!(py, "faces"), geom.faces_bound(py))?;
+        self.run_op_inplace(py, "recalc_face_normals", &kwargs)
+    }
+}
