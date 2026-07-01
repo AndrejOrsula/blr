@@ -134,4 +134,44 @@ mod tests {
             Ok(())
         })
     }
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
+    fn bmesh_topology_spin() -> BlResult<()> {
+        Python::initialize();
+        Python::attach(|py| -> BlResult<()> {
+            let mesh: Mesh = py
+                .import(intern!(py, "bpy"))?
+                .getattr(intern!(py, "data"))?
+                .getattr(intern!(py, "meshes"))?
+                .call_method1(intern!(py, "new"), ("SpinQuad",))?
+                .extract()?;
+
+            // Base quad (construction API).
+            let mut bm = BMesh::new(py)?;
+            let v0 = bm.add_vert(py, [0.0, 0.0, 0.0])?;
+            let v1 = bm.add_vert(py, [1.0, 0.0, 0.0])?;
+            let v2 = bm.add_vert(py, [1.0, 1.0, 0.0])?;
+            let v3 = bm.add_vert(py, [0.0, 1.0, 0.0])?;
+            bm.add_face(py, &[v0, v1, v2, v3])?;
+
+            // Spin the profile's vertices around an offset Z axis; it must add geometry.
+            let profile = bm.all_verts(py)?;
+            let last = bm.spin(
+                py,
+                &profile,
+                [3.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0],
+                std::f64::consts::PI,
+                6,
+                false,
+            )?;
+            assert!(!last.is_empty(), "spin should return final-step geometry");
+
+            bm.to_mesh(py, &mesh)?;
+            let n_verts = mesh.bind(py).getattr(intern!(py, "vertices"))?.len()?;
+            assert!(n_verts > 4, "spin should add vertices, got {n_verts}");
+            Ok(())
+        })
+    }
 }

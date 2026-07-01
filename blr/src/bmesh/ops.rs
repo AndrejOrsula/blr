@@ -237,4 +237,58 @@ impl BMesh {
         kwargs.set_item(intern!(py, "faces"), geom.faces_bound(py))?;
         self.run_op_inplace(py, "recalc_face_normals", &kwargs)
     }
+
+    /// Merges vertices in `geom` that are closer together than `dist`
+    /// (`remove_doubles(verts=geom.verts, dist=dist)`). In-place; non-vertex elements in `geom`
+    /// are ignored.
+    pub fn remove_doubles(&mut self, py: Python, geom: &BmGeom, dist: f64) -> Result<()> {
+        let kwargs = PyDict::new(py);
+        kwargs.set_item(intern!(py, "verts"), geom.verts_bound(py))?;
+        kwargs.set_item(intern!(py, "dist"), dist)?;
+        self.run_op_inplace(py, "remove_doubles", &kwargs)
+    }
+
+    /// Connects the vertices in `geom` with new edges, splitting the faces they share
+    /// (`connect_verts(verts=geom.verts)`), returning the created edges. Non-vertex elements in
+    /// `geom` are ignored.
+    pub fn connect_verts(&mut self, py: Python, geom: &BmGeom) -> Result<BmGeom> {
+        let kwargs = PyDict::new(py);
+        kwargs.set_item(intern!(py, "verts"), geom.verts_bound(py))?;
+        self.run_op_returning(py, "connect_verts", &kwargs)
+    }
+
+    /// Bridges the edge loops in `geom`, connecting them with a band of faces
+    /// (`bridge_loops(edges=geom.edges)`), returning the created faces and edges. Expects edges
+    /// that form closed loops; non-edge elements in `geom` are ignored.
+    pub fn bridge_loops(&mut self, py: Python, geom: &BmGeom) -> Result<BmGeom> {
+        let kwargs = PyDict::new(py);
+        kwargs.set_item(intern!(py, "edges"), geom.edges_bound(py))?;
+        self.run_op_returning(py, "bridge_loops", &kwargs)
+    }
+
+    /// Spins (revolves/lathes) the geometry in `geom` around `center`/`axis` by `angle` radians
+    /// over `steps` steps (`spin(geom=…, cent=center, axis=axis, angle=angle, steps=steps,
+    /// use_duplicate=use_duplicate)`), returning the geometry of the final step. When
+    /// `use_duplicate` is true the profile is duplicated at each step (array-around-axis) instead
+    /// of swept into a connected surface.
+    #[allow(clippy::too_many_arguments)] // deliberate flat-parameter style; spin has six real inputs
+    pub fn spin(
+        &mut self,
+        py: Python,
+        geom: &BmGeom,
+        center: [f64; 3],
+        axis: [f64; 3],
+        angle: f64,
+        steps: i32,
+        use_duplicate: bool,
+    ) -> Result<BmGeom> {
+        let kwargs = PyDict::new(py);
+        kwargs.set_item(intern!(py, "geom"), geom.all(py))?;
+        kwargs.set_item(intern!(py, "cent"), center)?;
+        kwargs.set_item(intern!(py, "axis"), axis)?;
+        kwargs.set_item(intern!(py, "angle"), angle)?;
+        kwargs.set_item(intern!(py, "steps"), steps)?;
+        kwargs.set_item(intern!(py, "use_duplicate"), use_duplicate)?;
+        self.run_op_returning(py, "spin", &kwargs)
+    }
 }
