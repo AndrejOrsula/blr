@@ -1,0 +1,171 @@
+//! Ergonomics for the generated [`Curve`] and [`TextCurve`] data-blocks.
+//!
+//! Thin extension traits for the multi-step operations (create a data-block, build splines, make a
+//! scene object); scalar properties come from the generated [`CurveMethods`]/[`TextCurveMethods`]
+//! traits, so bring those into scope (e.g. via the prelude) to set `bevel_depth`, `body`, etc.
+use crate::{error::BlError, result::Result};
+use blr_sys::bpy::types::Object;
+use pyo3::{intern, prelude::*};
+
+// Re-exported so callers can name the types via `blr::Curve` etc.; the `pub use` also brings them
+// into scope for the `impl` targets below.
+pub use blr_sys::bpy::types::{Curve, Curve_dimensions, TextCurve, TextCurve_align_x};
+
+/// A single bezier control point: its position and both handle positions.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BezierPoint {
+    pub co: [f64; 3],
+    pub handle_left: [f64; 3],
+    pub handle_right: [f64; 3],
+}
+
+/// Creates a new object wrapping `data` (any data-block) and links it into the active scene's
+/// collection (`bpy.data.objects.new(name, data)` + `scene.collection.objects.link(obj)`).
+fn object_from_data<'py>(py: Python<'py>, data: &Bound<'py, PyAny>, name: &str) -> Result<Object> {
+    let bpy = py.import(intern!(py, "bpy"))?;
+    let object: Object = bpy
+        .getattr(intern!(py, "data"))?
+        .getattr(intern!(py, "objects"))?
+        .call_method1(intern!(py, "new"), (name, data))?
+        .extract()?;
+    bpy.getattr(intern!(py, "context"))?
+        .getattr(intern!(py, "scene"))?
+        .getattr(intern!(py, "collection"))?
+        .getattr(intern!(py, "objects"))?
+        .call_method1(intern!(py, "link"), (object.bind(py),))?;
+    Ok(object)
+}
+
+/// Ergonomic extension methods for the generated [`Curve`] newtype.
+///
+/// Display properties (`dimensions`, `resolution_u`, `bevel_depth`, `extrude`, `fill_mode`) come
+/// from the generated [`CurveMethods`] trait, not from here.
+pub trait CurveExt: Sized {
+    /// Creates a new, empty curve data-block (`bpy.data.curves.new(name, 'CURVE')`).
+    fn new(py: Python, name: &str) -> Result<Self>;
+    /// Adds a POLY spline through `points` (each a 3D coordinate; stored as 4D with weight 1.0).
+    fn add_poly_spline(&self, py: Python, points: &[[f64; 3]], cyclic: bool) -> Result<()>;
+    /// Adds a BEZIER spline through `points` with automatically-computed smooth handles (`AUTO`).
+    fn add_bezier_spline(&self, py: Python, points: &[[f64; 3]], cyclic: bool) -> Result<()>;
+    /// Adds a BEZIER spline with explicit `FREE` handles for every control point.
+    fn add_bezier_spline_with_handles(
+        &self,
+        py: Python,
+        points: &[BezierPoint],
+        cyclic: bool,
+    ) -> Result<()>;
+    /// Creates a scene object wrapping this curve and links it into the active scene (`obj.type == 'CURVE'`).
+    fn to_object(&self, py: Python, name: &str) -> Result<Object>;
+}
+
+impl CurveExt for Curve {
+    fn new(py: Python, name: &str) -> Result<Curve> {
+        Ok(py
+            .import(intern!(py, "bpy"))?
+            .getattr(intern!(py, "data"))?
+            .getattr(intern!(py, "curves"))?
+            .call_method1(intern!(py, "new"), (name, "CURVE"))?
+            .extract()?)
+    }
+
+    fn add_poly_spline(&self, py: Python, points: &[[f64; 3]], cyclic: bool) -> Result<()> {
+        if points.is_empty() {
+            return Err(BlError::ValueError(
+                "cannot add a spline with no points".to_string(),
+            ));
+        }
+        let spline = self
+            .bind(py)
+            .getattr(intern!(py, "splines"))?
+            .call_method1(intern!(py, "new"), ("POLY",))?;
+        let pts = spline.getattr(intern!(py, "points"))?;
+        pts.call_method1(intern!(py, "add"), (points.len() - 1,))?;
+        for (i, p) in points.iter().enumerate() {
+            pts.get_item(i)?
+                .setattr(intern!(py, "co"), [p[0], p[1], p[2], 1.0])?;
+        }
+        spline.setattr(intern!(py, "use_cyclic_u"), cyclic)?;
+        Ok(())
+    }
+
+    fn add_bezier_spline(&self, py: Python, points: &[[f64; 3]], cyclic: bool) -> Result<()> {
+        if points.is_empty() {
+            return Err(BlError::ValueError(
+                "cannot add a spline with no points".to_string(),
+            ));
+        }
+        let spline = self
+            .bind(py)
+            .getattr(intern!(py, "splines"))?
+            .call_method1(intern!(py, "new"), ("BEZIER",))?;
+        let pts = spline.getattr(intern!(py, "bezier_points"))?;
+        pts.call_method1(intern!(py, "add"), (points.len() - 1,))?;
+        for (i, co) in points.iter().enumerate() {
+            let p = pts.get_item(i)?;
+            p.setattr(intern!(py, "handle_left_type"), "AUTO")?;
+            p.setattr(intern!(py, "handle_right_type"), "AUTO")?;
+            p.setattr(intern!(py, "co"), *co)?;
+        }
+        spline.setattr(intern!(py, "use_cyclic_u"), cyclic)?;
+        Ok(())
+    }
+
+    fn add_bezier_spline_with_handles(
+        &self,
+        py: Python,
+        points: &[BezierPoint],
+        cyclic: bool,
+    ) -> Result<()> {
+        if points.is_empty() {
+            return Err(BlError::ValueError(
+                "cannot add a spline with no points".to_string(),
+            ));
+        }
+        let spline = self
+            .bind(py)
+            .getattr(intern!(py, "splines"))?
+            .call_method1(intern!(py, "new"), ("BEZIER",))?;
+        let pts = spline.getattr(intern!(py, "bezier_points"))?;
+        pts.call_method1(intern!(py, "add"), (points.len() - 1,))?;
+        for (i, bp) in points.iter().enumerate() {
+            let p = pts.get_item(i)?;
+            p.setattr(intern!(py, "handle_left_type"), "FREE")?;
+            p.setattr(intern!(py, "handle_right_type"), "FREE")?;
+            p.setattr(intern!(py, "co"), bp.co)?;
+            p.setattr(intern!(py, "handle_left"), bp.handle_left)?;
+            p.setattr(intern!(py, "handle_right"), bp.handle_right)?;
+        }
+        spline.setattr(intern!(py, "use_cyclic_u"), cyclic)?;
+        Ok(())
+    }
+
+    fn to_object(&self, py: Python, name: &str) -> Result<Object> {
+        object_from_data(py, self.bind(py), name)
+    }
+}
+
+/// Ergonomic extension methods for the generated [`TextCurve`] newtype.
+///
+/// Text properties (`body`, `size`, `extrude`, `bevel_depth`, `align_x`, …) come from the generated
+/// [`TextCurveMethods`]/[`CurveMethods`] traits, not from here.
+pub trait TextCurveExt: Sized {
+    /// Creates a new text-curve data-block (`bpy.data.curves.new(name, 'FONT')`).
+    fn new(py: Python, name: &str) -> Result<Self>;
+    /// Creates a scene object wrapping this text curve and links it (`obj.type == 'FONT'`).
+    fn to_object(&self, py: Python, name: &str) -> Result<Object>;
+}
+
+impl TextCurveExt for TextCurve {
+    fn new(py: Python, name: &str) -> Result<TextCurve> {
+        Ok(py
+            .import(intern!(py, "bpy"))?
+            .getattr(intern!(py, "data"))?
+            .getattr(intern!(py, "curves"))?
+            .call_method1(intern!(py, "new"), (name, "FONT"))?
+            .extract()?)
+    }
+
+    fn to_object(&self, py: Python, name: &str) -> Result<Object> {
+        object_from_data(py, self.bind(py), name)
+    }
+}

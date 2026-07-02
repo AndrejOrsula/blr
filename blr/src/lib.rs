@@ -19,8 +19,8 @@ pub mod prelude {
     pub use crate::project::BlendProject;
     pub use crate::result::BlResult;
     pub use crate::types::{
-        CameraExt, LightExt, MaterialExt, MeshExt, MeshPrimitivesExt, ObjectExt,
-        ObjectPrimitivesExt, SceneExt, ViewLayerExt, WorldExt,
+        BezierPoint, CameraExt, CurveExt, LightExt, MaterialExt, MeshExt, MeshPrimitivesExt,
+        ObjectExt, ObjectPrimitivesExt, SceneExt, TextCurveExt, ViewLayerExt, WorldExt,
     };
     // Generated per-type method traits (the getters/setters) for the newtypes the ergonomics
     // above hand back, so `use blr::prelude::*` makes the full generated API usable on an obtained
@@ -31,9 +31,10 @@ pub mod prelude {
         version::{bpy_version, bpy_version_major, bpy_version_minor, bpy_version_patch},
     };
     pub use blr_sys::bpy::types::{
-        AreaLightMethods, CameraMethods, ConstraintMethods, IDMethods, LightMethods,
+        AreaLightMethods, CameraMethods, ConstraintMethods, CurveMethods, IDMethods, LightMethods,
         MaterialMethods, MeshMethods, ModifierMethods, ObjectMethods, PointLightMethods,
-        SceneMethods, SpotLightMethods, SunLightMethods, ViewLayerMethods, WorldMethods,
+        SceneMethods, SpotLightMethods, SunLightMethods, TextCurveMethods, ViewLayerMethods,
+        WorldMethods,
     };
     pub use blr_sys::PyObjectBase;
 }

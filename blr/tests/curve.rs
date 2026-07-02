@@ -1,0 +1,83 @@
+//! Runtime integration for the curve/text ergonomics slice: build a curve with splines and a text
+//! curve through the public API, turn each into a scene object, and assert the object types + a
+//! generated-setter round-trip.
+//!
+//! Like the other runtime-proof tests this is `#[ignore]`d because it needs a live embedded `bpy`;
+//! run it with `cargo test -p blr --features python -- --ignored` inside the bpy container.
+
+#[cfg(test)]
+mod tests {
+    use blr::prelude::*;
+    use blr::{Curve, TextCurve};
+    use pyo3::{intern, prelude::*};
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
+    fn curve_and_text() -> BlResult<()> {
+        Python::initialize();
+        Python::attach(|py| -> BlResult<()> {
+            let _blend = BlendProject::empty(py)?;
+
+            // Curve: poly + auto-bezier + explicit-bezier splines, plus a generated setter.
+            let curve = Curve::new(py, "Path")?;
+            curve.add_poly_spline(
+                py,
+                &[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [2.0, 1.0, 0.0]],
+                false,
+            )?;
+            curve.add_bezier_spline(
+                py,
+                &[[0.0, 0.0, 0.0], [1.0, 2.0, 0.0], [3.0, 0.0, 0.0]],
+                false,
+            )?;
+            curve.add_bezier_spline_with_handles(
+                py,
+                &[
+                    BezierPoint {
+                        co: [0.0, 0.0, 0.0],
+                        handle_left: [-1.0, 0.0, 0.0],
+                        handle_right: [1.0, 0.0, 0.0],
+                    },
+                    BezierPoint {
+                        co: [2.0, 0.0, 0.0],
+                        handle_left: [1.0, 0.0, 0.0],
+                        handle_right: [3.0, 0.0, 0.0],
+                    },
+                ],
+                false,
+            )?;
+            curve.set_bevel_depth(py, 0.1)?; // generated CurveMethods setter via prelude
+            let curve_obj = curve.to_object(py, "Path")?;
+            let ctype: String = curve_obj.bind(py).getattr(intern!(py, "type"))?.extract()?;
+            assert_eq!(ctype, "CURVE", "curve object type");
+            let n_splines = curve.bind(py).getattr(intern!(py, "splines"))?.len()?;
+            assert_eq!(n_splines, 3, "expected 3 splines, got {n_splines}");
+
+            // Never-panic guarantee: an empty points slice must yield BlError::ValueError (the
+            // guard protecting the len()-1 underflow), not a panic. Deterministic — the guard
+            // fires before any Python call.
+            assert!(
+                matches!(
+                    curve.add_poly_spline(py, &[], false),
+                    Err(BlError::ValueError(_))
+                ),
+                "empty poly points must yield BlError::ValueError"
+            );
+            assert!(
+                matches!(
+                    curve.add_bezier_spline(py, &[], false),
+                    Err(BlError::ValueError(_))
+                ),
+                "empty bezier points must yield BlError::ValueError"
+            );
+
+            // Text: create, set body via generated setter, make object.
+            let text = TextCurve::new(py, "Label")?;
+            text.set_body(py, "Hello")?; // generated TextCurveMethods setter via prelude
+            let text_obj = text.to_object(py, "Label")?;
+            let ttype: String = text_obj.bind(py).getattr(intern!(py, "type"))?.extract()?;
+            assert_eq!(ttype, "FONT", "text object type");
+            Ok(())
+        })
+    }
+}
