@@ -27,7 +27,7 @@ jobs:
   rustfmt:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt
@@ -47,7 +47,7 @@ jobs:
           - stable
           - beta
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.event_name == 'push'}}
@@ -139,12 +139,12 @@ jobs:
     env:
       PYO3_BINDGEN_PAT: ${{ secrets.PYO3_BINDGEN_PAT }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           path: blr
       - name: Check out pyo3_bindgen (drift source of truth)
         if: ${{ env.PYO3_BINDGEN_PAT != '' }}
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: AndrejOrsula/pyo3_bindgen
           ref: dev
@@ -175,7 +175,7 @@ jobs:
   deny:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: EmbarkStudios/cargo-deny-action@v1
         with:
           command: check bans licenses sources
@@ -190,7 +190,7 @@ jobs:
     env:
       CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
 
       ## Publish to crates.io
