@@ -70,6 +70,13 @@ mod tests {
                 ),
                 "empty bezier points must yield BlError::ValueError"
             );
+            assert!(
+                matches!(
+                    curve.add_bezier_spline_with_handles(py, &[], false),
+                    Err(BlError::ValueError(_))
+                ),
+                "empty explicit-handle bezier points must yield BlError::ValueError"
+            );
 
             // Text: create, set body via generated setter, make object.
             let text = TextCurve::new(py, "Label")?;

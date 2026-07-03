@@ -6,7 +6,9 @@ description = "Generated raw PyO3 bindings for Blender's Python API (bpy), emitt
 edition.workspace = true
 keywords.workspace = true
 license.workspace = true
-readme.workspace = true
+# Explicit (not workspace-inherited): the workspace `readme` points at the root README,
+# which documents `blr`; `blr_sys` ships its own so its crates.io page is correct.
+readme = "README.md"
 repository.workspace = true
 rust-version.workspace = true
 version.workspace = true
@@ -18,8 +20,9 @@ exclude = ["schema/", "tools/"]
 [dependencies]
 # Optional: the generated bindings call into pyo3 at runtime. Behind the `python`
 # feature so the crate (and the workspace) build without a Python toolchain.
-# NOTE: the pyo3 0.20 -> 0.29 + MSRV 1.83 bump (D11) lands with the blr reshape,
-# not with this scaffold; default features pull no pyo3.
+# Default features pull no pyo3, so the crate builds without a Python toolchain; the
+# generated bindings compile only under `python`. MSRV is 1.92 (matches the sibling
+# crates); the technical floor is 1.85 (nalgebra 0.35's edition-2024 dependency).
 #
 # `auto-initialize` is intentionally NOT inherited from the workspace here: pyo3's
 # build script hard-errors when `auto-initialize` is combined with a static-only

@@ -28,7 +28,7 @@ Add `blr` as a Rust dependency to your [`Cargo.toml`](https://doc.rust-lang.org/
 
 ```toml
 [dependencies]
-blr = { version = "0.1" }
+blr = { version = "0.2" }
 ```
 
 #### Features

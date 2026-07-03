@@ -1,0 +1,25 @@
+# Changelog
+
+All notable changes to this project are documented here. The format is based on
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [0.2.0] - unreleased
+
+### Changed
+
+- **Complete reshape to codegen-backed bindings.** `blr` is now a hand-written idiomatic
+  layer over `blr_sys`, a generated raw-binding crate emitted from a pinned Blender RNA
+  schema via `pyo3_bindgen`. This replaces the previous hand-curated single crate.
+- Target Blender **5.2 LTS** (was 3.6/4.x); runtime is Blender's bundled CPython 3.13.
+- Upgraded to **pyo3 0.29** (was 0.20); MSRV **1.92**.
+- `0.2.0` is a full break from the hand-written `0.1.0`; APIs are not source-compatible.
+
+### Added
+
+- Generated coverage of the `bpy` type/operator surface (`blr_sys`), plus hand ergonomics
+  for objects, meshes, curves/text, modifiers/constraints, scenes, materials, and `bmesh`.
+
+## blr_sys [0.1.0] - unreleased
+
+- Initial release of the generated raw bindings crate.

@@ -14,10 +14,10 @@ hand-edited**.
 
 ## Status
 
-`blr.rs` is currently a **placeholder**. Real generation is blocked on the
-`pyo3_bindgen` external schema-source change request (CR1, the `--ir` flag) — see
-`../../blr/docs/PYO3_BINDGEN_CHANGE_REQUESTS.md`. The validated `SchemaIr` is ready to
-feed the moment CR1 lands.
+`blr.rs` is the real generated artifact (~35 MB): the full `bpy` type/operator surface
+emitted from the pinned schema through `pyo3_bindgen`'s external schema-source seam
+(`--ir`). It is committed, shipped, and drift-checked. Regenerate it (never hand-edit) as
+below when re-pinning to a new Blender release.
 
 ## Regenerate
 
