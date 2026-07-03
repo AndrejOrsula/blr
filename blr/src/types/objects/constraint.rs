@@ -16,10 +16,11 @@ use pyo3::prelude::*;
 // (TrackToConstraintMethods, ...) are in the prelude.
 pub use blr_sys::bpy::types::{
     ArmatureConstraint, ChildOfConstraint, ClampToConstraint, CopyLocationConstraint,
-    CopyRotationConstraint, DampedTrackConstraint, FloorConstraint, FollowPathConstraint,
-    KinematicConstraint, LimitLocationConstraint, LockedTrackConstraint, PivotConstraint,
-    SplineIKConstraint, StretchToConstraint, TrackToConstraint, TrackToConstraint_track_axis,
-    TrackToConstraint_up_axis, TransformCacheConstraint,
+    CopyRotationConstraint, CopyScaleConstraint, CopyTransformsConstraint, DampedTrackConstraint,
+    FloorConstraint, FollowPathConstraint, KinematicConstraint, LimitDistanceConstraint,
+    LimitLocationConstraint, LimitRotationConstraint, LimitScaleConstraint, LockedTrackConstraint,
+    PivotConstraint, SplineIKConstraint, StretchToConstraint, TrackToConstraint,
+    TrackToConstraint_track_axis, TrackToConstraint_up_axis, TransformCacheConstraint,
 };
 
 /// Ergonomic subtype downcasts for the generated [`Constraint`] newtype.
@@ -58,6 +59,16 @@ pub trait ConstraintExt: Sized {
     /// Downcasts to the concrete [`SplineIKConstraint`] (spline-driven IK), erroring on any other
     /// constraint type.
     fn as_spline_ik(&self, py: Python) -> Result<SplineIKConstraint>;
+    /// Downcasts to the concrete [`CopyScaleConstraint`], erroring on any other constraint type.
+    fn as_copy_scale(&self, py: Python) -> Result<CopyScaleConstraint>;
+    /// Downcasts to the concrete [`CopyTransformsConstraint`], erroring on any other constraint type.
+    fn as_copy_transforms(&self, py: Python) -> Result<CopyTransformsConstraint>;
+    /// Downcasts to the concrete [`LimitDistanceConstraint`], erroring on any other constraint type.
+    fn as_limit_distance(&self, py: Python) -> Result<LimitDistanceConstraint>;
+    /// Downcasts to the concrete [`LimitRotationConstraint`], erroring on any other constraint type.
+    fn as_limit_rotation(&self, py: Python) -> Result<LimitRotationConstraint>;
+    /// Downcasts to the concrete [`LimitScaleConstraint`], erroring on any other constraint type.
+    fn as_limit_scale(&self, py: Python) -> Result<LimitScaleConstraint>;
 }
 
 impl ConstraintExt for Constraint {
@@ -123,5 +134,25 @@ impl ConstraintExt for Constraint {
 
     fn as_spline_ik(&self, py: Python) -> Result<SplineIKConstraint> {
         Ok(self.downcast::<SplineIKConstraint>(py)?)
+    }
+
+    fn as_copy_scale(&self, py: Python) -> Result<CopyScaleConstraint> {
+        Ok(self.downcast::<CopyScaleConstraint>(py)?)
+    }
+
+    fn as_copy_transforms(&self, py: Python) -> Result<CopyTransformsConstraint> {
+        Ok(self.downcast::<CopyTransformsConstraint>(py)?)
+    }
+
+    fn as_limit_distance(&self, py: Python) -> Result<LimitDistanceConstraint> {
+        Ok(self.downcast::<LimitDistanceConstraint>(py)?)
+    }
+
+    fn as_limit_rotation(&self, py: Python) -> Result<LimitRotationConstraint> {
+        Ok(self.downcast::<LimitRotationConstraint>(py)?)
+    }
+
+    fn as_limit_scale(&self, py: Python) -> Result<LimitScaleConstraint> {
+        Ok(self.downcast::<LimitScaleConstraint>(py)?)
     }
 }

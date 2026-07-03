@@ -191,4 +191,51 @@ mod tests {
             Ok(())
         })
     }
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
+    fn constraint_copy_limit() -> BlResult<()> {
+        Python::initialize();
+        Python::attach(|py| -> BlResult<()> {
+            let _blend = BlendProject::empty(py)?;
+
+            let obj = Object::new_mesh_primitive_cube(
+                py,
+                1.0,
+                true,
+                [0.0, 0.0, 0.0],
+                [0.0, 0.0, 0.0],
+                [1.0, 1.0, 1.0],
+            )?;
+
+            // CopyScale: add -> downcast (new accessor) -> subtype setter -> read back.
+            let copy_scale = obj
+                .add_constraint(py, Constraint_type::CopyScale)?
+                .as_copy_scale(py)?;
+            copy_scale.set_power(py, 0.5)?;
+            assert!(
+                (copy_scale.power(py)? - 0.5).abs() < 1e-6,
+                "copy_scale power round-trip"
+            );
+
+            // LimitDistance: exercise the inherited base setter through the downcast subtype.
+            let limit_distance = obj
+                .add_constraint(py, Constraint_type::LimitDistance)?
+                .as_limit_distance(py)?;
+            limit_distance.set_influence(py, 0.5)?;
+            assert!(
+                (limit_distance.influence(py)? - 0.5).abs() < 1e-6,
+                "limit_distance influence round-trip"
+            );
+
+            // Wrong-downcast contract for a new accessor.
+            assert!(
+                obj.add_constraint(py, Constraint_type::TrackTo)?
+                    .as_copy_scale(py)
+                    .is_err(),
+                "downcasting a TRACK_TO constraint to CopyScaleConstraint must fail"
+            );
+            Ok(())
+        })
+    }
 }
