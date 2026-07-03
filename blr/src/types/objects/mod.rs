@@ -18,9 +18,11 @@ pub use blr_sys::bpy::types::{
 };
 pub use camera::{Camera, CameraExt, Camera_type};
 pub use constraint::{
-    ChildOfConstraint, ConstraintExt, CopyLocationConstraint, CopyRotationConstraint,
-    FollowPathConstraint, KinematicConstraint, LimitLocationConstraint, TrackToConstraint,
-    TrackToConstraint_track_axis, TrackToConstraint_up_axis,
+    ArmatureConstraint, ChildOfConstraint, ClampToConstraint, ConstraintExt,
+    CopyLocationConstraint, CopyRotationConstraint, DampedTrackConstraint, FloorConstraint,
+    FollowPathConstraint, KinematicConstraint, LimitLocationConstraint, LockedTrackConstraint,
+    PivotConstraint, SplineIKConstraint, StretchToConstraint, TrackToConstraint,
+    TrackToConstraint_track_axis, TrackToConstraint_up_axis, TransformCacheConstraint,
 };
 pub use light::{AreaLight, Light, LightExt, PointLight, SpotLight, SunLight};
 pub use mesh::MeshExt;

@@ -15,9 +15,11 @@ use pyo3::prelude::*;
 // `blr::types::*` without importing from `blr_sys`. The subtype method traits
 // (TrackToConstraintMethods, ...) are in the prelude.
 pub use blr_sys::bpy::types::{
-    ChildOfConstraint, CopyLocationConstraint, CopyRotationConstraint, FollowPathConstraint,
-    KinematicConstraint, LimitLocationConstraint, TrackToConstraint, TrackToConstraint_track_axis,
-    TrackToConstraint_up_axis,
+    ArmatureConstraint, ChildOfConstraint, ClampToConstraint, CopyLocationConstraint,
+    CopyRotationConstraint, DampedTrackConstraint, FloorConstraint, FollowPathConstraint,
+    KinematicConstraint, LimitLocationConstraint, LockedTrackConstraint, PivotConstraint,
+    SplineIKConstraint, StretchToConstraint, TrackToConstraint, TrackToConstraint_track_axis,
+    TrackToConstraint_up_axis, TransformCacheConstraint,
 };
 
 /// Ergonomic subtype downcasts for the generated [`Constraint`] newtype.
@@ -37,6 +39,25 @@ pub trait ConstraintExt: Sized {
     /// Downcasts to the concrete [`KinematicConstraint`] (Inverse Kinematics / IK), erroring on any
     /// other constraint type.
     fn as_kinematic(&self, py: Python) -> Result<KinematicConstraint>;
+    /// Downcasts to the concrete [`DampedTrackConstraint`], erroring on any other constraint type.
+    fn as_damped_track(&self, py: Python) -> Result<DampedTrackConstraint>;
+    /// Downcasts to the concrete [`LockedTrackConstraint`], erroring on any other constraint type.
+    fn as_locked_track(&self, py: Python) -> Result<LockedTrackConstraint>;
+    /// Downcasts to the concrete [`FloorConstraint`], erroring on any other constraint type.
+    fn as_floor(&self, py: Python) -> Result<FloorConstraint>;
+    /// Downcasts to the concrete [`StretchToConstraint`], erroring on any other constraint type.
+    fn as_stretch_to(&self, py: Python) -> Result<StretchToConstraint>;
+    /// Downcasts to the concrete [`PivotConstraint`], erroring on any other constraint type.
+    fn as_pivot(&self, py: Python) -> Result<PivotConstraint>;
+    /// Downcasts to the concrete [`ClampToConstraint`], erroring on any other constraint type.
+    fn as_clamp_to(&self, py: Python) -> Result<ClampToConstraint>;
+    /// Downcasts to the concrete [`ArmatureConstraint`], erroring on any other constraint type.
+    fn as_armature(&self, py: Python) -> Result<ArmatureConstraint>;
+    /// Downcasts to the concrete [`TransformCacheConstraint`], erroring on any other constraint type.
+    fn as_transform_cache(&self, py: Python) -> Result<TransformCacheConstraint>;
+    /// Downcasts to the concrete [`SplineIKConstraint`] (spline-driven IK), erroring on any other
+    /// constraint type.
+    fn as_spline_ik(&self, py: Python) -> Result<SplineIKConstraint>;
 }
 
 impl ConstraintExt for Constraint {
@@ -66,5 +87,41 @@ impl ConstraintExt for Constraint {
 
     fn as_kinematic(&self, py: Python) -> Result<KinematicConstraint> {
         Ok(self.downcast::<KinematicConstraint>(py)?)
+    }
+
+    fn as_damped_track(&self, py: Python) -> Result<DampedTrackConstraint> {
+        Ok(self.downcast::<DampedTrackConstraint>(py)?)
+    }
+
+    fn as_locked_track(&self, py: Python) -> Result<LockedTrackConstraint> {
+        Ok(self.downcast::<LockedTrackConstraint>(py)?)
+    }
+
+    fn as_floor(&self, py: Python) -> Result<FloorConstraint> {
+        Ok(self.downcast::<FloorConstraint>(py)?)
+    }
+
+    fn as_stretch_to(&self, py: Python) -> Result<StretchToConstraint> {
+        Ok(self.downcast::<StretchToConstraint>(py)?)
+    }
+
+    fn as_pivot(&self, py: Python) -> Result<PivotConstraint> {
+        Ok(self.downcast::<PivotConstraint>(py)?)
+    }
+
+    fn as_clamp_to(&self, py: Python) -> Result<ClampToConstraint> {
+        Ok(self.downcast::<ClampToConstraint>(py)?)
+    }
+
+    fn as_armature(&self, py: Python) -> Result<ArmatureConstraint> {
+        Ok(self.downcast::<ArmatureConstraint>(py)?)
+    }
+
+    fn as_transform_cache(&self, py: Python) -> Result<TransformCacheConstraint> {
+        Ok(self.downcast::<TransformCacheConstraint>(py)?)
+    }
+
+    fn as_spline_ik(&self, py: Python) -> Result<SplineIKConstraint> {
+        Ok(self.downcast::<SplineIKConstraint>(py)?)
     }
 }

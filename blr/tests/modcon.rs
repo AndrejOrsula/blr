@@ -134,4 +134,61 @@ mod tests {
             Ok(())
         })
     }
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
+    fn constraint_subtype_batch2() -> BlResult<()> {
+        Python::initialize();
+        Python::attach(|py| -> BlResult<()> {
+            let _blend = BlendProject::empty(py)?;
+
+            let obj = Object::new_mesh_primitive_cube(
+                py,
+                1.0,
+                true,
+                [0.0, 0.0, 0.0],
+                [0.0, 0.0, 0.0],
+                [1.0, 1.0, 1.0],
+            )?;
+
+            // Floor: add -> downcast (new accessor) -> subtype setter -> read back.
+            let floor = obj
+                .add_constraint(py, Constraint_type::Floor)?
+                .as_floor(py)?;
+            floor.set_offset(py, 0.25)?;
+            assert!(
+                (floor.offset(py)? - 0.25).abs() < 1e-6,
+                "floor offset round-trip"
+            );
+
+            // StretchTo: another subtype-specific setter.
+            let stretch = obj
+                .add_constraint(py, Constraint_type::StretchTo)?
+                .as_stretch_to(py)?;
+            stretch.set_rest_length(py, 2.0)?;
+            assert!(
+                (stretch.rest_length(py)? - 2.0).abs() < 1e-6,
+                "stretch_to rest_length round-trip"
+            );
+
+            // DampedTrack: exercise the inherited base setter through the downcast subtype.
+            let damped = obj
+                .add_constraint(py, Constraint_type::DampedTrack)?
+                .as_damped_track(py)?;
+            damped.set_influence(py, 0.5)?;
+            assert!(
+                (damped.influence(py)? - 0.5).abs() < 1e-6,
+                "damped_track influence round-trip"
+            );
+
+            // Wrong-downcast contract for a new accessor.
+            assert!(
+                obj.add_constraint(py, Constraint_type::TrackTo)?
+                    .as_floor(py)
+                    .is_err(),
+                "downcasting a TRACK_TO constraint to FloorConstraint must fail"
+            );
+            Ok(())
+        })
+    }
 }
