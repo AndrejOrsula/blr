@@ -19,8 +19,9 @@ pub mod prelude {
     pub use crate::project::BlendProject;
     pub use crate::result::BlResult;
     pub use crate::types::{
-        BezierPoint, CameraExt, CurveExt, LightExt, MaterialExt, MeshExt, MeshPrimitivesExt,
-        ObjectExt, ObjectPrimitivesExt, SceneExt, TextCurveExt, ViewLayerExt, WorldExt,
+        BezierPoint, CameraExt, ConstraintExt, CurveExt, LightExt, MaterialExt, MeshExt,
+        MeshPrimitivesExt, ModifierExt, ObjectExt, ObjectPrimitivesExt, SceneExt, TextCurveExt,
+        ViewLayerExt, WorldExt,
     };
     // Generated per-type method traits (the getters/setters) for the newtypes the ergonomics
     // above hand back, so `use blr::prelude::*` makes the full generated API usable on an obtained
@@ -31,10 +32,13 @@ pub mod prelude {
         version::{bpy_version, bpy_version_major, bpy_version_minor, bpy_version_patch},
     };
     pub use blr_sys::bpy::types::{
-        AreaLightMethods, CameraMethods, ConstraintMethods, CurveMethods, IDMethods, LightMethods,
-        MaterialMethods, MeshMethods, ModifierMethods, ObjectMethods, PointLightMethods,
-        SceneMethods, SpotLightMethods, SunLightMethods, TextCurveMethods, ViewLayerMethods,
-        WorldMethods,
+        AreaLightMethods, ArrayModifierMethods, BevelModifierMethods, CameraMethods,
+        ChildOfConstraintMethods, ConstraintMethods, CopyLocationConstraintMethods,
+        CopyRotationConstraintMethods, CurveMethods, FollowPathConstraintMethods, IDMethods,
+        LightMethods, LimitLocationConstraintMethods, MaterialMethods, MeshMethods,
+        MirrorModifierMethods, ModifierMethods, ObjectMethods, PointLightMethods, SceneMethods,
+        SolidifyModifierMethods, SpotLightMethods, SubsurfModifierMethods, SunLightMethods,
+        TextCurveMethods, TrackToConstraintMethods, ViewLayerMethods, WorldMethods,
     };
     pub use blr_sys::PyObjectBase;
 }

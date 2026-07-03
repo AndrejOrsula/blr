@@ -5,8 +5,10 @@
 //! [`object`], [`mesh`] and [`primitives`], implemented as extension traits over the generated
 //! [`Object`] / [`Mesh`] newtypes.
 pub mod camera;
+pub mod constraint;
 pub mod light;
 pub mod mesh;
+pub mod modifier;
 pub mod object;
 pub mod primitives;
 
@@ -15,7 +17,15 @@ pub use blr_sys::bpy::types::{
     Object_type,
 };
 pub use camera::{Camera, CameraExt, Camera_type};
+pub use constraint::{
+    ChildOfConstraint, ConstraintExt, CopyLocationConstraint, CopyRotationConstraint,
+    FollowPathConstraint, LimitLocationConstraint, TrackToConstraint, TrackToConstraint_track_axis,
+    TrackToConstraint_up_axis,
+};
 pub use light::{AreaLight, Light, LightExt, PointLight, SpotLight, SunLight};
 pub use mesh::MeshExt;
+pub use modifier::{
+    ArrayModifier, BevelModifier, MirrorModifier, ModifierExt, SolidifyModifier, SubsurfModifier,
+};
 pub use object::ObjectExt;
 pub use primitives::{MeshPrimitivesExt, ObjectPrimitivesExt};
