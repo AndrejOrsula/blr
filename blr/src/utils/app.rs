@@ -1,3 +1,4 @@
+//! Utilities for locating and configuring the Blender application binary.
 use crate::{bpy, error::BlError, result::Result};
 use pyo3::Python;
 

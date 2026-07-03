@@ -1,3 +1,4 @@
+//! Runtime checks that the `bpy` environment meets version requirements.
 use crate::{error::BlError, result::Result, utils::version::bpy_version};
 use pyo3::{types::PyModule, Python};
 use semver::{Version, VersionReq};

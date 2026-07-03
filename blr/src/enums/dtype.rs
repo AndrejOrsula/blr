@@ -1,23 +1,38 @@
+//! Blender node-socket data type enum.
 use crate::{result::Result, BlError};
 use std::fmt;
 
-/// Wrapper around option for certain functions (unofficial)
+/// Blender node-socket data type used in geometry-node and shader-node operations.
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Dtype {
+    /// Boolean socket type.
     Boolean,
+    /// Collection socket type.
     Collection,
+    /// Custom (plugin-defined) socket type.
     Custom,
+    /// Geometry socket type.
     Geometry,
+    /// Image socket type.
     Image,
+    /// Integer socket type.
     Int,
+    /// Material socket type.
     Material,
+    /// Object socket type.
     Object,
+    /// RGBA color socket type.
     Rgba,
+    /// Shader socket type.
     Shader,
+    /// String socket type.
     String,
+    /// Texture socket type.
     Texture,
+    /// Float value socket type.
     Value,
+    /// 3D vector socket type.
     Vector,
 }
 

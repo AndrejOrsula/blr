@@ -10,7 +10,9 @@ use pyo3::{intern, prelude::*, types::PyDict};
 /// Which elements [`BMesh::bevel`] operates on (`bmesh.ops.bevel(affect=…)`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Affect {
+    /// Bevel edges.
     Edges,
+    /// Bevel vertices.
     Vertices,
 }
 
@@ -26,12 +28,20 @@ impl Affect {
 /// The removal mode for [`BMesh::delete`] (`bmesh.ops.delete(context=…)`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeleteContext {
+    /// Delete vertices and any connected edges and faces.
     Verts,
+    /// Delete edges; connected faces are also removed.
     Edges,
+    /// Delete faces, plus any edges and vertices left unused by their removal
+    /// (contrast [`DeleteContext::FacesOnly`], which keeps all edges and vertices).
     Faces,
+    /// Delete edges and all connected faces.
     EdgesFaces,
+    /// Delete faces only; edges and vertices remain.
     FacesOnly,
+    /// Delete faces but keep boundary edges.
     FacesKeepBoundary,
+    /// Delete only tagged elements.
     TaggedOnly,
 }
 
@@ -52,10 +62,15 @@ impl DeleteContext {
 /// The quad-splitting method for [`BMesh::triangulate`] (`triangulate(quad_method=…)`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QuadMethod {
+    /// Shortest-diagonal split for best visual quality.
     Beauty,
+    /// Split each quad along its first diagonal (fixed direction).
     Fixed,
+    /// Split each quad along its second diagonal (alternating).
     Alternate,
+    /// Split along the shortest edge of each quad.
     ShortEdge,
+    /// Split along the longest edge of each quad.
     LongEdge,
 }
 
@@ -74,7 +89,9 @@ impl QuadMethod {
 /// The ngon-splitting method for [`BMesh::triangulate`] (`triangulate(ngon_method=…)`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NgonMethod {
+    /// Fan-split triangulation tuned for visual quality.
     Beauty,
+    /// Ear-clipping triangulation.
     EarClip,
 }
 

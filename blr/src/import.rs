@@ -1,4 +1,9 @@
 //! Utilities for importing models and scenes.
+//!
+//! The importer structs derive `IntoBuilder`, whose generated `builder()`/`configure()`
+//! methods cannot carry doc comments; this module-scoped allow waives `missing_docs`
+//! enforcement here. The structs, fields, and format enums are still documented.
+#![allow(missing_docs)]
 
 use crate::{bpy, enums::DirectionXYZ, error::BlError, macros::enum_wrap_inner_fn, result::Result};
 use builder_derive_more::IntoBuilder;
@@ -15,7 +20,12 @@ macro_rules! to_kwargs {
     }};
 }
 
+/// Common interface for all Blender import formats.
+///
+/// Each concrete importer implements this trait, which is then used by [`BlendImporter`] and
+/// [`crate::BlendProject`] to dispatch to the correct Blender operator.
 pub trait BlendImport: Sized {
+    /// File extensions recognized by this importer (lowercase, without the leading dot).
     const EXTENSIONS: &'static [&'static str];
 
     /// The `(bpy.ops module, operator)` pair, or an error for formats with no Blender 5.2 operator.
@@ -25,6 +35,7 @@ pub trait BlendImport: Sized {
     /// by [`import`](Self::import)).
     fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>>;
 
+    /// Imports from `filepath` using this importer's configuration.
     fn import(self, filepath: impl AsRef<Path>) -> Result<()> {
         let filepath = filepath.as_ref();
         self.check_import_filepath(filepath)?;
@@ -40,6 +51,7 @@ pub trait BlendImport: Sized {
         Ok(())
     }
 
+    /// Validates that `filepath` points to an existing file; called internally by [`import`](Self::import).
     fn check_import_filepath(&self, filepath: impl AsRef<Path>) -> Result<()> {
         let filepath = filepath.as_ref();
         if !filepath.is_file() {
@@ -53,20 +65,37 @@ pub trait BlendImport: Sized {
     }
 }
 
+/// Type-erased importer; wraps one of the concrete `*Importer` types.
+///
+/// Construct via [`BlendImporter::from_filepath_extension`] to auto-select the right format, or
+/// construct a variant directly to configure specific options.
 pub enum BlendImporter {
+    /// Alembic importer.
     Abc(AbcImporter),
+    /// COLLADA importer (unsupported in Blender 5.2).
     Dae(DaeImporter),
+    /// FBX importer.
     Fbx(FbxImporter),
+    /// glTF 2.0 importer (`.gltf` or `.glb`).
     Gltf(GltfImporter),
+    /// Wavefront OBJ importer.
     Obj(ObjImporter),
+    /// Stanford PLY importer.
     Ply(PlyImporter),
+    /// STL importer.
     Stl(StlImporter),
+    /// SVG curve importer.
     Svg(SvgImporter),
+    /// Universal Scene Description importer.
     Usd(UsdImporter),
+    /// X3D importer (unsupported in Blender 5.2).
     X3d(X3dImporter),
 }
 
 impl BlendImporter {
+    /// Constructs a default importer for `filepath` based on its file extension.
+    ///
+    /// Returns an error if the extension is missing or does not map to a supported format.
     pub fn from_filepath_extension(filepath: impl AsRef<Path>) -> Result<Self> {
         let filepath = filepath.as_ref();
         match filepath.extension() {
@@ -122,7 +151,10 @@ impl BlendImporter {
     }
 
     enum_wrap_inner_fn! {
-        { pub fn import(self, filepath: impl AsRef<Path>) -> Result<()> }
+        {
+            /// Imports from `filepath`, dispatching to the wrapped importer.
+            pub fn import(self, filepath: impl AsRef<Path>) -> Result<()>
+        }
         for [
             Self::Abc, Self::Dae, Self::Fbx, Self::Gltf, Self::Obj,
             Self::Ply, Self::Stl, Self::Svg, Self::Usd, Self::X3d,
@@ -131,17 +163,24 @@ impl BlendImporter {
 }
 
 /// <https://docs.blender.org/api/latest/bpy.ops.wm.html>
+#[allow(missing_docs)] // `IntoBuilder` generates `builder()` which cannot be documented in source
 #[derive(Debug, Clone, Builder, IntoBuilder)]
 #[builder(default, build_fn(private, name = "fallible_build", error = "BlError"))]
 pub struct AbcImporter {
+    /// Scale factor applied to imported geometry.
     pub scale: f32,
+    /// Set the scene frame range from the Alembic file.
     pub set_frame_range: bool,
+    /// Validate imported meshes (slower but checks for invalid topology).
     pub validate_meshes: bool,
+    /// Always add a Mesh Sequence Cache modifier even for non-animated meshes.
     pub always_add_cache_reader: bool,
+    /// Treat the file path as the first file in a sequence.
     pub is_sequence: bool,
 }
 
 impl AbcImporterBuilder {
+    /// Builds an [`AbcImporter`] from the current builder state.
     #[must_use]
     pub fn build(&self) -> AbcImporter {
         self.fallible_build().unwrap_or_else(|_| unreachable!())
@@ -183,19 +222,28 @@ impl BlendImport for AbcImporter {
 }
 
 /// <https://docs.blender.org/api/latest/bpy.ops.wm.html>
+#[allow(missing_docs)] // `IntoBuilder` generates `builder()` which cannot be documented in source
 #[derive(Debug, Clone, Builder, IntoBuilder)]
 #[builder(default, build_fn(private, name = "fallible_build", error = "BlError"))]
 pub struct DaeImporter {
+    /// Convert units from the source file.
     pub import_units: bool,
+    /// Import custom normals.
     pub custom_normals: bool,
+    /// Fix object orientation from non-standard COLLADA exporters.
     pub fix_orientation: bool,
+    /// Detect bone chains.
     pub find_chains: bool,
+    /// Auto-connect bones.
     pub auto_connect: bool,
+    /// Minimum number of joints in a chain.
     pub min_chain_length: u32,
+    /// Preserve bind-pose information.
     pub keep_bind_info: bool,
 }
 
 impl DaeImporterBuilder {
+    /// Builds a [`DaeImporter`] from the current builder state.
     #[must_use]
     pub fn build(&self) -> DaeImporter {
         self.fallible_build().unwrap_or_else(|_| unreachable!())
@@ -232,34 +280,57 @@ impl BlendImport for DaeImporter {
 }
 
 /// <https://docs.blender.org/api/latest/bpy.ops.import_scene.html>
+#[allow(missing_docs)] // `IntoBuilder` generates `builder()` which cannot be documented in source
 #[derive(Debug, Clone, Builder, IntoBuilder)]
 #[builder(default, build_fn(private, name = "fallible_build", error = "BlError"))]
 pub struct FbxImporter {
+    /// Apply a manual axis conversion (requires `axis_forward`/`axis_up`).
     pub use_manual_orientation: bool,
+    /// Global scale factor.
     pub global_scale: f32,
+    /// Bake space-transform matrices into the keyframe data.
     pub bake_space_transform: bool,
+    /// Import custom normals from the FBX file.
     pub use_custom_normals: bool,
+    /// Vertex-color layer type (`"SRGB"`, `"LINEAR"`).
     #[builder(setter(into))]
     pub colors_type: String,
+    /// Search adjacent directories for missing texture images.
     pub use_image_search: bool,
+    /// Handle alpha-channel textures as decals.
     pub use_alpha_decals: bool,
+    /// Offset for decal polygons.
     pub decal_offset: f32,
+    /// Import animations.
     pub use_anim: bool,
+    /// Frame offset applied to imported animation.
     pub anim_offset: f32,
+    /// Import FBX subdivision surfaces.
     pub use_subsurf: bool,
+    /// Import custom properties.
     pub use_custom_props: bool,
+    /// Import enum custom properties as strings.
     pub use_custom_props_enum_as_string: bool,
+    /// Ignore the leaf bones added by some FBX exporters.
     pub ignore_leaf_bones: bool,
+    /// Force connecting all children to their parent bones.
     pub force_connect_children: bool,
+    /// Automatically orient bones based on their children.
     pub automatic_bone_orientation: bool,
+    /// Primary bone axis.
     pub primary_bone_axis: DirectionXYZ,
+    /// Secondary bone axis.
     pub secondary_bone_axis: DirectionXYZ,
+    /// Apply pre/post rotation attributes.
     pub use_prepost_rot: bool,
+    /// Forward axis (used when `use_manual_orientation` is `true`).
     pub axis_forward: DirectionXYZ,
+    /// Up axis (used when `use_manual_orientation` is `true`).
     pub axis_up: DirectionXYZ,
 }
 
 impl FbxImporterBuilder {
+    /// Builds an [`FbxImporter`] from the current builder state.
     #[must_use]
     pub fn build(&self) -> FbxImporter {
         self.fallible_build().unwrap_or_else(|_| unreachable!())
@@ -333,21 +404,29 @@ impl BlendImport for FbxImporter {
 }
 
 /// <https://docs.blender.org/api/latest/bpy.ops.import_scene.html>
+#[allow(missing_docs)] // `IntoBuilder` generates `builder()` which cannot be documented in source
 #[derive(Debug, Clone, Builder, IntoBuilder)]
 #[builder(default, build_fn(private, name = "fallible_build", error = "BlError"))]
 pub struct GltfImporter {
+    /// Lighting mode for PBR conversion (`"SPEC"`, `"COMPAT"`, `"RAW"`).
     #[builder(setter(into))]
     pub export_import_convert_lighting_mode: String,
+    /// Pack imported image textures into the blend file.
     pub import_pack_images: bool,
+    /// Merge vertices with identical positions.
     pub merge_vertices: bool,
+    /// Shading mode (`"NORMALS"`, `"FLAT"`, `"SMOOTH"`).
     #[builder(setter(into))]
     pub import_shading: String,
+    /// Bone orientation heuristic (`"BLENDER"`, `"TEMPERANCE"`, `"FORTUNE"`).
     #[builder(setter(into))]
     pub bone_heuristic: String,
+    /// Guess the original bind pose from the animation.
     pub guess_original_bind_pose: bool,
 }
 
 impl GltfImporterBuilder {
+    /// Builds a [`GltfImporter`] from the current builder state.
     #[must_use]
     pub fn build(&self) -> GltfImporter {
         self.fallible_build().unwrap_or_else(|_| unreachable!())
@@ -391,20 +470,30 @@ impl BlendImport for GltfImporter {
 }
 
 /// <https://docs.blender.org/api/latest/bpy.ops.import_scene.html>
+#[allow(missing_docs)] // `IntoBuilder` generates `builder()` which cannot be documented in source
 #[derive(Debug, Clone, Builder, IntoBuilder)]
 #[builder(default, build_fn(private, name = "fallible_build", error = "BlError"))]
 pub struct ObjImporter {
+    /// Global scale factor.
     pub global_scale: f32,
+    /// Clamp the maximum size of imported geometry (0 = no clamp).
     pub clamp_size: f32,
+    /// Forward axis for the imported coordinate system.
     pub forward_axis: DirectionXYZ,
+    /// Up axis for the imported coordinate system.
     pub up_axis: DirectionXYZ,
+    /// Split each OBJ object into a separate Blender object.
     pub use_split_objects: bool,
+    /// Split each OBJ group into a separate Blender object.
     pub use_split_groups: bool,
+    /// Import vertex groups.
     pub import_vertex_groups: bool,
+    /// Validate imported meshes.
     pub validate_meshes: bool,
 }
 
 impl ObjImporterBuilder {
+    /// Builds an [`ObjImporter`] from the current builder state.
     #[must_use]
     pub fn build(&self) -> ObjImporter {
         self.fallible_build().unwrap_or_else(|_| unreachable!())
@@ -456,6 +545,7 @@ impl BlendImport for ObjImporter {
 }
 
 /// <https://docs.blender.org/api/latest/bpy.ops.import_mesh.html>
+#[allow(missing_docs)] // `IntoBuilder` generates `builder()` which cannot be documented in source
 #[derive(Debug, Clone, Builder, IntoBuilder, Default)]
 #[builder(default, build_fn(private, name = "fallible_build", error = "BlError"))]
 pub struct PlyImporter {}
@@ -473,17 +563,24 @@ impl BlendImport for PlyImporter {
 }
 
 /// <https://docs.blender.org/api/latest/bpy.ops.import_mesh.html>
+#[allow(missing_docs)] // `IntoBuilder` generates `builder()` which cannot be documented in source
 #[derive(Debug, Clone, Builder, IntoBuilder)]
 #[builder(default, build_fn(private, name = "fallible_build", error = "BlError"))]
 pub struct StlImporter {
+    /// Global scale factor.
     pub global_scale: f32,
+    /// Apply the scene unit scale when importing.
     pub use_scene_unit: bool,
+    /// Use the normal vectors stored in the STL file instead of computing them.
     pub use_facet_normal: bool,
+    /// Forward axis for the imported coordinate system.
     pub forward_axis: DirectionXYZ,
+    /// Up axis for the imported coordinate system.
     pub up_axis: DirectionXYZ,
 }
 
 impl StlImporterBuilder {
+    /// Builds an [`StlImporter`] from the current builder state.
     #[must_use]
     pub fn build(&self) -> StlImporter {
         self.fallible_build().unwrap_or_else(|_| unreachable!())
@@ -521,6 +618,7 @@ impl BlendImport for StlImporter {
 }
 
 /// <https://docs.blender.org/api/latest/bpy.ops.import_curve.html>
+#[allow(missing_docs)] // `IntoBuilder` generates `builder()` which cannot be documented in source
 #[derive(Debug, Clone, Builder, IntoBuilder, Default)]
 #[builder(default, build_fn(private, name = "fallible_build", error = "BlError"))]
 pub struct SvgImporter {}
@@ -538,44 +636,73 @@ impl BlendImport for SvgImporter {
 }
 
 /// <https://docs.blender.org/api/latest/bpy.ops.wm.html>
+#[allow(missing_docs)] // `IntoBuilder` generates `builder()` which cannot be documented in source
 #[derive(Debug, Clone, Builder, IntoBuilder)]
 #[builder(default, build_fn(private, name = "fallible_build", error = "BlError"))]
 pub struct UsdImporter {
+    /// Scale factor applied to imported geometry.
     pub scale: f32,
+    /// Set the scene frame range from the USD file.
     pub set_frame_range: bool,
+    /// Import cameras.
     pub import_cameras: bool,
+    /// Import curves.
     pub import_curves: bool,
+    /// Import lights.
     pub import_lights: bool,
+    /// Import materials.
     pub import_materials: bool,
+    /// Import meshes.
     pub import_meshes: bool,
+    /// Import volumes.
     pub import_volumes: bool,
+    /// Import USD shapes (sphere, cube, etc.) as meshes.
     pub import_shapes: bool,
+    /// Import subdivision surface data.
     pub import_subdivision: bool,
+    /// Use object instancing for USD instances.
     pub support_scene_instancing: bool,
+    /// Import only visible prims.
     pub import_visible_only: bool,
+    /// Create a Blender collection for the imported hierarchy.
     pub create_collection: bool,
+    /// Import UV sets.
     pub read_mesh_uvs: bool,
+    /// Import vertex color sets.
     pub read_mesh_colors: bool,
+    /// Import only prims whose path contains this string (empty = all).
     #[builder(setter(into))]
     pub prim_path_mask: String,
+    /// Import prims with purpose 'guide'.
     pub import_guide: bool,
+    /// Import prims with purpose 'proxy'.
     pub import_proxy: bool,
+    /// Import prims with purpose 'render'.
     pub import_render: bool,
+    /// Import all materials even if no mesh references them.
     pub import_all_materials: bool,
+    /// Convert `UsdPreviewSurface` shaders to Blender materials.
     pub import_usd_preview: bool,
+    /// Set the Blender material blend mode from the USD preview surface opacity.
     pub set_material_blend: bool,
+    /// Scaling factor for imported light intensities.
     pub light_intensity_scale: f32,
+    /// How to handle material name collisions (`"MAKE_UNIQUE"`, `"REFERENCE_EXISTING"`).
     #[builder(setter(into))]
     pub mtl_name_collision_mode: String,
+    /// Texture import mode (`"IMPORT_PACK"`, `"IMPORT_COPY"`, `"IMPORT_NONE"`).
     #[builder(setter(into))]
     pub import_textures_mode: String,
+    /// Directory to copy textures into when `import_textures_mode` is `"IMPORT_COPY"`.
     #[builder(setter(into))]
     pub import_textures_dir: String,
+    /// How to handle texture name collisions (`"USE_EXISTING"`, `"OVERWRITE"`).
     #[builder(setter(into))]
     pub tex_name_collision_mode: String,
 }
 
 impl UsdImporterBuilder {
+    /// Builds a [`UsdImporter`] from the current builder state.
     #[must_use]
     pub fn build(&self) -> UsdImporter {
         self.fallible_build().unwrap_or_else(|_| unreachable!())
@@ -661,14 +788,18 @@ impl BlendImport for UsdImporter {
 }
 
 /// <https://docs.blender.org/api/latest/bpy.ops.import_scene.html>
+#[allow(missing_docs)] // `IntoBuilder` generates `builder()` which cannot be documented in source
 #[derive(Debug, Clone, Builder, IntoBuilder)]
 #[builder(default, build_fn(private, name = "fallible_build", error = "BlError"))]
 pub struct X3dImporter {
+    /// Forward axis for the imported coordinate system.
     pub axis_forward: DirectionXYZ,
+    /// Up axis for the imported coordinate system.
     pub axis_up: DirectionXYZ,
 }
 
 impl X3dImporterBuilder {
+    /// Builds an [`X3dImporter`] from the current builder state.
     #[must_use]
     pub fn build(&self) -> X3dImporter {
         self.fallible_build().unwrap_or_else(|_| unreachable!())

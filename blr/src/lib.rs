@@ -1,6 +1,35 @@
-//! Rust bindings for the Python API of Blender.
+//! Idiomatic Rust bindings for [Blender](https://www.blender.org)'s Python API (`bpy`).
+//!
+//! # Crate split
+//!
+//! `blr` is the hand-written idiomatic layer. The raw generated bindings live in the companion
+//! crate [`blr_sys`](https://crates.io/crates/blr_sys). Most users only need `blr`; `blr_sys`
+//! is re-exported for advanced access to the generated getter/setter traits.
+//!
+//! # Requirements
+//!
+//! Blender's bundled CPython interpreter (CPython 3.13 as shipped with Blender 5.2 LTS) must be
+//! reachable at runtime. `pyo3` links against it; no standalone Python installation is needed.
+//!
+//! # Features
+//!
+//! - **`glam`** — enables [`math::glam_conv`] with `glam` (f64) conversion helpers for
+//!   vectors, quaternions, and matrices.
+//!
+//! # Example
+//!
+//! ```no_run
+//! use blr::prelude::*;
+//!
+//! pyo3::Python::attach(|py| -> BlResult<()> {
+//!     let project = BlendProject::empty(py)?;
+//!     // ... drive bpy through the ergonomic extension traits ...
+//!     Ok(())
+//! })
+//! .unwrap();
+//! ```
 #![cfg_attr(docsrs, feature(doc_cfg))]
-// PORT (pyo3 0.29 + blr_sys): modules are re-enabled chunk-by-chunk as they are ported.
+#![warn(missing_docs)]
 pub mod bmesh;
 pub mod bpy;
 pub mod enums;
@@ -15,13 +44,15 @@ pub mod utils;
 pub mod prelude {
     pub use crate::bmesh::{Affect, BMesh, BmGeom, BmVert, DeleteContext, NgonMethod, QuadMethod};
     pub use crate::bpy;
+    pub use crate::enums::{OriginCenter, OriginType};
     pub use crate::error::BlError;
     pub use crate::project::BlendProject;
     pub use crate::result::BlResult;
     pub use crate::types::{
-        BezierPoint, CameraExt, ConstraintExt, CurveExt, LightExt, MaterialExt, MeshExt,
-        MeshPrimitivesExt, ModifierExt, ObjectExt, ObjectPrimitivesExt, SceneExt, TextCurveExt,
-        ViewLayerExt, WorldExt,
+        BezierPoint, CameraExt, ConstraintExt, Constraint_type, CurveExt,
+        ImageFormatSettings_file_format, LightExt, Light_type, MaterialExt, MeshExt,
+        MeshPrimitivesExt, ModifierExt, Modifier_type, ObjectExt, ObjectPrimitivesExt, Object_mode,
+        SceneExt, TempOverride, TextCurveExt, ViewLayerExt, WorldExt,
     };
     // Generated per-type method traits (the getters/setters) for the newtypes the ergonomics
     // above hand back, so `use blr::prelude::*` makes the full generated API usable on an obtained

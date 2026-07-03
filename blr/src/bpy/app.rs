@@ -8,45 +8,55 @@ fn app(py: Python<'_>) -> Result<Bound<'_, PyAny>> {
     Ok(py.import(intern!(py, "bpy"))?.getattr(intern!(py, "app"))?)
 }
 
+/// `bpy.app.binary_path` — absolute path to the Blender executable.
 pub fn binary_path(py: Python) -> Result<PathBuf> {
     Ok(app(py)?.getattr(intern!(py, "binary_path"))?.extract()?)
 }
 
+/// Sets `bpy.app.binary_path` to `path`.
 pub fn set_binary_path(py: Python, path: &Path) -> Result<()> {
     app(py)?.setattr(intern!(py, "binary_path"), path)?;
     Ok(())
 }
 
+/// `bpy.app.tempdir` — temporary directory in use for this session.
 pub fn tempdir(py: Python) -> Result<PathBuf> {
     Ok(app(py)?.getattr(intern!(py, "tempdir"))?.extract()?)
 }
 
+/// `bpy.app.background` — `true` when Blender runs without a GUI (background mode).
 pub fn background(py: Python) -> Result<bool> {
     Ok(app(py)?.getattr(intern!(py, "background"))?.extract()?)
 }
 
+/// `bpy.app.factory_startup` — `true` when Blender started with `--factory-startup`.
 pub fn factory_startup(py: Python) -> Result<bool> {
     Ok(app(py)?
         .getattr(intern!(py, "factory_startup"))?
         .extract()?)
 }
 
+/// `bpy.app.version_cycle` — build status string, e.g. `"release"`, `"alpha"`, or `"beta"`.
 pub fn version_cycle(py: Python) -> Result<String> {
     Ok(app(py)?.getattr(intern!(py, "version_cycle"))?.extract()?)
 }
 
+/// `bpy.app.version_string` — version as a human-readable string, e.g. `"5.2.0"`.
 pub fn version_string(py: Python) -> Result<String> {
     Ok(app(py)?.getattr(intern!(py, "version_string"))?.extract()?)
 }
 
+/// `bpy.app.version` — Blender version as `[major, minor, patch]`.
 pub fn version(py: Python) -> Result<[u8; 3]> {
     Ok(app(py)?.getattr(intern!(py, "version"))?.extract()?)
 }
 
+/// `bpy.app.version_file` — version of the `.blend` file currently loaded, as `[major, minor, patch]`.
 pub fn version_file(py: Python) -> Result<[u8; 3]> {
     Ok(app(py)?.getattr(intern!(py, "version_file"))?.extract()?)
 }
 
+/// `bpy.app.build_options` — raw `bpy.app.build_options` module (compile-time feature flags).
 pub fn build_options(py: Python<'_>) -> Result<Bound<'_, PyAny>> {
     Ok(app(py)?.getattr(intern!(py, "build_options"))?)
 }

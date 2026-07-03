@@ -1,12 +1,16 @@
+//! Alignment option for Blender operator arguments.
 use crate::{result::Result, BlError};
 use std::fmt;
 
-/// Wrapper around option for certain functions (unofficial)
+/// Alignment of a newly-created or transformed object relative to a reference frame.
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Alignment {
+    /// Align to the 3D cursor.
     Cursor,
+    /// Align to the current viewport view.
     View,
+    /// Align to the world (global) axes.
     World,
 }
 

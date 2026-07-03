@@ -12,6 +12,7 @@ pub mod context_manifest;
 pub mod utils;
 
 // Generated entry point + newtypes from `blr_sys`.
+/// Re-export of `blr_sys::bpy::data` — `bpy.data` access (data-blocks, collections, etc.).
 pub use blr_sys::bpy::data;
 pub use blr_sys::bpy::types::*;
 

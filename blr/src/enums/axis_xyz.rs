@@ -1,12 +1,16 @@
+//! Wrapper for the Blender XYZ-axis enum.
 use crate::{result::Result, BlError};
 use std::fmt;
 
-/// Wrapper around <https://docs.blender.org/api/latest/bpy_types_enum_items/axis_xyz_items.html>
+/// One of the three cardinal axes; wraps <https://docs.blender.org/api/latest/bpy_types_enum_items/axis_xyz_items.html>.
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AxisXYZ {
+    /// The X axis.
     X,
+    /// The Y axis.
     Y,
+    /// The Z axis.
     Z,
 }
 

@@ -1,11 +1,14 @@
+//! Center-point reference for the `object.origin_set` operator.
 use crate::{result::Result, BlError};
 use std::fmt;
 
-/// Wrapper around option for certain functions (unofficial)
+/// Reference point used to compute the new origin when calling `object.origin_set`.
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OriginCenter {
+    /// Use the center of the object's bounding box.
     Bounds,
+    /// Use the median position of the object's geometry elements.
     Median,
 }
 

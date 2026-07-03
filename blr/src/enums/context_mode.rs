@@ -1,36 +1,64 @@
+//! Blender context (editor) mode enum.
 use crate::{result::Result, BlError};
 use std::fmt;
 
-/// Wrapper around <https://docs.blender.org/api/latest/bpy_types_enum_items/context_mode_items.html>
+/// Active context mode of a 3D viewport; wraps <https://docs.blender.org/api/latest/bpy_types_enum_items/context_mode_items.html>.
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ContextMode {
+    /// Edit mode for armature objects.
     EditArmature,
+    /// Edit mode for legacy curve objects.
     EditCurve,
+    /// Edit mode for hair curve objects.
     EditCurves,
+    /// Edit mode for legacy Grease Pencil objects.
     EditGpencil,
+    /// Edit mode for Grease Pencil objects (Blender 4.x+).
     EditGreasePencil,
+    /// Edit mode for lattice objects.
     EditLattice,
+    /// Edit mode for mesh objects.
     EditMesh,
+    /// Edit mode for metaball objects.
     EditMetaball,
+    /// Edit mode for point cloud objects.
     EditPointcloud,
+    /// Edit mode for NURBS surface objects.
     EditSurface,
+    /// Edit mode for text (font) objects.
     EditText,
+    /// Standard object mode.
     Object,
+    /// Draw mode for legacy Grease Pencil objects.
     PaintGpencil,
+    /// Draw mode for Grease Pencil objects (Blender 4.x+).
     PaintGreasePencil,
+    /// Texture paint mode.
     PaintTexture,
+    /// Vertex paint mode.
     PaintVertex,
+    /// Weight paint mode.
     PaintWeight,
+    /// Particle edit mode.
     Particle,
+    /// Pose mode for armature objects.
     Pose,
+    /// Sculpt mode for mesh objects.
     Sculpt,
+    /// Sculpt mode for hair curve objects.
     SculptCurves,
+    /// Sculpt mode for legacy Grease Pencil objects.
     SculptGpencil,
+    /// Sculpt mode for Grease Pencil objects (Blender 4.x+).
     SculptGreasePencil,
+    /// Vertex paint mode for legacy Grease Pencil objects.
     VertexGpencil,
+    /// Vertex paint mode for Grease Pencil objects (Blender 4.x+).
     VertexGreasePencil,
+    /// Weight paint mode for legacy Grease Pencil objects.
     WeightGpencil,
+    /// Weight paint mode for Grease Pencil objects (Blender 4.x+).
     WeightGreasePencil,
 }
 

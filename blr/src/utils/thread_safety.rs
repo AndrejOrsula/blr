@@ -1,3 +1,4 @@
+//! Thread-safety enforcement for the `bpy` interpreter.
 use std::sync::Mutex;
 
 /// Static that indicates the thread in which the Python API of Blender is instantiated.

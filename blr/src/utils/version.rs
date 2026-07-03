@@ -1,3 +1,4 @@
+//! `bpy` version query helpers.
 use crate::{bpy, result::Result};
 use pyo3::Python;
 use semver::Version;

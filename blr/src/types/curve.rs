@@ -1,7 +1,7 @@
 //! Ergonomics for the generated [`Curve`] and [`TextCurve`] data-blocks.
 //!
 //! Thin extension traits for the multi-step operations (create a data-block, build splines, make a
-//! scene object); scalar properties come from the generated [`CurveMethods`]/[`TextCurveMethods`]
+//! scene object); scalar properties come from the generated `CurveMethods`/`TextCurveMethods`
 //! traits, so bring those into scope (e.g. via the prelude) to set `bevel_depth`, `body`, etc.
 use crate::{error::BlError, result::Result};
 use blr_sys::bpy::types::Object;
@@ -14,8 +14,11 @@ pub use blr_sys::bpy::types::{Curve, Curve_dimensions, TextCurve, TextCurve_alig
 /// A single bezier control point: its position and both handle positions.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BezierPoint {
+    /// The control point position in 3D space.
     pub co: [f64; 3],
+    /// The left (incoming) Bezier handle position in 3D space.
     pub handle_left: [f64; 3],
+    /// The right (outgoing) Bezier handle position in 3D space.
     pub handle_right: [f64; 3],
 }
 
@@ -39,7 +42,7 @@ fn object_from_data<'py>(py: Python<'py>, data: &Bound<'py, PyAny>, name: &str) 
 /// Ergonomic extension methods for the generated [`Curve`] newtype.
 ///
 /// Display properties (`dimensions`, `resolution_u`, `bevel_depth`, `extrude`, `fill_mode`) come
-/// from the generated [`CurveMethods`] trait, not from here.
+/// from the generated `CurveMethods` trait, not from here.
 pub trait CurveExt: Sized {
     /// Creates a new, empty curve data-block (`bpy.data.curves.new(name, 'CURVE')`).
     fn new(py: Python, name: &str) -> Result<Self>;
@@ -147,7 +150,7 @@ impl CurveExt for Curve {
 /// Ergonomic extension methods for the generated [`TextCurve`] newtype.
 ///
 /// Text properties (`body`, `size`, `extrude`, `bevel_depth`, `align_x`, …) come from the generated
-/// [`TextCurveMethods`]/[`CurveMethods`] traits, not from here.
+/// `TextCurveMethods`/`CurveMethods` traits, not from here.
 pub trait TextCurveExt: Sized {
     /// Creates a new text-curve data-block (`bpy.data.curves.new(name, 'FONT')`).
     fn new(py: Python, name: &str) -> Result<Self>;

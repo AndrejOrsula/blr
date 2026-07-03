@@ -1,14 +1,20 @@
+//! Origin-set operation type for `object.origin_set`.
 use crate::{result::Result, BlError};
 use std::fmt;
 
-/// Wrapper around option for certain functions (unofficial)
+/// Specifies the target location for the `object.origin_set` operator.
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OriginType {
+    /// Move the geometry to the current origin, keeping the origin fixed.
     GeometryOrigin,
+    /// Move the origin to the center of mass (surface).
     OriginCenterOfMass,
+    /// Move the origin to the center of mass (volume).
     OriginCenterOfVolume,
+    /// Move the origin to the 3D cursor position.
     OriginCursor,
+    /// Move the origin to the geometric center of the object's data.
     OriginGeometry,
 }
 

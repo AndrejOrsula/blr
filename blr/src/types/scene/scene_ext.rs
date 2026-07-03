@@ -51,7 +51,7 @@ pub trait SceneExt: Sized {
     /// has none (factory-empty scenes have no world). Useful before configuring the environment.
     ///
     /// To assign the scene's active (rendered) camera, use the generated
-    /// [`SceneMethods::set_camera`](blr_sys::bpy::types::SceneMethods::set_camera) (in the prelude).
+    /// [`SceneMethods::set_camera`] (in the prelude).
     fn ensure_world(&self, py: Python) -> Result<World>;
 }
 

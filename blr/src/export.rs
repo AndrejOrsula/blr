@@ -1,4 +1,9 @@
 //! Utilities for exporting models and scenes.
+//!
+//! The exporter structs derive `IntoBuilder`, whose generated `builder()`/`configure()`
+//! methods cannot carry doc comments; this module-scoped allow waives `missing_docs`
+//! enforcement here. The structs, fields, and format enums are still documented.
+#![allow(missing_docs)]
 
 use crate::{bpy, enums::DirectionXYZ, error::BlError, macros::enum_wrap_inner_fn, result::Result};
 use builder_derive_more::IntoBuilder;
@@ -19,9 +24,15 @@ macro_rules! to_kwargs {
     }};
 }
 
+/// Common interface for all Blender export formats.
+///
+/// Each concrete exporter implements this trait, which is then used by [`BlendExporter`] and
+/// [`crate::BlendProject`] to dispatch to the correct Blender operator.
 pub trait BlendExport: Sized {
+    /// File extensions recognized by this exporter (lowercase, without the leading dot).
     const EXTENSIONS: &'static [&'static str];
 
+    /// Returns the canonical file extension for this exporter (e.g. `"abc"`, `"fbx"`).
     fn extension(&self) -> &str;
 
     /// The `(bpy.ops module, operator)` pair, or an error for formats with no Blender 5.2 operator.
@@ -31,6 +42,9 @@ pub trait BlendExport: Sized {
     /// by [`export`](Self::export)).
     fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>>;
 
+    /// Exports the current scene to `filepath` using this exporter's configuration.
+    ///
+    /// If `filepath` has no extension, the canonical extension is appended automatically.
     fn export(self, filepath: impl AsRef<Path>) -> Result<PathBuf> {
         let filepath = self.check_export_filepath(filepath)?;
         let (module, operator) = self.operator()?;
@@ -45,6 +59,10 @@ pub trait BlendExport: Sized {
         Ok(filepath)
     }
 
+    /// Validates and normalises `filepath`; called internally by [`export`](Self::export).
+    ///
+    /// Returns an error if the path is empty, is a directory, or has an unrecognised extension.
+    /// If the path has no extension the canonical one is appended.
     fn check_export_filepath(&self, filepath: impl AsRef<Path>) -> Result<PathBuf> {
         let filepath = filepath.as_ref();
 
@@ -81,19 +99,35 @@ pub trait BlendExport: Sized {
     }
 }
 
+/// Type-erased exporter; wraps one of the concrete `*Exporter` types.
+///
+/// Construct via [`BlendExporter::from_filepath_extension`] to auto-select the right format, or
+/// construct a variant directly to configure specific options.
 pub enum BlendExporter {
+    /// Alembic exporter.
     Abc(AbcExporter),
+    /// COLLADA exporter (unsupported in Blender 5.2).
     Dae(DaeExporter),
+    /// FBX exporter.
     Fbx(FbxExporter),
+    /// glTF 2.0 exporter (`.gltf` or `.glb`).
     Gltf(GltfExporter),
+    /// Wavefront OBJ exporter.
     Obj(ObjExporter),
+    /// Stanford PLY exporter.
     Ply(PlyExporter),
+    /// STL exporter.
     Stl(StlExporter),
+    /// Universal Scene Description exporter.
     Usd(UsdExporter),
+    /// X3D exporter (unsupported in Blender 5.2).
     X3d(X3dExporter),
 }
 
 impl BlendExporter {
+    /// Constructs a default exporter for `filepath` based on its file extension.
+    ///
+    /// Returns an error if the extension is missing or does not map to a supported format.
     pub fn from_filepath_extension(filepath: impl AsRef<Path>) -> Result<Self> {
         let filepath = filepath.as_ref();
         match filepath.extension() {
@@ -150,7 +184,10 @@ impl BlendExporter {
     }
 
     enum_wrap_inner_fn! {
-        { pub fn extension(&self) -> &str }
+        {
+            /// Returns the canonical file extension for this export format (e.g. `"abc"`, `"fbx"`).
+            pub fn extension(&self) -> &str
+        }
         for [
             Self::Abc, Self::Dae, Self::Fbx, Self::Gltf, Self::Obj,
             Self::Ply, Self::Stl, Self::Usd, Self::X3d,
@@ -158,7 +195,10 @@ impl BlendExporter {
     }
 
     enum_wrap_inner_fn! {
-        { pub fn export(self, filepath: impl AsRef<Path>) -> Result<PathBuf> }
+        {
+            /// Exports the scene to `filepath`, dispatching to the wrapped exporter.
+            pub fn export(self, filepath: impl AsRef<Path>) -> Result<PathBuf>
+        }
         for [
             Self::Abc, Self::Dae, Self::Fbx, Self::Gltf, Self::Obj,
             Self::Ply, Self::Stl, Self::Usd, Self::X3d,
@@ -167,43 +207,73 @@ impl BlendExporter {
 }
 
 /// <https://docs.blender.org/api/latest/bpy.ops.wm.html>
+#[allow(missing_docs)] // `IntoBuilder` generates `builder()` which cannot be documented in source
 #[derive(Debug, Clone, Builder, IntoBuilder)]
 #[builder(default, build_fn(private, name = "fallible_build", error = "BlError"))]
 pub struct AbcExporter {
+    /// First frame to export; pass `i32::MIN` to inherit the scene start frame.
     pub start: i32,
+    /// Last frame to export; pass `i32::MAX` to inherit the scene end frame.
     pub end: i32,
+    /// Transform samples per frame (subframe precision for object transforms).
     pub xsamples: u32,
+    /// Geometry samples per frame (subframe precision for deforming meshes).
     pub gsamples: u32,
+    /// Shutter-open fraction of a frame (motion-blur start, relative to frame).
     pub sh_open: f32,
+    /// Shutter-close fraction of a frame (motion-blur end, relative to frame).
     pub sh_close: f32,
+    /// Export only selected objects.
     pub selected: bool,
+    /// Flatten the hierarchy into a single layer (write all objects at root level).
     pub flatten: bool,
+    /// Export UV coordinates.
     pub uvs: bool,
+    /// Optimise UV coordinates by packing them before export.
     pub packuv: bool,
+    /// Export vertex/face normals.
     pub normals: bool,
+    /// Export vertex colors.
     pub vcolors: bool,
+    /// Export original (undeformed) coordinates.
     pub orcos: bool,
+    /// Export face sets.
     pub face_sets: bool,
+    /// Use the Alembic subdivision schema for subdivision surfaces.
     pub subdiv_schema: bool,
+    /// Apply subdivision modifiers before export.
     pub apply_subdiv: bool,
+    /// Export curves and NURBS as triangulated meshes.
     pub curves_as_mesh: bool,
+    /// Use Alembic object instancing.
     pub use_instancing: bool,
+    /// Scale factor applied to all exported geometry.
     pub global_scale: f32,
+    /// Triangulate meshes before export.
     pub triangulate: bool,
+    /// Quad triangulation method (matches `bmesh.ops.triangulate quad_method` values).
     #[builder(setter(into))]
     pub quad_method: String,
+    /// N-gon triangulation method (matches `bmesh.ops.triangulate ngon_method` values).
     #[builder(setter(into))]
     pub ngon_method: String,
+    /// Export hair particle systems.
     pub export_hair: bool,
+    /// Export particle systems.
     pub export_particles: bool,
+    /// Export custom (ID) properties.
     pub export_custom_properties: bool,
+    /// Run the export as a background job.
     pub as_background_job: bool,
+    /// Dependency-graph evaluation mode; `"RENDER"` or `"VIEWPORT"`.
     #[builder(setter(into))]
     pub evaluation_mode: String,
+    /// Initialise the export frame range from the scene range.
     pub init_scene_frame_range: bool,
 }
 
 impl AbcExporterBuilder {
+    /// Builds an [`AbcExporter`] from the current builder state.
     #[must_use]
     pub fn build(&self) -> AbcExporter {
         self.fallible_build().unwrap_or_else(|_| unreachable!())
@@ -295,49 +365,83 @@ impl BlendExport for AbcExporter {
 }
 
 /// <https://docs.blender.org/api/latest/bpy.ops.wm.html>
+#[allow(missing_docs)] // `IntoBuilder` generates `builder()` which cannot be documented in source
 #[derive(Debug, Clone, Builder, IntoBuilder)]
 #[builder(default, build_fn(private, name = "fallible_build", error = "BlError"))]
 pub struct DaeExporter {
+    /// Active COLLADA export UI section.
     #[builder(setter(into))]
     pub prop_bc_export_ui_section: String,
+    /// Apply mesh modifiers before export.
     pub apply_modifiers: bool,
+    /// Mesh type ID for export.
     pub export_mesh_type: u32,
+    /// Mesh type selection string (`"view"` or `"render"`).
     #[builder(setter(into))]
     pub export_mesh_type_selection: String,
+    /// Forward axis for the exported coordinate system.
     pub export_global_forward_selection: DirectionXYZ,
+    /// Up axis for the exported coordinate system.
     pub export_global_up_selection: DirectionXYZ,
+    /// Apply the axis orientation to exported geometry.
     pub apply_global_orientation: bool,
+    /// Export only selected objects.
     pub selected: bool,
+    /// Include children of selected objects.
     pub include_children: bool,
+    /// Include armatures.
     pub include_armatures: bool,
+    /// Include shape keys.
     pub include_shapekeys: bool,
+    /// Export only deform bones.
     pub deform_bones_only: bool,
+    /// Include animations.
     pub include_animations: bool,
+    /// Include all actions, not just the active one.
     pub include_all_actions: bool,
+    /// Animation type: `"sample"` (baked) or `"keys"` (keyframed).
     #[builder(setter(into))]
     pub export_animation_type_selection: String,
+    /// Frame sampling rate for baked animations.
     pub sampling_rate: u32,
+    /// Preserve smooth interpolation on exported animation curves.
     pub keep_smooth_curves: bool,
+    /// Export only actual keyframe times (no baked samples between them).
     pub keep_keyframes: bool,
+    /// Export constant-valued curves.
     pub keep_flat_curves: bool,
+    /// Export only the active UV map.
     pub active_uv_only: bool,
+    /// Copy textures next to the exported file.
     pub use_texture_copies: bool,
+    /// Triangulate meshes before export.
     pub triangulate: bool,
+    /// Use object instantiation.
     pub use_object_instantiation: bool,
+    /// Use the Blender COLLADA profile.
     pub use_blender_profile: bool,
+    /// Sort exported objects by name.
     pub sort_by_name: bool,
+    /// Object transformation type ID.
     pub export_object_transformation_type: u32,
+    /// Object transformation representation: `"matrix"` or `"decomposed"`.
     #[builder(setter(into))]
     pub export_object_transformation_type_selection: String,
+    /// Animation transformation type ID.
     pub export_animation_transformation_type: u32,
+    /// Animation transformation representation: `"matrix"` or `"decomposed"`.
     #[builder(setter(into))]
     pub export_animation_transformation_type_selection: String,
+    /// Export for OpenSim.
     pub open_sim: bool,
+    /// Limit floating-point precision to 6 decimal places.
     pub limit_precision: bool,
+    /// Export bind-pose information.
     pub keep_bind_info: bool,
 }
 
 impl DaeExporterBuilder {
+    /// Builds a [`DaeExporter`] from the current builder state.
     #[must_use]
     pub fn build(&self) -> DaeExporter {
         self.fallible_build().unwrap_or_else(|_| unreachable!())
@@ -403,57 +507,97 @@ impl BlendExport for DaeExporter {
 }
 
 /// <https://docs.blender.org/api/latest/bpy.ops.export_scene.html>
+#[allow(missing_docs)] // `IntoBuilder` generates `builder()` which cannot be documented in source
 #[derive(Debug, Clone, Builder, IntoBuilder)]
 #[builder(default, build_fn(private, name = "fallible_build", error = "BlError"))]
 pub struct FbxExporter {
+    /// Export only the selection.
     pub use_selection: bool,
+    /// Export only visible objects.
     pub use_visible: bool,
+    /// Export only objects in the active collection.
     pub use_active_collection: bool,
+    /// Global scale factor.
     pub global_scale: f32,
+    /// Apply the scene unit scale to exported geometry.
     pub apply_unit_scale: bool,
+    /// Scale options (`"FBX_SCALE_NONE"`, `"FBX_SCALE_UNITS"`, etc.).
     #[builder(setter(into))]
     pub apply_scale_options: String,
+    /// Apply a space transform to make the FBX axis match Blender.
     pub use_space_transform: bool,
+    /// Bake the space transform into the FBX data.
     pub bake_space_transform: bool,
+    /// Object types to export (`"MESH"`, `"ARMATURE"`, `"CAMERA"`, etc.).
     #[builder(setter(into))]
     pub object_types: std::collections::HashSet<String>,
+    /// Apply mesh modifiers before export.
     pub use_mesh_modifiers: bool,
+    /// Use render-level modifier settings.
     pub use_mesh_modifiers_render: bool,
+    /// Mesh smoothing export mode (`"OFF"`, `"FACE"`, `"EDGE"`).
     #[builder(setter(into))]
     pub mesh_smooth_type: String,
+    /// Vertex-color layer type to export (`"SRGB"`, `"LINEAR"`).
     #[builder(setter(into))]
     pub colors_type: String,
+    /// Export the active vertex-color layer first.
     pub prioritize_active_color: bool,
+    /// Export subdivision surface modifiers.
     pub use_subsurf: bool,
+    /// Export loose mesh edges.
     pub use_mesh_edges: bool,
+    /// Export tangent and binormal vectors.
     pub use_tspace: bool,
+    /// Triangulate meshes before export.
     pub use_triangles: bool,
+    /// Export custom properties.
     pub use_custom_props: bool,
+    /// Append a leaf bone to each bone chain.
     pub add_leaf_bones: bool,
+    /// Primary bone axis.
     pub primary_bone_axis: DirectionXYZ,
+    /// Secondary bone axis.
     pub secondary_bone_axis: DirectionXYZ,
+    /// Export only deform bones.
     pub use_armature_deform_only: bool,
+    /// FBX node type for armatures (`"NULL"`, `"ROOT"`, `"LIMBNODE"`).
     #[builder(setter(into))]
     pub armature_nodetype: String,
+    /// Bake (sample) animations on export.
     pub bake_anim: bool,
+    /// Bake all bones, not just deform bones.
     pub bake_anim_use_all_bones: bool,
+    /// Bake from NLA strips.
     pub bake_anim_use_nla_strips: bool,
+    /// Bake from all actions.
     pub bake_anim_use_all_actions: bool,
+    /// Force keys at the start and end of each baked range.
     pub bake_anim_force_startend_keying: bool,
+    /// Frame step for baked animation sampling.
     pub bake_anim_step: f32,
+    /// Simplification factor for baked animation curves (0 = none, 1 = max).
     pub bake_anim_simplify_factor: f32,
+    /// How to write paths in the file (`"AUTO"`, `"ABSOLUTE"`, etc.).
     #[builder(setter(into))]
     pub path_mode: String,
+    /// Copy and embed textures into the FBX file.
     pub embed_textures: bool,
+    /// Batch export mode (`"OFF"`, `"SCENE"`, `"COLLECTION"`, etc.).
     #[builder(setter(into))]
     pub batch_mode: String,
+    /// Write each batch item into its own directory.
     pub use_batch_own_dir: bool,
+    /// Write file metadata (author, copyright).
     pub use_metadata: bool,
+    /// Forward axis for the exported coordinate system.
     pub axis_forward: DirectionXYZ,
+    /// Up axis for the exported coordinate system.
     pub axis_up: DirectionXYZ,
 }
 
 impl FbxExporterBuilder {
+    /// Builds an [`FbxExporter`] from the current builder state.
     #[must_use]
     pub fn build(&self) -> FbxExporter {
         self.fallible_build().unwrap_or_else(|_| unreachable!())
@@ -572,88 +716,154 @@ impl BlendExport for FbxExporter {
 }
 
 /// <https://docs.blender.org/api/latest/bpy.ops.export_scene.html>
+#[allow(missing_docs)] // `IntoBuilder` generates `builder()` which cannot be documented in source
 #[derive(Debug, Clone, Builder, IntoBuilder)]
 #[builder(default, build_fn(private, name = "fallible_build", error = "BlError"))]
 pub struct GltfExporter {
+    /// Lighting mode for PBR conversion (`"SPEC"`, `"COMPAT"`, `"RAW"`).
     #[builder(setter(into))]
     pub export_import_convert_lighting_mode: String,
+    /// Unique identifier for the glTF generator entry.
     #[builder(setter(into))]
     pub gltf_export_id: String,
+    /// Output format: `"GLB"` (binary) or `"GLTF_EMBEDDED"` (JSON with embedded data).
     #[builder(setter(into))]
     pub export_format: String,
+    /// Active UI tab at export time (internal; no effect on output).
     #[builder(setter(into))]
     pub ui_tab: String,
+    /// Copyright string embedded in the glTF asset metadata.
     #[builder(setter(into))]
     pub export_copyright: String,
+    /// Texture image format (`"AUTO"`, `"JPEG"`, `"WEBP"`, `"PNG"`).
     #[builder(setter(into))]
     pub export_image_format: String,
+    /// Subdirectory (relative to the export path) for texture files.
     #[builder(setter(into))]
     pub export_texture_dir: String,
+    /// JPEG quality for texture compression (0–100).
     pub export_jpeg_quality: u32,
+    /// Keep original image files instead of re-encoding them.
     pub export_keep_originals: bool,
+    /// Export UV texture coordinates.
     pub export_texcoords: bool,
+    /// Export vertex normals.
     pub export_normals: bool,
+    /// Enable Draco mesh compression.
     pub export_draco_mesh_compression_enable: bool,
+    /// Draco compression level (0–10).
     pub export_draco_mesh_compression_level: u32,
+    /// Draco position quantization bits.
     pub export_draco_position_quantization: u32,
+    /// Draco normal quantization bits.
     pub export_draco_normal_quantization: u32,
+    /// Draco UV quantization bits.
     pub export_draco_texcoord_quantization: u32,
+    /// Draco color quantization bits.
     pub export_draco_color_quantization: u32,
+    /// Draco generic quantization bits.
     pub export_draco_generic_quantization: u32,
+    /// Export tangent vectors.
     pub export_tangents: bool,
+    /// Material export mode (`"EXPORT"`, `"PLACEHOLDER"`, `"NONE"`).
     #[builder(setter(into))]
     pub export_materials: String,
+    /// Export original PBR specular instead of converting to metallic-roughness.
     pub export_original_specular: bool,
+    /// Vertex-color export mode (`"MATERIAL"`, `"ACTIVE"`, `"NONE"`).
     #[builder(setter(into))]
     pub export_vertex_color: String,
+    /// Export mesh attributes.
     pub export_attributes: bool,
+    /// Export loose mesh edges.
     pub use_mesh_edges: bool,
+    /// Export loose mesh vertices.
     pub use_mesh_vertices: bool,
+    /// Export cameras.
     pub export_cameras: bool,
+    /// Export only selected objects.
     pub use_selection: bool,
+    /// Export only visible objects.
     pub use_visible: bool,
+    /// Export only renderable objects.
     pub use_renderable: bool,
+    /// Export the active collection and all nested collections.
     pub use_active_collection_with_nested: bool,
+    /// Export only the active collection.
     pub use_active_collection: bool,
+    /// Export the active scene only.
     pub use_active_scene: bool,
+    /// Export custom properties as glTF extras.
     pub export_extras: bool,
+    /// Export with Y-up convention (glTF standard).
     pub export_yup: bool,
+    /// Apply transforms before export.
     pub export_apply: bool,
+    /// Export animations.
     pub export_animations: bool,
+    /// Limit animation export to the scene frame range.
     pub export_frame_range: bool,
+    /// Frame step for animation sampling.
     pub export_frame_step: u32,
+    /// Force sampling of all animated values even if keyframed.
     pub export_force_sampling: bool,
+    /// Animation export mode (`"ACTIONS"`, `"ACTIVE_ACTIONS"`, `"NLA_TRACKS"`, `"SCENE"`).
     #[builder(setter(into))]
     pub export_animation_mode: String,
+    /// Name for the merged animation when exporting NLA strips.
     #[builder(setter(into))]
     pub export_nla_strips_merged_animation_name: String,
+    /// Export deform bones only.
     pub export_def_bones: bool,
+    /// Flatten bone hierarchy in the exported skin.
     pub export_hierarchy_flatten_bones: bool,
+    /// Optimise animation size by removing redundant keyframes.
     pub export_optimize_animation_size: bool,
+    /// Keep armature animation even after optimisation.
     pub export_optimize_animation_keep_anim_armature: bool,
+    /// Keep object animation even after optimisation.
     pub export_optimize_animation_keep_anim_object: bool,
+    /// Behaviour for negative frames (`"SLIDE"` shifts to frame 0, `"CLIP"` drops them).
     #[builder(setter(into))]
     pub export_negative_frame: String,
+    /// Slide the animation start to frame 0.
     pub export_anim_slide_to_zero: bool,
+    /// Bake animation before export.
     pub export_bake_animation: bool,
+    /// Merge all animation data onto a single armature.
     pub export_anim_single_armature: bool,
+    /// Reset pose bones to their rest pose before baking.
     pub export_reset_pose_bones: bool,
+    /// Export the object at its current frame position rather than rest pose.
     pub export_current_frame: bool,
+    /// Export the armature in its rest position.
     pub export_rest_position_armature: bool,
+    /// Split scene animations per object.
     pub export_anim_scene_split_object: bool,
+    /// Export skin (armature) data.
     pub export_skins: bool,
+    /// Export all bone influences, not just the top 4.
     pub export_all_influences: bool,
+    /// Export shape key (morph target) data.
     pub export_morph: bool,
+    /// Export normals for morph targets.
     pub export_morph_normal: bool,
+    /// Export tangents for morph targets.
     pub export_morph_tangent: bool,
+    /// Export shape key animation.
     pub export_morph_animation: bool,
+    /// Reset shape key data to zero after export.
     pub export_morph_reset_sk_data: bool,
+    /// Export lights using the `KHR_lights_punctual` extension.
     pub export_lights: bool,
+    /// Export NLA strips as separate animations.
     pub export_nla_strips: bool,
+    /// Persist the export settings to the blend file.
     pub will_save_settings: bool,
 }
 
 impl GltfExporterBuilder {
+    /// Builds a [`GltfExporter`] from the current builder state.
     #[must_use]
     pub fn build(&self) -> GltfExporter {
         self.fallible_build().unwrap_or_else(|_| unreachable!())
@@ -820,37 +1030,62 @@ impl BlendExport for GltfExporter {
 }
 
 /// <https://docs.blender.org/api/latest/bpy.ops.export_scene.html>
+#[allow(missing_docs)] // `IntoBuilder` generates `builder()` which cannot be documented in source
 #[derive(Debug, Clone, Builder, IntoBuilder)]
 #[builder(default, build_fn(private, name = "fallible_build", error = "BlError"))]
 pub struct ObjExporter {
+    /// Export only selected objects.
     pub export_selected_objects: bool,
+    /// Export animation (one OBJ file per frame).
     pub export_animation: bool,
+    /// First frame of the animation export range.
     pub start_frame: i32,
+    /// Last frame of the animation export range.
     pub end_frame: i32,
+    /// Apply mesh modifiers before export.
     pub apply_modifiers: bool,
+    /// Apply the object transform to the exported geometry.
     pub apply_transform: bool,
+    /// Dependency-graph evaluation mode (`"DAG_EVAL_RENDER"` or `"DAG_EVAL_VIEWPORT"`).
     #[builder(setter(into))]
     pub export_eval_mode: String,
+    /// Export UV texture coordinates.
     pub export_uv: bool,
+    /// Export vertex normals.
     pub export_normals: bool,
+    /// Export vertex colors.
     pub export_colors: bool,
+    /// Export materials and write a companion `.mtl` file.
     pub export_materials: bool,
+    /// Write PBR extension properties to the `.mtl` file.
     pub export_pbr_extensions: bool,
+    /// How to write texture paths in the `.mtl` file.
     #[builder(setter(into))]
     pub path_mode: String,
+    /// Triangulate meshes before export.
     pub export_triangulated_mesh: bool,
+    /// Export NURBS curves as OBJ NURBS.
     pub export_curves_as_nurbs: bool,
+    /// Write object group records.
     pub export_object_groups: bool,
+    /// Write per-material group records.
     pub export_material_groups: bool,
+    /// Write vertex group records.
     pub export_vertex_groups: bool,
+    /// Write smooth-group records.
     pub export_smooth_groups: bool,
+    /// Use bitflags to encode smooth groups.
     pub smooth_group_bitflags: bool,
+    /// Global scale factor.
     pub global_scale: f32,
+    /// Forward axis for the exported coordinate system.
     pub forward_axis: DirectionXYZ,
+    /// Up axis for the exported coordinate system.
     pub up_axis: DirectionXYZ,
 }
 
 impl ObjExporterBuilder {
+    /// Builds an [`ObjExporter`] from the current builder state.
     #[must_use]
     pub fn build(&self) -> ObjExporter {
         self.fallible_build().unwrap_or_else(|_| unreachable!())
@@ -936,24 +1171,37 @@ impl BlendExport for ObjExporter {
 }
 
 /// <https://docs.blender.org/api/latest/bpy.ops.export_mesh.html>
+#[allow(missing_docs)] // `IntoBuilder` generates `builder()` which cannot be documented in source
 #[derive(Debug, Clone, Builder, IntoBuilder)]
 #[builder(default, build_fn(private, name = "fallible_build", error = "BlError"))]
 pub struct PlyExporter {
+    /// Write in ASCII format; binary format is used when `false`.
     pub ascii_format: bool,
+    /// Export only selected objects.
     pub export_selected_objects: bool,
+    /// Apply mesh modifiers before export.
     pub apply_modifiers: bool,
+    /// Export UV texture coordinates.
     pub export_uv: bool,
+    /// Export vertex normals.
     pub export_normals: bool,
+    /// Vertex-color layer to export (`"SRGB"`, `"LINEAR"`, `"NONE"`).
     #[builder(setter(into))]
     pub export_colors: String,
+    /// Export custom mesh attributes.
     pub export_attributes: bool,
+    /// Triangulate meshes before export.
     pub export_triangulated_mesh: bool,
+    /// Global scale factor.
     pub global_scale: f32,
+    /// Forward axis for the exported coordinate system.
     pub forward_axis: DirectionXYZ,
+    /// Up axis for the exported coordinate system.
     pub up_axis: DirectionXYZ,
 }
 
 impl PlyExporterBuilder {
+    /// Builds a [`PlyExporter`] from the current builder state.
     #[must_use]
     pub fn build(&self) -> PlyExporter {
         self.fallible_build().unwrap_or_else(|_| unreachable!())
@@ -1015,22 +1263,33 @@ impl BlendExport for PlyExporter {
 }
 
 /// <https://docs.blender.org/api/latest/bpy.ops.export_mesh.html>
+#[allow(missing_docs)] // `IntoBuilder` generates `builder()` which cannot be documented in source
 #[derive(Debug, Clone, Builder, IntoBuilder)]
 #[builder(default, build_fn(private, name = "fallible_build", error = "BlError"))]
 pub struct StlExporter {
+    /// Export only selected objects.
     pub export_selected_objects: bool,
+    /// Global scale factor.
     pub global_scale: f32,
+    /// Apply the scene unit scale to geometry before export.
     pub use_scene_unit: bool,
+    /// Write in ASCII format; binary STL is used when `false`.
     pub ascii_format: bool,
+    /// Write each object to a separate file.
     pub use_batch: bool,
+    /// Apply mesh modifiers before export.
     pub apply_modifiers: bool,
+    /// Dependency-graph evaluation mode (`"DAG_EVAL_RENDER"` or `"DAG_EVAL_VIEWPORT"`).
     #[builder(setter(into))]
     pub evaluation_mode: String,
+    /// Forward axis for the exported coordinate system.
     pub forward_axis: DirectionXYZ,
+    /// Up axis for the exported coordinate system.
     pub up_axis: DirectionXYZ,
 }
 
 impl StlExporterBuilder {
+    /// Builds an [`StlExporter`] from the current builder state.
     #[must_use]
     pub fn build(&self) -> StlExporter {
         self.fallible_build().unwrap_or_else(|_| unreachable!())
@@ -1088,27 +1347,41 @@ impl BlendExport for StlExporter {
 }
 
 /// <https://docs.blender.org/api/latest/bpy.ops.wm.html>
+#[allow(missing_docs)] // `IntoBuilder` generates `builder()` which cannot be documented in source
 #[derive(Debug, Clone, Builder, IntoBuilder)]
 #[builder(default, build_fn(private, name = "fallible_build", error = "BlError"))]
 pub struct UsdExporter {
+    /// Export only selected objects.
     pub selected_objects_only: bool,
+    /// Export animation.
     pub export_animation: bool,
+    /// Export hair (particle systems as curves).
     pub export_hair: bool,
+    /// Export UV maps.
     pub export_uvmaps: bool,
+    /// Export vertex normals.
     pub export_normals: bool,
+    /// Export materials.
     pub export_materials: bool,
+    /// Use USD instance proxies for instanced objects.
     pub use_instancing: bool,
+    /// Dependency-graph evaluation mode (`"RENDER"` or `"VIEWPORT"`).
     #[builder(setter(into))]
     pub evaluation_mode: String,
+    /// Generate a `UsdPreviewSurface` from each material.
     pub generate_preview_surface: bool,
+    /// Texture export mode (`"NEW"`, `"COPY"`, `"REFERENCE"`).
     #[builder(setter(into))]
     pub export_textures_mode: String,
+    /// Overwrite existing texture files.
     pub overwrite_textures: bool,
+    /// USD prim path for the root of the exported hierarchy (empty = default).
     #[builder(setter(into))]
     pub root_prim_path: String,
 }
 
 impl UsdExporterBuilder {
+    /// Builds a [`UsdExporter`] from the current builder state.
     #[must_use]
     pub fn build(&self) -> UsdExporter {
         self.fallible_build().unwrap_or_else(|_| unreachable!())
@@ -1168,25 +1441,39 @@ impl BlendExport for UsdExporter {
 }
 
 /// <https://docs.blender.org/api/latest/bpy.ops.export_scene.html>
+#[allow(missing_docs)] // `IntoBuilder` generates `builder()` which cannot be documented in source
 #[derive(Debug, Clone, Builder, IntoBuilder)]
 #[builder(default, build_fn(private, name = "fallible_build", error = "BlError"))]
 pub struct X3dExporter {
+    /// Export only selected objects.
     pub use_selection: bool,
+    /// Apply mesh modifiers before export.
     pub use_mesh_modifiers: bool,
+    /// Triangulate meshes before export.
     pub use_triangulate: bool,
+    /// Export vertex normals.
     pub use_normals: bool,
+    /// Compress the output file (X3DZ format).
     pub use_compress: bool,
+    /// Write the scene hierarchy.
     pub use_hierarchy: bool,
+    /// Decorate node names with type prefixes.
     pub name_decorations: bool,
+    /// Use the H3D profile.
     pub use_h3d: bool,
+    /// Global scale factor.
     pub global_scale: f32,
+    /// How to write paths in the exported file.
     #[builder(setter(into))]
     pub path_mode: String,
+    /// Forward axis for the exported coordinate system.
     pub axis_forward: DirectionXYZ,
+    /// Up axis for the exported coordinate system.
     pub axis_up: DirectionXYZ,
 }
 
 impl X3dExporterBuilder {
+    /// Builds an [`X3dExporter`] from the current builder state.
     #[must_use]
     pub fn build(&self) -> X3dExporter {
         self.fallible_build().unwrap_or_else(|_| unreachable!())

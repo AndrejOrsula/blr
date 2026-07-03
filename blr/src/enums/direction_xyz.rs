@@ -1,15 +1,22 @@
+//! Signed XYZ axis direction for Blender operator arguments.
 use crate::{result::Result, BlError};
 use std::fmt;
 
-/// Wrapper around option for certain functions (unofficial)
+/// Signed axis direction used in IO operator arguments such as `forward_axis`/`up_axis`.
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DirectionXYZ {
+    /// Positive X axis (`"X"`).
     PosX,
+    /// Positive Y axis (`"Y"`).
     PosY,
+    /// Positive Z axis (`"Z"`).
     PosZ,
+    /// Negative X axis (`"-X"` / `"NEGATIVE_X"` as axis-enum).
     NegX,
+    /// Negative Y axis (`"-Y"` / `"NEGATIVE_Y"` as axis-enum).
     NegY,
+    /// Negative Z axis (`"-Z"` / `"NEGATIVE_Z"` as axis-enum).
     NegZ,
 }
 

@@ -32,33 +32,52 @@ fn active_object_required(py: Python) -> Result<Object> {
 /// Bring this trait into scope to call the constructors and transform helpers, e.g.
 /// `use blr::types::ObjectExt;` then `Object::new_mesh(py, [0.0; 3], [0.0; 3])`.
 pub trait ObjectExt: Sized {
+    /// Creates a new camera object at the given world-space location and Euler rotation, leaving it active.
     fn new_camera(py: Python, location: [f64; 3], rotation: [f64; 3]) -> Result<Object>;
+    /// Creates a new plain-axes empty object at the given world-space location and Euler rotation.
     fn new_empty(py: Python, location: [f64; 3], rotation: [f64; 3]) -> Result<Object>;
+    /// Creates a new light object of the given [`Light_type`] at the given location and Euler rotation.
     fn new_light(
         py: Python,
         r#type: Light_type,
         location: [f64; 3],
         rotation: [f64; 3],
     ) -> Result<Object>;
+    /// Creates a new empty mesh object at the given world-space location and Euler rotation.
     fn new_mesh(py: Python, location: [f64; 3], rotation: [f64; 3]) -> Result<Object>;
+    /// Creates a new point-cloud object at the given world-space location and Euler rotation.
     fn new_pointcloud(py: Python, location: [f64; 3], rotation: [f64; 3]) -> Result<Object>;
+    /// Creates a new text object at the given world-space location and Euler rotation.
     fn new_text(py: Python, location: [f64; 3], rotation: [f64; 3]) -> Result<Object>;
+    /// Creates a new volume object at the given world-space location and Euler rotation.
     fn new_volume(py: Python, location: [f64; 3], rotation: [f64; 3]) -> Result<Object>;
 
+    /// Looks up an object by name in `bpy.data.objects`, erroring if no such object exists.
     fn from_name(py: Python, name: &str) -> Result<Object>;
+    /// Returns the currently active object, or `None` if there is none.
     fn from_active(py: Python) -> Result<Option<Object>>;
 
+    /// Makes this object the active object in the current view layer.
     fn set_active(&self, py: Python) -> Result<()>;
+    /// Removes this object from `bpy.data.objects` with `do_unlink = true`.
     fn delete(self, py: Python) -> Result<()>;
+    /// Returns this object's [`Object_type`] (MESH, CAMERA, LIGHT, …).
     fn object_type(&self, py: Python) -> Result<Object_type>;
 
+    /// Applies a world-space translation delta to this object's location.
     fn translate(&self, py: Python, translation: [f64; 3]) -> Result<()>;
+    /// Adds an XYZ Euler rotation (radians) to this object's current rotation.
     fn rotate_euler(&self, py: Python, rotation: [f64; 3]) -> Result<()>;
+    /// Composes `rotation` onto this object's current quaternion rotation.
     fn rotate_quaternion(&self, py: Python, rotation: UnitQuaternion<f64>) -> Result<()>;
+    /// Component-multiplies this object's current scale by `size`.
     fn resize(&self, py: Python, size: [f64; 3]) -> Result<()>;
 
+    /// Sets this object's interaction mode (e.g. `OBJECT`, `EDIT`).
     fn set_mode(&self, py: Python, mode: Object_mode) -> Result<()>;
+    /// Sets the origin of this object via the `object.origin_set` operator.
     fn set_origin(&self, py: Python, r#type: OriginType, center: OriginCenter) -> Result<()>;
+    /// If an object is active and not already in Object mode, forces it back to Object mode.
     fn force_object_mode(py: Python) -> Result<()>;
 
     /// Adds a modifier of the given type and returns the newly created modifier.

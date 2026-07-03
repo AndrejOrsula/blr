@@ -1,11 +1,14 @@
+//! Preview vs. full render quality selector.
 use crate::{result::Result, BlError};
 use std::fmt;
 
-/// Wrapper around option for certain functions (unofficial)
+/// Selects between preview and full render quality for rendering operations.
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RenderVariant {
+    /// Preview quality render (faster, lower quality).
     Preview,
+    /// Full render quality (slower, production quality).
     Render,
 }
 

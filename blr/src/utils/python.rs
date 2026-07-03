@@ -1,3 +1,4 @@
+//! Helpers for running `bpy` Python code and scripts from Rust.
 use crate::{result::Result, BlError};
 use pyo3::{
     prelude::*,

@@ -1,3 +1,5 @@
+//! Result type aliases for `blr` operations.
+
 /// Result wrapper for `BlError`.
 pub type BlResult<T> = std::result::Result<T, crate::BlError>;
 

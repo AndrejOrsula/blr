@@ -26,6 +26,7 @@ fn active_object_required(py: Python) -> Result<Object> {
 
 /// Constructs new objects from mesh primitives (each leaves the new object active).
 pub trait ObjectPrimitivesExt: Sized {
+    /// Creates a new circle mesh object (`mesh.primitive_circle_add`).
     fn new_mesh_primitive_circle(
         py: Python,
         vertices: u32,
@@ -36,6 +37,7 @@ pub trait ObjectPrimitivesExt: Sized {
         rotation: [f64; 3],
         scale: [f64; 3],
     ) -> Result<Object>;
+    /// Creates a new cone mesh object (`mesh.primitive_cone_add`).
     fn new_mesh_primitive_cone(
         py: Python,
         vertices: u32,
@@ -48,6 +50,7 @@ pub trait ObjectPrimitivesExt: Sized {
         rotation: [f64; 3],
         scale: [f64; 3],
     ) -> Result<Object>;
+    /// Creates a new cube mesh object (`mesh.primitive_cube_add`).
     fn new_mesh_primitive_cube(
         py: Python,
         size: f64,
@@ -56,6 +59,7 @@ pub trait ObjectPrimitivesExt: Sized {
         rotation: [f64; 3],
         scale: [f64; 3],
     ) -> Result<Object>;
+    /// Creates a new cylinder mesh object (`mesh.primitive_cylinder_add`).
     fn new_mesh_primitive_cylinder(
         py: Python,
         vertices: u32,
@@ -67,6 +71,7 @@ pub trait ObjectPrimitivesExt: Sized {
         rotation: [f64; 3],
         scale: [f64; 3],
     ) -> Result<Object>;
+    /// Creates a new grid mesh object (`mesh.primitive_grid_add`).
     fn new_mesh_primitive_grid(
         py: Python,
         x_subdivisions: u32,
@@ -77,6 +82,7 @@ pub trait ObjectPrimitivesExt: Sized {
         rotation: [f64; 3],
         scale: [f64; 3],
     ) -> Result<Object>;
+    /// Creates a new icosphere mesh object (`mesh.primitive_ico_sphere_add`).
     fn new_mesh_primitive_ico_sphere(
         py: Python,
         subdivisions: u32,
@@ -86,6 +92,7 @@ pub trait ObjectPrimitivesExt: Sized {
         rotation: [f64; 3],
         scale: [f64; 3],
     ) -> Result<Object>;
+    /// Creates a new Suzanne (monkey) mesh object (`mesh.primitive_monkey_add`).
     fn new_mesh_primitive_monkey(
         py: Python,
         size: f64,
@@ -94,6 +101,7 @@ pub trait ObjectPrimitivesExt: Sized {
         rotation: [f64; 3],
         scale: [f64; 3],
     ) -> Result<Object>;
+    /// Creates a new plane mesh object (`mesh.primitive_plane_add`).
     fn new_mesh_primitive_plane(
         py: Python,
         size: f64,
@@ -102,6 +110,7 @@ pub trait ObjectPrimitivesExt: Sized {
         rotation: [f64; 3],
         scale: [f64; 3],
     ) -> Result<Object>;
+    /// Creates a new torus mesh object (`mesh.primitive_torus_add`).
     fn new_mesh_primitive_torus(
         py: Python,
         location: [f64; 3],
@@ -115,6 +124,7 @@ pub trait ObjectPrimitivesExt: Sized {
         abso_minor_rad: f64,
         generate_uvs: bool,
     ) -> Result<Object>;
+    /// Creates a new UV sphere mesh object (`mesh.primitive_uv_sphere_add`).
     fn new_mesh_primitive_uv_sphere(
         py: Python,
         segments: u32,
@@ -329,6 +339,7 @@ impl ObjectPrimitivesExt for Object {
 
 /// Adds mesh primitives to an existing mesh (entering the parent object's edit mode first).
 pub trait MeshPrimitivesExt: Sized {
+    /// Adds a circle primitive to this mesh, entering the parent object's edit mode first.
     fn add_primitive_circle(
         &self,
         py: Python,
@@ -340,6 +351,7 @@ pub trait MeshPrimitivesExt: Sized {
         rotation: [f64; 3],
         scale: [f64; 3],
     ) -> Result<()>;
+    /// Adds a cube primitive to this mesh, entering the parent object's edit mode first.
     fn add_primitive_cube(
         &self,
         py: Python,
@@ -349,6 +361,7 @@ pub trait MeshPrimitivesExt: Sized {
         rotation: [f64; 3],
         scale: [f64; 3],
     ) -> Result<()>;
+    /// Adds a UV sphere primitive to this mesh, entering the parent object's edit mode first.
     fn add_primitive_uv_sphere(
         &self,
         py: Python,
