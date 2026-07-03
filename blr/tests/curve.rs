@@ -46,12 +46,35 @@ mod tests {
                 ],
                 false,
             )?;
+            curve.add_nurbs_spline(
+                py,
+                &[
+                    [0.0, 0.0, 0.0],
+                    [1.0, 1.0, 0.0],
+                    [2.0, 0.0, 0.0],
+                    [3.0, 1.0, 0.0],
+                ],
+                3,
+                false,
+                true,
+            )?;
+            curve.add_nurbs_spline_with_weights(
+                py,
+                &[
+                    [0.0, 0.0, 0.0, 1.0],
+                    [1.0, 2.0, 0.0, 5.0],
+                    [2.0, 0.0, 0.0, 1.0],
+                ],
+                3,
+                false,
+                true,
+            )?;
             curve.set_bevel_depth(py, 0.1)?; // generated CurveMethods setter via prelude
             let curve_obj = curve.to_object(py, "Path")?;
             let ctype: String = curve_obj.bind(py).getattr(intern!(py, "type"))?.extract()?;
             assert_eq!(ctype, "CURVE", "curve object type");
             let n_splines = curve.bind(py).getattr(intern!(py, "splines"))?.len()?;
-            assert_eq!(n_splines, 3, "expected 3 splines, got {n_splines}");
+            assert_eq!(n_splines, 5, "expected 5 splines, got {n_splines}");
 
             // Never-panic guarantee: an empty points slice must yield BlError::ValueError (the
             // guard protecting the len()-1 underflow), not a panic. Deterministic — the guard
@@ -76,6 +99,20 @@ mod tests {
                     Err(BlError::ValueError(_))
                 ),
                 "empty explicit-handle bezier points must yield BlError::ValueError"
+            );
+            assert!(
+                matches!(
+                    curve.add_nurbs_spline(py, &[], 3, false, true),
+                    Err(BlError::ValueError(_))
+                ),
+                "empty nurbs points must yield BlError::ValueError"
+            );
+            assert!(
+                matches!(
+                    curve.add_nurbs_spline_with_weights(py, &[], 3, false, true),
+                    Err(BlError::ValueError(_))
+                ),
+                "empty weighted-nurbs points must yield BlError::ValueError"
             );
 
             // Text: create, set body via generated setter, make object.

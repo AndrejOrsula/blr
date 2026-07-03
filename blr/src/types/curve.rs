@@ -57,6 +57,30 @@ pub trait CurveExt: Sized {
         points: &[BezierPoint],
         cyclic: bool,
     ) -> Result<()>;
+    /// Adds a NURBS spline through `points` (each 3D; stored as 4D `co` with weight 1.0).
+    ///
+    /// `order` is the NURBS order (`order_u`, i.e. degree + 1); Blender clamps it to
+    /// `[2, points.len()]`. `endpoint` sets `use_endpoint_u` (clamp the curve to its first and last
+    /// control points).
+    fn add_nurbs_spline(
+        &self,
+        py: Python,
+        points: &[[f64; 3]],
+        order: i32,
+        cyclic: bool,
+        endpoint: bool,
+    ) -> Result<()>;
+    /// Adds a rational NURBS spline; each point is `[x, y, z, w]` where `w` is the control point's
+    /// rational weight (stored as `co[3]`). See [`CurveExt::add_nurbs_spline`] for `order` and
+    /// `endpoint`.
+    fn add_nurbs_spline_with_weights(
+        &self,
+        py: Python,
+        points: &[[f64; 4]],
+        order: i32,
+        cyclic: bool,
+        endpoint: bool,
+    ) -> Result<()>;
     /// Creates a scene object wrapping this curve and links it into the active scene (`obj.type == 'CURVE'`).
     fn to_object(&self, py: Python, name: &str) -> Result<Object>;
 }
@@ -138,6 +162,64 @@ impl CurveExt for Curve {
             p.setattr(intern!(py, "handle_left"), bp.handle_left)?;
             p.setattr(intern!(py, "handle_right"), bp.handle_right)?;
         }
+        spline.setattr(intern!(py, "use_cyclic_u"), cyclic)?;
+        Ok(())
+    }
+
+    fn add_nurbs_spline(
+        &self,
+        py: Python,
+        points: &[[f64; 3]],
+        order: i32,
+        cyclic: bool,
+        endpoint: bool,
+    ) -> Result<()> {
+        if points.is_empty() {
+            return Err(BlError::ValueError(
+                "cannot add a spline with no points".to_string(),
+            ));
+        }
+        let spline = self
+            .bind(py)
+            .getattr(intern!(py, "splines"))?
+            .call_method1(intern!(py, "new"), ("NURBS",))?;
+        let pts = spline.getattr(intern!(py, "points"))?;
+        pts.call_method1(intern!(py, "add"), (points.len() - 1,))?;
+        for (i, p) in points.iter().enumerate() {
+            pts.get_item(i)?
+                .setattr(intern!(py, "co"), [p[0], p[1], p[2], 1.0])?;
+        }
+        // Set order_u after the points exist so Blender clamps it against the real count.
+        spline.setattr(intern!(py, "order_u"), order)?;
+        spline.setattr(intern!(py, "use_endpoint_u"), endpoint)?;
+        spline.setattr(intern!(py, "use_cyclic_u"), cyclic)?;
+        Ok(())
+    }
+
+    fn add_nurbs_spline_with_weights(
+        &self,
+        py: Python,
+        points: &[[f64; 4]],
+        order: i32,
+        cyclic: bool,
+        endpoint: bool,
+    ) -> Result<()> {
+        if points.is_empty() {
+            return Err(BlError::ValueError(
+                "cannot add a spline with no points".to_string(),
+            ));
+        }
+        let spline = self
+            .bind(py)
+            .getattr(intern!(py, "splines"))?
+            .call_method1(intern!(py, "new"), ("NURBS",))?;
+        let pts = spline.getattr(intern!(py, "points"))?;
+        pts.call_method1(intern!(py, "add"), (points.len() - 1,))?;
+        for (i, p) in points.iter().enumerate() {
+            pts.get_item(i)?.setattr(intern!(py, "co"), *p)?;
+        }
+        spline.setattr(intern!(py, "order_u"), order)?;
+        spline.setattr(intern!(py, "use_endpoint_u"), endpoint)?;
         spline.setattr(intern!(py, "use_cyclic_u"), cyclic)?;
         Ok(())
     }
