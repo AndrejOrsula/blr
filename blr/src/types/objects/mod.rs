@@ -19,13 +19,16 @@ pub use blr_sys::bpy::types::{
 pub use camera::{Camera, CameraExt, Camera_type};
 pub use constraint::{
     ChildOfConstraint, ConstraintExt, CopyLocationConstraint, CopyRotationConstraint,
-    FollowPathConstraint, LimitLocationConstraint, TrackToConstraint, TrackToConstraint_track_axis,
-    TrackToConstraint_up_axis,
+    FollowPathConstraint, KinematicConstraint, LimitLocationConstraint, TrackToConstraint,
+    TrackToConstraint_track_axis, TrackToConstraint_up_axis,
 };
 pub use light::{AreaLight, Light, LightExt, PointLight, SpotLight, SunLight};
 pub use mesh::MeshExt;
 pub use modifier::{
-    ArrayModifier, BevelModifier, MirrorModifier, ModifierExt, SolidifyModifier, SubsurfModifier,
+    ArrayModifier, BevelModifier, BooleanModifier, CastModifier, DecimateModifier,
+    DisplaceModifier, MirrorModifier, ModifierExt, RemeshModifier, ShrinkwrapModifier,
+    SimpleDeformModifier, SolidifyModifier, SubsurfModifier, WaveModifier, WeldModifier,
+    WireframeModifier,
 };
 pub use object::ObjectExt;
 pub use primitives::{MeshPrimitivesExt, ObjectPrimitivesExt};

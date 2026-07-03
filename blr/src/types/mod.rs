@@ -14,13 +14,15 @@ pub use curve::{
 };
 pub use material::{Material, MaterialExt};
 pub use objects::{
-    AreaLight, ArrayModifier, BevelModifier, Camera, CameraExt, Camera_type, ChildOfConstraint,
-    Constraint, ConstraintExt, Constraint_type, CopyLocationConstraint, CopyRotationConstraint,
-    FollowPathConstraint, Light, LightExt, Light_type, LimitLocationConstraint, Mesh, MeshExt,
-    MeshPrimitivesExt, MirrorModifier, Modifier, ModifierExt, Modifier_type, Object, ObjectExt,
-    ObjectPrimitivesExt, Object_mode, Object_type, PointLight, SolidifyModifier, SpotLight,
-    SubsurfModifier, SunLight, TrackToConstraint, TrackToConstraint_track_axis,
-    TrackToConstraint_up_axis,
+    AreaLight, ArrayModifier, BevelModifier, BooleanModifier, Camera, CameraExt, Camera_type,
+    CastModifier, ChildOfConstraint, Constraint, ConstraintExt, Constraint_type,
+    CopyLocationConstraint, CopyRotationConstraint, DecimateModifier, DisplaceModifier,
+    FollowPathConstraint, KinematicConstraint, Light, LightExt, Light_type,
+    LimitLocationConstraint, Mesh, MeshExt, MeshPrimitivesExt, MirrorModifier, Modifier,
+    ModifierExt, Modifier_type, Object, ObjectExt, ObjectPrimitivesExt, Object_mode, Object_type,
+    PointLight, RemeshModifier, ShrinkwrapModifier, SimpleDeformModifier, SolidifyModifier,
+    SpotLight, SubsurfModifier, SunLight, TrackToConstraint, TrackToConstraint_track_axis,
+    TrackToConstraint_up_axis, WaveModifier, WeldModifier, WireframeModifier,
 };
 pub use scene::{
     ImageFormatSettings_file_format, Scene, SceneExt, Screen, SpaceView3D, ViewLayer, ViewLayerExt,

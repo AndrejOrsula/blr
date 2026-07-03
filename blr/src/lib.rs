@@ -63,13 +63,17 @@ pub mod prelude {
         version::{bpy_version, bpy_version_major, bpy_version_minor, bpy_version_patch},
     };
     pub use blr_sys::bpy::types::{
-        AreaLightMethods, ArrayModifierMethods, BevelModifierMethods, CameraMethods,
-        ChildOfConstraintMethods, ConstraintMethods, CopyLocationConstraintMethods,
-        CopyRotationConstraintMethods, CurveMethods, FollowPathConstraintMethods, IDMethods,
-        LightMethods, LimitLocationConstraintMethods, MaterialMethods, MeshMethods,
-        MirrorModifierMethods, ModifierMethods, ObjectMethods, PointLightMethods, SceneMethods,
-        SolidifyModifierMethods, SpotLightMethods, SubsurfModifierMethods, SunLightMethods,
-        TextCurveMethods, TrackToConstraintMethods, ViewLayerMethods, WorldMethods,
+        AreaLightMethods, ArrayModifierMethods, BevelModifierMethods, BooleanModifierMethods,
+        CameraMethods, CastModifierMethods, ChildOfConstraintMethods, ConstraintMethods,
+        CopyLocationConstraintMethods, CopyRotationConstraintMethods, CurveMethods,
+        DecimateModifierMethods, DisplaceModifierMethods, FollowPathConstraintMethods, IDMethods,
+        KinematicConstraintMethods, LightMethods, LimitLocationConstraintMethods, MaterialMethods,
+        MeshMethods, MirrorModifierMethods, ModifierMethods, ObjectMethods, PointLightMethods,
+        RemeshModifierMethods, SceneMethods, ShrinkwrapModifierMethods,
+        SimpleDeformModifierMethods, SolidifyModifierMethods, SpotLightMethods,
+        SubsurfModifierMethods, SunLightMethods, TextCurveMethods, TrackToConstraintMethods,
+        ViewLayerMethods, WaveModifierMethods, WeldModifierMethods, WireframeModifierMethods,
+        WorldMethods,
     };
     pub use blr_sys::PyObjectBase;
 }

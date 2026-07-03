@@ -14,7 +14,9 @@ use pyo3::prelude::*;
 // importing from `blr_sys`. The subtype method traits (SubsurfModifierMethods, ...) are in the
 // prelude.
 pub use blr_sys::bpy::types::{
-    ArrayModifier, BevelModifier, MirrorModifier, SolidifyModifier, SubsurfModifier,
+    ArrayModifier, BevelModifier, BooleanModifier, CastModifier, DecimateModifier,
+    DisplaceModifier, MirrorModifier, RemeshModifier, ShrinkwrapModifier, SimpleDeformModifier,
+    SolidifyModifier, SubsurfModifier, WaveModifier, WeldModifier, WireframeModifier,
 };
 
 /// Ergonomic subtype downcasts for the generated [`Modifier`] newtype.
@@ -29,6 +31,26 @@ pub trait ModifierExt: Sized {
     fn as_solidify(&self, py: Python) -> Result<SolidifyModifier>;
     /// Downcasts to the concrete [`BevelModifier`], erroring if this modifier is not a bevel.
     fn as_bevel(&self, py: Python) -> Result<BevelModifier>;
+    /// Downcasts to the concrete [`BooleanModifier`], erroring if this modifier is not a boolean.
+    fn as_boolean(&self, py: Python) -> Result<BooleanModifier>;
+    /// Downcasts to the concrete [`DecimateModifier`], erroring if this modifier is not a decimate.
+    fn as_decimate(&self, py: Python) -> Result<DecimateModifier>;
+    /// Downcasts to the concrete [`RemeshModifier`], erroring if this modifier is not a remesh.
+    fn as_remesh(&self, py: Python) -> Result<RemeshModifier>;
+    /// Downcasts to the concrete [`ShrinkwrapModifier`], erroring if this modifier is not a shrinkwrap.
+    fn as_shrinkwrap(&self, py: Python) -> Result<ShrinkwrapModifier>;
+    /// Downcasts to the concrete [`DisplaceModifier`], erroring if this modifier is not a displace.
+    fn as_displace(&self, py: Python) -> Result<DisplaceModifier>;
+    /// Downcasts to the concrete [`WeldModifier`], erroring if this modifier is not a weld.
+    fn as_weld(&self, py: Python) -> Result<WeldModifier>;
+    /// Downcasts to the concrete [`CastModifier`], erroring if this modifier is not a cast.
+    fn as_cast(&self, py: Python) -> Result<CastModifier>;
+    /// Downcasts to the concrete [`WaveModifier`], erroring if this modifier is not a wave.
+    fn as_wave(&self, py: Python) -> Result<WaveModifier>;
+    /// Downcasts to the concrete [`WireframeModifier`], erroring if this modifier is not a wireframe.
+    fn as_wireframe(&self, py: Python) -> Result<WireframeModifier>;
+    /// Downcasts to the concrete [`SimpleDeformModifier`], erroring if this modifier is not a simple-deform.
+    fn as_simple_deform(&self, py: Python) -> Result<SimpleDeformModifier>;
 }
 
 impl ModifierExt for Modifier {
@@ -50,5 +72,45 @@ impl ModifierExt for Modifier {
 
     fn as_bevel(&self, py: Python) -> Result<BevelModifier> {
         Ok(self.downcast::<BevelModifier>(py)?)
+    }
+
+    fn as_boolean(&self, py: Python) -> Result<BooleanModifier> {
+        Ok(self.downcast::<BooleanModifier>(py)?)
+    }
+
+    fn as_decimate(&self, py: Python) -> Result<DecimateModifier> {
+        Ok(self.downcast::<DecimateModifier>(py)?)
+    }
+
+    fn as_remesh(&self, py: Python) -> Result<RemeshModifier> {
+        Ok(self.downcast::<RemeshModifier>(py)?)
+    }
+
+    fn as_shrinkwrap(&self, py: Python) -> Result<ShrinkwrapModifier> {
+        Ok(self.downcast::<ShrinkwrapModifier>(py)?)
+    }
+
+    fn as_displace(&self, py: Python) -> Result<DisplaceModifier> {
+        Ok(self.downcast::<DisplaceModifier>(py)?)
+    }
+
+    fn as_weld(&self, py: Python) -> Result<WeldModifier> {
+        Ok(self.downcast::<WeldModifier>(py)?)
+    }
+
+    fn as_cast(&self, py: Python) -> Result<CastModifier> {
+        Ok(self.downcast::<CastModifier>(py)?)
+    }
+
+    fn as_wave(&self, py: Python) -> Result<WaveModifier> {
+        Ok(self.downcast::<WaveModifier>(py)?)
+    }
+
+    fn as_wireframe(&self, py: Python) -> Result<WireframeModifier> {
+        Ok(self.downcast::<WireframeModifier>(py)?)
+    }
+
+    fn as_simple_deform(&self, py: Python) -> Result<SimpleDeformModifier> {
+        Ok(self.downcast::<SimpleDeformModifier>(py)?)
     }
 }

@@ -16,7 +16,7 @@ use pyo3::prelude::*;
 // (TrackToConstraintMethods, ...) are in the prelude.
 pub use blr_sys::bpy::types::{
     ChildOfConstraint, CopyLocationConstraint, CopyRotationConstraint, FollowPathConstraint,
-    LimitLocationConstraint, TrackToConstraint, TrackToConstraint_track_axis,
+    KinematicConstraint, LimitLocationConstraint, TrackToConstraint, TrackToConstraint_track_axis,
     TrackToConstraint_up_axis,
 };
 
@@ -34,6 +34,9 @@ pub trait ConstraintExt: Sized {
     fn as_limit_location(&self, py: Python) -> Result<LimitLocationConstraint>;
     /// Downcasts to the concrete [`FollowPathConstraint`], erroring on any other constraint type.
     fn as_follow_path(&self, py: Python) -> Result<FollowPathConstraint>;
+    /// Downcasts to the concrete [`KinematicConstraint`] (Inverse Kinematics / IK), erroring on any
+    /// other constraint type.
+    fn as_kinematic(&self, py: Python) -> Result<KinematicConstraint>;
 }
 
 impl ConstraintExt for Constraint {
@@ -59,5 +62,9 @@ impl ConstraintExt for Constraint {
 
     fn as_follow_path(&self, py: Python) -> Result<FollowPathConstraint> {
         Ok(self.downcast::<FollowPathConstraint>(py)?)
+    }
+
+    fn as_kinematic(&self, py: Python) -> Result<KinematicConstraint> {
+        Ok(self.downcast::<KinematicConstraint>(py)?)
     }
 }

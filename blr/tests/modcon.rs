@@ -73,4 +73,65 @@ mod tests {
             Ok(())
         })
     }
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
+    fn modifier_subtype_batch2() -> BlResult<()> {
+        Python::initialize();
+        Python::attach(|py| -> BlResult<()> {
+            let _blend = BlendProject::empty(py)?;
+
+            let cube = Object::new_mesh_primitive_cube(
+                py,
+                1.0,
+                true,
+                [0.0, 0.0, 0.0],
+                [0.0, 0.0, 0.0],
+                [1.0, 1.0, 1.0],
+            )?;
+
+            // Boolean modifier: add -> downcast (new accessor) -> generated setter -> read back.
+            let boolean = cube
+                .add_modifier(py, Modifier_type::Boolean)?
+                .as_boolean(py)?;
+            boolean.set_double_threshold(py, 0.01)?;
+            assert!(
+                (boolean.double_threshold(py)? - 0.01).abs() < 1e-6,
+                "boolean double_threshold round-trip"
+            );
+
+            // Decimate modifier.
+            let decimate = cube
+                .add_modifier(py, Modifier_type::Decimate)?
+                .as_decimate(py)?;
+            decimate.set_ratio(py, 0.5)?;
+            assert!(
+                (decimate.ratio(py)? - 0.5).abs() < 1e-6,
+                "decimate ratio round-trip"
+            );
+
+            // Wrong-downcast contract for a new accessor.
+            let subsurf_mod = cube.add_modifier(py, Modifier_type::Subsurf)?;
+            assert!(
+                subsurf_mod.as_boolean(py).is_err(),
+                "downcasting a SUBSURF modifier to BooleanModifier must fail"
+            );
+
+            // IK (Kinematic) constraint: add via the 'IK' type -> downcast -> generated setter.
+            let ik = cube
+                .add_constraint(py, Constraint_type::Ik)?
+                .as_kinematic(py)?;
+            ik.set_chain_count(py, 2)?;
+            assert_eq!(ik.chain_count(py)?, 2, "kinematic chain_count round-trip");
+
+            // Wrong-downcast contract for the constraint accessor.
+            assert!(
+                cube.add_constraint(py, Constraint_type::TrackTo)?
+                    .as_kinematic(py)
+                    .is_err(),
+                "downcasting a TRACK_TO constraint to KinematicConstraint must fail"
+            );
+            Ok(())
+        })
+    }
 }
