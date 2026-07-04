@@ -101,6 +101,26 @@ pub trait NodeTreeExt: NodeTreeMethods {
             "node tree has no node named {name:?} (available: {available:?})"
         )))
     }
+    /// Returns the first node in this tree that is an instance of the concrete node newtype `T`
+    /// (e.g. `ShaderNodeBsdfPrincipled`), typed. Errors with a `ValueError` listing the tree's
+    /// present node RNA types if no node matches. Use this to locate a well-known node by kind
+    /// rather than by (renameable) name.
+    fn find_node_of<T: PyTypeMarker>(&self, py: Python) -> Result<T> {
+        let mut present = Vec::new();
+        for node in self.nodes(py)?.iter(py)? {
+            if let Some(found) = node.try_downcast::<T>(py)? {
+                return Ok(found);
+            }
+            present.push(
+                node.bind(py)
+                    .getattr(intern!(py, "type"))?
+                    .extract::<String>()?,
+            );
+        }
+        Err(BlError::ValueError(format!(
+            "node tree has no node of the requested type (present node types: {present:?})"
+        )))
+    }
 }
 
 impl<T: NodeTreeMethods> NodeTreeExt for T {}

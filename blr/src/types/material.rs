@@ -1,35 +1,23 @@
 //! Ergonomics for the generated [`Material`] newtype — creation and basic PBR shading.
 //!
 //! New materials are node-based (`use_nodes = True`), so the PBR helpers drive the **Principled
-//! BSDF** node inside `material.node_tree` rather than the legacy direct `metallic`/`roughness`
-//! properties (which only affect the viewport when nodes are enabled). The node is located by its
-//! RNA `type == "BSDF_PRINCIPLED"` rather than by name, so it survives node renames/localization.
+//! BSDF** node inside the material's shader node tree rather than the legacy direct
+//! `metallic`/`roughness` properties (which only affect the viewport when nodes are enabled). The
+//! node is located by kind (`ShaderNodeBsdfPrincipled`) via the node core's
+//! [`find_node_of`](crate::types::nodes::NodeTreeExt::find_node_of), so it survives node renames.
+use crate::types::nodes::{NodeExt, NodeTreeExt};
 use crate::{error::BlError, result::Result};
-use blr_sys::bpy::types::MaterialMethods;
+use blr_sys::bpy::types::{
+    MaterialMethods, ShaderNodeBsdfPrincipled, ShaderNodeNormalMap, ShaderNodeTexImage,
+    ShaderNodeTree,
+};
+use blr_sys::PyObjectBase;
 use pyo3::{intern, prelude::*};
 use std::path::Path;
 
 // Re-exported (publicly) so callers can name the type via `blr::types::Material`; the `pub use`
 // also brings `Material` into scope for use within this module.
 pub use blr_sys::bpy::types::Material;
-
-/// Locates the Principled BSDF node in a node-based material's tree.
-fn principled_node<'py>(material: &Material, py: Python<'py>) -> Result<Bound<'py, PyAny>> {
-    let nodes = material
-        .node_tree(py)?
-        .bind(py)
-        .getattr(intern!(py, "nodes"))?;
-    for node in nodes.try_iter()? {
-        let node = node?;
-        let node_type: String = node.getattr(intern!(py, "type"))?.extract()?;
-        if node_type == "BSDF_PRINCIPLED" {
-            return Ok(node);
-        }
-    }
-    Err(BlError::ValueError(
-        "Material has no Principled BSDF node (is `use_nodes` enabled?)".to_string(),
-    ))
-}
 
 /// Returns the filepath as `&str`, erroring on non-UTF-8.
 fn texture_path(image_path: &Path) -> Result<&str> {
@@ -41,15 +29,9 @@ fn texture_path(image_path: &Path) -> Result<&str> {
     })
 }
 
-/// Loads an image from `path`, adds a `ShaderNodeTexImage` node to the bound node tree `nt`, and
-/// returns it. `data` marks a non-color data map (roughness/normal/etc.), which must be read
-/// linearly, so the image colorspace is set to "Non-Color".
-fn add_image_texture<'py>(
-    nt: &Bound<'py, PyAny>,
-    py: Python<'py>,
-    path: &str,
-    data: bool,
-) -> Result<Bound<'py, PyAny>> {
+/// Loads an image from `path` into `bpy.data.images`. `data` marks a non-color data map
+/// (roughness/normal/etc.), which must be read linearly, so its colorspace is set to "Non-Color".
+fn load_image<'py>(py: Python<'py>, path: &str, data: bool) -> Result<Bound<'py, PyAny>> {
     let image = py
         .import(intern!(py, "bpy"))?
         .getattr(intern!(py, "data"))?
@@ -60,11 +42,7 @@ fn add_image_texture<'py>(
             .getattr(intern!(py, "colorspace_settings"))?
             .setattr(intern!(py, "name"), "Non-Color")?;
     }
-    let texture = nt
-        .getattr(intern!(py, "nodes"))?
-        .call_method1(intern!(py, "new"), ("ShaderNodeTexImage",))?;
-    texture.setattr(intern!(py, "image"), &image)?;
-    Ok(texture)
+    Ok(image)
 }
 
 /// Ergonomic extension methods for the generated [`Material`] newtype.
@@ -74,6 +52,9 @@ fn add_image_texture<'py>(
 pub trait MaterialExt: Sized {
     /// Creates a new node-based material registered in `bpy.data.materials` and enables nodes.
     fn new(py: Python, name: &str) -> Result<Self>;
+    /// Returns this material's node tree typed as a [`ShaderNodeTree`] (materials are always
+    /// shader-node-based), for driving it through the node core.
+    fn shader_node_tree(&self, py: Python) -> Result<ShaderNodeTree>;
     /// Sets the Principled BSDF "Base Color" input (linear RGBA). Render-correct PBR path.
     fn set_base_color(&self, py: Python, rgba: [f64; 4]) -> Result<()>;
     /// Sets the Principled BSDF "Base Color", "Metallic" and "Roughness" inputs in one call.
@@ -107,12 +88,14 @@ impl MaterialExt for Material {
         Ok(material)
     }
 
+    fn shader_node_tree(&self, py: Python) -> Result<ShaderNodeTree> {
+        Ok(self.node_tree(py)?.downcast::<ShaderNodeTree>(py)?)
+    }
+
     fn set_base_color(&self, py: Python, rgba: [f64; 4]) -> Result<()> {
-        principled_node(self, py)?
-            .getattr(intern!(py, "inputs"))?
-            .get_item("Base Color")?
-            .setattr(intern!(py, "default_value"), rgba)?;
-        Ok(())
+        self.shader_node_tree(py)?
+            .find_node_of::<ShaderNodeBsdfPrincipled>(py)?
+            .set_input(py, "Base Color", rgba)
     }
 
     fn set_pbr(
@@ -122,76 +105,44 @@ impl MaterialExt for Material {
         metallic: f64,
         roughness: f64,
     ) -> Result<()> {
-        let inputs = principled_node(self, py)?.getattr(intern!(py, "inputs"))?;
-        inputs
-            .get_item("Base Color")?
-            .setattr(intern!(py, "default_value"), base_color)?;
-        inputs
-            .get_item("Metallic")?
-            .setattr(intern!(py, "default_value"), metallic)?;
-        inputs
-            .get_item("Roughness")?
-            .setattr(intern!(py, "default_value"), roughness)?;
+        let bsdf = self
+            .shader_node_tree(py)?
+            .find_node_of::<ShaderNodeBsdfPrincipled>(py)?;
+        bsdf.set_input(py, "Base Color", base_color)?;
+        bsdf.set_input(py, "Metallic", metallic)?;
+        bsdf.set_input(py, "Roughness", roughness)?;
         Ok(())
     }
 
     fn set_base_color_texture(&self, py: Python, image_path: &Path) -> Result<()> {
-        let node_tree = self.node_tree(py)?;
-        let nt = node_tree.bind(py);
-        let texture = add_image_texture(nt, py, texture_path(image_path)?, false)?;
-        let color_out = texture.getattr(intern!(py, "outputs"))?.get_item("Color")?;
-        let base_color_in = principled_node(self, py)?
-            .getattr(intern!(py, "inputs"))?
-            .get_item("Base Color")?;
-        nt.getattr(intern!(py, "links"))?
-            .call_method1(intern!(py, "new"), (color_out, base_color_in))?;
+        let tree = self.shader_node_tree(py)?;
+        let image = load_image(py, texture_path(image_path)?, false)?;
+        let texture = tree.add_node::<ShaderNodeTexImage>(py)?;
+        texture.bind(py).setattr(intern!(py, "image"), &image)?;
+        let bsdf = tree.find_node_of::<ShaderNodeBsdfPrincipled>(py)?;
+        tree.link(py, &texture, "Color", &bsdf, "Base Color")?;
         Ok(())
     }
 
     fn set_roughness_texture(&self, py: Python, image_path: &Path) -> Result<()> {
-        let node_tree = self.node_tree(py)?;
-        let nt = node_tree.bind(py);
-        let texture = add_image_texture(nt, py, texture_path(image_path)?, true)?;
-        let color_out = texture.getattr(intern!(py, "outputs"))?.get_item("Color")?;
-        let roughness_in = principled_node(self, py)?
-            .getattr(intern!(py, "inputs"))?
-            .get_item("Roughness")?;
-        nt.getattr(intern!(py, "links"))?
-            .call_method1(intern!(py, "new"), (color_out, roughness_in))?;
+        let tree = self.shader_node_tree(py)?;
+        let image = load_image(py, texture_path(image_path)?, true)?;
+        let texture = tree.add_node::<ShaderNodeTexImage>(py)?;
+        texture.bind(py).setattr(intern!(py, "image"), &image)?;
+        let bsdf = tree.find_node_of::<ShaderNodeBsdfPrincipled>(py)?;
+        tree.link(py, &texture, "Color", &bsdf, "Roughness")?;
         Ok(())
     }
 
     fn set_normal_map(&self, py: Python, image_path: &Path) -> Result<()> {
-        let node_tree = self.node_tree(py)?;
-        let nt = node_tree.bind(py);
-        let texture = add_image_texture(nt, py, texture_path(image_path)?, true)?;
-        let normal_map = nt
-            .getattr(intern!(py, "nodes"))?
-            .call_method1(intern!(py, "new"), ("ShaderNodeNormalMap",))?;
-        let links = nt.getattr(intern!(py, "links"))?;
-        // texture color -> Normal Map node's color input
-        links.call_method1(
-            intern!(py, "new"),
-            (
-                texture.getattr(intern!(py, "outputs"))?.get_item("Color")?,
-                normal_map
-                    .getattr(intern!(py, "inputs"))?
-                    .get_item("Color")?,
-            ),
-        )?;
-        // Normal Map node's normal output -> Principled "Normal" input
-        let normal_in = principled_node(self, py)?
-            .getattr(intern!(py, "inputs"))?
-            .get_item("Normal")?;
-        links.call_method1(
-            intern!(py, "new"),
-            (
-                normal_map
-                    .getattr(intern!(py, "outputs"))?
-                    .get_item("Normal")?,
-                normal_in,
-            ),
-        )?;
+        let tree = self.shader_node_tree(py)?;
+        let image = load_image(py, texture_path(image_path)?, true)?;
+        let texture = tree.add_node::<ShaderNodeTexImage>(py)?;
+        texture.bind(py).setattr(intern!(py, "image"), &image)?;
+        let normal_map = tree.add_node::<ShaderNodeNormalMap>(py)?;
+        tree.link(py, &texture, "Color", &normal_map, "Color")?;
+        let bsdf = tree.find_node_of::<ShaderNodeBsdfPrincipled>(py)?;
+        tree.link(py, &normal_map, "Normal", &bsdf, "Normal")?;
         Ok(())
     }
 }
