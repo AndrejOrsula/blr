@@ -1,0 +1,106 @@
+//! Node-tree ergonomics shared by every tree type: standalone group creation, typed node
+//! creation, socket linking and node lookup.
+use blr_sys::bpy::types::{
+    Node, NodeLink, NodeLinks, NodeLinksMethods, NodeMethods, NodeSocket, NodeSocketMethods,
+    NodeTreeMethods, Nodes, NodesMethods,
+};
+use blr_sys::{PyObjectBase, PyTypeMarker};
+use pyo3::{intern, prelude::*};
+
+use crate::types::nodes::{bl_idname, NodeExt};
+use crate::{error::BlError, result::Result};
+
+/// Standalone node-group creation in `bpy.data.node_groups` for the concrete tree newtypes.
+///
+/// Implemented for the four concrete tree types (geometry, shader, compositor, texture) — the
+/// base `NodeTree` is abstract in bpy and cannot be instantiated.
+pub trait NodeTreeNewExt: Sized {
+    /// Creates a new empty node group of this tree type (`bpy.data.node_groups.new`).
+    fn new(py: Python, name: &str) -> Result<Self>;
+}
+
+macro_rules! impl_node_tree_new {
+    ($($tree:ty),+ $(,)?) => {$(
+        impl NodeTreeNewExt for $tree {
+            fn new(py: Python, name: &str) -> Result<Self> {
+                Ok(py
+                    .import(intern!(py, "bpy"))?
+                    .getattr(intern!(py, "data"))?
+                    .getattr(intern!(py, "node_groups"))?
+                    .call_method1(intern!(py, "new"), (name, bl_idname::<$tree>()))?
+                    .extract()?)
+            }
+        }
+    )+};
+}
+impl_node_tree_new!(
+    blr_sys::bpy::types::GeometryNodeTree,
+    blr_sys::bpy::types::ShaderNodeTree,
+    blr_sys::bpy::types::CompositorNodeTree,
+    blr_sys::bpy::types::TextureNodeTree,
+);
+
+/// Graph-building ergonomics for any node tree (blanket-implemented over the generated
+/// `NodeTreeMethods`).
+pub trait NodeTreeExt: NodeTreeMethods {
+    /// Adds a node of type `T` (bl_idname derived from `T::PY_CLASS`) and returns it typed.
+    /// Unknown node types and wrong-family nodes error at the bpy layer with the bpy message.
+    fn add_node<T: PyTypeMarker>(&self, py: Python) -> Result<T> {
+        Ok(self
+            .add_node_by_name(py, bl_idname::<T>())?
+            .downcast::<T>(py)?)
+    }
+    /// Dynamic escape hatch: adds a node by its `bl_idname` string, returning the base [`Node`].
+    fn add_node_by_name(&self, py: Python, bl_idname: &str) -> Result<Node> {
+        let nodes: Nodes = self.nodes(py)?.bind(py).extract()?;
+        Ok(nodes.new(py, bl_idname)?)
+    }
+    /// Links `from`'s output socket named `output` to `to`'s input socket named `input` (first
+    /// name match on both sides; use [`NodeExt::output_at`]/[`NodeExt::input_at`] +
+    /// [`NodeTreeExt::link_sockets`] for duplicate socket names).
+    fn link<A: NodeMethods, B: NodeMethods>(
+        &self,
+        py: Python,
+        from: &A,
+        output: &str,
+        to: &B,
+        input: &str,
+    ) -> Result<NodeLink> {
+        self.link_sockets(py, &from.output(py, output)?, &to.input(py, input)?)
+    }
+    /// Raw socket-level link: `from` must be an output socket and `to` an input socket (checked
+    /// here, since bpy's argument naming is inverted and easy to get wrong).
+    fn link_sockets(&self, py: Python, from: &NodeSocket, to: &NodeSocket) -> Result<NodeLink> {
+        if !from.is_output(py)? {
+            return Err(BlError::ValueError(format!(
+                "link source socket {:?} is not an output socket",
+                from.name(py)?
+            )));
+        }
+        if to.is_output(py)? {
+            return Err(BlError::ValueError(format!(
+                "link target socket {:?} is not an input socket",
+                to.name(py)?
+            )));
+        }
+        let links: NodeLinks = self.links(py)?.bind(py).extract()?;
+        Ok(links.new(py, from, to, true, true)?)
+    }
+    /// Returns the node named `name`, or a `ValueError` listing the tree's node names.
+    fn find_node(&self, py: Python, name: &str) -> Result<Node> {
+        let nodes = self.nodes(py)?;
+        let bound = nodes.bind(py);
+        if let Ok(node) = bound.get_item(name) {
+            return Ok(node.extract()?);
+        }
+        let mut available = Vec::new();
+        for node in bound.try_iter()? {
+            available.push(node?.getattr(intern!(py, "name"))?.extract::<String>()?);
+        }
+        Err(BlError::ValueError(format!(
+            "node tree has no node named {name:?} (available: {available:?})"
+        )))
+    }
+}
+
+impl<T: NodeTreeMethods> NodeTreeExt for T {}

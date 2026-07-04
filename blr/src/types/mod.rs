@@ -5,6 +5,7 @@
 //! newtypes and adds the hand-authored ergonomics that survive the migration as extension traits.
 pub mod curve;
 pub mod material;
+pub mod nodes;
 pub mod objects;
 pub mod scene;
 pub mod temp_override;
@@ -13,6 +14,13 @@ pub use curve::{
     BezierPoint, Curve, CurveExt, Curve_dimensions, TextCurve, TextCurveExt, TextCurve_align_x,
 };
 pub use material::{Material, MaterialExt};
+pub use nodes::{
+    CompositorNodeTree, GeometryNodeTree, Node, NodeExt, NodeGroupInput, NodeGroupOutput, NodeLink,
+    NodeLinks, NodeSocket, NodeSocketBool, NodeSocketColor, NodeSocketFloat, NodeSocketGeometry,
+    NodeSocketInt, NodeSocketString, NodeSocketVector, NodeTree, NodeTreeExt, NodeTreeInterface,
+    NodeTreeInterfaceExt, NodeTreeInterfaceSocket, NodeTreeNewExt, Nodes, NodesModifier,
+    NodesModifierExt, ShaderNodeTree, TextureNodeTree,
+};
 pub use objects::{
     AreaLight, ArmatureConstraint, ArrayModifier, BevelModifier, BooleanModifier, Camera,
     CameraExt, Camera_type, CastModifier, ChildOfConstraint, ClampToConstraint, Constraint,

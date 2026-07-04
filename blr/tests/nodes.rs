@@ -1,0 +1,178 @@
+//! Runtime integration for the node core + geometry slice: build a geometry node group through
+//! the typed API, drive it via a NODES modifier, and prove the evaluated geometry changes.
+//!
+//! Like the other runtime-proof tests this is `#[ignore]`d because it needs a live embedded
+//! `bpy`; run it with `cargo test -p blr --features python -- --ignored` inside the bpy
+//! container.
+
+#[cfg(test)]
+mod tests {
+    use blr::blr_sys::bpy::types::{
+        GeometryNodeExtrudeMesh, GeometryNodeExtrudeMeshMethods, GeometryNodeExtrudeMesh_mode,
+        NodeGroupInput, NodeGroupOutput, ShaderNodeMath, ShaderNodeTexImage,
+    };
+    use blr::prelude::*;
+    use blr::{error::BlError, GeometryNodeTree, Modifier_type, NodeSocketFloat, Object};
+    use pyo3::{intern, prelude::*};
+
+    /// Max Z over the object's evaluated mesh vertices (forces a `view_layer.update()` first).
+    fn evaluated_max_z(py: Python, object: &Object) -> BlResult<f64> {
+        let bpy = py.import(intern!(py, "bpy"))?;
+        let context = bpy.getattr(intern!(py, "context"))?;
+        context
+            .getattr(intern!(py, "view_layer"))?
+            .call_method0(intern!(py, "update"))?;
+        let depsgraph = context.call_method0(intern!(py, "evaluated_depsgraph_get"))?;
+        let evaluated = object
+            .bind(py)
+            .call_method1(intern!(py, "evaluated_get"), (&depsgraph,))?;
+        let mesh = evaluated.call_method0(intern!(py, "to_mesh"))?;
+        let mut max_z = f64::MIN;
+        for vertex in mesh.getattr(intern!(py, "vertices"))?.try_iter()? {
+            let z: f64 = vertex?.getattr(intern!(py, "co"))?.get_item(2)?.extract()?;
+            max_z = max_z.max(z);
+        }
+        Ok(max_z)
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
+    fn geometry_nodes_end_to_end() -> BlResult<()> {
+        Python::initialize();
+        Python::attach(|py| -> BlResult<()> {
+            let _blend = BlendProject::empty(py)?;
+            let cube = Object::new_mesh_primitive_cube(
+                py,
+                1.0,
+                true,
+                [0.0, 0.0, 0.0],
+                [0.0, 0.0, 0.0],
+                [1.0, 1.0, 1.0],
+            )?;
+
+            // Typed group build: geometry-first interface + a float parameter.
+            let tree = GeometryNodeTree::new(py, "Extrude")?;
+            let iface = tree.interface(py)?;
+            iface.add_geometry_io(py)?;
+            let scale = iface.add_input::<NodeSocketFloat>(py, "Scale")?;
+            assert_eq!(
+                scale.identifier(py)?,
+                "Socket_2",
+                "identifier creation order"
+            );
+
+            let group_in = tree.add_node::<NodeGroupInput>(py)?;
+            let group_out = tree.add_node::<NodeGroupOutput>(py)?;
+            let extrude = tree.add_node::<GeometryNodeExtrudeMesh>(py)?;
+            // Generated typed RNA prop, free after the typed add_node.
+            extrude.set_mode(py, &GeometryNodeExtrudeMesh_mode::Faces)?;
+            tree.link(py, &group_in, "Geometry", &extrude, "Mesh")?;
+            tree.link(py, &group_in, "Scale", &extrude, "Offset Scale")?;
+            tree.link(py, &extrude, "Mesh", &group_out, "Geometry")?;
+            // Generic unlinked-default setter on a bool socket.
+            extrude.set_input(py, "Individual", false)?;
+
+            // Modifier wiring + input by interface NAME.
+            let modifier = cube.add_geometry_nodes(py, &tree)?;
+            modifier.set_input(py, "Scale", 3.0)?;
+            assert!(
+                (modifier.input_value::<f64>(py, "Scale")? - 3.0).abs() < 1e-6,
+                "modifier input round-trip"
+            );
+            // Same input via its Socket_N identifier.
+            modifier.set_input(py, "Socket_2", 3.0)?;
+
+            // Evaluated proof: with Individual=false (set above) the extrude is per-face, so
+            // max_z = 0.5 (half-extent) + Scale/3 = 0.5 + 3.0/3 = 1.5. This value confirms BOTH
+            // the Individual write (default is true -> would give 3.5) and the Scale=3.0 write landed.
+            let max_z = evaluated_max_z(py, &cube)?;
+            assert!(
+                (max_z - 1.5).abs() < 1e-4,
+                "evaluated max-Z after set_input (got {max_z})"
+            );
+            Ok(())
+        })
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
+    fn node_error_and_lookup_contracts() -> BlResult<()> {
+        Python::initialize();
+        Python::attach(|py| -> BlResult<()> {
+            let _blend = BlendProject::empty(py)?;
+            let tree = GeometryNodeTree::new(py, "Contracts")?;
+
+            // Wrong tree family and unknown bl_idname error at the bpy layer.
+            assert!(
+                tree.add_node::<ShaderNodeTexImage>(py).is_err(),
+                "shader-only node in a geometry tree must fail"
+            );
+            assert!(
+                tree.add_node_by_name(py, "GeometryNodeDoesNotExist")
+                    .is_err(),
+                "unknown node type must fail"
+            );
+
+            // Shared-family node + duplicate socket names: first-match vs index access.
+            let math = tree.add_node::<ShaderNodeMath>(py)?;
+            math.set_input(py, "Value", 1.0)?; // first "Value" input
+            math.input_at(py, 1)?
+                .downcast::<NodeSocketFloat>(py)?
+                .set_default_value(py, 2.0)?;
+            let first: f64 = math
+                .input_as::<NodeSocketFloat>(py, "Value")?
+                .default_value(py)?;
+            assert!((first - 1.0).abs() < 1e-6, "name lookup is first-match");
+
+            // Socket-name miss lists candidates as a ValueError.
+            match math.input(py, "Nope") {
+                Err(BlError::ValueError(msg)) => {
+                    assert!(msg.contains("available"), "miss message lists candidates")
+                }
+                other => panic!("expected ValueError for unknown socket, got {other:?}"),
+            }
+
+            // find_node miss is a ValueError too.
+            assert!(matches!(
+                tree.find_node(py, "Nope"),
+                Err(BlError::ValueError(_))
+            ));
+
+            // Geometry-first guard: non-empty interface rejects add_geometry_io.
+            let tree2 = GeometryNodeTree::new(py, "WrongOrder")?;
+            tree2
+                .interface(py)?
+                .add_input::<NodeSocketFloat>(py, "Scale")?;
+            assert!(matches!(
+                tree2.interface(py)?.add_geometry_io(py),
+                Err(BlError::ValueError(_))
+            ));
+
+            // as_nodes wrong-downcast contract.
+            let cube = Object::new_mesh_primitive_cube(
+                py,
+                1.0,
+                true,
+                [0.0, 0.0, 0.0],
+                [0.0, 0.0, 0.0],
+                [1.0, 1.0, 1.0],
+            )?;
+            assert!(
+                cube.add_modifier(py, Modifier_type::Subsurf)?
+                    .as_nodes(py)
+                    .is_err(),
+                "downcasting a SUBSURF modifier to NodesModifier must fail"
+            );
+
+            // Unknown modifier input key is a ValueError with candidates.
+            let gn_tree = GeometryNodeTree::new(py, "ForModifier")?;
+            gn_tree.interface(py)?.add_geometry_io(py)?;
+            let modifier = cube.add_geometry_nodes(py, &gn_tree)?;
+            assert!(matches!(
+                modifier.set_input(py, "Nope", 1.0),
+                Err(BlError::ValueError(_))
+            ));
+            Ok(())
+        })
+    }
+}

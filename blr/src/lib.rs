@@ -51,8 +51,9 @@ pub mod prelude {
     pub use crate::types::{
         BezierPoint, CameraExt, ConstraintExt, Constraint_type, CurveExt,
         ImageFormatSettings_file_format, LightExt, Light_type, MaterialExt, MeshExt,
-        MeshPrimitivesExt, ModifierExt, Modifier_type, ObjectExt, ObjectPrimitivesExt, Object_mode,
-        SceneExt, TempOverride, TextCurveExt, ViewLayerExt, WorldExt,
+        MeshPrimitivesExt, ModifierExt, Modifier_type, NodeExt, NodeTreeExt, NodeTreeInterfaceExt,
+        NodeTreeNewExt, NodesModifierExt, ObjectExt, ObjectPrimitivesExt, Object_mode, SceneExt,
+        TempOverride, TextCurveExt, ViewLayerExt, WorldExt,
     };
     // Generated per-type method traits (the getters/setters) for the newtypes the ergonomics
     // above hand back, so `use blr::prelude::*` makes the full generated API usable on an obtained
@@ -65,24 +66,31 @@ pub mod prelude {
     pub use blr_sys::bpy::types::{
         AreaLightMethods, ArmatureConstraintMethods, ArrayModifierMethods, BevelModifierMethods,
         BooleanModifierMethods, CameraMethods, CastModifierMethods, ChildOfConstraintMethods,
-        ClampToConstraintMethods, ConstraintMethods, CopyLocationConstraintMethods,
-        CopyRotationConstraintMethods, CopyScaleConstraintMethods, CopyTransformsConstraintMethods,
-        CurveMethods, DampedTrackConstraintMethods, DecimateModifierMethods,
-        DisplaceModifierMethods, FloorConstraintMethods, FollowPathConstraintMethods, IDMethods,
+        ClampToConstraintMethods, CompositorNodeTreeMethods, ConstraintMethods,
+        CopyLocationConstraintMethods, CopyRotationConstraintMethods, CopyScaleConstraintMethods,
+        CopyTransformsConstraintMethods, CurveMethods, DampedTrackConstraintMethods,
+        DecimateModifierMethods, DisplaceModifierMethods, FloorConstraintMethods,
+        FollowPathConstraintMethods, GeometryNodeTreeMethods, IDMethods,
         KinematicConstraintMethods, LightMethods, LimitDistanceConstraintMethods,
         LimitLocationConstraintMethods, LimitRotationConstraintMethods,
         LimitScaleConstraintMethods, LockedTrackConstraintMethods, MaterialMethods, MeshMethods,
-        MirrorModifierMethods, ModifierMethods, ObjectMethods, PivotConstraintMethods,
-        PointLightMethods, RemeshModifierMethods, SceneMethods, ShrinkwrapModifierMethods,
+        MirrorModifierMethods, ModifierMethods, NodeLinkMethods, NodeLinksMethods, NodeMethods,
+        NodeSocketBoolMethods, NodeSocketColorMethods, NodeSocketFloatMethods,
+        NodeSocketIntMethods, NodeSocketMethods, NodeSocketStringMethods, NodeSocketVectorMethods,
+        NodeTreeInterfaceMethods, NodeTreeInterfaceSocketMethods, NodeTreeMethods, NodesMethods,
+        NodesModifierMethods, ObjectMethods, PivotConstraintMethods, PointLightMethods,
+        RemeshModifierMethods, SceneMethods, ShaderNodeTreeMethods, ShrinkwrapModifierMethods,
         SimpleDeformModifierMethods, SolidifyModifierMethods, SplineIKConstraintMethods,
         SpotLightMethods, StretchToConstraintMethods, SubsurfModifierMethods, SunLightMethods,
-        TextCurveMethods, TrackToConstraintMethods, TransformCacheConstraintMethods,
-        ViewLayerMethods, WaveModifierMethods, WeldModifierMethods, WireframeModifierMethods,
-        WorldMethods,
+        TextCurveMethods, TextureNodeTreeMethods, TrackToConstraintMethods,
+        TransformCacheConstraintMethods, ViewLayerMethods, WaveModifierMethods,
+        WeldModifierMethods, WireframeModifierMethods, WorldMethods,
     };
     pub use blr_sys::PyObjectBase;
+    pub use blr_sys::PyTypeMarker;
 }
 
+pub use blr_sys;
 pub use bmesh::{Affect, BMesh, BmGeom, BmVert, DeleteContext, NgonMethod, QuadMethod};
 pub use enums::*;
 pub use project::BlendProject;

@@ -6,6 +6,7 @@
 //! subtype method traits are in the prelude). Downcasting to the WRONG subtype fails with an
 //! error (checked isinstance), never a panic.
 use crate::result::Result;
+use crate::types::nodes::NodesModifier;
 use blr_sys::bpy::types::Modifier;
 use blr_sys::PyObjectBase;
 use pyo3::prelude::*;
@@ -51,6 +52,8 @@ pub trait ModifierExt: Sized {
     fn as_wireframe(&self, py: Python) -> Result<WireframeModifier>;
     /// Downcasts to the concrete [`SimpleDeformModifier`], erroring if this modifier is not a simple-deform.
     fn as_simple_deform(&self, py: Python) -> Result<SimpleDeformModifier>;
+    /// Checked downcast to a geometry-nodes modifier (`type == 'NODES'`).
+    fn as_nodes(&self, py: Python) -> Result<NodesModifier>;
 }
 
 impl ModifierExt for Modifier {
@@ -112,5 +115,9 @@ impl ModifierExt for Modifier {
 
     fn as_simple_deform(&self, py: Python) -> Result<SimpleDeformModifier> {
         Ok(self.downcast::<SimpleDeformModifier>(py)?)
+    }
+
+    fn as_nodes(&self, py: Python) -> Result<NodesModifier> {
+        Ok(self.downcast::<NodesModifier>(py)?)
     }
 }

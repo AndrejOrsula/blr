@@ -5,6 +5,8 @@
 //! ergonomics that survive the migration, rebased onto `blr_sys` + the [`crate::math`] layer and
 //! standardized on `f64`. Operator calls go through `bpy::ops_call` (keyword dict) because the
 //! generated operators are all-positional/all-required.
+use crate::types::nodes::{GeometryNodeTree, NodesModifier};
+use crate::types::objects::modifier::ModifierExt;
 use crate::{
     bpy,
     enums::{Alignment, OriginCenter, OriginType},
@@ -14,8 +16,8 @@ use crate::{
 };
 use blr_sys::bpy::types::{
     BlendDataMethods, Camera, Constraint, Constraint_type, Light, Light_type, Material, Modifier,
-    ModifierMethods, Modifier_type, Object, ObjectMethods, Object_mode, Object_type,
-    ViewLayerMethods,
+    ModifierMethods, Modifier_type, NodesModifierMethods, Object, ObjectMethods, Object_mode,
+    Object_type, ViewLayerMethods,
 };
 use blr_sys::PyObjectBase;
 use nalgebra::UnitQuaternion;
@@ -82,6 +84,8 @@ pub trait ObjectExt: Sized {
 
     /// Adds a modifier of the given type and returns the newly created modifier.
     fn add_modifier(&self, py: Python, modifier_type: Modifier_type) -> Result<Modifier>;
+    /// Adds a geometry-nodes (`NODES`) modifier driven by `tree` and returns it typed.
+    fn add_geometry_nodes(&self, py: Python, tree: &GeometryNodeTree) -> Result<NodesModifier>;
     /// Removes the given modifier from this object's modifier stack.
     fn remove_modifier(&self, py: Python, modifier: &Modifier) -> Result<()>;
     /// Removes every modifier from this object's modifier stack.
@@ -301,6 +305,12 @@ impl ObjectExt for Object {
             .iter(py)?
             .pop()
             .ok_or_else(|| BlError::ValueError("modifier_add did not add a modifier".to_string()))
+    }
+
+    fn add_geometry_nodes(&self, py: Python, tree: &GeometryNodeTree) -> Result<NodesModifier> {
+        let modifier = self.add_modifier(py, Modifier_type::Nodes)?.as_nodes(py)?;
+        modifier.set_node_group(py, tree.as_ref())?;
+        Ok(modifier)
     }
 
     fn remove_modifier(&self, py: Python, modifier: &Modifier) -> Result<()> {

@@ -1,0 +1,73 @@
+//! Generic node-graph ergonomics shared by every node-tree type (geometry, shader, compositor,
+//! texture).
+//!
+//! The generated `blr_sys` layer already provides the full static node surface (562 typed node
+//! newtypes, 82 socket newtypes, the tree/collection/interface types). This module adds the hand
+//! ergonomics on top: typed node creation, socket lookup and linking, group-interface building,
+//! and the Blender 5.2 geometry-nodes modifier input plumbing.
+//!
+//! # Conventions and footguns (Blender 5.2, probe-verified)
+//!
+//! - The NODES modifier feeds the object's geometry into the **first** Geometry INPUT interface
+//!   socket; build interfaces geometry-first or the modifier silently outputs empty geometry.
+//! - Modifier-level input writes do not invalidate the depsgraph on their own; reading evaluated
+//!   data afterwards requires a `view_layer.update()`.
+//! - Never call `Depsgraph.update()` from background `bpy` — it segfaults the embedded
+//!   interpreter. `blr` never calls it; neither should callers.
+//!
+//! # Example
+//!
+//! ```no_run
+//! use blr::blr_sys::bpy::types::{GeometryNodeExtrudeMesh, NodeGroupInput, NodeGroupOutput};
+//! use blr::prelude::*;
+//! use blr::{GeometryNodeTree, NodeSocketFloat, Object};
+//!
+//! pyo3::Python::attach(|py| -> BlResult<()> {
+//!     let _project = BlendProject::empty(py)?;
+//!     let cube = Object::new_mesh_primitive_cube(
+//!         py, 1.0, true, [0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [1.0, 1.0, 1.0],
+//!     )?;
+//!
+//!     let tree = GeometryNodeTree::new(py, "Extrude")?;
+//!     let iface = tree.interface(py)?;
+//!     iface.add_geometry_io(py)?;
+//!     iface.add_input::<NodeSocketFloat>(py, "Scale")?;
+//!
+//!     let group_in = tree.add_node::<NodeGroupInput>(py)?;
+//!     let group_out = tree.add_node::<NodeGroupOutput>(py)?;
+//!     let extrude = tree.add_node::<GeometryNodeExtrudeMesh>(py)?;
+//!     tree.link(py, &group_in, "Geometry", &extrude, "Mesh")?;
+//!     tree.link(py, &group_in, "Scale", &extrude, "Offset Scale")?;
+//!     tree.link(py, &extrude, "Mesh", &group_out, "Geometry")?;
+//!     extrude.set_input(py, "Individual", false)?;
+//!
+//!     let modifier = cube.add_geometry_nodes(py, &tree)?;
+//!     modifier.set_input(py, "Scale", 3.0)?;
+//!     Ok(())
+//! })
+//! .unwrap();
+//! ```
+pub mod interface;
+pub mod modifier;
+pub mod node;
+pub mod tree;
+
+pub use blr_sys::bpy::types::{
+    CompositorNodeTree, GeometryNodeTree, Node, NodeGroupInput, NodeGroupOutput, NodeLink,
+    NodeLinks, NodeSocket, NodeSocketBool, NodeSocketColor, NodeSocketFloat, NodeSocketGeometry,
+    NodeSocketInt, NodeSocketString, NodeSocketVector, NodeTree, NodeTreeInterface,
+    NodeTreeInterfaceSocket, Nodes, NodesModifier, ShaderNodeTree, TextureNodeTree,
+};
+pub use interface::NodeTreeInterfaceExt;
+pub use modifier::NodesModifierExt;
+pub use node::NodeExt;
+pub use tree::{NodeTreeExt, NodeTreeNewExt};
+
+/// Strips the module path from a `PyTypeMarker::PY_CLASS` (`"bpy.types.GeometryNodeExtrudeMesh"`
+/// -> `"GeometryNodeExtrudeMesh"`); for node, tree and socket classes this equals the RNA
+/// `bl_idname` that bpy's factory functions expect.
+pub(crate) fn bl_idname<T: blr_sys::PyTypeMarker>() -> &'static str {
+    T::PY_CLASS
+        .rsplit_once('.')
+        .map_or(T::PY_CLASS, |(_, name)| name)
+}
