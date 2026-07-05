@@ -124,6 +124,43 @@ mod tests {
                 .default_value(py)?;
             assert!((first - 1.0).abs() < 1e-6, "name lookup is first-match");
 
+            // output_at: positional output access matches the by-name lookup; out-of-range errors.
+            assert_eq!(
+                math.output_at(py, 0)?.name(py)?,
+                math.output(py, "Value")?.name(py)?,
+                "output_at(0) resolves the same socket as output(\"Value\")"
+            );
+            assert!(
+                matches!(math.output_at(py, 99), Err(BlError::ValueError(_))),
+                "out-of-range output index is a ValueError"
+            );
+
+            // link_sockets orientation guards: a reversed socket pair is rejected on each side.
+            let value_in = math.input(py, "Value")?;
+            let value_out = math.output(py, "Value")?;
+            assert!(
+                matches!(
+                    tree.link_sockets(py, &value_in, &value_out),
+                    Err(BlError::ValueError(_))
+                ),
+                "link source that is not an output socket is rejected"
+            );
+            assert!(
+                matches!(
+                    tree.link_sockets(py, &value_out, &value_out),
+                    Err(BlError::ValueError(_))
+                ),
+                "link target that is not an input socket is rejected"
+            );
+
+            // find_node positive path: the tree returns (and types) the node named `name`.
+            let math_name = math
+                .bind(py)
+                .getattr(intern!(py, "name"))?
+                .extract::<String>()?;
+            tree.find_node(py, &math_name)?
+                .downcast::<ShaderNodeMath>(py)?;
+
             // Socket-name miss lists candidates as a ValueError.
             match math.input(py, "Nope") {
                 Err(BlError::ValueError(msg)) => {

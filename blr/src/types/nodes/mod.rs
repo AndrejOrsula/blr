@@ -47,17 +47,20 @@
 //! })
 //! .unwrap();
 //! ```
+pub mod group;
 pub mod interface;
 pub mod modifier;
 pub mod node;
 pub mod tree;
 
 pub use blr_sys::bpy::types::{
-    CompositorNodeTree, GeometryNodeTree, Node, NodeGroupInput, NodeGroupOutput, NodeLink,
-    NodeLinks, NodeSocket, NodeSocketBool, NodeSocketColor, NodeSocketFloat, NodeSocketGeometry,
-    NodeSocketInt, NodeSocketString, NodeSocketVector, NodeTree, NodeTreeInterface,
-    NodeTreeInterfaceSocket, Nodes, NodesModifier, ShaderNodeTree, TextureNodeTree,
+    CompositorNodeGroup, CompositorNodeTree, GeometryNodeGroup, GeometryNodeTree, Node,
+    NodeGroupInput, NodeGroupOutput, NodeLink, NodeLinks, NodeSocket, NodeSocketBool,
+    NodeSocketColor, NodeSocketFloat, NodeSocketGeometry, NodeSocketInt, NodeSocketString,
+    NodeSocketVector, NodeTree, NodeTreeInterface, NodeTreeInterfaceSocket, Nodes, NodesModifier,
+    ShaderNodeGroup, ShaderNodeTree, TextureNodeTree,
 };
+pub use group::NodeGroupInstance;
 pub use interface::NodeTreeInterfaceExt;
 pub use modifier::NodesModifierExt;
 pub use node::NodeExt;

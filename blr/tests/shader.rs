@@ -6,7 +6,8 @@
 #[cfg(test)]
 mod tests {
     use blr::blr_sys::bpy::types::{
-        Material, ShaderNodeBackground, ShaderNodeBsdfPrincipled, ShaderNodeTexImage, World,
+        Material, NodeSocketColor, ShaderNodeBackground, ShaderNodeBsdfPrincipled,
+        ShaderNodeTexImage, World,
     };
     use blr::prelude::*;
     use blr::{error::BlError, NodeSocketFloat};
@@ -46,6 +47,18 @@ mod tests {
             assert!(
                 (roughness - 0.7).abs() < 1e-6,
                 "roughness round-trip (got {roughness})"
+            );
+
+            // set_base_color (standalone, non-texture) writes the BSDF Base Color; read it back.
+            material.set_base_color(py, [0.2, 0.4, 0.6, 1.0])?;
+            let base = bsdf
+                .input_as::<NodeSocketColor>(py, "Base Color")?
+                .default_value(py)?;
+            assert!(
+                (base[0] - 0.2).abs() < 1e-6
+                    && (base[1] - 0.4).abs() < 1e-6
+                    && (base[2] - 0.6).abs() < 1e-6,
+                "set_base_color round-trip (got {base:?})"
             );
 
             // Base-color texture: adds a TexImage node and links it to Base Color.

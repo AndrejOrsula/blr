@@ -7,7 +7,7 @@ use blr_sys::bpy::types::{
 use blr_sys::{PyObjectBase, PyTypeMarker};
 use pyo3::{intern, prelude::*};
 
-use crate::types::nodes::{bl_idname, NodeExt};
+use crate::types::nodes::{bl_idname, NodeExt, NodeGroupInstance};
 use crate::{error::BlError, result::Result};
 
 /// Standalone node-group creation in `bpy.data.node_groups` for the concrete tree newtypes.
@@ -103,8 +103,9 @@ pub trait NodeTreeExt: NodeTreeMethods {
     }
     /// Returns the first node in this tree that is an instance of the concrete node newtype `T`
     /// (e.g. `ShaderNodeBsdfPrincipled`), typed. Errors with a `ValueError` listing the tree's
-    /// present node RNA types if no node matches. Use this to locate a well-known node by kind
-    /// rather than by (renameable) name.
+    /// present node `type` identifiers (Blender's `Node.type` enum, e.g. `"MATH"`, not the RNA
+    /// class name) if no node matches. Use this to locate a well-known node by kind rather than
+    /// by (renameable) name.
     fn find_node_of<T: PyTypeMarker>(&self, py: Python) -> Result<T> {
         let mut present = Vec::new();
         for node in self.nodes(py)?.iter(py)? {
@@ -120,6 +121,53 @@ pub trait NodeTreeExt: NodeTreeMethods {
         Err(BlError::ValueError(format!(
             "node tree has no node of the requested type (present node types: {present:?})"
         )))
+    }
+    /// Adds a group-instance node of type `G` and assigns `sub` as its sub-group, returning the
+    /// typed instance. After this the instance exposes `sub`'s interface sockets (drive them with
+    /// [`NodeExt`]/[`NodeTreeExt::link`]). `sub`'s tree family is enforced at compile time by
+    /// `G::Tree`, so a wrong-family sub-group is a type error rather than a silently-empty group.
+    ///
+    /// ```compile_fail
+    /// use blr::prelude::*;
+    /// use blr::{GeometryNodeTree, ShaderNodeTree};
+    /// use blr::blr_sys::bpy::types::GeometryNodeGroup;
+    ///
+    /// pyo3::Python::attach(|py| -> BlResult<()> {
+    ///     let shader = ShaderNodeTree::new(py, "shader")?;
+    ///     let main = GeometryNodeTree::new(py, "main")?;
+    ///     // A GeometryNodeGroup requires a &GeometryNodeTree sub-group — passing a
+    ///     // &ShaderNodeTree is a compile error.
+    ///     let _ = main.add_group::<GeometryNodeGroup>(py, &shader)?;
+    ///     Ok(())
+    /// })
+    /// .unwrap();
+    /// ```
+    ///
+    /// ```no_run
+    /// use blr::prelude::*;
+    /// use blr::{CompositorNodeTree, GeometryNodeTree, ShaderNodeTree};
+    /// use blr::blr_sys::bpy::types::{CompositorNodeGroup, GeometryNodeGroup, ShaderNodeGroup};
+    ///
+    /// pyo3::Python::attach(|py| -> BlResult<()> {
+    ///     let geo = GeometryNodeTree::new(py, "geo")?;
+    ///     let geo_sub = GeometryNodeTree::new(py, "geo_sub")?;
+    ///     let _ = geo.add_group::<GeometryNodeGroup>(py, &geo_sub)?;
+    ///
+    ///     let shader = ShaderNodeTree::new(py, "shader")?;
+    ///     let shader_sub = ShaderNodeTree::new(py, "shader_sub")?;
+    ///     let _ = shader.add_group::<ShaderNodeGroup>(py, &shader_sub)?;
+    ///
+    ///     let comp = CompositorNodeTree::new(py, "comp")?;
+    ///     let comp_sub = CompositorNodeTree::new(py, "comp_sub")?;
+    ///     let _ = comp.add_group::<CompositorNodeGroup>(py, &comp_sub)?;
+    ///     Ok(())
+    /// })
+    /// .unwrap();
+    /// ```
+    fn add_group<G: NodeGroupInstance>(&self, py: Python, sub: &G::Tree) -> Result<G> {
+        let group = self.add_node::<G>(py)?;
+        group.assign_node_tree(py, sub)?;
+        Ok(group)
     }
 }
 

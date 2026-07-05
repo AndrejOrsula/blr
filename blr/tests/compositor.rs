@@ -7,7 +7,8 @@
 #[cfg(test)]
 mod tests {
     use blr::blr_sys::bpy::types::{
-        CompositorNodeBlur, CompositorNodeRLayers, NodeGroupOutput, Scene, TextureNodeTree,
+        CompositorNodeBlur, CompositorNodeGroup, CompositorNodeRLayers, NodeGroupOutput,
+        NodeSocketColor, Scene, TextureNodeTree,
     };
     use blr::prelude::*;
     use blr::CompositorNodeTree;
@@ -68,6 +69,18 @@ mod tests {
                 .getattr(intern!(py, "name"))?
                 .extract()?;
             assert_eq!(assigned, "Comp2", "set_compositor round-trip");
+
+            // Nested compositor group: add_group::<CompositorNodeGroup> assigns the sub-tree and the
+            // instance exposes the sub-group's interface sockets — the third NodeGroupInstance family
+            // (geometry + shader are covered in node_group.rs).
+            let comp_sub = CompositorNodeTree::new(py, "CompSub")?;
+            let comp_iface = comp_sub.interface(py)?;
+            comp_iface.add_input::<NodeSocketColor>(py, "Image")?;
+            comp_iface.add_output::<NodeSocketColor>(py, "Image")?;
+            let comp_main = CompositorNodeTree::new(py, "CompMain")?;
+            let comp_group = comp_main.add_group::<CompositorNodeGroup>(py, &comp_sub)?;
+            comp_group.input(py, "Image")?;
+            comp_group.output(py, "Image")?;
 
             // Texture-tree smoke: creation + a node via the generic core (legacy tech, no ergonomics).
             let texture = TextureNodeTree::new(py, "Tex")?;
