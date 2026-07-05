@@ -3,6 +3,7 @@
 //! These helpers drive `scene.render` (a [`RenderSettings`](blr_sys::bpy::types::RenderSettings))
 //! and the `bpy.ops.render.render` operator so callers can configure output and produce image
 //! files in a few typed calls, e.g. for capturing renders as observations.
+use crate::types::nodes::{CompositorNodeTree, NodeTreeNewExt};
 use crate::{bpy, error::BlError, result::Result};
 use blr_sys::bpy::types::{
     ImageFormatSettingsMethods, RenderSettingsMethods, Scene, SceneMethods, World, WorldMethods,
@@ -53,6 +54,16 @@ pub trait SceneExt: Sized {
     /// To assign the scene's active (rendered) camera, use the generated
     /// [`SceneMethods::set_camera`] (in the prelude).
     fn ensure_world(&self, py: Python) -> Result<World>;
+    /// Assigns `tree` as this scene's compositor node group (`scene.compositing_node_group`).
+    /// In Blender 5.x the compositor is a node group; assigning one enables compositing without
+    /// touching the deprecated `scene.use_nodes`.
+    fn set_compositor(&self, py: Python, tree: &CompositorNodeTree) -> Result<()>;
+    /// Returns this scene's compositor node group typed as a [`CompositorNodeTree`], or `None`
+    /// if the scene has no compositor group assigned.
+    fn compositor(&self, py: Python) -> Result<Option<CompositorNodeTree>>;
+    /// Returns the scene's compositor node group (typed), creating and assigning a new
+    /// `CompositorNodeTree` named `name` if the scene has none.
+    fn ensure_compositor(&self, py: Python, name: &str) -> Result<CompositorNodeTree>;
 }
 
 impl SceneExt for Scene {
@@ -138,5 +149,29 @@ impl SceneExt for Scene {
         world.set_use_nodes(py, true)?;
         self.set_world(py, &world)?;
         Ok(world)
+    }
+
+    fn set_compositor(&self, py: Python, tree: &CompositorNodeTree) -> Result<()> {
+        Ok(self.set_compositing_node_group(py, tree.as_ref())?)
+    }
+
+    fn compositor(&self, py: Python) -> Result<Option<CompositorNodeTree>> {
+        let group = self
+            .bind(py)
+            .getattr(intern!(py, "compositing_node_group"))?;
+        if group.is_none() {
+            Ok(None)
+        } else {
+            Ok(Some(group.extract()?))
+        }
+    }
+
+    fn ensure_compositor(&self, py: Python, name: &str) -> Result<CompositorNodeTree> {
+        if let Some(existing) = self.compositor(py)? {
+            return Ok(existing);
+        }
+        let tree = CompositorNodeTree::new(py, name)?;
+        self.set_compositor(py, &tree)?;
+        Ok(tree)
     }
 }
