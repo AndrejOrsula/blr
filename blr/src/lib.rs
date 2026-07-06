@@ -53,7 +53,8 @@ pub mod prelude {
         ImageFormatSettings_file_format, LightExt, Light_type, MaterialExt, MeshExt,
         MeshPrimitivesExt, ModifierExt, Modifier_type, NodeExt, NodeTreeExt, NodeTreeInterfaceExt,
         NodeTreeInterfaceSocketExt, NodeTreeInterfaceSocket_attribute_domain,
-        NodeTreeInterfaceSocket_default_input, NodeTreeNewExt, NodesModifierExt, ObjectExt,
+        NodeTreeInterfaceSocket_default_input, NodeTreeNewExt, NodesModifierBake_bake_mode,
+        NodesModifierBake_bake_target, NodesModifierExt, NodesModifier_bake_target, ObjectExt,
         ObjectPrimitivesExt, Object_mode, SceneExt, TempOverride, TextCurveExt, ViewLayerExt,
         WorldExt,
     };
@@ -80,13 +81,13 @@ pub mod prelude {
         NodeSocketBoolMethods, NodeSocketColorMethods, NodeSocketFloatMethods,
         NodeSocketIntMethods, NodeSocketMethods, NodeSocketStringMethods, NodeSocketVectorMethods,
         NodeTreeInterfaceMethods, NodeTreeInterfaceSocketMethods, NodeTreeMethods, NodesMethods,
-        NodesModifierMethods, ObjectMethods, PivotConstraintMethods, PointLightMethods,
-        RemeshModifierMethods, SceneMethods, ShaderNodeTreeMethods, ShrinkwrapModifierMethods,
-        SimpleDeformModifierMethods, SolidifyModifierMethods, SplineIKConstraintMethods,
-        SpotLightMethods, StretchToConstraintMethods, SubsurfModifierMethods, SunLightMethods,
-        TextCurveMethods, TextureNodeTreeMethods, TrackToConstraintMethods,
-        TransformCacheConstraintMethods, ViewLayerMethods, WaveModifierMethods,
-        WeldModifierMethods, WireframeModifierMethods, WorldMethods,
+        NodesModifierBakeMethods, NodesModifierMethods, ObjectMethods, PivotConstraintMethods,
+        PointLightMethods, RemeshModifierMethods, SceneMethods, ShaderNodeTreeMethods,
+        ShrinkwrapModifierMethods, SimpleDeformModifierMethods, SolidifyModifierMethods,
+        SplineIKConstraintMethods, SpotLightMethods, StretchToConstraintMethods,
+        SubsurfModifierMethods, SunLightMethods, TextCurveMethods, TextureNodeTreeMethods,
+        TrackToConstraintMethods, TransformCacheConstraintMethods, ViewLayerMethods,
+        WaveModifierMethods, WeldModifierMethods, WireframeModifierMethods, WorldMethods,
     };
     pub use blr_sys::PyObjectBase;
     pub use blr_sys::PyTypeMarker;

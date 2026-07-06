@@ -21,8 +21,9 @@ pub use nodes::{
     NodeSocketString, NodeSocketVector, NodeTree, NodeTreeExt, NodeTreeInterface,
     NodeTreeInterfaceExt, NodeTreeInterfaceSocket, NodeTreeInterfaceSocketExt,
     NodeTreeInterfaceSocket_attribute_domain, NodeTreeInterfaceSocket_default_input,
-    NodeTreeNewExt, Nodes, NodesModifier, NodesModifierExt, ShaderNodeGroup, ShaderNodeTree,
-    TextureNodeTree,
+    NodeTreeNewExt, Nodes, NodesModifier, NodesModifierBake, NodesModifierBake_bake_mode,
+    NodesModifierBake_bake_target, NodesModifierExt, NodesModifier_bake_target, ShaderNodeGroup,
+    ShaderNodeTree, TextureNodeTree,
 };
 pub use objects::{
     AreaLight, ArmatureConstraint, ArrayModifier, BevelModifier, BooleanModifier, Camera,

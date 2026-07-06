@@ -5,11 +5,20 @@
 //! static schema (and therefore `blr_sys`) cannot see. Everything below `properties` is
 //! deliberately raw attribute access.
 use blr_sys::bpy::types::{
-    NodeTreeInterfaceMethods, NodeTreeMethods, NodesModifier, NodesModifierMethods,
+    NodeTreeInterfaceMethods, NodeTreeMethods, NodesModifier, NodesModifierBakeMethods,
+    NodesModifierMethods,
 };
+use pyo3::types::{PyDict, PyList};
 use pyo3::{intern, prelude::*};
 
-use crate::{error::BlError, result::Result};
+use crate::types::TempOverride;
+use crate::{bpy, error::BlError, result::Result};
+
+// Re-exported (publicly) so callers can name the bake config enums without reaching into `blr_sys`,
+// matching the crate's other config-enum re-exports.
+pub use blr_sys::bpy::types::{
+    NodesModifierBake_bake_mode, NodesModifierBake_bake_target, NodesModifier_bake_target,
+};
 
 /// Resolves `key` — a `Socket_N` identifier (tried directly) or an interface socket NAME
 /// (resolved through the group's `items_tree`, first INPUT match) — to the modifier's per-input
@@ -59,6 +68,69 @@ fn tag_owner(modifier: &NodesModifier, py: Python) -> Result<()> {
     Ok(())
 }
 
+/// Runs `bpy.context.view_layer.update()` so the modifier's `bakes` collection is populated/synced
+/// before a bake (never `Depsgraph.update()` — it segfaults background bpy).
+fn sync_bakes(py: Python) -> Result<()> {
+    py.import(intern!(py, "bpy"))?
+        .getattr(intern!(py, "context"))?
+        .getattr(intern!(py, "view_layer"))?
+        .call_method0(intern!(py, "update"))?;
+    Ok(())
+}
+
+/// Builds the operator context override (`object`/`active_object`/`selected_objects`) for the
+/// modifier's owning object, and returns it with the object's `session_uid` and the modifier name —
+/// the arguments the geometry-nodes bake operators require.
+fn bake_context<'py>(
+    modifier: &NodesModifier,
+    py: Python<'py>,
+) -> Result<(Bound<'py, PyDict>, i64, String)> {
+    let object = modifier.bind(py).getattr(intern!(py, "id_data"))?;
+    let session_uid: i64 = object.getattr(intern!(py, "session_uid"))?.extract()?;
+    let name: String = modifier.bind(py).getattr(intern!(py, "name"))?.extract()?;
+    let overrides = PyDict::new(py);
+    overrides.set_item(intern!(py, "object"), &object)?;
+    overrides.set_item(intern!(py, "active_object"), &object)?;
+    overrides.set_item(intern!(py, "selected_objects"), PyList::new(py, [&object])?)?;
+    Ok((overrides, session_uid, name))
+}
+
+/// Collects the `bake_id` of every bake entry in the modifier (one per `GeometryNodeBake` node and
+/// per simulation zone).
+fn bake_ids(modifier: &NodesModifier, py: Python) -> Result<Vec<i64>> {
+    let mut ids = Vec::new();
+    for bake in modifier.bakes(py)?.iter(py)? {
+        ids.push(bake.bake_id(py)?);
+    }
+    Ok(ids)
+}
+
+/// Runs a per-entry bake operator (`geometry_node_bake_single` / `geometry_node_bake_delete_single`)
+/// for one `bake_id`. Must be called while a [`TempOverride`] for the object is active.
+fn bake_op_single(
+    py: Python,
+    op: &str,
+    session_uid: i64,
+    modifier_name: &str,
+    bake_id: i64,
+) -> Result<()> {
+    let kwargs = PyDict::new(py);
+    kwargs.set_item(intern!(py, "session_uid"), session_uid)?;
+    kwargs.set_item(intern!(py, "modifier_name"), modifier_name)?;
+    kwargs.set_item(intern!(py, "bake_id"), bake_id)?;
+    bpy::ops_call(py, "object", op, &kwargs)?;
+    Ok(())
+}
+
+/// Runs a simulation-cache operator (`simulation_nodes_cache_bake` / `simulation_nodes_cache_delete`)
+/// with `selected=True`. Must be called while a [`TempOverride`] for the object is active.
+fn sim_op(py: Python, op: &str) -> Result<()> {
+    let kwargs = PyDict::new(py);
+    kwargs.set_item(intern!(py, "selected"), true)?;
+    bpy::ops_call(py, "object", op, &kwargs)?;
+    Ok(())
+}
+
 /// Modifier-level group-input access for the generated [`NodesModifier`] newtype.
 pub trait NodesModifierExt {
     /// Sets a modifier-level group input to a single value. `key` is an interface socket NAME or a
@@ -91,6 +163,24 @@ pub trait NodesModifierExt {
     fn input_attribute(&self, py: Python, key: &str) -> Result<Option<String>>;
     /// Returns whether the input identified by `key` is driven by an attribute (mode == ATTRIBUTE).
     fn input_uses_attribute(&self, py: Python, key: &str) -> Result<bool>;
+    /// Bakes every bake entry in this modifier — each `GeometryNodeBake` node and each simulation
+    /// zone (the latter as a single frame). Syncs `bakes` (`view_layer.update()`), then runs
+    /// `geometry_node_bake_single` per entry under a context override for the owning object. Honors
+    /// the bake target/directory configured on each entry (and the modifier's `bake_directory`). For
+    /// a full-range simulation cache use [`bake_simulations`](NodesModifierExt::bake_simulations).
+    fn bake(&self, py: Python) -> Result<()>;
+    /// Bakes a single bake entry by its `bake_id` (read from `self.bakes(py)?.iter(py)?`), via
+    /// `geometry_node_bake_single`.
+    fn bake_single(&self, py: Python, bake_id: i64) -> Result<()>;
+    /// Clears all baked data for this modifier: loops `bakes` running
+    /// `geometry_node_bake_delete_single` per `bake_id` (there is no delete-all operator).
+    fn delete_bakes(&self, py: Python) -> Result<()>;
+    /// Bakes all simulation zones on this modifier's object over the scene frame range
+    /// (`simulation_nodes_cache_bake(selected=True)`) — the full-range path for simulation zones.
+    fn bake_simulations(&self, py: Python) -> Result<()>;
+    /// Clears all simulation caches on this modifier's object
+    /// (`simulation_nodes_cache_delete(selected=True)`).
+    fn delete_simulations(&self, py: Python) -> Result<()>;
 }
 
 impl NodesModifierExt for NodesModifier {
@@ -144,5 +234,52 @@ impl NodesModifierExt for NodesModifier {
         Ok(Some(
             item.getattr(intern!(py, "attribute_name"))?.extract()?,
         ))
+    }
+
+    fn bake(&self, py: Python) -> Result<()> {
+        sync_bakes(py)?;
+        let ids = bake_ids(self, py)?;
+        let (overrides, session_uid, name) = bake_context(self, py)?;
+        let _guard = TempOverride::new(py, &overrides)?;
+        for bake_id in ids {
+            bake_op_single(py, "geometry_node_bake_single", session_uid, &name, bake_id)?;
+        }
+        Ok(())
+    }
+
+    fn bake_single(&self, py: Python, bake_id: i64) -> Result<()> {
+        sync_bakes(py)?;
+        let (overrides, session_uid, name) = bake_context(self, py)?;
+        let _guard = TempOverride::new(py, &overrides)?;
+        bake_op_single(py, "geometry_node_bake_single", session_uid, &name, bake_id)
+    }
+
+    fn delete_bakes(&self, py: Python) -> Result<()> {
+        sync_bakes(py)?;
+        let ids = bake_ids(self, py)?;
+        let (overrides, session_uid, name) = bake_context(self, py)?;
+        let _guard = TempOverride::new(py, &overrides)?;
+        for bake_id in ids {
+            bake_op_single(
+                py,
+                "geometry_node_bake_delete_single",
+                session_uid,
+                &name,
+                bake_id,
+            )?;
+        }
+        Ok(())
+    }
+
+    fn bake_simulations(&self, py: Python) -> Result<()> {
+        let (overrides, ..) = bake_context(self, py)?;
+        let _guard = TempOverride::new(py, &overrides)?;
+        sim_op(py, "simulation_nodes_cache_bake")
+    }
+
+    fn delete_simulations(&self, py: Python) -> Result<()> {
+        let (overrides, ..) = bake_context(self, py)?;
+        let _guard = TempOverride::new(py, &overrides)?;
+        sim_op(py, "simulation_nodes_cache_delete")
     }
 }

@@ -8,13 +8,15 @@
 #[cfg(test)]
 mod tests {
     use blr::blr_sys::bpy::types::{
-        GeometryNodeExtrudeMesh, GeometryNodeExtrudeMeshMethods, GeometryNodeExtrudeMesh_mode,
-        NodeGroupInput, NodeGroupOutput, ShaderNodeMath, ShaderNodeTexImage,
+        GeometryNodeBake, GeometryNodeExtrudeMesh, GeometryNodeExtrudeMeshMethods,
+        GeometryNodeExtrudeMesh_mode, GeometryNodeSimulationInput, GeometryNodeSimulationOutput,
+        NodeGroupInput, NodeGroupOutput, Scene, ShaderNodeMath, ShaderNodeTexImage,
     };
     use blr::prelude::*;
     use blr::{
         error::BlError, GeometryNodeTree, Modifier_type, NodeSocketFloat, NodeSocketVector,
-        NodeTreeInterfaceSocket_attribute_domain, NodeTreeInterfaceSocket_default_input, Object,
+        NodeTreeInterfaceSocket_attribute_domain, NodeTreeInterfaceSocket_default_input,
+        NodesModifier_bake_target, Object,
     };
     use pyo3::{intern, prelude::*};
 
@@ -272,6 +274,126 @@ mod tests {
                 (modifier.input_value::<f64>(py, "Density")? - 1.5).abs() < 1e-6,
                 "value round-trip after mode reset"
             );
+            Ok(())
+        })
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
+    fn modifier_static_bake() -> BlResult<()> {
+        Python::initialize();
+        Python::attach(|py| -> BlResult<()> {
+            let _blend = BlendProject::empty(py)?;
+            let cube = Object::new_mesh_primitive_cube(
+                py,
+                1.0,
+                true,
+                [0.0, 0.0, 0.0],
+                [0.0, 0.0, 0.0],
+                [1.0, 1.0, 1.0],
+            )?;
+
+            // Tree: group_in.Geometry -> Bake -> group_out.Geometry (index-based to avoid guessing
+            // the bake node's socket names).
+            let tree = GeometryNodeTree::new(py, "Baked")?;
+            let iface = tree.interface(py)?;
+            iface.add_geometry_io(py)?;
+            let group_in = tree.add_node::<NodeGroupInput>(py)?;
+            let group_out = tree.add_node::<NodeGroupOutput>(py)?;
+            let bake = tree.add_node::<GeometryNodeBake>(py)?;
+            tree.link_sockets(
+                py,
+                &group_in.output(py, "Geometry")?,
+                &bake.input_at(py, 0)?,
+            )?;
+            tree.link_sockets(
+                py,
+                &bake.output_at(py, 0)?,
+                &group_out.input(py, "Geometry")?,
+            )?;
+
+            let modifier = cube.add_geometry_nodes(py, &tree)?;
+
+            // Bake to disk in a fresh temp directory.
+            let dir = std::env::temp_dir().join("blr_bake_static");
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).expect("create bake dir");
+            let dir_str = dir.to_str().expect("bake dir is UTF-8");
+            modifier.set_bake_target(py, &NodesModifier_bake_target::Disk)?;
+            modifier.set_bake_directory(py, dir_str)?;
+
+            modifier.bake(py)?;
+            let written = std::fs::read_dir(&dir).expect("read bake dir").count();
+            assert!(written > 0, "bake wrote artifacts to the bake directory");
+
+            // bake_single: re-bake one entry by its bake_id (the single-entry path).
+            let first_bake_id = modifier
+                .bakes(py)?
+                .iter(py)?
+                .first()
+                .expect("modifier has a bake entry")
+                .bake_id(py)?;
+            modifier.bake_single(py, first_bake_id)?;
+            assert!(
+                std::fs::read_dir(&dir).expect("read bake dir").count() > 0,
+                "bake_single kept the bake artifacts"
+            );
+
+            // delete_bakes must not error (clears the bake state).
+            modifier.delete_bakes(py)?;
+            Ok(())
+        })
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
+    fn modifier_simulation_bake() -> BlResult<()> {
+        Python::initialize();
+        Python::attach(|py| -> BlResult<()> {
+            let _blend = BlendProject::empty(py)?;
+            let cube = Object::new_mesh_primitive_cube(
+                py,
+                1.0,
+                true,
+                [0.0, 0.0, 0.0],
+                [0.0, 0.0, 0.0],
+                [1.0, 1.0, 1.0],
+            )?;
+            let scene: Scene = py
+                .import(intern!(py, "bpy"))?
+                .getattr(intern!(py, "context"))?
+                .getattr(intern!(py, "scene"))?
+                .extract()?;
+            scene.set_frame_range(py, 1, 3)?;
+
+            // Tree with a Simulation Input/Output zone; geometry routed through it.
+            let tree = GeometryNodeTree::new(py, "Sim")?;
+            let iface = tree.interface(py)?;
+            iface.add_geometry_io(py)?;
+            let group_in = tree.add_node::<NodeGroupInput>(py)?;
+            let group_out = tree.add_node::<NodeGroupOutput>(py)?;
+            let sim_out = tree.add_node::<GeometryNodeSimulationOutput>(py)?;
+            let sim_in = tree.add_node::<GeometryNodeSimulationInput>(py)?;
+            // Pair the zone (bpy method, not wrapped in blr).
+            sim_in
+                .bind(py)
+                .call_method1(intern!(py, "pair_with_output"), (sim_out.bind(py),))?;
+            tree.link_sockets(
+                py,
+                &group_in.output(py, "Geometry")?,
+                &sim_in.input_at(py, 0)?,
+            )?;
+            tree.link_sockets(py, &sim_in.output_at(py, 0)?, &sim_out.input_at(py, 0)?)?;
+            tree.link_sockets(
+                py,
+                &sim_out.output_at(py, 0)?,
+                &group_out.input(py, "Geometry")?,
+            )?;
+
+            let modifier = cube.add_geometry_nodes(py, &tree)?;
+            // Full-range simulation cache + clear must both succeed headless.
+            modifier.bake_simulations(py)?;
+            modifier.delete_simulations(py)?;
             Ok(())
         })
     }

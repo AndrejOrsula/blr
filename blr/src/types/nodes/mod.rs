@@ -58,14 +58,17 @@ pub use blr_sys::bpy::types::{
     NodeGroupInput, NodeGroupOutput, NodeLink, NodeLinks, NodeSocket, NodeSocketBool,
     NodeSocketColor, NodeSocketFloat, NodeSocketGeometry, NodeSocketInt, NodeSocketString,
     NodeSocketVector, NodeTree, NodeTreeInterface, NodeTreeInterfaceSocket, Nodes, NodesModifier,
-    ShaderNodeGroup, ShaderNodeTree, TextureNodeTree,
+    NodesModifierBake, ShaderNodeGroup, ShaderNodeTree, TextureNodeTree,
 };
 pub use group::NodeGroupInstance;
 pub use interface::{
     NodeTreeInterfaceExt, NodeTreeInterfaceSocketExt, NodeTreeInterfaceSocket_attribute_domain,
     NodeTreeInterfaceSocket_default_input,
 };
-pub use modifier::NodesModifierExt;
+pub use modifier::{
+    NodesModifierBake_bake_mode, NodesModifierBake_bake_target, NodesModifierExt,
+    NodesModifier_bake_target,
+};
 pub use node::NodeExt;
 pub use tree::{NodeTreeExt, NodeTreeNewExt};
 
