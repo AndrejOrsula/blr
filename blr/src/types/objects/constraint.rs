@@ -15,12 +15,15 @@ use pyo3::prelude::*;
 // `blr::types::*` without importing from `blr_sys`. The subtype method traits
 // (TrackToConstraintMethods, ...) are in the prelude.
 pub use blr_sys::bpy::types::{
-    ArmatureConstraint, ChildOfConstraint, ClampToConstraint, CopyLocationConstraint,
-    CopyRotationConstraint, CopyScaleConstraint, CopyTransformsConstraint, DampedTrackConstraint,
-    FloorConstraint, FollowPathConstraint, KinematicConstraint, LimitDistanceConstraint,
-    LimitLocationConstraint, LimitRotationConstraint, LimitScaleConstraint, LockedTrackConstraint,
-    PivotConstraint, SplineIKConstraint, StretchToConstraint, TrackToConstraint,
-    TrackToConstraint_track_axis, TrackToConstraint_up_axis, TransformCacheConstraint,
+    ActionConstraint, ArmatureConstraint, CameraSolverConstraint, ChildOfConstraint,
+    ClampToConstraint, CopyLocationConstraint, CopyRotationConstraint, CopyScaleConstraint,
+    CopyTransformsConstraint, DampedTrackConstraint, FloorConstraint, FollowPathConstraint,
+    FollowTrackConstraint, GeometryAttributeConstraint, KinematicConstraint,
+    LimitDistanceConstraint, LimitLocationConstraint, LimitRotationConstraint,
+    LimitScaleConstraint, LockedTrackConstraint, MaintainVolumeConstraint, ObjectSolverConstraint,
+    PivotConstraint, ShrinkwrapConstraint, SplineIKConstraint, StretchToConstraint,
+    TrackToConstraint, TrackToConstraint_track_axis, TrackToConstraint_up_axis,
+    TransformCacheConstraint, TransformConstraint,
 };
 
 /// Ergonomic subtype downcasts for the generated [`Constraint`] newtype.
@@ -69,6 +72,24 @@ pub trait ConstraintExt: Sized {
     fn as_limit_rotation(&self, py: Python) -> Result<LimitRotationConstraint>;
     /// Downcasts to the concrete [`LimitScaleConstraint`], erroring on any other constraint type.
     fn as_limit_scale(&self, py: Python) -> Result<LimitScaleConstraint>;
+    /// Downcasts to the concrete [`ActionConstraint`], erroring on any other constraint type.
+    fn as_action(&self, py: Python) -> Result<ActionConstraint>;
+    /// Downcasts to the concrete [`CameraSolverConstraint`], erroring on any other constraint type.
+    fn as_camera_solver(&self, py: Python) -> Result<CameraSolverConstraint>;
+    /// Downcasts to the concrete [`FollowTrackConstraint`], erroring on any other constraint type.
+    fn as_follow_track(&self, py: Python) -> Result<FollowTrackConstraint>;
+    /// Downcasts to the concrete [`ObjectSolverConstraint`], erroring on any other constraint type.
+    fn as_object_solver(&self, py: Python) -> Result<ObjectSolverConstraint>;
+    /// Downcasts to the concrete [`MaintainVolumeConstraint`], erroring on any other constraint type.
+    fn as_maintain_volume(&self, py: Python) -> Result<MaintainVolumeConstraint>;
+    /// Downcasts to the concrete [`TransformConstraint`] (distinct from the transform-cache
+    /// constraint), erroring on any other constraint type.
+    fn as_transform(&self, py: Python) -> Result<TransformConstraint>;
+    /// Downcasts to the concrete [`ShrinkwrapConstraint`] (the constraint, distinct from the
+    /// shrinkwrap modifier), erroring on any other constraint type.
+    fn as_shrinkwrap(&self, py: Python) -> Result<ShrinkwrapConstraint>;
+    /// Downcasts to the concrete [`GeometryAttributeConstraint`], erroring on any other constraint type.
+    fn as_geometry_attribute(&self, py: Python) -> Result<GeometryAttributeConstraint>;
 }
 
 impl ConstraintExt for Constraint {
@@ -154,5 +175,37 @@ impl ConstraintExt for Constraint {
 
     fn as_limit_scale(&self, py: Python) -> Result<LimitScaleConstraint> {
         Ok(self.downcast::<LimitScaleConstraint>(py)?)
+    }
+
+    fn as_action(&self, py: Python) -> Result<ActionConstraint> {
+        Ok(self.downcast::<ActionConstraint>(py)?)
+    }
+
+    fn as_camera_solver(&self, py: Python) -> Result<CameraSolverConstraint> {
+        Ok(self.downcast::<CameraSolverConstraint>(py)?)
+    }
+
+    fn as_follow_track(&self, py: Python) -> Result<FollowTrackConstraint> {
+        Ok(self.downcast::<FollowTrackConstraint>(py)?)
+    }
+
+    fn as_object_solver(&self, py: Python) -> Result<ObjectSolverConstraint> {
+        Ok(self.downcast::<ObjectSolverConstraint>(py)?)
+    }
+
+    fn as_maintain_volume(&self, py: Python) -> Result<MaintainVolumeConstraint> {
+        Ok(self.downcast::<MaintainVolumeConstraint>(py)?)
+    }
+
+    fn as_transform(&self, py: Python) -> Result<TransformConstraint> {
+        Ok(self.downcast::<TransformConstraint>(py)?)
+    }
+
+    fn as_shrinkwrap(&self, py: Python) -> Result<ShrinkwrapConstraint> {
+        Ok(self.downcast::<ShrinkwrapConstraint>(py)?)
+    }
+
+    fn as_geometry_attribute(&self, py: Python) -> Result<GeometryAttributeConstraint> {
+        Ok(self.downcast::<GeometryAttributeConstraint>(py)?)
     }
 }

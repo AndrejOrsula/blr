@@ -238,4 +238,108 @@ mod tests {
             Ok(())
         })
     }
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
+    fn constraint_niche_subtypes() -> BlResult<()> {
+        Python::initialize();
+        Python::attach(|py| -> BlResult<()> {
+            let _blend = BlendProject::empty(py)?;
+            let obj = Object::new_mesh_primitive_cube(
+                py,
+                1.0,
+                true,
+                [0.0, 0.0, 0.0],
+                [0.0, 0.0, 0.0],
+                [1.0, 1.0, 1.0],
+            )?;
+
+            // Action: subtype INT setter round-trip.
+            let action = obj
+                .add_constraint(py, Constraint_type::Action)?
+                .as_action(py)?;
+            action.set_frame_start(py, 5)?;
+            assert_eq!(action.frame_start(py)?, 5, "action frame_start round-trip");
+
+            // CameraSolver: subtype bool setter round-trip (default true -> set false).
+            let camera_solver = obj
+                .add_constraint(py, Constraint_type::CameraSolver)?
+                .as_camera_solver(py)?;
+            camera_solver.set_use_active_clip(py, false)?;
+            assert!(
+                !camera_solver.use_active_clip(py)?,
+                "camera_solver use_active_clip round-trip"
+            );
+
+            // FollowTrack: subtype bool setter round-trip (default false -> set true).
+            let follow_track = obj
+                .add_constraint(py, Constraint_type::FollowTrack)?
+                .as_follow_track(py)?;
+            follow_track.set_use_3d_position(py, true)?;
+            assert!(
+                follow_track.use_3d_position(py)?,
+                "follow_track use_3d_position round-trip"
+            );
+
+            // ObjectSolver: subtype bool setter round-trip.
+            let object_solver = obj
+                .add_constraint(py, Constraint_type::ObjectSolver)?
+                .as_object_solver(py)?;
+            object_solver.set_use_active_clip(py, false)?;
+            assert!(
+                !object_solver.use_active_clip(py)?,
+                "object_solver use_active_clip round-trip"
+            );
+
+            // MaintainVolume: subtype float setter round-trip.
+            let maintain_volume = obj
+                .add_constraint(py, Constraint_type::MaintainVolume)?
+                .as_maintain_volume(py)?;
+            maintain_volume.set_volume(py, 0.5)?;
+            assert!(
+                (maintain_volume.volume(py)? - 0.5).abs() < 1e-6,
+                "maintain_volume volume round-trip"
+            );
+
+            // Transform: subtype float setter round-trip.
+            let transform = obj
+                .add_constraint(py, Constraint_type::Transform)?
+                .as_transform(py)?;
+            transform.set_from_min_x(py, -1.0)?;
+            assert!(
+                (transform.from_min_x(py)? + 1.0).abs() < 1e-6,
+                "transform from_min_x round-trip"
+            );
+
+            // Shrinkwrap (constraint): subtype float setter round-trip.
+            let shrinkwrap = obj
+                .add_constraint(py, Constraint_type::Shrinkwrap)?
+                .as_shrinkwrap(py)?;
+            shrinkwrap.set_distance(py, 0.25)?;
+            assert!(
+                (shrinkwrap.distance(py)? - 0.25).abs() < 1e-6,
+                "shrinkwrap distance round-trip"
+            );
+
+            // GeometryAttribute: subtype INT setter round-trip.
+            let geometry_attribute = obj
+                .add_constraint(py, Constraint_type::GeometryAttribute)?
+                .as_geometry_attribute(py)?;
+            geometry_attribute.set_sample_index(py, 3)?;
+            assert_eq!(
+                geometry_attribute.sample_index(py)?,
+                3,
+                "geometry_attribute sample_index round-trip"
+            );
+
+            // Wrong-downcast contract for a new accessor.
+            assert!(
+                obj.add_constraint(py, Constraint_type::MaintainVolume)?
+                    .as_transform(py)
+                    .is_err(),
+                "downcasting a MAINTAIN_VOLUME constraint to TransformConstraint must fail"
+            );
+            Ok(())
+        })
+    }
 }
