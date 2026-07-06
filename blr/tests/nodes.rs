@@ -212,4 +212,64 @@ mod tests {
             Ok(())
         })
     }
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
+    fn modifier_attribute_inputs() -> BlResult<()> {
+        Python::initialize();
+        Python::attach(|py| -> BlResult<()> {
+            let _blend = BlendProject::empty(py)?;
+            let cube = Object::new_mesh_primitive_cube(
+                py,
+                1.0,
+                true,
+                [0.0, 0.0, 0.0],
+                [0.0, 0.0, 0.0],
+                [1.0, 1.0, 1.0],
+            )?;
+
+            // GN group: geometry-first + a Float "Density" input; add it as a NODES modifier.
+            let tree = GeometryNodeTree::new(py, "Attr")?;
+            let iface = tree.interface(py)?;
+            iface.add_geometry_io(py)?;
+            iface.add_input::<NodeSocketFloat>(py, "Density")?;
+            let modifier = cube.add_geometry_nodes(py, &tree)?;
+
+            // A fresh input starts in VALUE mode.
+            assert!(
+                !modifier.input_uses_attribute(py, "Density")?,
+                "fresh input is in VALUE mode"
+            );
+            assert_eq!(modifier.input_attribute(py, "Density")?, None);
+
+            // Drive the input from a named attribute.
+            modifier.set_input_attribute(py, "Density", "my_density")?;
+            assert!(
+                modifier.input_uses_attribute(py, "Density")?,
+                "set_input_attribute switches to ATTRIBUTE mode"
+            );
+            assert_eq!(
+                modifier.input_attribute(py, "Density")?,
+                Some("my_density".to_string()),
+                "attribute name round-trips"
+            );
+
+            // set_input flips the input back to VALUE mode and the value takes effect.
+            modifier.set_input(py, "Density", 1.5)?;
+            assert!(
+                !modifier.input_uses_attribute(py, "Density")?,
+                "set_input resets to VALUE mode"
+            );
+            assert_eq!(
+                modifier.input_attribute(py, "Density")?,
+                None,
+                "no attribute reported in VALUE mode"
+            );
+            assert!(
+                (modifier.input_value::<f64>(py, "Density")? - 1.5).abs() < 1e-6,
+                "value round-trip after mode reset"
+            );
+            Ok(())
+        })
+    }
 }

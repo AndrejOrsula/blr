@@ -49,12 +49,24 @@ fn input_item<'py>(
     )))
 }
 
+/// Tags the modifier's owning object so the depsgraph re-evaluates after a nested property write
+/// (never `Depsgraph.update()` — it segfaults background bpy).
+fn tag_owner(modifier: &NodesModifier, py: Python) -> Result<()> {
+    modifier
+        .bind(py)
+        .getattr(intern!(py, "id_data"))?
+        .call_method0(intern!(py, "update_tag"))?;
+    Ok(())
+}
+
 /// Modifier-level group-input access for the generated [`NodesModifier`] newtype.
 pub trait NodesModifierExt {
-    /// Sets a modifier-level group input. `key` is an interface socket NAME or a `Socket_N`
-    /// identifier; the write lands on `properties.inputs.<identifier>.value` and the owning
-    /// object is tagged (`id_data.update_tag()`) so the depsgraph re-evaluates. Reading
-    /// evaluated data afterwards still requires a `view_layer.update()`.
+    /// Sets a modifier-level group input to a single value. `key` is an interface socket NAME or a
+    /// `Socket_N` identifier; the write lands on `properties.inputs.<identifier>.value` and the
+    /// owning object is tagged (`id_data.update_tag()`) so the depsgraph re-evaluates. The input is
+    /// also reset to VALUE mode, so the value takes effect even if the input was previously driven
+    /// by an attribute (see [`set_input_attribute`](NodesModifierExt::set_input_attribute)).
+    /// Reading evaluated data afterwards still requires a `view_layer.update()`.
     fn set_input<'py, V: IntoPyObject<'py>>(
         &self,
         py: Python<'py>,
@@ -67,6 +79,18 @@ pub trait NodesModifierExt {
         py: Python<'py>,
         key: &str,
     ) -> Result<V>;
+    /// Drives the input identified by `key` from the named mesh attribute `attribute_name` instead
+    /// of a single value: sets the input's mode to ATTRIBUTE and records the attribute name, then
+    /// tags the owning object. An empty `attribute_name` is accepted (bpy treats it as "no
+    /// attribute set yet"). Key resolution matches [`set_input`](NodesModifierExt::set_input);
+    /// reading evaluated data afterwards still requires a `view_layer.update()`.
+    fn set_input_attribute(&self, py: Python, key: &str, attribute_name: &str) -> Result<()>;
+    /// Returns `Some(attribute_name)` when the input identified by `key` is in ATTRIBUTE mode, or
+    /// `None` when it is in VALUE mode (the mode is authoritative — a stale attribute name left over
+    /// from a previous ATTRIBUTE assignment is not reported while the input is in VALUE mode).
+    fn input_attribute(&self, py: Python, key: &str) -> Result<Option<String>>;
+    /// Returns whether the input identified by `key` is driven by an attribute (mode == ATTRIBUTE).
+    fn input_uses_attribute(&self, py: Python, key: &str) -> Result<bool>;
 }
 
 impl NodesModifierExt for NodesModifier {
@@ -76,13 +100,12 @@ impl NodesModifierExt for NodesModifier {
         key: &str,
         value: V,
     ) -> Result<()> {
-        input_item(self, py, key)?.setattr(intern!(py, "value"), value)?;
-        // Nested property writes do not invalidate the depsgraph on their own; tag the owning
-        // object instead (never `Depsgraph.update()` — it segfaults background bpy).
-        self.bind(py)
-            .getattr(intern!(py, "id_data"))?
-            .call_method0(intern!(py, "update_tag"))?;
-        Ok(())
+        let item = input_item(self, py, key)?;
+        // Force VALUE mode so the written value is authoritative even if the input was previously
+        // switched to ATTRIBUTE (a value write alone is silently ignored in ATTRIBUTE mode).
+        item.setattr(intern!(py, "type"), "VALUE")?;
+        item.setattr(intern!(py, "value"), value)?;
+        tag_owner(self, py)
     }
 
     fn input_value<'py, V: for<'a> FromPyObject<'a, 'py>>(
@@ -96,5 +119,30 @@ impl NodesModifierExt for NodesModifier {
             .getattr(intern!(py, "value"))?
             .extract::<V>()
             .map_err(Into::<PyErr>::into)?)
+    }
+
+    fn set_input_attribute(&self, py: Python, key: &str, attribute_name: &str) -> Result<()> {
+        let item = input_item(self, py, key)?;
+        item.setattr(intern!(py, "type"), "ATTRIBUTE")?;
+        item.setattr(intern!(py, "attribute_name"), attribute_name)?;
+        tag_owner(self, py)
+    }
+
+    fn input_uses_attribute(&self, py: Python, key: &str) -> Result<bool> {
+        let mode: String = input_item(self, py, key)?
+            .getattr(intern!(py, "type"))?
+            .extract()?;
+        Ok(mode == "ATTRIBUTE")
+    }
+
+    fn input_attribute(&self, py: Python, key: &str) -> Result<Option<String>> {
+        let item = input_item(self, py, key)?;
+        let mode: String = item.getattr(intern!(py, "type"))?.extract()?;
+        if mode != "ATTRIBUTE" {
+            return Ok(None);
+        }
+        Ok(Some(
+            item.getattr(intern!(py, "attribute_name"))?.extract()?,
+        ))
     }
 }
