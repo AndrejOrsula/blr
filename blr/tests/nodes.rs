@@ -12,7 +12,10 @@ mod tests {
         NodeGroupInput, NodeGroupOutput, ShaderNodeMath, ShaderNodeTexImage,
     };
     use blr::prelude::*;
-    use blr::{error::BlError, GeometryNodeTree, Modifier_type, NodeSocketFloat, Object};
+    use blr::{
+        error::BlError, GeometryNodeTree, Modifier_type, NodeSocketFloat, NodeSocketVector,
+        NodeTreeInterfaceSocket_attribute_domain, NodeTreeInterfaceSocket_default_input, Object,
+    };
     use pyo3::{intern, prelude::*};
 
     /// Max Z over the object's evaluated mesh vertices (forces a `view_layer.update()` first).
@@ -268,6 +271,50 @@ mod tests {
             assert!(
                 (modifier.input_value::<f64>(py, "Density")? - 1.5).abs() < 1e-6,
                 "value round-trip after mode reset"
+            );
+            Ok(())
+        })
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
+    fn interface_attribute_hints() -> BlResult<()> {
+        Python::initialize();
+        Python::attach(|py| -> BlResult<()> {
+            let _blend = BlendProject::empty(py)?;
+            let tree = GeometryNodeTree::new(py, "IfaceAttr")?;
+            let iface = tree.interface(py)?;
+            iface.add_geometry_io(py)?;
+
+            // Float input configured for attribute use via the convenience (domain + default name).
+            let density = iface.add_input::<NodeSocketFloat>(py, "Density")?;
+            density.set_attribute(
+                py,
+                &NodeTreeInterfaceSocket_attribute_domain::Face,
+                "density",
+            )?;
+            assert_eq!(
+                density.attribute_domain(py)?,
+                NodeTreeInterfaceSocket_attribute_domain::Face,
+                "attribute domain round-trips"
+            );
+            assert_eq!(
+                density.default_attribute_name(py)?,
+                "density",
+                "default attribute name round-trips"
+            );
+
+            // Direct generated setter (deliberately not wrapped): force_non_field ("single value").
+            density.set_force_non_field(py, true)?;
+            assert!(density.force_non_field(py)?, "force_non_field round-trips");
+
+            // Vector input: default_input field source via the re-exported enum + generated setter.
+            let dir = iface.add_input::<NodeSocketVector>(py, "Dir")?;
+            dir.set_default_input(py, &NodeTreeInterfaceSocket_default_input::Normal)?;
+            assert_eq!(
+                dir.default_input(py)?,
+                NodeTreeInterfaceSocket_default_input::Normal,
+                "default_input round-trips"
             );
             Ok(())
         })

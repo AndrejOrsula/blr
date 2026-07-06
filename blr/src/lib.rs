@@ -52,8 +52,10 @@ pub mod prelude {
         BezierPoint, CameraExt, ConstraintExt, Constraint_type, CurveExt,
         ImageFormatSettings_file_format, LightExt, Light_type, MaterialExt, MeshExt,
         MeshPrimitivesExt, ModifierExt, Modifier_type, NodeExt, NodeTreeExt, NodeTreeInterfaceExt,
-        NodeTreeNewExt, NodesModifierExt, ObjectExt, ObjectPrimitivesExt, Object_mode, SceneExt,
-        TempOverride, TextCurveExt, ViewLayerExt, WorldExt,
+        NodeTreeInterfaceSocketExt, NodeTreeInterfaceSocket_attribute_domain,
+        NodeTreeInterfaceSocket_default_input, NodeTreeNewExt, NodesModifierExt, ObjectExt,
+        ObjectPrimitivesExt, Object_mode, SceneExt, TempOverride, TextCurveExt, ViewLayerExt,
+        WorldExt,
     };
     // Generated per-type method traits (the getters/setters) for the newtypes the ergonomics
     // above hand back, so `use blr::prelude::*` makes the full generated API usable on an obtained

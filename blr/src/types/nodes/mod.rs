@@ -61,7 +61,10 @@ pub use blr_sys::bpy::types::{
     ShaderNodeGroup, ShaderNodeTree, TextureNodeTree,
 };
 pub use group::NodeGroupInstance;
-pub use interface::NodeTreeInterfaceExt;
+pub use interface::{
+    NodeTreeInterfaceExt, NodeTreeInterfaceSocketExt, NodeTreeInterfaceSocket_attribute_domain,
+    NodeTreeInterfaceSocket_default_input,
+};
 pub use modifier::NodesModifierExt;
 pub use node::NodeExt;
 pub use tree::{NodeTreeExt, NodeTreeNewExt};

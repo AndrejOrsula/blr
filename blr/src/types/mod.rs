@@ -19,8 +19,10 @@ pub use nodes::{
     NodeGroupInput, NodeGroupInstance, NodeGroupOutput, NodeLink, NodeLinks, NodeSocket,
     NodeSocketBool, NodeSocketColor, NodeSocketFloat, NodeSocketGeometry, NodeSocketInt,
     NodeSocketString, NodeSocketVector, NodeTree, NodeTreeExt, NodeTreeInterface,
-    NodeTreeInterfaceExt, NodeTreeInterfaceSocket, NodeTreeNewExt, Nodes, NodesModifier,
-    NodesModifierExt, ShaderNodeGroup, ShaderNodeTree, TextureNodeTree,
+    NodeTreeInterfaceExt, NodeTreeInterfaceSocket, NodeTreeInterfaceSocketExt,
+    NodeTreeInterfaceSocket_attribute_domain, NodeTreeInterfaceSocket_default_input,
+    NodeTreeNewExt, Nodes, NodesModifier, NodesModifierExt, ShaderNodeGroup, ShaderNodeTree,
+    TextureNodeTree,
 };
 pub use objects::{
     AreaLight, ArmatureConstraint, ArrayModifier, BevelModifier, BooleanModifier, Camera,

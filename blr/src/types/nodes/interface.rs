@@ -1,7 +1,21 @@
 //! Group-interface ergonomics: declaring the sockets a node group exposes to its users
 //! (group-instance nodes and the geometry-nodes modifier).
-use blr_sys::bpy::types::{NodeTreeInterface, NodeTreeInterfaceMethods, NodeTreeInterfaceSocket};
+//!
+//! [`NodeTreeInterfaceSocketExt::set_attribute`] configures an input for attribute use (domain +
+//! default attribute name); the other socket hints — `set_force_non_field` ("single value"),
+//! `set_hide_value` (UI), `set_default_input` (unlinked field source) — are generated setters on
+//! the prelude'd `NodeTreeInterfaceSocketMethods`.
+use blr_sys::bpy::types::{
+    NodeTreeInterface, NodeTreeInterfaceMethods, NodeTreeInterfaceSocket,
+    NodeTreeInterfaceSocketMethods,
+};
 use blr_sys::PyTypeMarker;
+
+// Re-exported (publicly) so callers can name the interface-socket config enums without reaching
+// into `blr_sys`, matching the crate's other config-enum re-exports (`Modifier_type`, etc.).
+pub use blr_sys::bpy::types::{
+    NodeTreeInterfaceSocket_attribute_domain, NodeTreeInterfaceSocket_default_input,
+};
 use pyo3::types::PyDict;
 use pyo3::{intern, prelude::*};
 
@@ -78,5 +92,40 @@ impl NodeTreeInterfaceExt for NodeTreeInterface {
         let input = new_socket(self, py, "Geometry", "INPUT", "NodeSocketGeometry")?;
         let output = new_socket(self, py, "Geometry", "OUTPUT", "NodeSocketGeometry")?;
         Ok((input, output))
+    }
+}
+
+/// Attribute-input configuration for a group-interface socket — the design-time counterpart to the
+/// modifier-side [`NodesModifierExt`](crate::types::nodes::NodesModifierExt) attribute inputs.
+///
+/// Implemented for the [`NodeTreeInterfaceSocket`] that `NodeTreeExt::add_input`/`add_geometry_io`
+/// return.
+pub trait NodeTreeInterfaceSocketExt {
+    /// Configures this input for attribute use: sets the attribute `domain` the modifier searches
+    /// and a `default_name` default attribute name (pass `""` for none). The modifier can then
+    /// drive the input from an attribute via
+    /// [`NodesModifierExt::set_input_attribute`](crate::types::nodes::NodesModifierExt::set_input_attribute).
+    /// The other interface-socket hints are generated setters on the prelude'd
+    /// `NodeTreeInterfaceSocketMethods`: `set_force_non_field` (the "single value" toggle, the
+    /// opposite of attribute use), `set_hide_value` (UI), and `set_default_input` (unlinked field
+    /// source; socket-type constrained).
+    fn set_attribute(
+        &self,
+        py: Python,
+        domain: &NodeTreeInterfaceSocket_attribute_domain,
+        default_name: &str,
+    ) -> Result<()>;
+}
+
+impl NodeTreeInterfaceSocketExt for NodeTreeInterfaceSocket {
+    fn set_attribute(
+        &self,
+        py: Python,
+        domain: &NodeTreeInterfaceSocket_attribute_domain,
+        default_name: &str,
+    ) -> Result<()> {
+        self.set_attribute_domain(py, domain)?;
+        self.set_default_attribute_name(py, default_name)?;
+        Ok(())
     }
 }
