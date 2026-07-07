@@ -41,6 +41,8 @@ blr = { version = "0.2" }
 
 #### Example
 
+Callers may write `use blr::pyo3;` (or `blr::pyo3::prelude::*`) instead of declaring a direct `pyo3` dependency, inheriting the pinned version and the abi3/no-auto-initialize contract automatically.
+
 ```rust
 use blr::export::GltfExporter;
 use blr::prelude::*;

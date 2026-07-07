@@ -76,3 +76,25 @@ impl<'py> ::pyo3::IntoPyObject<'py> for &OriginType {
         ::pyo3::IntoPyObject::into_pyobject((*self).to_string(), py)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn origin_type_string_roundtrip() {
+        for v in [
+            OriginType::GeometryOrigin,
+            OriginType::OriginCenterOfMass,
+            OriginType::OriginCenterOfVolume,
+            OriginType::OriginCursor,
+            OriginType::OriginGeometry,
+        ] {
+            assert_eq!(OriginType::try_from(v.to_string().as_str()).unwrap(), v);
+        }
+        assert!(matches!(
+            OriginType::try_from("nonsense"),
+            Err(crate::BlError::ValueError(_))
+        ));
+    }
+}

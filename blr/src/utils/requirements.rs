@@ -46,3 +46,19 @@ pub fn verify_bpy_requirements() -> Result<()> {
 
     Ok(())
 }
+
+/// Runs [`verify_bpy_requirements`] at most once per process, caching success.
+///
+/// A failed check is deliberately *not* cached, so a later construction retries
+/// it. Called by the [`crate::project::BlendProject`] constructors so their
+/// documented "returns an error if the requirements are not met" contract is
+/// actually enforced.
+pub(crate) fn ensure_bpy_requirements() -> Result<()> {
+    static REQUIREMENTS_CHECKED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    if REQUIREMENTS_CHECKED.get().is_some() {
+        return Ok(());
+    }
+    verify_bpy_requirements()?;
+    let _ = REQUIREMENTS_CHECKED.set(());
+    Ok(())
+}

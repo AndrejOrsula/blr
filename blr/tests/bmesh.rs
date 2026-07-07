@@ -1,8 +1,10 @@
 //! Runtime integration for the bmesh procedural-construction slice: build a single quad through
 //! the public `BMesh` API, write it into a `Mesh` data-block, and assert the resulting geometry.
 //!
-//! Like the other runtime-proof tests this is `#[ignore]`d because it needs a live embedded `bpy`;
-//! run it with `cargo test -p blr --features python -- --ignored` inside the bpy container.
+//! Like the other runtime-proof tests these are `#[ignore]`d because they need a live embedded
+//! `bpy`, which stays bound to one thread while libtest gives every `#[test]` a fresh one — so
+//! run ONE test per process inside the bpy container:
+//! `cargo test -p blr --features python --test bmesh -- --ignored <test_name>`.
 
 #[cfg(test)]
 mod tests {
@@ -11,7 +13,7 @@ mod tests {
     use pyo3::{intern, prelude::*};
 
     #[test]
-    #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
+    #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
     fn bmesh_build_quad() -> BlResult<()> {
         // pyo3 is built without `auto-initialize` (Blender ships a static-only libpython), so the
         // embedded interpreter must be started explicitly before the first `Python::attach`.
@@ -60,7 +62,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
+    #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
     fn bmesh_ops_edit_chain() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
@@ -101,7 +103,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
+    #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
     fn bmesh_cleanup_chain() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
@@ -136,7 +138,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
+    #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
     fn bmesh_topology_spin() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {

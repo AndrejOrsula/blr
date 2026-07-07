@@ -1,9 +1,10 @@
 //! Runtime integration for the node core + geometry slice: build a geometry node group through
 //! the typed API, drive it via a NODES modifier, and prove the evaluated geometry changes.
 //!
-//! Like the other runtime-proof tests this is `#[ignore]`d because it needs a live embedded
-//! `bpy`; run it with `cargo test -p blr --features python -- --ignored` inside the bpy
-//! container.
+//! Like the other runtime-proof tests these are `#[ignore]`d because they need a live embedded
+//! `bpy`, which stays bound to one thread while libtest gives every `#[test]` a fresh one — so
+//! run ONE test per process inside the bpy container:
+//! `cargo test -p blr --features python --test nodes -- --ignored <test_name>`.
 
 #[cfg(test)]
 mod tests {
@@ -41,7 +42,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
+    #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
     fn geometry_nodes_end_to_end() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
@@ -100,7 +101,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
+    #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
     fn node_error_and_lookup_contracts() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
@@ -219,7 +220,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
+    #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
     fn modifier_attribute_inputs() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
@@ -279,7 +280,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
+    #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
     fn modifier_static_bake() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
@@ -346,7 +347,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
+    #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
     fn modifier_simulation_bake() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
@@ -399,7 +400,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
+    #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
     fn interface_attribute_hints() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {

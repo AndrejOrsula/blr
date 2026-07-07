@@ -70,6 +70,11 @@ mod tests {
                 true,
             )?;
             curve.set_bevel_depth(py, 0.1)?; // generated CurveMethods setter via prelude
+            let bevel_depth: f64 = curve.bevel_depth(py)?;
+            assert!(
+                (bevel_depth - 0.1).abs() < 1e-6,
+                "bevel_depth round-trip (got {bevel_depth})"
+            );
             let curve_obj = curve.to_object(py, "Path")?;
             let ctype: String = curve_obj.bind(py).getattr(intern!(py, "type"))?.extract()?;
             assert_eq!(ctype, "CURVE", "curve object type");
@@ -118,6 +123,8 @@ mod tests {
             // Text: create, set body via generated setter, make object.
             let text = TextCurve::new(py, "Label")?;
             text.set_body(py, "Hello")?; // generated TextCurveMethods setter via prelude
+            let body: String = text.body(py)?;
+            assert_eq!(body, "Hello", "body round-trip");
             let text_obj = text.to_object(py, "Label")?;
             let ttype: String = text_obj.bind(py).getattr(intern!(py, "type"))?.extract()?;
             assert_eq!(ttype, "FONT", "text object type");

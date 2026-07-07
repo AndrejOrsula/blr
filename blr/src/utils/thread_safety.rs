@@ -38,3 +38,26 @@ pub(crate) fn ensure_thread_safety() -> crate::result::Result<()> {
 
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn guard_binds_to_first_thread_and_rejects_others() {
+        // First call binds the current thread and succeeds.
+        assert!(ensure_thread_safety().is_ok());
+        // Same thread stays safe and idempotent.
+        assert!(is_current_thread_bpy_safe());
+        assert!(ensure_thread_safety().is_ok());
+
+        // A different thread is rejected.
+        let handle = std::thread::spawn(|| (is_current_thread_bpy_safe(), ensure_thread_safety()));
+        let (safe_on_other, result_on_other) = handle.join().unwrap();
+        assert!(!safe_on_other);
+        assert!(matches!(
+            result_on_other,
+            Err(crate::error::BlError::ValueError(_))
+        ));
+    }
+}

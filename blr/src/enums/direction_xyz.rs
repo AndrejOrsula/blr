@@ -101,3 +101,26 @@ impl<'py> ::pyo3::IntoPyObject<'py> for &DirectionXYZ {
         ::pyo3::IntoPyObject::into_pyobject((*self).to_string(), py)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn direction_xyz_string_roundtrip() {
+        for v in [
+            DirectionXYZ::PosX,
+            DirectionXYZ::PosY,
+            DirectionXYZ::PosZ,
+            DirectionXYZ::NegX,
+            DirectionXYZ::NegY,
+            DirectionXYZ::NegZ,
+        ] {
+            assert_eq!(DirectionXYZ::try_from(v.to_string().as_str()).unwrap(), v);
+        }
+        assert!(matches!(
+            DirectionXYZ::try_from("nonsense"),
+            Err(crate::BlError::ValueError(_))
+        ));
+    }
+}

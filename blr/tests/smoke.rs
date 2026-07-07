@@ -76,6 +76,51 @@ fn smoke_export_kwargs(py: Python) -> BlResult<()> {
 // ---------------------------------------------------------------------------------------------
 
 #[test]
+fn export_extension_dispatch_is_case_insensitive() {
+    // Upper-case extensions must still resolve.
+    assert!(matches!(
+        BlendExporter::from_filepath_extension("MODEL.OBJ").unwrap(),
+        BlendExporter::Obj(_)
+    ));
+    assert!(matches!(
+        BlendImporter::from_filepath_extension("LOGO.SVG").unwrap(),
+        BlendImporter::Svg(_)
+    ));
+}
+
+#[test]
+fn gltf_format_string_selects_extension() {
+    // glb vs gltf is driven by the export_format string.
+    assert_eq!(
+        GltfExporter::builder()
+            .export_format("GLB")
+            .build()
+            .extension(),
+        "glb"
+    );
+    assert_eq!(
+        GltfExporter::builder()
+            .export_format("GLTF_EMBEDDED")
+            .build()
+            .extension(),
+        "gltf"
+    );
+}
+
+#[test]
+fn unknown_and_missing_extensions_error() {
+    assert!(BlendExporter::from_filepath_extension("model.xyz").is_err());
+    assert!(BlendExporter::from_filepath_extension("noext").is_err());
+    assert!(BlendImporter::from_filepath_extension("model.xyz").is_err());
+}
+
+#[test]
+fn removed_collada_x3d_report_unsupported() {
+    assert!(DaeExporter::default().operator().is_err());
+    assert!(X3dExporter::default().operator().is_err());
+}
+
+#[test]
 fn smoke_exporter_dispatch_and_operators() {
     // Builder configures the chosen extension.
     let gltf = GltfExporter::builder().export_format("GLB").build();

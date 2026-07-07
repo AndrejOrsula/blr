@@ -112,3 +112,34 @@ impl<'py> ::pyo3::IntoPyObject<'py> for &Dtype {
         ::pyo3::IntoPyObject::into_pyobject((*self).to_string(), py)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dtype_string_roundtrip() {
+        for v in [
+            Dtype::Boolean,
+            Dtype::Collection,
+            Dtype::Custom,
+            Dtype::Geometry,
+            Dtype::Image,
+            Dtype::Int,
+            Dtype::Material,
+            Dtype::Object,
+            Dtype::Rgba,
+            Dtype::Shader,
+            Dtype::String,
+            Dtype::Texture,
+            Dtype::Value,
+            Dtype::Vector,
+        ] {
+            assert_eq!(Dtype::try_from(v.to_string().as_str()).unwrap(), v);
+        }
+        assert!(matches!(
+            Dtype::try_from("nonsense"),
+            Err(crate::BlError::ValueError(_))
+        ));
+    }
+}

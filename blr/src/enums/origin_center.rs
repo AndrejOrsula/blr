@@ -64,3 +64,19 @@ impl<'py> ::pyo3::IntoPyObject<'py> for &OriginCenter {
         ::pyo3::IntoPyObject::into_pyobject((*self).to_string(), py)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn origin_center_string_roundtrip() {
+        for v in [OriginCenter::Bounds, OriginCenter::Median] {
+            assert_eq!(OriginCenter::try_from(v.to_string().as_str()).unwrap(), v);
+        }
+        assert!(matches!(
+            OriginCenter::try_from("nonsense"),
+            Err(crate::BlError::ValueError(_))
+        ));
+    }
+}

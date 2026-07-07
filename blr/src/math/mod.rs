@@ -280,4 +280,66 @@ mod tests {
             approx(back[i], e[i]);
         }
     }
+
+    #[cfg(feature = "glam")]
+    mod glam_backend {
+        use super::super::glam_conv::*;
+
+        fn approx(a: f64, b: f64) {
+            assert!((a - b).abs() < 1e-12, "expected {b}, got {a}");
+        }
+
+        #[test]
+        fn glam_vec3_roundtrip() {
+            let v = [1.5, -2.0, 3.25];
+            assert_eq!(dvec3_to(dvec3_from(v)), v);
+        }
+
+        #[test]
+        fn glam_quat_wxyz_semantics() {
+            // 180deg about +X is WXYZ [0,1,0,0]; ordering must survive the XYZW store.
+            let q = dquat_from_wxyz([0.0, 1.0, 0.0, 0.0]);
+            let wxyz = dquat_to_wxyz(q);
+            approx(wxyz[0], 0.0);
+            approx(wxyz[1], 1.0);
+            approx(wxyz[2], 0.0);
+            approx(wxyz[3], 0.0);
+        }
+
+        #[test]
+        fn glam_mat4_row_major_semantics() {
+            let rows = [
+                [1.0, 2.0, 3.0, 4.0],
+                [5.0, 6.0, 7.0, 8.0],
+                [9.0, 10.0, 11.0, 12.0],
+                [13.0, 14.0, 15.0, 16.0],
+            ];
+            assert_eq!(dmat4_to_rows(dmat4_from_rows(rows)), rows);
+        }
+
+        #[test]
+        fn glam_matches_nalgebra() {
+            // Same inputs must produce equal element layouts across both backends.
+            let rows = [
+                [1.0, 2.0, 3.0, 4.0],
+                [5.0, 6.0, 7.0, 8.0],
+                [9.0, 10.0, 11.0, 12.0],
+                [13.0, 14.0, 15.0, 16.0],
+            ];
+            let na = super::super::mat4_from_rows(rows);
+            let gl = dmat4_from_rows(rows);
+            for r in 0..4 {
+                for c in 0..4 {
+                    approx(na[(r, c)], gl.col(c)[r]);
+                }
+            }
+            let wxyz = [0.5, 0.5, 0.5, 0.5];
+            let na_q = super::super::quat_from_wxyz(wxyz);
+            let gl_q = dquat_from_wxyz(wxyz);
+            approx(na_q.w, gl_q.w);
+            approx(na_q.i, gl_q.x);
+            approx(na_q.j, gl_q.y);
+            approx(na_q.k, gl_q.z);
+        }
+    }
 }

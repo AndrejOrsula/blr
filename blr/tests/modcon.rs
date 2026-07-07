@@ -2,8 +2,10 @@
 //! through the public API, downcast to the concrete subtypes, drive their generated setters, and
 //! assert the wrong-downcast contract.
 //!
-//! Like the other runtime-proof tests this is `#[ignore]`d because it needs a live embedded `bpy`;
-//! run it with `cargo test -p blr --features python -- --ignored` inside the bpy container.
+//! Like the other runtime-proof tests these are `#[ignore]`d because they need a live embedded
+//! `bpy`, which stays bound to one thread while libtest gives every `#[test]` a fresh one — so
+//! run ONE test per process inside the bpy container:
+//! `cargo test -p blr --features python --test modcon -- --ignored <test_name>`.
 
 #[cfg(test)]
 mod tests {
@@ -15,7 +17,7 @@ mod tests {
     use pyo3::{intern, prelude::*};
 
     #[test]
-    #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
+    #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
     fn modifier_and_constraint_subtypes() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
@@ -75,7 +77,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
+    #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
     fn modifier_subtype_batch2() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
@@ -136,7 +138,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
+    #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
     fn constraint_subtype_batch2() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
@@ -193,7 +195,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
+    #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
     fn constraint_copy_limit() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
@@ -240,7 +242,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
+    #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
     fn constraint_niche_subtypes() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {

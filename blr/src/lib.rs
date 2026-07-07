@@ -21,6 +21,8 @@
 //! ```no_run
 //! use blr::prelude::*;
 //!
+//! // Blender's CPython is static-only; start the embedded interpreter explicitly.
+//! pyo3::Python::initialize();
 //! pyo3::Python::attach(|py| -> BlResult<()> {
 //!     let project = BlendProject::empty(py)?;
 //!     // ... drive bpy through the ergonomic extension traits ...
@@ -63,18 +65,20 @@ pub mod prelude {
     // newtype without importing from `blr_sys`. `IDMethods`/`PyObjectBase` are the shared
     // supertraits (inherited `name`, the checked `downcast`, ...).
     pub use crate::utils::{
+        requirements::verify_bpy_requirements,
         thread_safety::{bpy_thread_id, is_current_thread_bpy_safe},
         version::{bpy_version, bpy_version_major, bpy_version_minor, bpy_version_patch},
     };
     pub use blr_sys::bpy::types::{
         ActionConstraintMethods, AreaLightMethods, ArmatureConstraintMethods, ArrayModifierMethods,
-        BevelModifierMethods, BooleanModifierMethods, CameraMethods, CameraSolverConstraintMethods,
-        CastModifierMethods, ChildOfConstraintMethods, ClampToConstraintMethods,
-        CompositorNodeTreeMethods, ConstraintMethods, CopyLocationConstraintMethods,
-        CopyRotationConstraintMethods, CopyScaleConstraintMethods, CopyTransformsConstraintMethods,
-        CurveMethods, DampedTrackConstraintMethods, DecimateModifierMethods,
-        DisplaceModifierMethods, FloorConstraintMethods, FollowPathConstraintMethods,
-        FollowTrackConstraintMethods, GeometryAttributeConstraintMethods, GeometryNodeTreeMethods,
+        BevelModifierMethods, BlendDataMethods, BooleanModifierMethods, CameraMethods,
+        CameraSolverConstraintMethods, CastModifierMethods, ChildOfConstraintMethods,
+        ClampToConstraintMethods, CompositorNodeGroupMethods, CompositorNodeTreeMethods,
+        ConstraintMethods, CopyLocationConstraintMethods, CopyRotationConstraintMethods,
+        CopyScaleConstraintMethods, CopyTransformsConstraintMethods, CurveMethods,
+        DampedTrackConstraintMethods, DecimateModifierMethods, DisplaceModifierMethods,
+        FloorConstraintMethods, FollowPathConstraintMethods, FollowTrackConstraintMethods,
+        GeometryAttributeConstraintMethods, GeometryNodeGroupMethods, GeometryNodeTreeMethods,
         IDMethods, KinematicConstraintMethods, LightMethods, LimitDistanceConstraintMethods,
         LimitLocationConstraintMethods, LimitRotationConstraintMethods,
         LimitScaleConstraintMethods, LockedTrackConstraintMethods, MaintainVolumeConstraintMethods,
@@ -84,19 +88,31 @@ pub mod prelude {
         NodeSocketVectorMethods, NodeTreeInterfaceMethods, NodeTreeInterfaceSocketMethods,
         NodeTreeMethods, NodesMethods, NodesModifierBakeMethods, NodesModifierMethods,
         ObjectMethods, ObjectSolverConstraintMethods, PivotConstraintMethods, PointLightMethods,
-        RemeshModifierMethods, SceneMethods, ShaderNodeTreeMethods, ShrinkwrapConstraintMethods,
-        ShrinkwrapModifierMethods, SimpleDeformModifierMethods, SolidifyModifierMethods,
-        SplineIKConstraintMethods, SpotLightMethods, StretchToConstraintMethods,
-        SubsurfModifierMethods, SunLightMethods, TextCurveMethods, TextureNodeTreeMethods,
-        TrackToConstraintMethods, TransformCacheConstraintMethods, TransformConstraintMethods,
-        ViewLayerMethods, WaveModifierMethods, WeldModifierMethods, WireframeModifierMethods,
-        WorldMethods,
+        RemeshModifierMethods, SceneMethods, ShaderNodeGroupMethods, ShaderNodeTreeMethods,
+        ShrinkwrapConstraintMethods, ShrinkwrapModifierMethods, SimpleDeformModifierMethods,
+        SolidifyModifierMethods, SplineIKConstraintMethods, SpotLightMethods,
+        StretchToConstraintMethods, SubsurfModifierMethods, SunLightMethods, TextCurveMethods,
+        TextureNodeTreeMethods, TrackToConstraintMethods, TransformCacheConstraintMethods,
+        TransformConstraintMethods, ViewLayerMethods, WaveModifierMethods, WeldModifierMethods,
+        WireframeModifierMethods, WorldMethods,
     };
     pub use blr_sys::PyObjectBase;
     pub use blr_sys::PyTypeMarker;
+    pub use pyo3;
 }
 
 pub use blr_sys;
+// Re-export the math backends whose types appear in public signatures (e.g.
+// `ObjectExt::rotate_quaternion` takes `nalgebra::UnitQuaternion`), so downstream crates can
+// name them without carrying a version-matched dependency of their own.
+#[cfg(feature = "glam")]
+#[cfg_attr(docsrs, doc(cfg(feature = "glam")))]
+pub use glam;
+pub use nalgebra;
+// Re-export pyo3 so downstream crates inherit the exact version and the
+// abi3 / no-auto-initialize contract without declaring their own dependency.
+pub use pyo3;
+
 pub use bmesh::{Affect, BMesh, BmGeom, BmVert, DeleteContext, NgonMethod, QuadMethod};
 pub use enums::*;
 pub use project::BlendProject;

@@ -15,14 +15,14 @@ version.workspace = true
 # The pinned RNA dump and the regeneration tooling are only needed to *re*generate
 # `generated/blr.rs` (which is itself committed and shipped); downstream consumers do
 # not need them, so keep them out of the published package.
-exclude = ["schema/", "tools/"]
+exclude = ["schema/", "tools/", "generated/blr.report.json"]
 
 [dependencies]
 # Optional: the generated bindings call into pyo3 at runtime. Behind the `python`
 # feature so the crate (and the workspace) build without a Python toolchain.
-# Default features pull no pyo3, so the crate builds without a Python toolchain; the
-# generated bindings compile only under `python`. MSRV is 1.92 (matches the sibling
-# crates); the technical floor is 1.85 (nalgebra 0.35's edition-2024 dependency).
+# MSRV is 1.92 (matches the sibling crates). blr_sys's only dependency is pyo3
+# 0.29 (behind the `python` feature), whose own MSRV is well under 1.92; the
+# 1.92 floor is a workspace-wide policy, not a blr_sys-specific requirement.
 #
 # `auto-initialize` is intentionally NOT inherited from the workspace here: pyo3's
 # build script hard-errors when `auto-initialize` is combined with a static-only

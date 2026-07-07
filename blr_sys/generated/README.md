@@ -11,6 +11,9 @@ hand-edited**.
   `_rna_info.BuildRNAInfo()` — see `../tools/`).
 - Generic IR: produced by `../tools/build_schema_ir.py` (RNA → Blender-free `SchemaIr`).
 - Emitter: `pyo3_bindgen` via its external schema-source seam (`--ir`).
+- Generator pin: `pyo3_bindgen` 0.6.0 @ `944cb3410aa49a35901034bc4783282720234488`
+  (the CI drift job checks out this exact commit; bump it in lockstep when the
+  artifact is regenerated).
 
 ## Status
 

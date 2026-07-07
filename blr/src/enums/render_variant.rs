@@ -64,3 +64,19 @@ impl<'py> ::pyo3::IntoPyObject<'py> for &RenderVariant {
         ::pyo3::IntoPyObject::into_pyobject((*self).to_string(), py)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn render_variant_string_roundtrip() {
+        for v in [RenderVariant::Preview, RenderVariant::Render] {
+            assert_eq!(RenderVariant::try_from(v.to_string().as_str()).unwrap(), v);
+        }
+        assert!(matches!(
+            RenderVariant::try_from("nonsense"),
+            Err(crate::BlError::ValueError(_))
+        ));
+    }
+}

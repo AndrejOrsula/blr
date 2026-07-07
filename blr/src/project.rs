@@ -60,6 +60,7 @@ impl BlendProject {
     /// Furthermore, exceptions from the Python API of Blender are propagated.
     pub fn empty(py: Python) -> Result<Self> {
         crate::thread_safety::ensure_thread_safety()?;
+        crate::utils::requirements::ensure_bpy_requirements()?;
 
         let kwargs = PyDict::new(py);
         kwargs.set_item(intern!(py, "use_empty"), true)?;
@@ -84,6 +85,7 @@ impl BlendProject {
     /// Furthermore, exceptions from the Python API of Blender are propagated.
     pub fn open(&self, py: Python, filepath: impl AsRef<Path>) -> Result<Self> {
         crate::thread_safety::ensure_thread_safety()?;
+        crate::utils::requirements::ensure_bpy_requirements()?;
 
         let filepath = filepath.as_ref();
         if !filepath.is_file() {
@@ -224,6 +226,7 @@ impl Default for BlendProject {
     /// Furthermore, exceptions from the Python API of Blender are propagated.
     fn default() -> Self {
         crate::thread_safety::ensure_thread_safety().unwrap();
+        crate::utils::requirements::ensure_bpy_requirements().unwrap();
 
         Python::attach(|py| {
             let kwargs = PyDict::new(py);

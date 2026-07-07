@@ -68,3 +68,19 @@ impl<'py> ::pyo3::IntoPyObject<'py> for &Alignment {
         ::pyo3::IntoPyObject::into_pyobject((*self).to_string(), py)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn alignment_string_roundtrip() {
+        for v in [Alignment::Cursor, Alignment::View, Alignment::World] {
+            assert_eq!(Alignment::try_from(v.to_string().as_str()).unwrap(), v);
+        }
+        assert!(matches!(
+            Alignment::try_from("nonsense"),
+            Err(crate::BlError::ValueError(_))
+        ));
+    }
+}

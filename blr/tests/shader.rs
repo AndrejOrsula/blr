@@ -1,7 +1,8 @@
 //! Runtime integration for the shader slice: material + world ergonomics rebuilt on the node core.
 //!
-//! `#[ignore]`d because it needs a live embedded `bpy`; run with
-//! `cargo test -p blr --features python -- --ignored` inside the bpy container.
+//! `#[ignore]`d because they need a live embedded `bpy`, which stays bound to one thread while
+//! libtest gives every `#[test]` a fresh one — so run ONE test per process inside the bpy
+//! container: `cargo test -p blr --features python --test shader -- --ignored <test_name>`.
 
 #[cfg(test)]
 mod tests {
@@ -28,7 +29,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
+    #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
     fn shader_material_and_world_on_core() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
@@ -125,7 +126,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
+    #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
     fn material_texture_colorspace_and_metallic() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {

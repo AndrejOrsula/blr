@@ -68,3 +68,19 @@ impl<'py> ::pyo3::IntoPyObject<'py> for &AxisXYZ {
         ::pyo3::IntoPyObject::into_pyobject((*self).to_string(), py)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn axis_xyz_string_roundtrip() {
+        for v in [AxisXYZ::X, AxisXYZ::Y, AxisXYZ::Z] {
+            assert_eq!(AxisXYZ::try_from(v.to_string().as_str()).unwrap(), v);
+        }
+        assert!(matches!(
+            AxisXYZ::try_from("nonsense"),
+            Err(crate::BlError::ValueError(_))
+        ));
+    }
+}

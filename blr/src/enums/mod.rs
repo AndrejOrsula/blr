@@ -7,7 +7,6 @@
 
 pub mod alignment;
 pub mod axis_xyz;
-pub mod context_mode;
 pub mod direction_xyz;
 pub mod dtype;
 pub mod origin_center;
@@ -16,7 +15,6 @@ pub mod render_variant;
 
 pub use alignment::Alignment;
 pub use axis_xyz::AxisXYZ;
-pub use context_mode::ContextMode;
 pub use direction_xyz::DirectionXYZ;
 pub use dtype::Dtype;
 pub use origin_center::OriginCenter;

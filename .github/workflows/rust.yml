@@ -157,7 +157,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: AndrejOrsula/pyo3_bindgen
-          ref: dev
+          ref: 944cb3410aa49a35901034bc4783282720234488
           token: ${{ secrets.PYO3_BINDGEN_PAT }}
           path: pyo3_bindgen
       - uses: dtolnay/rust-toolchain@stable
@@ -186,7 +186,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: EmbarkStudios/cargo-deny-action@v1
+      - uses: EmbarkStudios/cargo-deny-action@v2
         with:
           command: check advisories bans licenses sources
 
