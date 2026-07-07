@@ -1,4 +1,5 @@
 # `cargo deny` is only intended to run these targets for this project
+[graph]
 targets = [
     { triple = "aarch64-unknown-linux-gnu" },
     { triple = "x86_64-unknown-linux-gnu" },
@@ -8,20 +9,16 @@ targets = [
 # Considered when running `cargo deny check advisories`
 # https://embarkstudios.github.io/cargo-deny/checks/advisories/cfg.html
 [advisories]
-notice = "deny"
-unmaintained = "warn"
-unsound = "deny"
-vulnerability = "deny"
+version = 2
+# Flag unmaintained advisories for workspace-relevant crates, not deep transitive deps.
+unmaintained = "workspace"
 yanked = "deny"
 ignore = []
 
 # Considered when running `cargo deny check licenses`
 # https://embarkstudios.github.io/cargo-deny/checks/licenses/cfg.html
 [licenses]
-allow-osi-fsf-free = "neither"
-copyleft = "deny"
-unlicensed = "deny"
-private = { ignore = true }
+version = 2
 confidence-threshold = 0.925
 allow = [
     "Apache-2.0 WITH LLVM-exception", # https://spdx.org/licenses/LLVM-exception.html
@@ -33,6 +30,7 @@ allow = [
     "Unicode-DFS-2016",               # https://spdx.org/licenses/Unicode-DFS-2016.html
 ]
 exceptions = []
+private = { ignore = true }
 
 # Considered when running `cargo deny check bans`
 # https://embarkstudios.github.io/cargo-deny/checks/bans/cfg.html

@@ -30,5 +30,5 @@ cargo run -p blr_sys --example generate            # RNA dump -> SchemaIr -> gen
 
 ```bash
 cargo run -p blr_sys --example generate -- --check
-BLR_CHECK_GENERATED=1 cargo test -p blr_sys generated_bindings_are_current_when_requested
+BLR_CHECK_GENERATED=1 cargo test -p blr_sys --test generated_drift
 ```

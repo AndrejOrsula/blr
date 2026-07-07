@@ -1,7 +1,7 @@
 //! Generic node-graph ergonomics shared by every node-tree type (geometry, shader, compositor,
 //! texture).
 //!
-//! The generated `blr_sys` layer already provides the full static node surface (562 typed node
+//! The generated `blr_sys` layer already provides the full static node surface (552 typed node
 //! newtypes, 82 socket newtypes, the tree/collection/interface types). This module adds the hand
 //! ergonomics on top: typed node creation, socket lookup and linking, group-interface building,
 //! and the Blender 5.2 geometry-nodes modifier input plumbing.
@@ -22,6 +22,8 @@
 //! use blr::prelude::*;
 //! use blr::{GeometryNodeTree, NodeSocketFloat, Object};
 //!
+//! // Blender's CPython is static-only; start the embedded interpreter explicitly.
+//! pyo3::Python::initialize();
 //! pyo3::Python::attach(|py| -> BlResult<()> {
 //!     let _project = BlendProject::empty(py)?;
 //!     let cube = Object::new_mesh_primitive_cube(

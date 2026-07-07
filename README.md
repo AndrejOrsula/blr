@@ -15,7 +15,7 @@ Rust interface for the Python API of [Blender](https://www.blender.org), facilit
 
 `blr` is a two-crate workspace:
 
-- **[`blr_sys`](blr_sys)** — the raw, generated binding layer. `pyo3_bindgen` emits it from the pinned RNA schema (`blr_sys/schema/rna_5_2.json`), producing 1865 newtypes that mirror `bpy.types` with a trait-based inheritance hierarchy (`ObjectMethods: IdMethods: …`), checked up/downcasts, typed collections (`PyCollection<T>`), enums (including flag-sets), fixed-size vectors/matrices (`[f64; N]` / `[[f64; N]; M]`), and operators. It is generated, never hand-edited, and drift-checked against the schema.
+- **[`blr_sys`](blr_sys)** — the raw, generated binding layer. `pyo3_bindgen` emits it from the pinned RNA schema (`blr_sys/schema/rna_5_2.json`), producing 1865 newtypes that mirror `bpy.types` with a trait-based inheritance hierarchy (`ObjectMethods: IDMethods: …`), checked up/downcasts, typed collections (`PyCollection<T>`), enums (including flag-sets), fixed-size vectors/matrices (`[f64; N]` / `[[f64; N]; M]`), and operators. It is generated, never hand-edited, and drift-checked against the schema.
 - **[`blr`](blr)** — the hand-written idiomatic layer on top: a [`BlendProject`](blr/src/project.rs) workflow facade, ergonomic extension traits over the generated newtypes (`ObjectExt`, `MeshExt`, `ViewLayerExt`, primitive constructors), a typed math layer, the dynamic `bpy.context` member manifest, and file export/import.
 
 This mirrors the `gymnasium_sys` / `gymnasium` split of the sibling [`gymnasium_rs`](https://github.com/AndrejOrsula/gymnasium_rs) project.
@@ -37,7 +37,7 @@ blr = { version = "0.2" }
 
 #### Runtime
 
-`blr` calls into a live `bpy` at runtime, so a Blender Python environment must be importable — either Blender's bundled interpreter or the [`bpy`](https://pypi.org/project/bpy) wheel (`pip install bpy`). See the [Docker](#-docker) workflow below for a reproducible setup.
+`blr` calls into a live `bpy` at runtime, so a Blender Python environment must be importable — Blender's bundled interpreter, or a version-matched [`bpy`](https://pypi.org/project/bpy) module (no Blender 5.2 wheel is published yet; build it from source, or see the [Docker](#-docker) workflow below for a reproducible setup).
 
 #### Example
 
@@ -45,10 +45,13 @@ blr = { version = "0.2" }
 use blr::export::GltfExporter;
 use blr::prelude::*;
 use blr::types::Object;
-use blr_sys::bpy::types::Light_type;
+use blr::blr_sys::bpy::types::Light_type;
 use pyo3::prelude::*;
 
 fn main() -> BlResult<()> {
+    // Blender's CPython is static-only, so start the embedded interpreter explicitly
+    // (pyo3 is built without `auto-initialize`).
+    Python::initialize();
     Python::attach(|py| {
         // Start from an empty scene; add a cube and a light.
         let project = BlendProject::empty(py)?;

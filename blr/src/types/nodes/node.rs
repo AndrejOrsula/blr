@@ -1,7 +1,7 @@
 //! Generic per-node ergonomics: socket lookup and unlinked-default setting.
 //!
 //! [`NodeExt`] is blanket-implemented for everything implementing the generated `NodeMethods`,
-//! so the 562 typed node newtypes and the base [`Node`](crate::types::nodes::Node) all get these
+//! so the 552 typed node newtypes and the base [`Node`](crate::types::nodes::Node) all get these
 //! methods. Typed per-node RNA properties (e.g. `mode` on an extrude node) come from the
 //! generated `*Methods` traits, not from here.
 use blr_sys::bpy::types::{NodeMethods, NodeSocket};

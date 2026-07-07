@@ -98,8 +98,8 @@ impl NodeTreeInterfaceExt for NodeTreeInterface {
 /// Attribute-input configuration for a group-interface socket — the design-time counterpart to the
 /// modifier-side [`NodesModifierExt`](crate::types::nodes::NodesModifierExt) attribute inputs.
 ///
-/// Implemented for the [`NodeTreeInterfaceSocket`] that `NodeTreeExt::add_input`/`add_geometry_io`
-/// return.
+/// Implemented for the [`NodeTreeInterfaceSocket`] that `NodeTreeInterfaceExt::add_input`/
+/// `NodeTreeInterfaceExt::add_geometry_io` return.
 pub trait NodeTreeInterfaceSocketExt {
     /// Configures this input for attribute use: sets the attribute `domain` the modifier searches
     /// and a `default_name` default attribute name (pass `""` for none). The modifier can then

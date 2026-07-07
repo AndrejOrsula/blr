@@ -19,6 +19,9 @@ All notable changes to this project are documented here. The format is based on
 
 - Generated coverage of the `bpy` type/operator surface (`blr_sys`), plus hand ergonomics
   for objects, meshes, curves/text, modifiers/constraints, scenes, materials, and `bmesh`.
+- Typed node-graph ergonomics: geometry/shader/compositor/texture trees, nested node
+  groups, `NodesModifier` value/attribute inputs, interface attribute hints, and the
+  geometry-nodes bake API (static bakes + simulation zones).
 
 ## blr_sys [0.1.0] - unreleased
 
