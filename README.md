@@ -37,7 +37,9 @@ blr = { version = "0.2" }
 
 #### Runtime
 
-`blr` calls into a live `bpy` at runtime, so a Blender Python environment must be importable — Blender's bundled interpreter, or a version-matched [`bpy`](https://pypi.org/project/bpy) module (no Blender 5.2 wheel is published yet; build it from source, or see the [Docker](#-docker) workflow below for a reproducible setup).
+`blr` calls into a live `bpy` at runtime, so a Blender 5.2 Python environment must be importable. No PyPI [`bpy`](https://pypi.org/project/bpy) wheel is published for Blender 5.2, so the `bpy` module is **built from source** against Blender's bundled CPython. The [`Dockerfile`](Dockerfile) does exactly this — a multi-stage build compiles the `bpy` module (reusing the [`blr_sys/tools/Dockerfile.blr`](blr_sys/tools/Dockerfile.blr) gcc-14 toolchain), then runs the suite against it; see the [Docker](#-docker) workflow below for the reproducible setup.
+
+Because pyo3 is built **without** `auto-initialize` (Blender ships a static-only libpython), callers must start the embedded interpreter explicitly with `Python::initialize()` before the first `Python::attach`.
 
 #### Example
 

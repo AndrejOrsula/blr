@@ -1,0 +1,54 @@
+//! Link configuration for embedding a relocated, statically-built CPython (Blender's
+//! bundled `python3.13`, whose `libpython3.13.a` is built without `-fPIC`).
+//!
+//! This mirrors `blr_sys`'s build script, but for `blr`'s OWN test executables. Cargo's
+//! `cargo:rustc-link-arg*` instructions apply to the emitting crate's own artifacts and
+//! do NOT propagate to dependent crates, so `blr_sys` linking its own tests non-PIE does
+//! not cover `blr`'s test binaries. `blr` therefore emits the same `-no-pie` /
+//! `--export-dynamic` link args for its own test executables.
+//!
+//! Entirely opt-in via `BLR_SYS_EMBED_NOPIE`: a no-op when unset, so ordinary builds and
+//! CI are unchanged. The env var names are shared with `blr_sys` so a single environment
+//! (e.g. the Docker image) drives both crates.
+//!
+//! * `BLR_SYS_PYLIB_DIR` — directory containing `libpython3.13.a` (native link-search).
+//! * `BLR_SYS_EMBED_NOPIE=1` — link `blr`'s test executables non-PIE with
+//!   `--export-dynamic` (the static `libpython.a` carries absolute `R_X86_64_32`
+//!   relocations, and the embedded interpreter's C extensions resolve Python C-API
+//!   symbols from the host executable).
+use std::{env, path::Path};
+
+fn main() {
+    println!("cargo:rerun-if-env-changed=BLR_SYS_PYLIB_DIR");
+    println!("cargo:rerun-if-env-changed=BLR_SYS_EMBED_NOPIE");
+
+    // Opt-in via the shared env knob. Unlike `blr_sys` (where pyo3 is optional and its
+    // `python` feature gates linkage), `blr` ALWAYS links libpython — through its
+    // `blr_sys = { features = ["python"] }` dependency and its non-optional `pyo3` dep —
+    // so there is no feature to gate on; the env knob is the switch.
+    if env::var_os("BLR_SYS_EMBED_NOPIE").is_none() {
+        return;
+    }
+
+    if let Some(lib_dir) = env::var_os("BLR_SYS_PYLIB_DIR") {
+        println!(
+            "cargo:rustc-link-search=native={}",
+            Path::new(&lib_dir).display()
+        );
+    }
+
+    // The `All` form (NOT `-tests`) so BOTH this crate's library unit-test harness
+    // (`cargo test --lib`, which the Docker `--all-targets` step builds) AND its
+    // integration tests link non-PIE — `-tests` alone would leave the lib harness PIE,
+    // and it would fail against the non-PIC static `libpython3.13.a`. Safe because `blr`
+    // is rlib-only (no bins/examples/benches/cdylib), so this touches only `blr`'s own
+    // test executables and never propagates to dependents.
+    println!("cargo:rustc-link-arg=-no-pie");
+    println!("cargo:rustc-link-arg=-Wl,--export-dynamic");
+    // Transitive system deps of a statically-linked CPython (python's sysconfig
+    // LIBS/SYSLIBS, absent from a hand-written PYO3_CONFIG_FILE). Folded into glibc
+    // except -lm on modern Linux; listing all is harmless + order-robust.
+    for lib in ["pthread", "dl", "util", "m"] {
+        println!("cargo:rustc-link-lib=dylib={lib}");
+    }
+}

@@ -52,11 +52,16 @@ fn configure_embedded_python_link() {
     }
 
     if env::var_os("BLR_SYS_EMBED_NOPIE").is_some() {
-        // `-arg-tests` scopes these to integration-test executables only, so ordinary
-        // library / proc-macro (PIC) builds are untouched. (Restricted to `tests`
-        // because that is the only executable target this crate exposes.)
-        println!("cargo:rustc-link-arg-tests=-no-pie");
-        println!("cargo:rustc-link-arg-tests=-Wl,--export-dynamic");
+        // The `All` form covers BOTH this crate's library unit-test harness
+        // (`cargo test --lib`) AND its integration tests; `-arg-tests` alone would leave
+        // the lib harness PIE and it would fail to link against the non-PIC static
+        // `libpython.a`. `rustc-link-arg` applies only to this package's own executable
+        // artifacts (tests + the std-only `generate` example, which carries no Python
+        // symbols) and never propagates to dependents; the library itself is an rlib
+        // (archived, not linked), so ordinary library / proc-macro (PIC) builds are
+        // untouched.
+        println!("cargo:rustc-link-arg=-no-pie");
+        println!("cargo:rustc-link-arg=-Wl,--export-dynamic");
         // A statically-linked CPython pulls in its interpreter's transitive system
         // dependencies (these come from python's `sysconfig` `LIBS`/`SYSLIBS`, which a
         // hand-written `PYO3_CONFIG_FILE` does not carry). All are folded into glibc on

@@ -749,6 +749,10 @@ impl BlendImport for X3dImporter {
     }
 
     fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
-        self.build_kwargs(py)
+        // X3D has no Blender 5.2 operator (`operator()` errors before this is
+        // reached), so no operator kwargs exist to emit. Intentionally not delegated
+        // to the macro-generated `build_kwargs`, which would serialize the legacy
+        // X3D fields for an operator that no longer exists.
+        Ok(PyDict::new(py))
     }
 }
