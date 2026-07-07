@@ -54,3 +54,81 @@ macro_rules! enum_wrap_inner_fn {
     };
 }
 pub(crate) use enum_wrap_inner_fn;
+
+/// Defines an operator-argument config struct and, from the *same* field list,
+/// an inherent `build_kwargs` that serializes every field into a kwargs dict.
+///
+/// This makes a dropped operator kwarg impossible: a field cannot exist on the
+/// struct without appearing in `build_kwargs`. Struct-level attributes (derives,
+/// docs, `#[allow(...)]`) and per-field attributes (docs, `#[builder(...)]`) are
+/// preserved verbatim. Each `set_item` uses the field's `IntoPyObject`, so a
+/// field's wire encoding is decided by its type (see `AxisEnum`).
+macro_rules! operator_config {
+    (
+        $(#[$sattr:meta])*
+        $vis:vis struct $name:ident {
+            $(
+                $(#[$fattr:meta])*
+                $fvis:vis $field:ident : $fty:ty
+            ),* $(,)?
+        }
+    ) => {
+        $(#[$sattr])*
+        $vis struct $name {
+            $(
+                $(#[$fattr])*
+                $fvis $field: $fty,
+            )*
+        }
+
+        impl $name {
+            /// Serializes every field into a Blender operator kwargs dict.
+            #[allow(dead_code)]
+            pub(crate) fn build_kwargs<'py>(
+                &self,
+                py: ::pyo3::Python<'py>,
+            ) -> $crate::result::Result<::pyo3::Bound<'py, ::pyo3::types::PyDict>> {
+                let dict = ::pyo3::types::PyDict::new(py);
+                $(
+                    // Fully-qualified trait call keeps the macro self-contained: no
+                    // `use PyDictMethods` required at the call site (and no unused-import
+                    // warning if a config ever has zero fields).
+                    ::pyo3::types::PyDictMethods::set_item(
+                        &dict,
+                        ::pyo3::intern!(py, ::std::stringify!($field)),
+                        self.$field.clone(),
+                    )?;
+                )*
+                ::std::result::Result::Ok(dict)
+            }
+        }
+    };
+}
+pub(crate) use operator_config;
+
+#[cfg(test)]
+mod operator_config_tests {
+    #![allow(dead_code)]
+    // `operator_config!` is textually in scope here (this module is declared after
+    // the macro definition in the same file), so no `use super::operator_config;`.
+
+    operator_config! {
+        #[derive(Debug, Clone)]
+        struct DemoConfig {
+            /// a flag
+            pub flag: bool,
+            /// a count
+            pub count: i32,
+        }
+    }
+
+    // Compile-time proof the struct, its fields, and `build_kwargs` all exist;
+    // never executed. Referencing the fn item (without calling) is enough: the
+    // method cannot exist unless the macro expanded correctly, and it is not
+    // invoked because constructing kwargs needs a Python interpreter, which is
+    // unavailable in CI.
+    fn _proves(c: &DemoConfig) {
+        let _ = (&c.flag, &c.count);
+        let _ = DemoConfig::build_kwargs;
+    }
+}

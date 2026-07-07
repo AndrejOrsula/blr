@@ -102,6 +102,56 @@ impl<'py> ::pyo3::IntoPyObject<'py> for &DirectionXYZ {
     }
 }
 
+/// Axis argument for Blender's C++ IO operators (`wm.obj_*`, `wm.ply_*`,
+/// `wm.stl_*`), whose `forward_axis`/`up_axis` enums spell negative axes
+/// `NEGATIVE_X`. Wrapping a [`DirectionXYZ`] in `AxisEnum` selects that
+/// spelling at the type level; a bare `DirectionXYZ` emits the `-X` (FBX) form.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AxisEnum(pub DirectionXYZ);
+
+impl From<DirectionXYZ> for AxisEnum {
+    fn from(d: DirectionXYZ) -> Self {
+        Self(d)
+    }
+}
+
+impl<'py> ::pyo3::IntoPyObject<'py> for AxisEnum {
+    type Target = ::pyo3::types::PyString;
+    type Output = ::pyo3::Bound<'py, ::pyo3::types::PyString>;
+    type Error = ::std::convert::Infallible;
+    fn into_pyobject(
+        self,
+        py: ::pyo3::Python<'py>,
+    ) -> ::std::result::Result<Self::Output, Self::Error> {
+        ::pyo3::IntoPyObject::into_pyobject(self.0.as_axis_enum(), py)
+    }
+}
+
+impl<'py> ::pyo3::IntoPyObject<'py> for &AxisEnum {
+    type Target = ::pyo3::types::PyString;
+    type Output = ::pyo3::Bound<'py, ::pyo3::types::PyString>;
+    type Error = ::std::convert::Infallible;
+    fn into_pyobject(
+        self,
+        py: ::pyo3::Python<'py>,
+    ) -> ::std::result::Result<Self::Output, Self::Error> {
+        ::pyo3::IntoPyObject::into_pyobject(self.0.as_axis_enum(), py)
+    }
+}
+
+#[cfg(test)]
+mod axis_enum_tests {
+    use super::*;
+
+    #[test]
+    fn axis_enum_wraps_and_reports_cpp_spelling() {
+        let a = AxisEnum::from(DirectionXYZ::NegX);
+        assert_eq!(a.0.as_axis_enum(), "NEGATIVE_X");
+        // DirectionXYZ's own Display stays the FBX form.
+        assert_eq!(DirectionXYZ::NegX.to_string(), "-X");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

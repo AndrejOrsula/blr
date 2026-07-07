@@ -15,7 +15,7 @@ pub mod render_variant;
 
 pub use alignment::Alignment;
 pub use axis_xyz::AxisXYZ;
-pub use direction_xyz::DirectionXYZ;
+pub use direction_xyz::{AxisEnum, DirectionXYZ};
 pub use dtype::Dtype;
 pub use origin_center::OriginCenter;
 pub use origin_type::OriginType;

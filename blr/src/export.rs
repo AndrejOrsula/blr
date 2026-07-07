@@ -5,7 +5,13 @@
 //! enforcement here. The structs, fields, and format enums are still documented.
 #![allow(missing_docs)]
 
-use crate::{bpy, enums::DirectionXYZ, error::BlError, macros::enum_wrap_inner_fn, result::Result};
+use crate::{
+    bpy,
+    enums::{AxisEnum, DirectionXYZ},
+    error::BlError,
+    macros::{enum_wrap_inner_fn, operator_config},
+    result::Result,
+};
 use builder_derive_more::IntoBuilder;
 use derive_builder::Builder;
 use pyo3::{intern, prelude::*, types::PyDict};
@@ -14,15 +20,6 @@ use std::{
     fmt::Debug,
     path::{Path, PathBuf},
 };
-
-/// Builds a keyword dict from the named operator-level fields of `self`.
-macro_rules! to_kwargs {
-    ($self:ident, $py:ident, [$($field:ident),* $(,)?]) => {{
-        let dict = ::pyo3::types::PyDict::new($py);
-        $( dict.set_item(::pyo3::intern!($py, stringify!($field)), $self.$field.clone())?; )*
-        ::std::result::Result::<_, BlError>::Ok(dict)
-    }};
-}
 
 /// Common interface for all Blender export formats.
 ///
@@ -206,6 +203,7 @@ impl BlendExporter {
     }
 }
 
+operator_config! {
 /// <https://docs.blender.org/api/latest/bpy.ops.wm.html>
 #[allow(missing_docs)] // `IntoBuilder` generates `builder()` which cannot be documented in source
 #[derive(Debug, Clone, Builder, IntoBuilder)]
@@ -271,6 +269,7 @@ pub struct AbcExporter {
     /// Initialise the export frame range from the scene range.
     pub init_scene_frame_range: bool,
 }
+}
 
 impl AbcExporterBuilder {
     /// Builds an [`AbcExporter`] from the current builder state.
@@ -327,43 +326,11 @@ impl BlendExport for AbcExporter {
     }
 
     fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
-        to_kwargs!(
-            self,
-            py,
-            [
-                start,
-                end,
-                xsamples,
-                gsamples,
-                sh_open,
-                sh_close,
-                selected,
-                flatten,
-                uvs,
-                packuv,
-                normals,
-                vcolors,
-                orcos,
-                face_sets,
-                subdiv_schema,
-                apply_subdiv,
-                curves_as_mesh,
-                use_instancing,
-                global_scale,
-                triangulate,
-                quad_method,
-                ngon_method,
-                export_hair,
-                export_particles,
-                export_custom_properties,
-                as_background_job,
-                evaluation_mode,
-                init_scene_frame_range,
-            ]
-        )
+        self.build_kwargs(py)
     }
 }
 
+operator_config! {
 /// <https://docs.blender.org/api/latest/bpy.ops.wm.html>
 #[allow(missing_docs)] // `IntoBuilder` generates `builder()` which cannot be documented in source
 #[derive(Debug, Clone, Builder, IntoBuilder)]
@@ -439,6 +406,7 @@ pub struct DaeExporter {
     /// Export bind-pose information.
     pub keep_bind_info: bool,
 }
+}
 
 impl DaeExporterBuilder {
     /// Builds a [`DaeExporter`] from the current builder state.
@@ -502,10 +470,15 @@ impl BlendExport for DaeExporter {
     }
 
     fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
+        // COLLADA has no Blender 5.2 operator (`operator()` errors before this is
+        // reached), so no operator kwargs exist to emit. Intentionally not delegated
+        // to the macro-generated `build_kwargs`, which would serialize the legacy
+        // 2.x COLLADA fields for an operator that no longer exists.
         Ok(PyDict::new(py))
     }
 }
 
+operator_config! {
 /// <https://docs.blender.org/api/latest/bpy.ops.export_scene.html>
 #[allow(missing_docs)] // `IntoBuilder` generates `builder()` which cannot be documented in source
 #[derive(Debug, Clone, Builder, IntoBuilder)]
@@ -595,6 +568,7 @@ pub struct FbxExporter {
     /// Up axis for the exported coordinate system.
     pub axis_up: DirectionXYZ,
 }
+}
 
 impl FbxExporterBuilder {
     /// Builds an [`FbxExporter`] from the current builder state.
@@ -668,53 +642,11 @@ impl BlendExport for FbxExporter {
     }
 
     fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
-        to_kwargs!(
-            self,
-            py,
-            [
-                use_selection,
-                use_visible,
-                use_active_collection,
-                global_scale,
-                apply_unit_scale,
-                apply_scale_options,
-                use_space_transform,
-                bake_space_transform,
-                object_types,
-                use_mesh_modifiers,
-                use_mesh_modifiers_render,
-                mesh_smooth_type,
-                colors_type,
-                prioritize_active_color,
-                use_subsurf,
-                use_mesh_edges,
-                use_tspace,
-                use_triangles,
-                use_custom_props,
-                add_leaf_bones,
-                primary_bone_axis,
-                secondary_bone_axis,
-                use_armature_deform_only,
-                armature_nodetype,
-                bake_anim,
-                bake_anim_use_all_bones,
-                bake_anim_use_nla_strips,
-                bake_anim_use_all_actions,
-                bake_anim_force_startend_keying,
-                bake_anim_step,
-                bake_anim_simplify_factor,
-                path_mode,
-                embed_textures,
-                batch_mode,
-                use_batch_own_dir,
-                use_metadata,
-                axis_forward,
-                axis_up,
-            ]
-        )
+        self.build_kwargs(py)
     }
 }
 
+operator_config! {
 /// <https://docs.blender.org/api/latest/bpy.ops.export_scene.html>
 #[allow(missing_docs)] // `IntoBuilder` generates `builder()` which cannot be documented in source
 #[derive(Debug, Clone, Builder, IntoBuilder)]
@@ -861,6 +793,7 @@ pub struct GltfExporter {
     /// Persist the export settings to the blend file.
     pub will_save_settings: bool,
 }
+}
 
 impl GltfExporterBuilder {
     /// Builds a [`GltfExporter`] from the current builder state.
@@ -956,79 +889,11 @@ impl BlendExport for GltfExporter {
     }
 
     fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
-        to_kwargs!(
-            self,
-            py,
-            [
-                export_import_convert_lighting_mode,
-                gltf_export_id,
-                export_format,
-                ui_tab,
-                export_copyright,
-                export_image_format,
-                export_texture_dir,
-                export_jpeg_quality,
-                export_keep_originals,
-                export_texcoords,
-                export_normals,
-                export_draco_mesh_compression_enable,
-                export_draco_mesh_compression_level,
-                export_draco_position_quantization,
-                export_draco_normal_quantization,
-                export_draco_texcoord_quantization,
-                export_draco_color_quantization,
-                export_draco_generic_quantization,
-                export_tangents,
-                export_materials,
-                export_original_specular,
-                export_vertex_color,
-                export_attributes,
-                use_mesh_edges,
-                use_mesh_vertices,
-                export_cameras,
-                use_selection,
-                use_visible,
-                use_renderable,
-                use_active_collection_with_nested,
-                use_active_collection,
-                use_active_scene,
-                export_extras,
-                export_yup,
-                export_apply,
-                export_animations,
-                export_frame_range,
-                export_frame_step,
-                export_force_sampling,
-                export_animation_mode,
-                export_nla_strips_merged_animation_name,
-                export_def_bones,
-                export_hierarchy_flatten_bones,
-                export_optimize_animation_size,
-                export_optimize_animation_keep_anim_armature,
-                export_optimize_animation_keep_anim_object,
-                export_negative_frame,
-                export_anim_slide_to_zero,
-                export_bake_animation,
-                export_anim_single_armature,
-                export_reset_pose_bones,
-                export_current_frame,
-                export_rest_position_armature,
-                export_anim_scene_split_object,
-                export_skins,
-                export_all_influences,
-                export_morph,
-                export_morph_normal,
-                export_morph_tangent,
-                export_morph_animation,
-                export_morph_reset_sk_data,
-                export_lights,
-                export_nla_strips,
-                will_save_settings,
-            ]
-        )
+        self.build_kwargs(py)
     }
 }
 
+operator_config! {
 /// <https://docs.blender.org/api/latest/bpy.ops.export_scene.html>
 #[allow(missing_docs)] // `IntoBuilder` generates `builder()` which cannot be documented in source
 #[derive(Debug, Clone, Builder, IntoBuilder)]
@@ -1079,9 +944,12 @@ pub struct ObjExporter {
     /// Global scale factor.
     pub global_scale: f32,
     /// Forward axis for the exported coordinate system.
-    pub forward_axis: DirectionXYZ,
+    #[builder(setter(into))]
+    pub forward_axis: AxisEnum,
     /// Up axis for the exported coordinate system.
-    pub up_axis: DirectionXYZ,
+    #[builder(setter(into))]
+    pub up_axis: AxisEnum,
+}
 }
 
 impl ObjExporterBuilder {
@@ -1116,8 +984,8 @@ impl Default for ObjExporter {
             export_smooth_groups: false,
             smooth_group_bitflags: false,
             global_scale: 1.0,
-            forward_axis: DirectionXYZ::PosY,
-            up_axis: DirectionXYZ::PosZ,
+            forward_axis: AxisEnum(DirectionXYZ::PosY),
+            up_axis: AxisEnum(DirectionXYZ::PosZ),
         }
     }
 }
@@ -1134,42 +1002,11 @@ impl BlendExport for ObjExporter {
     }
 
     fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
-        let dict = to_kwargs!(
-            self,
-            py,
-            [
-                export_selected_objects,
-                export_animation,
-                start_frame,
-                end_frame,
-                apply_modifiers,
-                apply_transform,
-                export_eval_mode,
-                export_uv,
-                export_normals,
-                export_colors,
-                export_materials,
-                export_pbr_extensions,
-                path_mode,
-                export_triangulated_mesh,
-                export_curves_as_nurbs,
-                export_object_groups,
-                export_material_groups,
-                export_vertex_groups,
-                export_smooth_groups,
-                smooth_group_bitflags,
-                global_scale,
-            ]
-        )?;
-        dict.set_item(
-            intern!(py, "forward_axis"),
-            self.forward_axis.as_axis_enum(),
-        )?;
-        dict.set_item(intern!(py, "up_axis"), self.up_axis.as_axis_enum())?;
-        Ok(dict)
+        self.build_kwargs(py)
     }
 }
 
+operator_config! {
 /// <https://docs.blender.org/api/latest/bpy.ops.export_mesh.html>
 #[allow(missing_docs)] // `IntoBuilder` generates `builder()` which cannot be documented in source
 #[derive(Debug, Clone, Builder, IntoBuilder)]
@@ -1195,9 +1032,12 @@ pub struct PlyExporter {
     /// Global scale factor.
     pub global_scale: f32,
     /// Forward axis for the exported coordinate system.
-    pub forward_axis: DirectionXYZ,
+    #[builder(setter(into))]
+    pub forward_axis: AxisEnum,
     /// Up axis for the exported coordinate system.
-    pub up_axis: DirectionXYZ,
+    #[builder(setter(into))]
+    pub up_axis: AxisEnum,
+}
 }
 
 impl PlyExporterBuilder {
@@ -1220,8 +1060,8 @@ impl Default for PlyExporter {
             export_attributes: true,
             export_triangulated_mesh: false,
             global_scale: 1.0,
-            forward_axis: DirectionXYZ::PosY,
-            up_axis: DirectionXYZ::PosZ,
+            forward_axis: AxisEnum(DirectionXYZ::PosY),
+            up_axis: AxisEnum(DirectionXYZ::PosZ),
         }
     }
 }
@@ -1238,30 +1078,11 @@ impl BlendExport for PlyExporter {
     }
 
     fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
-        let dict = to_kwargs!(
-            self,
-            py,
-            [
-                ascii_format,
-                export_selected_objects,
-                apply_modifiers,
-                export_uv,
-                export_normals,
-                export_colors,
-                export_attributes,
-                export_triangulated_mesh,
-                global_scale,
-            ]
-        )?;
-        dict.set_item(
-            intern!(py, "forward_axis"),
-            self.forward_axis.as_axis_enum(),
-        )?;
-        dict.set_item(intern!(py, "up_axis"), self.up_axis.as_axis_enum())?;
-        Ok(dict)
+        self.build_kwargs(py)
     }
 }
 
+operator_config! {
 /// <https://docs.blender.org/api/latest/bpy.ops.export_mesh.html>
 #[allow(missing_docs)] // `IntoBuilder` generates `builder()` which cannot be documented in source
 #[derive(Debug, Clone, Builder, IntoBuilder)]
@@ -1283,9 +1104,12 @@ pub struct StlExporter {
     #[builder(setter(into))]
     pub evaluation_mode: String,
     /// Forward axis for the exported coordinate system.
-    pub forward_axis: DirectionXYZ,
+    #[builder(setter(into))]
+    pub forward_axis: AxisEnum,
     /// Up axis for the exported coordinate system.
-    pub up_axis: DirectionXYZ,
+    #[builder(setter(into))]
+    pub up_axis: AxisEnum,
+}
 }
 
 impl StlExporterBuilder {
@@ -1306,8 +1130,8 @@ impl Default for StlExporter {
             use_batch: false,
             apply_modifiers: true,
             evaluation_mode: "DAG_EVAL_VIEWPORT".to_string(),
-            forward_axis: DirectionXYZ::PosY,
-            up_axis: DirectionXYZ::PosZ,
+            forward_axis: AxisEnum(DirectionXYZ::PosY),
+            up_axis: AxisEnum(DirectionXYZ::PosZ),
         }
     }
 }
@@ -1324,28 +1148,11 @@ impl BlendExport for StlExporter {
     }
 
     fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
-        let dict = to_kwargs!(
-            self,
-            py,
-            [
-                export_selected_objects,
-                global_scale,
-                use_scene_unit,
-                ascii_format,
-                use_batch,
-                apply_modifiers,
-                evaluation_mode,
-            ]
-        )?;
-        dict.set_item(
-            intern!(py, "forward_axis"),
-            self.forward_axis.as_axis_enum(),
-        )?;
-        dict.set_item(intern!(py, "up_axis"), self.up_axis.as_axis_enum())?;
-        Ok(dict)
+        self.build_kwargs(py)
     }
 }
 
+operator_config! {
 /// <https://docs.blender.org/api/latest/bpy.ops.wm.html>
 #[allow(missing_docs)] // `IntoBuilder` generates `builder()` which cannot be documented in source
 #[derive(Debug, Clone, Builder, IntoBuilder)]
@@ -1378,6 +1185,7 @@ pub struct UsdExporter {
     /// USD prim path for the root of the exported hierarchy (empty = default).
     #[builder(setter(into))]
     pub root_prim_path: String,
+}
 }
 
 impl UsdExporterBuilder {
@@ -1419,27 +1227,11 @@ impl BlendExport for UsdExporter {
     }
 
     fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
-        to_kwargs!(
-            self,
-            py,
-            [
-                selected_objects_only,
-                export_animation,
-                export_hair,
-                export_uvmaps,
-                export_normals,
-                export_materials,
-                use_instancing,
-                evaluation_mode,
-                generate_preview_surface,
-                export_textures_mode,
-                overwrite_textures,
-                root_prim_path,
-            ]
-        )
+        self.build_kwargs(py)
     }
 }
 
+operator_config! {
 /// <https://docs.blender.org/api/latest/bpy.ops.export_scene.html>
 #[allow(missing_docs)] // `IntoBuilder` generates `builder()` which cannot be documented in source
 #[derive(Debug, Clone, Builder, IntoBuilder)]
@@ -1470,6 +1262,7 @@ pub struct X3dExporter {
     pub axis_forward: DirectionXYZ,
     /// Up axis for the exported coordinate system.
     pub axis_up: DirectionXYZ,
+}
 }
 
 impl X3dExporterBuilder {
@@ -1514,6 +1307,10 @@ impl BlendExport for X3dExporter {
     }
 
     fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
+        // X3D has no Blender 5.2 operator (`operator()` errors before this is
+        // reached), so no operator kwargs exist to emit. Intentionally not delegated
+        // to the macro-generated `build_kwargs`, which would serialize the legacy
+        // 2.x X3D fields for an operator that no longer exists.
         Ok(PyDict::new(py))
     }
 }

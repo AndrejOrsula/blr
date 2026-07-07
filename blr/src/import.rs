@@ -5,20 +5,17 @@
 //! enforcement here. The structs, fields, and format enums are still documented.
 #![allow(missing_docs)]
 
-use crate::{bpy, enums::DirectionXYZ, error::BlError, macros::enum_wrap_inner_fn, result::Result};
+use crate::{
+    bpy,
+    enums::{AxisEnum, DirectionXYZ},
+    error::BlError,
+    macros::{enum_wrap_inner_fn, operator_config},
+    result::Result,
+};
 use builder_derive_more::IntoBuilder;
 use derive_builder::Builder;
 use pyo3::{intern, prelude::*, types::PyDict};
 use std::{convert::From, fmt::Debug, path::Path};
-
-/// Builds a keyword dict from the named operator-level fields of `self`.
-macro_rules! to_kwargs {
-    ($self:ident, $py:ident, [$($field:ident),* $(,)?]) => {{
-        let dict = ::pyo3::types::PyDict::new($py);
-        $( dict.set_item(::pyo3::intern!($py, stringify!($field)), $self.$field.clone())?; )*
-        ::std::result::Result::<_, BlError>::Ok(dict)
-    }};
-}
 
 /// Common interface for all Blender import formats.
 ///
@@ -162,6 +159,7 @@ impl BlendImporter {
     }
 }
 
+operator_config! {
 /// <https://docs.blender.org/api/latest/bpy.ops.wm.html>
 #[allow(missing_docs)] // `IntoBuilder` generates `builder()` which cannot be documented in source
 #[derive(Debug, Clone, Builder, IntoBuilder)]
@@ -177,6 +175,7 @@ pub struct AbcImporter {
     pub always_add_cache_reader: bool,
     /// Treat the file path as the first file in a sequence.
     pub is_sequence: bool,
+}
 }
 
 impl AbcImporterBuilder {
@@ -207,20 +206,11 @@ impl BlendImport for AbcImporter {
     }
 
     fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
-        to_kwargs!(
-            self,
-            py,
-            [
-                scale,
-                set_frame_range,
-                validate_meshes,
-                always_add_cache_reader,
-                is_sequence,
-            ]
-        )
+        self.build_kwargs(py)
     }
 }
 
+operator_config! {
 /// <https://docs.blender.org/api/latest/bpy.ops.wm.html>
 #[allow(missing_docs)] // `IntoBuilder` generates `builder()` which cannot be documented in source
 #[derive(Debug, Clone, Builder, IntoBuilder)]
@@ -240,6 +230,7 @@ pub struct DaeImporter {
     pub min_chain_length: u32,
     /// Preserve bind-pose information.
     pub keep_bind_info: bool,
+}
 }
 
 impl DaeImporterBuilder {
@@ -275,10 +266,15 @@ impl BlendImport for DaeImporter {
     }
 
     fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
+        // COLLADA has no Blender 5.2 operator (`operator()` errors before this is
+        // reached), so no operator kwargs exist to emit. Intentionally not delegated
+        // to the macro-generated `build_kwargs`, which would serialize the legacy
+        // 2.x COLLADA fields for an operator that no longer exists.
         Ok(PyDict::new(py))
     }
 }
 
+operator_config! {
 /// <https://docs.blender.org/api/latest/bpy.ops.import_scene.html>
 #[allow(missing_docs)] // `IntoBuilder` generates `builder()` which cannot be documented in source
 #[derive(Debug, Clone, Builder, IntoBuilder)]
@@ -328,6 +324,7 @@ pub struct FbxImporter {
     /// Up axis (used when `use_manual_orientation` is `true`).
     pub axis_up: DirectionXYZ,
 }
+}
 
 impl FbxImporterBuilder {
     /// Builds an [`FbxImporter`] from the current builder state.
@@ -373,36 +370,11 @@ impl BlendImport for FbxImporter {
     }
 
     fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
-        to_kwargs!(
-            self,
-            py,
-            [
-                use_manual_orientation,
-                global_scale,
-                bake_space_transform,
-                use_custom_normals,
-                colors_type,
-                use_image_search,
-                use_alpha_decals,
-                decal_offset,
-                use_anim,
-                anim_offset,
-                use_subsurf,
-                use_custom_props,
-                use_custom_props_enum_as_string,
-                ignore_leaf_bones,
-                force_connect_children,
-                automatic_bone_orientation,
-                primary_bone_axis,
-                secondary_bone_axis,
-                use_prepost_rot,
-                axis_forward,
-                axis_up,
-            ]
-        )
+        self.build_kwargs(py)
     }
 }
 
+operator_config! {
 /// <https://docs.blender.org/api/latest/bpy.ops.import_scene.html>
 #[allow(missing_docs)] // `IntoBuilder` generates `builder()` which cannot be documented in source
 #[derive(Debug, Clone, Builder, IntoBuilder)]
@@ -423,6 +395,7 @@ pub struct GltfImporter {
     pub bone_heuristic: String,
     /// Guess the original bind pose from the animation.
     pub guess_original_bind_pose: bool,
+}
 }
 
 impl GltfImporterBuilder {
@@ -454,21 +427,11 @@ impl BlendImport for GltfImporter {
     }
 
     fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
-        to_kwargs!(
-            self,
-            py,
-            [
-                export_import_convert_lighting_mode,
-                import_pack_images,
-                merge_vertices,
-                import_shading,
-                bone_heuristic,
-                guess_original_bind_pose,
-            ]
-        )
+        self.build_kwargs(py)
     }
 }
 
+operator_config! {
 /// <https://docs.blender.org/api/latest/bpy.ops.import_scene.html>
 #[allow(missing_docs)] // `IntoBuilder` generates `builder()` which cannot be documented in source
 #[derive(Debug, Clone, Builder, IntoBuilder)]
@@ -479,9 +442,11 @@ pub struct ObjImporter {
     /// Clamp the maximum size of imported geometry (0 = no clamp).
     pub clamp_size: f32,
     /// Forward axis for the imported coordinate system.
-    pub forward_axis: DirectionXYZ,
+    #[builder(setter(into))]
+    pub forward_axis: AxisEnum,
     /// Up axis for the imported coordinate system.
-    pub up_axis: DirectionXYZ,
+    #[builder(setter(into))]
+    pub up_axis: AxisEnum,
     /// Split each OBJ object into a separate Blender object.
     pub use_split_objects: bool,
     /// Split each OBJ group into a separate Blender object.
@@ -490,6 +455,7 @@ pub struct ObjImporter {
     pub import_vertex_groups: bool,
     /// Validate imported meshes.
     pub validate_meshes: bool,
+}
 }
 
 impl ObjImporterBuilder {
@@ -505,8 +471,8 @@ impl Default for ObjImporter {
         Self {
             global_scale: 1.0,
             clamp_size: 0.0,
-            forward_axis: DirectionXYZ::PosY,
-            up_axis: DirectionXYZ::PosZ,
+            forward_axis: AxisEnum(DirectionXYZ::PosY),
+            up_axis: AxisEnum(DirectionXYZ::PosZ),
             use_split_objects: true,
             use_split_groups: false,
             import_vertex_groups: false,
@@ -523,32 +489,17 @@ impl BlendImport for ObjImporter {
     }
 
     fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
-        let dict = to_kwargs!(
-            self,
-            py,
-            [
-                global_scale,
-                clamp_size,
-                use_split_objects,
-                use_split_groups,
-                import_vertex_groups,
-                validate_meshes,
-            ]
-        )?;
-        dict.set_item(
-            intern!(py, "forward_axis"),
-            self.forward_axis.as_axis_enum(),
-        )?;
-        dict.set_item(intern!(py, "up_axis"), self.up_axis.as_axis_enum())?;
-        Ok(dict)
+        self.build_kwargs(py)
     }
 }
 
+operator_config! {
 /// <https://docs.blender.org/api/latest/bpy.ops.import_mesh.html>
 #[allow(missing_docs)] // `IntoBuilder` generates `builder()` which cannot be documented in source
 #[derive(Debug, Clone, Builder, IntoBuilder, Default)]
 #[builder(default, build_fn(private, name = "fallible_build", error = "BlError"))]
 pub struct PlyImporter {}
+}
 
 impl BlendImport for PlyImporter {
     const EXTENSIONS: &'static [&'static str] = &["ply"];
@@ -558,10 +509,11 @@ impl BlendImport for PlyImporter {
     }
 
     fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
-        Ok(PyDict::new(py))
+        self.build_kwargs(py)
     }
 }
 
+operator_config! {
 /// <https://docs.blender.org/api/latest/bpy.ops.import_mesh.html>
 #[allow(missing_docs)] // `IntoBuilder` generates `builder()` which cannot be documented in source
 #[derive(Debug, Clone, Builder, IntoBuilder)]
@@ -574,9 +526,12 @@ pub struct StlImporter {
     /// Use the normal vectors stored in the STL file instead of computing them.
     pub use_facet_normal: bool,
     /// Forward axis for the imported coordinate system.
-    pub forward_axis: DirectionXYZ,
+    #[builder(setter(into))]
+    pub forward_axis: AxisEnum,
     /// Up axis for the imported coordinate system.
-    pub up_axis: DirectionXYZ,
+    #[builder(setter(into))]
+    pub up_axis: AxisEnum,
+}
 }
 
 impl StlImporterBuilder {
@@ -593,8 +548,8 @@ impl Default for StlImporter {
             global_scale: 1.0,
             use_scene_unit: false,
             use_facet_normal: false,
-            forward_axis: DirectionXYZ::PosY,
-            up_axis: DirectionXYZ::PosZ,
+            forward_axis: AxisEnum(DirectionXYZ::PosY),
+            up_axis: AxisEnum(DirectionXYZ::PosZ),
         }
     }
 }
@@ -607,21 +562,17 @@ impl BlendImport for StlImporter {
     }
 
     fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
-        let dict = to_kwargs!(self, py, [global_scale, use_scene_unit, use_facet_normal,])?;
-        dict.set_item(
-            intern!(py, "forward_axis"),
-            self.forward_axis.as_axis_enum(),
-        )?;
-        dict.set_item(intern!(py, "up_axis"), self.up_axis.as_axis_enum())?;
-        Ok(dict)
+        self.build_kwargs(py)
     }
 }
 
+operator_config! {
 /// <https://docs.blender.org/api/latest/bpy.ops.import_curve.html>
 #[allow(missing_docs)] // `IntoBuilder` generates `builder()` which cannot be documented in source
 #[derive(Debug, Clone, Builder, IntoBuilder, Default)]
 #[builder(default, build_fn(private, name = "fallible_build", error = "BlError"))]
 pub struct SvgImporter {}
+}
 
 impl BlendImport for SvgImporter {
     const EXTENSIONS: &'static [&'static str] = &["svg"];
@@ -631,10 +582,11 @@ impl BlendImport for SvgImporter {
     }
 
     fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
-        Ok(PyDict::new(py))
+        self.build_kwargs(py)
     }
 }
 
+operator_config! {
 /// <https://docs.blender.org/api/latest/bpy.ops.wm.html>
 #[allow(missing_docs)] // `IntoBuilder` generates `builder()` which cannot be documented in source
 #[derive(Debug, Clone, Builder, IntoBuilder)]
@@ -700,6 +652,7 @@ pub struct UsdImporter {
     #[builder(setter(into))]
     pub tex_name_collision_mode: String,
 }
+}
 
 impl UsdImporterBuilder {
     /// Builds a [`UsdImporter`] from the current builder state.
@@ -751,42 +704,11 @@ impl BlendImport for UsdImporter {
     }
 
     fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
-        to_kwargs!(
-            self,
-            py,
-            [
-                scale,
-                set_frame_range,
-                import_cameras,
-                import_curves,
-                import_lights,
-                import_materials,
-                import_meshes,
-                import_volumes,
-                import_shapes,
-                import_subdivision,
-                support_scene_instancing,
-                import_visible_only,
-                create_collection,
-                read_mesh_uvs,
-                read_mesh_colors,
-                prim_path_mask,
-                import_guide,
-                import_proxy,
-                import_render,
-                import_all_materials,
-                import_usd_preview,
-                set_material_blend,
-                light_intensity_scale,
-                mtl_name_collision_mode,
-                import_textures_mode,
-                import_textures_dir,
-                tex_name_collision_mode,
-            ]
-        )
+        self.build_kwargs(py)
     }
 }
 
+operator_config! {
 /// <https://docs.blender.org/api/latest/bpy.ops.import_scene.html>
 #[allow(missing_docs)] // `IntoBuilder` generates `builder()` which cannot be documented in source
 #[derive(Debug, Clone, Builder, IntoBuilder)]
@@ -796,6 +718,7 @@ pub struct X3dImporter {
     pub axis_forward: DirectionXYZ,
     /// Up axis for the imported coordinate system.
     pub axis_up: DirectionXYZ,
+}
 }
 
 impl X3dImporterBuilder {
@@ -826,6 +749,6 @@ impl BlendImport for X3dImporter {
     }
 
     fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
-        to_kwargs!(self, py, [axis_forward, axis_up])
+        self.build_kwargs(py)
     }
 }
