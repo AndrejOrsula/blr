@@ -3,6 +3,7 @@
 //! The raw per-type newtypes, trait hierarchy, collections, modifiers, nodes and materials are
 //! generated into the sibling `blr_sys` crate. This module re-exports the relevant generated
 //! newtypes and adds the hand-authored ergonomics that survive the migration as extension traits.
+pub mod collection;
 pub mod curve;
 pub mod id;
 pub mod material;
@@ -11,6 +12,8 @@ pub mod objects;
 pub mod scene;
 pub mod temp_override;
 
+pub use blr_sys::bpy::types::Collection;
+pub use collection::CollectionExt;
 pub use curve::{
     BezierPoint, Curve, CurveExt, Curve_dimensions, TextCurve, TextCurveExt, TextCurve_align_x,
 };

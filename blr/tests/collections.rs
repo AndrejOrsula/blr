@@ -1,0 +1,83 @@
+//! Runtime integration for the collection-management (`CollectionExt`) slice: create/link/
+//! unlink objects and child collections, scene linking, per-view-layer exclusion, and
+//! collection instancing.
+//!
+//! Like the other runtime-proof tests this is `#[ignore]`d because it needs a live embedded
+//! `bpy`; run it with `cargo test -p blr --features python -- --ignored` inside the bpy container.
+
+#[cfg(test)]
+mod tests {
+    use blr::prelude::*;
+    use blr::{Collection, Object};
+    use pyo3::{intern, prelude::*};
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
+    fn collection_management_round_trip() -> BlResult<()> {
+        Python::initialize();
+        Python::attach(|py| -> BlResult<()> {
+            let _blend = BlendProject::empty(py)?;
+
+            // Create + link into the scene.
+            let props = Collection::new(py, "Props")?;
+            props.link_to_scene(py)?;
+
+            // Link an object; assert it appears in the collection's objects.
+            let cube =
+                Object::new_mesh_primitive_cube(py, 1.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
+            props.link_object(py, &cube)?;
+            let n_objects = props.bind(py).getattr(intern!(py, "objects"))?.len()?;
+            assert_eq!(n_objects, 1, "expected cube linked into Props");
+
+            // Nest a child collection; assert it appears in children.
+            let sub = Collection::new(py, "Sub")?;
+            props.link_child(py, &sub)?;
+            let n_children = props.bind(py).getattr(intern!(py, "children"))?.len()?;
+            assert_eq!(n_children, 1, "expected Sub nested under Props");
+
+            // Unlink round-trips.
+            props.unlink_object(py, &cube)?;
+            assert_eq!(
+                props.bind(py).getattr(intern!(py, "objects"))?.len()?,
+                0,
+                "cube should be unlinked"
+            );
+            props.unlink_child(py, &sub)?;
+            assert_eq!(
+                props.bind(py).getattr(intern!(py, "children"))?.len()?,
+                0,
+                "Sub should be un-nested"
+            );
+
+            // Per-view-layer exclusion toggles.
+            let view_layer = blr::bpy::context::view_layer(py)?;
+            props.set_excluded(py, &view_layer, true)?;
+            props.set_excluded(py, &view_layer, false)?;
+
+            // set_excluded on a collection not in the view layer's tree -> ValueError.
+            let orphan = Collection::new(py, "Orphan")?;
+            assert!(
+                matches!(
+                    orphan.set_excluded(py, &view_layer, true),
+                    Err(BlError::ValueError(_))
+                ),
+                "excluding a collection not in the view layer must be a ValueError"
+            );
+
+            // Instance the collection as an object.
+            let instance = Object::new_collection_instance(py, &props, [3.0, 0.0, 0.0])?;
+            let itype: String = instance.bind(py).getattr(intern!(py, "type"))?.extract()?;
+            assert_eq!(itype, "EMPTY", "collection instance is an Empty");
+            let inst_coll: Collection = instance
+                .bind(py)
+                .getattr(intern!(py, "instance_collection"))?
+                .extract()?;
+            assert!(
+                inst_coll.bind(py).eq(props.bind(py))?,
+                "instance_collection should be Props"
+            );
+
+            Ok(())
+        })
+    }
+}

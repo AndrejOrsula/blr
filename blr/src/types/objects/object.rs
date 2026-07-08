@@ -15,9 +15,9 @@ use crate::{
     result::Result,
 };
 use blr_sys::bpy::types::{
-    BlendDataMethods, Camera, Constraint, Constraint_type, Light, Light_type, Material, Modifier,
-    ModifierMethods, Modifier_type, NodesModifierMethods, Object, ObjectMethods, Object_mode,
-    Object_type, ViewLayerMethods,
+    BlendDataMethods, Camera, Collection, Constraint, Constraint_type, Light, Light_type, Material,
+    Modifier, ModifierMethods, Modifier_type, NodesModifierMethods, Object, ObjectMethods,
+    Object_mode, Object_type, ViewLayerMethods,
 };
 use blr_sys::PyObjectBase;
 use nalgebra::UnitQuaternion;
@@ -122,6 +122,15 @@ pub trait ObjectExt: Sized {
     fn camera_data(&self, py: Python) -> Result<Camera>;
     /// Returns this object's [`Light`] data-block, erroring if the object is not a light.
     fn light_data(&self, py: Python) -> Result<Light>;
+
+    /// Creates an Empty that instances `collection` (a collection instance — the collection's
+    /// contents rendered at `location` as one linked duplicate), linked into the active scene
+    /// collection. Sets `instance_type = "COLLECTION"` and `instance_collection = collection`.
+    fn new_collection_instance(
+        py: Python,
+        collection: &Collection,
+        location: [f64; 3],
+    ) -> Result<Object>;
 }
 
 /// Builds the `align`/`location`/`rotation`/`scale` keyword set shared by `object.*_add` ops.
@@ -427,5 +436,30 @@ impl ObjectExt for Object {
         // Downcasts to the `Light` base, which every light subtype (point/sun/spot/area)
         // satisfies; subtype-specific properties need a further downcast to that subtype.
         Ok(self.data(py)?.downcast::<Light>(py)?)
+    }
+
+    fn new_collection_instance(
+        py: Python,
+        collection: &Collection,
+        location: [f64; 3],
+    ) -> Result<Object> {
+        let bpy_mod = py.import(intern!(py, "bpy"))?;
+        // `data.objects.new(name, None)` creates an Empty (no object-data).
+        let object: Object = bpy_mod
+            .getattr(intern!(py, "data"))?
+            .getattr(intern!(py, "objects"))?
+            .call_method1(intern!(py, "new"), ("Collection Instance", py.None()))?
+            .extract()?;
+        let bound = object.bind(py);
+        bound.setattr(intern!(py, "instance_type"), "COLLECTION")?;
+        bound.setattr(intern!(py, "instance_collection"), collection.bind(py))?;
+        bound.setattr(intern!(py, "location"), location)?;
+        bpy_mod
+            .getattr(intern!(py, "context"))?
+            .getattr(intern!(py, "scene"))?
+            .getattr(intern!(py, "collection"))?
+            .getattr(intern!(py, "objects"))?
+            .call_method1(intern!(py, "link"), (bound,))?;
+        Ok(object)
     }
 }
