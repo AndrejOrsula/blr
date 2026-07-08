@@ -1,0 +1,115 @@
+//! Custom-property (ID-property) ergonomics shared by every Blender datablock.
+//!
+//! [`IdExt`] is blanket-implemented for everything implementing the generated
+//! [`IDMethods`], so all 64 datablock newtypes (`Object`, `Mesh`, `Material`,
+//! `Scene`, `Collection`, `Image`, ...) gain custom-property access without importing
+//! from `blr_sys`. Custom properties are Blender's per-datablock key/value metadata
+//! (`id["key"] = value`) — the primary channel for attaching semantic labels, instance
+//! IDs, physical parameters, and dataset annotations.
+//!
+//! Values pass through pyo3 unchanged and are validated by Blender. Supported value
+//! types are Blender's id-property types: integers, floats, strings, numeric arrays
+//! (via slices/`Vec`), and nested property groups (via a dict-like type). Unsupported
+//! values error at the bpy layer.
+//!
+//! # Gotcha: booleans are stored as integers
+//!
+//! Blender id-properties have no boolean type, so a `bool` set with
+//! [`set_custom_property`](IdExt::set_custom_property) reads back as an `i64` (`== 1`
+//! for `true`); [`custom_property`](IdExt::custom_property)`::<bool>` on such a key
+//! fails to extract. Use `i64` for boolean-valued properties.
+//!
+//! # Example
+//!
+//! ```no_run
+//! use blr::prelude::*;
+//! use blr::Object;
+//!
+//! // Blender's CPython is static-only; start the embedded interpreter explicitly.
+//! pyo3::Python::initialize();
+//! pyo3::Python::attach(|py| -> BlResult<()> {
+//!     let _blend = BlendProject::empty(py)?;
+//!     let obj = Object::new_mesh(py, [0.0; 3], [0.0; 3])?;
+//!     obj.set_custom_property(py, "class_id", 3_i64)?;
+//!     let class_id: Option<i64> = obj.custom_property(py, "class_id")?;
+//!     assert_eq!(class_id, Some(3));
+//!     assert!(obj.has_custom_property(py, "class_id")?);
+//!     assert!(obj.remove_custom_property(py, "class_id")?);
+//!     Ok(())
+//! })
+//! .unwrap();
+//! ```
+use blr_sys::bpy::types::IDMethods;
+use pyo3::{intern, prelude::*};
+
+use crate::result::Result;
+
+/// Custom-property (ID-property) access for any Blender datablock (blanket-implemented
+/// over the generated [`IDMethods`]).
+pub trait IdExt: IDMethods {
+    /// Sets custom property `key` to `value` (`id[key] = value`). pyo3 converts the
+    /// value and Blender validates it; unsupported value types error at the bpy layer.
+    fn set_custom_property<'py, V: IntoPyObject<'py>>(
+        &self,
+        py: Python<'py>,
+        key: &str,
+        value: V,
+    ) -> Result<()> {
+        // `key` is a runtime string, so it cannot be `intern!`d (that needs a literal);
+        // `set_item` converts the `&str` to a `PyString` itself.
+        self.__pyo3_obj().bind(py).set_item(key, value)?;
+        Ok(())
+    }
+
+    /// Returns custom property `key` extracted as `T`, or `None` if the key is absent.
+    /// A key that is present but whose stored type is not convertible to `T` errors.
+    fn custom_property<'py, T: for<'a> FromPyObject<'a, 'py>>(
+        &self,
+        py: Python<'py>,
+        key: &str,
+    ) -> Result<Option<T>> {
+        // bpy's `.get(key)` returns Python `None` when absent (id-properties never store
+        // a real `None`), which avoids `KeyError` handling.
+        let got = self
+            .__pyo3_obj()
+            .bind(py)
+            .call_method1(intern!(py, "get"), (key,))?;
+        if got.is_none() {
+            Ok(None)
+        } else {
+            // `T::Error` is only bound `Into<PyErr>` (not `Into<BlError>`), so `?` cannot convert
+            // it directly; route it through `PyErr` (which `BlError` does implement `From` for).
+            Ok(Some(got.extract::<T>().map_err(Into::<PyErr>::into)?))
+        }
+    }
+
+    /// Returns whether custom property `key` is set (`key in id`).
+    fn has_custom_property(&self, py: Python, key: &str) -> Result<bool> {
+        Ok(self.__pyo3_obj().bind(py).contains(key)?)
+    }
+
+    /// Removes custom property `key`; returns `true` if it was present, `false` if it
+    /// was already absent. Idempotent — never errors on a missing key.
+    fn remove_custom_property(&self, py: Python, key: &str) -> Result<bool> {
+        let bound = self.__pyo3_obj().bind(py);
+        if bound.contains(key)? {
+            bound.del_item(key)?;
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+
+    /// Returns the datablock's custom-property keys (`id.keys()`). The list is bpy's
+    /// verbatim id-property keys; it may include the reserved `"_RNA_UI"` key if UI
+    /// metadata was set elsewhere (this crate never writes it).
+    fn custom_property_keys(&self, py: Python) -> Result<Vec<String>> {
+        Ok(self
+            .__pyo3_obj()
+            .bind(py)
+            .call_method0(intern!(py, "keys"))?
+            .extract()?)
+    }
+}
+
+impl<T: IDMethods> IdExt for T {}

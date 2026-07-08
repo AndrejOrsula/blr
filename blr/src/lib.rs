@@ -51,7 +51,7 @@ pub mod prelude {
     pub use crate::project::BlendProject;
     pub use crate::result::BlResult;
     pub use crate::types::{
-        BezierPoint, CameraExt, ConstraintExt, Constraint_type, CurveExt,
+        BezierPoint, CameraExt, ConstraintExt, Constraint_type, CurveExt, IdExt,
         ImageFormatSettings_file_format, LightExt, Light_type, MaterialExt, MeshExt,
         MeshPrimitivesExt, ModifierExt, Modifier_type, NodeExt, NodeTreeExt, NodeTreeInterfaceExt,
         NodeTreeInterfaceSocketExt, NodeTreeInterfaceSocket_attribute_domain,

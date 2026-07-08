@@ -4,6 +4,7 @@
 //! generated into the sibling `blr_sys` crate. This module re-exports the relevant generated
 //! newtypes and adds the hand-authored ergonomics that survive the migration as extension traits.
 pub mod curve;
+pub mod id;
 pub mod material;
 pub mod nodes;
 pub mod objects;
@@ -13,6 +14,7 @@ pub mod temp_override;
 pub use curve::{
     BezierPoint, Curve, CurveExt, Curve_dimensions, TextCurve, TextCurveExt, TextCurve_align_x,
 };
+pub use id::IdExt;
 pub use material::{Material, MaterialExt};
 pub use nodes::{
     CompositorNodeGroup, CompositorNodeTree, GeometryNodeGroup, GeometryNodeTree, Node, NodeExt,

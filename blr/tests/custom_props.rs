@@ -1,0 +1,68 @@
+//! Runtime integration for the custom-property (`IdExt`) slice: set/get/has/remove/keys
+//! round-trips on an `Object`, plus a set/get on a second datablock (`Scene`) to prove
+//! the blanket impl reaches more than one ID type.
+//!
+//! Like the other runtime-proof tests this is `#[ignore]`d because it needs a live
+//! embedded `bpy`; run it with `cargo test -p blr --features python -- --ignored`
+//! inside the bpy container.
+
+#[cfg(test)]
+mod tests {
+    use blr::prelude::*;
+    use blr::Object;
+    use pyo3::prelude::*;
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
+    fn custom_properties_round_trip() -> BlResult<()> {
+        Python::initialize();
+        Python::attach(|py| -> BlResult<()> {
+            let _blend = BlendProject::empty(py)?;
+            let obj = Object::new_mesh(py, [0.0; 3], [0.0; 3])?;
+
+            // Scalar + string + array round-trips.
+            obj.set_custom_property(py, "class_id", 3_i64)?;
+            obj.set_custom_property(py, "mass", 1.5_f64)?;
+            obj.set_custom_property(py, "label", "cube")?;
+            obj.set_custom_property(py, "bbox", [0.0_f64, 0.0, 0.0, 1.0, 1.0, 1.0].as_slice())?;
+
+            assert_eq!(obj.custom_property::<i64>(py, "class_id")?, Some(3));
+            assert!((obj.custom_property::<f64>(py, "mass")?.unwrap() - 1.5).abs() < 1e-9);
+            assert_eq!(
+                obj.custom_property::<String>(py, "label")?.as_deref(),
+                Some("cube")
+            );
+            assert_eq!(
+                obj.custom_property::<Vec<f64>>(py, "bbox")?,
+                Some(vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0])
+            );
+
+            // bool is stored as int (id-properties have no boolean type).
+            obj.set_custom_property(py, "flag", true)?;
+            assert_eq!(obj.custom_property::<i64>(py, "flag")?, Some(1));
+
+            // Presence + key listing.
+            assert!(obj.has_custom_property(py, "class_id")?);
+            assert!(!obj.has_custom_property(py, "missing")?);
+            let keys = obj.custom_property_keys(py)?;
+            for k in ["class_id", "mass", "label", "bbox", "flag"] {
+                assert!(keys.iter().any(|s| s == k), "keys missing {k}: {keys:?}");
+            }
+
+            // Absent key -> None.
+            assert_eq!(obj.custom_property::<i64>(py, "missing")?, None);
+
+            // remove_custom_property is idempotent and reports prior presence.
+            assert!(obj.remove_custom_property(py, "flag")?); // was present
+            assert!(!obj.remove_custom_property(py, "flag")?); // now absent
+            assert!(!obj.has_custom_property(py, "flag")?);
+
+            // Blanket impl reaches a second datablock: the active Scene.
+            let scene = blr::bpy::context::scene(py)?;
+            scene.set_custom_property(py, "render_id", 42_i64)?;
+            assert_eq!(scene.custom_property::<i64>(py, "render_id")?, Some(42));
+
+            Ok(())
+        })
+    }
+}
