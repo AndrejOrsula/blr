@@ -60,7 +60,8 @@ pub mod prelude {
         NodeTreeInterfaceSocket_attribute_domain, NodeTreeInterfaceSocket_default_input,
         NodeTreeNewExt, NodesModifierBake_bake_mode, NodesModifierBake_bake_target,
         NodesModifierExt, NodesModifier_bake_target, ObjectExt, ObjectPrimitivesExt, Object_mode,
-        SceneExt, TempOverride, TextCurveExt, ViewLayerExt, WorldExt,
+        SceneExt, TempOverride, TextCurveExt, VertexGroup, VertexGroupAssign, VertexGroupExt,
+        VertexGroups, ViewLayerExt, WorldExt,
     };
     // Generated per-type method traits (the getters/setters) for the newtypes the ergonomics
     // above hand back, so `use blr::prelude::*` makes the full generated API usable on an obtained
@@ -95,8 +96,8 @@ pub mod prelude {
         SolidifyModifierMethods, SplineIKConstraintMethods, SpotLightMethods,
         StretchToConstraintMethods, SubsurfModifierMethods, SunLightMethods, TextCurveMethods,
         TextureNodeTreeMethods, TrackToConstraintMethods, TransformCacheConstraintMethods,
-        TransformConstraintMethods, ViewLayerMethods, WaveModifierMethods, WeldModifierMethods,
-        WireframeModifierMethods, WorldMethods,
+        TransformConstraintMethods, VertexGroupMethods, ViewLayerMethods, WaveModifierMethods,
+        WeldModifierMethods, WireframeModifierMethods, WorldMethods,
     };
     pub use blr_sys::PyObjectBase;
     pub use blr_sys::PyTypeMarker;

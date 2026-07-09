@@ -45,7 +45,8 @@ pub use objects::{
     ShrinkwrapConstraint, ShrinkwrapModifier, SimpleDeformModifier, SolidifyModifier,
     SplineIKConstraint, SpotLight, StretchToConstraint, SubsurfModifier, SunLight,
     TrackToConstraint, TrackToConstraint_track_axis, TrackToConstraint_up_axis,
-    TransformCacheConstraint, TransformConstraint, WaveModifier, WeldModifier, WireframeModifier,
+    TransformCacheConstraint, TransformConstraint, VertexGroup, VertexGroupAssign, VertexGroupExt,
+    VertexGroupMethods, VertexGroups, WaveModifier, WeldModifier, WireframeModifier,
 };
 pub use scene::{
     ImageFormatSettings_file_format, Scene, SceneExt, Screen, SpaceView3D, ViewLayer, ViewLayerExt,

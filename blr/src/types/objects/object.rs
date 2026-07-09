@@ -17,7 +17,8 @@ use crate::{
 use blr_sys::bpy::types::{
     BlendDataMethods, Camera, Collection, Constraint, Constraint_type, Depsgraph, IDMethods, Light,
     Light_type, Material, Mesh, Modifier, ModifierMethods, Modifier_type, NodesModifierMethods,
-    Object, ObjectMethods, Object_mode, Object_type, ViewLayerMethods,
+    Object, ObjectMethods, Object_mode, Object_type, VertexGroup, VertexGroups,
+    VertexGroupsMethods, ViewLayerMethods,
 };
 use blr_sys::PyObjectBase;
 use nalgebra::UnitQuaternion;
@@ -122,6 +123,20 @@ pub trait ObjectExt: Sized {
     fn remove_constraint(&self, py: Python, constraint: &Constraint) -> Result<()>;
     /// Removes every constraint from this object.
     fn clear_constraints(&self, py: Python) -> Result<()>;
+    /// Creates a new, empty vertex group named `name` (`obj.vertex_groups.new(name=name)`).
+    /// Always creates a new group (Blender appends `.001` on a duplicate name); use
+    /// [`vertex_group`](Self::vertex_group) to fetch an existing one.
+    fn add_vertex_group(&self, py: Python, name: &str) -> Result<VertexGroup>;
+
+    /// Returns this object's vertex group named `name`, or `None` if there is none such.
+    fn vertex_group(&self, py: Python, name: &str) -> Result<Option<VertexGroup>>;
+
+    /// Removes `group` from this object (`obj.vertex_groups.remove(group)`).
+    fn remove_vertex_group(&self, py: Python, group: &VertexGroup) -> Result<()>;
+
+    /// Removes all vertex groups from this object (`obj.vertex_groups.clear()`).
+    fn clear_vertex_groups(&self, py: Python) -> Result<()>;
+
     /// Appends a material to this object's data, creating a new material slot.
     fn add_material(&self, py: Python, material: &Material) -> Result<()>;
 
@@ -433,6 +448,44 @@ impl ObjectExt for Object {
         self.bind(py)
             .getattr(intern!(py, "constraints"))?
             .call_method0(intern!(py, "clear"))?;
+        Ok(())
+    }
+
+    fn add_vertex_group(&self, py: Python, name: &str) -> Result<VertexGroup> {
+        let groups = self
+            .bind(py)
+            .getattr(intern!(py, "vertex_groups"))?
+            .extract::<VertexGroups>()?;
+        Ok(groups.new(py, name)?)
+    }
+
+    fn vertex_group(&self, py: Python, name: &str) -> Result<Option<VertexGroup>> {
+        let existing = self
+            .bind(py)
+            .getattr(intern!(py, "vertex_groups"))?
+            .call_method1(intern!(py, "get"), (name,))?;
+        if existing.is_none() {
+            Ok(None)
+        } else {
+            Ok(Some(existing.extract::<VertexGroup>()?))
+        }
+    }
+
+    fn remove_vertex_group(&self, py: Python, group: &VertexGroup) -> Result<()> {
+        let groups = self
+            .bind(py)
+            .getattr(intern!(py, "vertex_groups"))?
+            .extract::<VertexGroups>()?;
+        groups.remove(py, group)?;
+        Ok(())
+    }
+
+    fn clear_vertex_groups(&self, py: Python) -> Result<()> {
+        let groups = self
+            .bind(py)
+            .getattr(intern!(py, "vertex_groups"))?
+            .extract::<VertexGroups>()?;
+        groups.clear(py)?;
         Ok(())
     }
 
