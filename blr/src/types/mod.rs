@@ -6,6 +6,7 @@
 pub mod collection;
 pub mod curve;
 pub mod id;
+pub mod image;
 pub mod material;
 pub mod nodes;
 pub mod objects;
@@ -18,6 +19,7 @@ pub use curve::{
     BezierPoint, Curve, CurveExt, Curve_dimensions, TextCurve, TextCurveExt, TextCurve_align_x,
 };
 pub use id::IdExt;
+pub use image::{Image, ImageExt};
 pub use material::{Material, MaterialExt};
 pub use nodes::{
     CompositorNodeGroup, CompositorNodeTree, GeometryNodeGroup, GeometryNodeTree, Node, NodeExt,

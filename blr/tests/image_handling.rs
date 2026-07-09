@@ -1,0 +1,51 @@
+//! Live round-trip for image handling — run one-test-per-process in the bpy container
+//! (`bpy` is thread-bound). Compile-verified locally with `--no-run`.
+
+#[cfg(test)]
+mod tests {
+    use blr::prelude::*;
+    use pyo3::prelude::*;
+
+    #[test]
+    #[ignore = "requires a live bpy interpreter; run in the bpy container"]
+    fn image_handling_round_trip() {
+        Python::initialize();
+        Python::attach(|py| {
+            let _blend = BlendProject::empty(py).expect("factory reset");
+            let dir = tempfile::tempdir().expect("temp dir");
+
+            // Create a 4x4 image; generated ImageMethods::size reports [width, height].
+            let image = Image::new(py, "Tex", 4, 4).expect("new image");
+            assert_eq!(image.size(py).expect("size"), [4, 4]);
+
+            // Pixels round-trip (RGBA = 4 channels).
+            let pixels = vec![0.5_f32; 4 * 4 * 4];
+            image.write_pixels(py, &pixels).expect("write pixels");
+            let read = image.read_pixels(py).expect("read pixels");
+            assert_eq!(read.len(), pixels.len());
+            for (got, want) in read.iter().zip(pixels.iter()) {
+                assert!((got - want).abs() < 1e-6, "pixel: got {got} want {want}");
+            }
+
+            // Length mismatch -> ValueError.
+            let bad = image.write_pixels(py, &[0.0_f32; 3]);
+            assert!(matches!(bad, Err(BlError::ValueError(_))));
+
+            // Save to disk, then load it back.
+            let path = dir.path().join("tex.png");
+            image.save_as(py, &path).expect("save");
+            assert!(path.exists(), "save_as must write a file");
+            let _loaded = Image::load(py, &path).expect("load");
+
+            // Resize changes the reported size.
+            image.resize(py, 8, 8).expect("resize");
+            assert_eq!(image.size(py).expect("size after resize"), [8, 8]);
+
+            // Lookup hit/miss.
+            assert!(Image::try_from_name(py, "Tex").expect("lookup").is_some());
+            assert!(Image::try_from_name(py, "Nope")
+                .expect("lookup missing")
+                .is_none());
+        });
+    }
+}
