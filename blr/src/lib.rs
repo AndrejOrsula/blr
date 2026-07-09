@@ -37,6 +37,7 @@ pub mod bpy;
 pub mod enums;
 pub mod export;
 pub mod import;
+pub mod library;
 pub mod math;
 pub mod project;
 pub mod types;
