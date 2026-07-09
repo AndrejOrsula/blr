@@ -15,6 +15,8 @@ pub mod utils;
 /// Re-export of `blr_sys::bpy::data` — `bpy.data` access (data-blocks, collections, etc.).
 pub use blr_sys::bpy::data;
 pub use blr_sys::bpy::types::*;
+// Convenience re-export so `blr::bpy::evaluated_depsgraph_get` is the stable public path.
+pub use context::evaluated_depsgraph_get;
 
 use pyo3::{intern, prelude::*, types::PyDict};
 

@@ -53,9 +53,10 @@ pub mod prelude {
     pub use crate::result::BlResult;
     pub use crate::types::{
         Attribute, Attribute_data_type, Attribute_domain, BezierPoint, CameraExt, CollectionExt,
-        ConstraintExt, Constraint_type, CurveExt, IdExt, ImageFormatSettings_file_format, LightExt,
-        Light_type, MaterialExt, MeshAttributeExt, MeshExt, MeshPrimitivesExt, ModifierExt,
-        Modifier_type, NodeExt, NodeTreeExt, NodeTreeInterfaceExt, NodeTreeInterfaceSocketExt,
+        ConstraintExt, Constraint_type, CurveExt, Depsgraph, IdExt,
+        ImageFormatSettings_file_format, LightExt, Light_type, MaterialExt, MeshAttributeExt,
+        MeshExt, MeshGeometryExt, MeshPrimitivesExt, ModifierExt, Modifier_type, NodeExt,
+        NodeTreeExt, NodeTreeInterfaceExt, NodeTreeInterfaceSocketExt,
         NodeTreeInterfaceSocket_attribute_domain, NodeTreeInterfaceSocket_default_input,
         NodeTreeNewExt, NodesModifierBake_bake_mode, NodesModifierBake_bake_target,
         NodesModifierExt, NodesModifier_bake_target, ObjectExt, ObjectPrimitivesExt, Object_mode,

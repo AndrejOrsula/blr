@@ -15,9 +15,9 @@ use crate::{
     result::Result,
 };
 use blr_sys::bpy::types::{
-    BlendDataMethods, Camera, Collection, Constraint, Constraint_type, Light, Light_type, Material,
-    Modifier, ModifierMethods, Modifier_type, NodesModifierMethods, Object, ObjectMethods,
-    Object_mode, Object_type, ViewLayerMethods,
+    BlendDataMethods, Camera, Collection, Constraint, Constraint_type, Depsgraph, IDMethods, Light,
+    Light_type, Material, Mesh, Modifier, ModifierMethods, Modifier_type, NodesModifierMethods,
+    Object, ObjectMethods, Object_mode, Object_type, ViewLayerMethods,
 };
 use blr_sys::PyObjectBase;
 use nalgebra::UnitQuaternion;
@@ -90,6 +90,25 @@ pub trait ObjectExt: Sized {
     fn remove_modifier(&self, py: Python, modifier: &Modifier) -> Result<()>;
     /// Removes every modifier from this object's modifier stack.
     fn clear_modifiers(&self, py: Python) -> Result<()>;
+
+    /// The object's final evaluated mesh (modifiers + geometry-nodes applied), as a
+    /// dependency-graph-owned VIEW. Read-only and valid only until the depsgraph next
+    /// re-evaluates — do not modify or store it. Obtain `depsgraph` from
+    /// [`crate::bpy::evaluated_depsgraph_get`]. Returns [`BlError::ValueError`] if the evaluated
+    /// object's data is not a mesh.
+    fn evaluated_mesh(&self, py: Python, depsgraph: &Depsgraph) -> Result<Mesh>;
+
+    /// Runs `f` with an OWNED evaluated-mesh snapshot, then always frees it (`to_mesh` →
+    /// `f` → `to_mesh_clear`, the clear running even if `f` errors — the closure's error takes
+    /// precedence over a clear error). The owned copy survives re-evaluation within the closure
+    /// and works for curve/text/geometry-nodes objects that evaluate to a mesh.
+    fn with_evaluated_mesh<R>(
+        &self,
+        py: Python,
+        depsgraph: &Depsgraph,
+        preserve_all_data_layers: bool,
+        f: impl FnOnce(Python, &Mesh) -> Result<R>,
+    ) -> Result<R>;
 
     /// Parents this object to `parent`. With `keep_transform`, the object keeps its current world
     /// transform (Blender's `matrix_parent_inverse` is set to the parent's inverse world matrix).
@@ -338,6 +357,40 @@ impl ObjectExt for Object {
             bpy::ops_call(py, "object", "modifier_remove", &kwargs)?;
         }
         Ok(())
+    }
+
+    fn evaluated_mesh(&self, py: Python, depsgraph: &Depsgraph) -> Result<Mesh> {
+        let evaluated = self.evaluated_get(py, depsgraph)?.downcast::<Object>(py)?;
+        evaluated
+            .bind(py)
+            .getattr(intern!(py, "data"))?
+            .extract::<Mesh>()
+            .map_err(|_| BlError::ValueError("evaluated object data is not a mesh".to_string()))
+    }
+
+    fn with_evaluated_mesh<R>(
+        &self,
+        py: Python,
+        depsgraph: &Depsgraph,
+        preserve_all_data_layers: bool,
+        f: impl FnOnce(Python, &Mesh) -> Result<R>,
+    ) -> Result<R> {
+        // `to_mesh` must be called on the *evaluated* object: on the original object it returns a
+        // copy of the base (un-evaluated) mesh, so modifiers / geometry-nodes would be missing.
+        // The temporary mesh is owned by whichever object created it, so `to_mesh_clear` is called
+        // on that same evaluated object.
+        let evaluated = self.evaluated_get(py, depsgraph)?.downcast::<Object>(py)?;
+        let mesh = evaluated.to_mesh(py, preserve_all_data_layers, depsgraph)?;
+        let out = f(py, &mesh);
+        // Always free the temporary mesh; a closure error outranks a clear error.
+        let cleared = evaluated.to_mesh_clear(py);
+        match out {
+            Err(e) => Err(e),
+            Ok(v) => {
+                cleared?;
+                Ok(v)
+            }
+        }
     }
 
     fn parent_to(&self, py: Python, parent: &Object, keep_transform: bool) -> Result<()> {
