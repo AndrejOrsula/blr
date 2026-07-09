@@ -52,14 +52,14 @@ pub mod prelude {
     pub use crate::project::BlendProject;
     pub use crate::result::BlResult;
     pub use crate::types::{
-        BezierPoint, CameraExt, CollectionExt, ConstraintExt, Constraint_type, CurveExt, IdExt,
-        ImageFormatSettings_file_format, LightExt, Light_type, MaterialExt, MeshExt,
-        MeshPrimitivesExt, ModifierExt, Modifier_type, NodeExt, NodeTreeExt, NodeTreeInterfaceExt,
-        NodeTreeInterfaceSocketExt, NodeTreeInterfaceSocket_attribute_domain,
-        NodeTreeInterfaceSocket_default_input, NodeTreeNewExt, NodesModifierBake_bake_mode,
-        NodesModifierBake_bake_target, NodesModifierExt, NodesModifier_bake_target, ObjectExt,
-        ObjectPrimitivesExt, Object_mode, SceneExt, TempOverride, TextCurveExt, ViewLayerExt,
-        WorldExt,
+        Attribute, Attribute_data_type, Attribute_domain, BezierPoint, CameraExt, CollectionExt,
+        ConstraintExt, Constraint_type, CurveExt, IdExt, ImageFormatSettings_file_format, LightExt,
+        Light_type, MaterialExt, MeshAttributeExt, MeshExt, MeshPrimitivesExt, ModifierExt,
+        Modifier_type, NodeExt, NodeTreeExt, NodeTreeInterfaceExt, NodeTreeInterfaceSocketExt,
+        NodeTreeInterfaceSocket_attribute_domain, NodeTreeInterfaceSocket_default_input,
+        NodeTreeNewExt, NodesModifierBake_bake_mode, NodesModifierBake_bake_target,
+        NodesModifierExt, NodesModifier_bake_target, ObjectExt, ObjectPrimitivesExt, Object_mode,
+        SceneExt, TempOverride, TextCurveExt, ViewLayerExt, WorldExt,
     };
     // Generated per-type method traits (the getters/setters) for the newtypes the ergonomics
     // above hand back, so `use blr::prelude::*` makes the full generated API usable on an obtained

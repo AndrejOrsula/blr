@@ -8,13 +8,14 @@ pub mod camera;
 pub mod constraint;
 pub mod light;
 pub mod mesh;
+pub mod mesh_attributes;
 pub mod modifier;
 pub mod object;
 pub mod primitives;
 
 pub use blr_sys::bpy::types::{
-    Constraint, Constraint_type, Light_type, Mesh, Modifier, Modifier_type, Object, Object_mode,
-    Object_type,
+    Attribute, Attribute_data_type, Attribute_domain, Constraint, Constraint_type, Light_type,
+    Mesh, Modifier, Modifier_type, Object, Object_mode, Object_type,
 };
 pub use camera::{Camera, CameraExt, Camera_type};
 pub use constraint::{
@@ -30,6 +31,7 @@ pub use constraint::{
 };
 pub use light::{AreaLight, Light, LightExt, PointLight, SpotLight, SunLight};
 pub use mesh::MeshExt;
+pub use mesh_attributes::MeshAttributeExt;
 pub use modifier::{
     ArrayModifier, BevelModifier, BooleanModifier, CastModifier, DecimateModifier,
     DisplaceModifier, MirrorModifier, ModifierExt, RemeshModifier, ShrinkwrapModifier,
