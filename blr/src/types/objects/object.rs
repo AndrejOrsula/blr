@@ -17,7 +17,7 @@ use crate::{
 use blr_sys::bpy::types::{
     BlendDataMethods, Camera, Collection, Constraint, Constraint_type, Depsgraph, IDMethods, Light,
     Light_type, Material, Mesh, Modifier, ModifierMethods, Modifier_type, NodesModifierMethods,
-    Object, ObjectMethods, Object_mode, Object_type, VertexGroup, VertexGroups,
+    Object, ObjectMethods, Object_mode, Object_type, ShapeKey, VertexGroup, VertexGroups,
     VertexGroupsMethods, ViewLayerMethods,
 };
 use blr_sys::PyObjectBase;
@@ -136,6 +136,21 @@ pub trait ObjectExt: Sized {
 
     /// Removes all vertex groups from this object (`obj.vertex_groups.clear()`).
     fn clear_vertex_groups(&self, py: Python) -> Result<()>;
+
+    /// Adds a shape key named `name` (`obj.shape_key_add`). With `from_mix = false` the key copies
+    /// the base mesh; the first key added is the reference ("Basis"). Returns the new key.
+    fn add_shape_key(&self, py: Python, name: &str, from_mix: bool) -> Result<ShapeKey>;
+
+    /// Returns this object's shape key named `name`, or `None` if the mesh has no shape keys or
+    /// none of that name. Expects a mesh object; on a data-less object (e.g. an empty) the
+    /// missing `data.shape_keys` surfaces as an error rather than `None`.
+    fn shape_key(&self, py: Python, name: &str) -> Result<Option<ShapeKey>>;
+
+    /// Removes `key` from this object (`obj.shape_key_remove(key)`).
+    fn remove_shape_key(&self, py: Python, key: &ShapeKey) -> Result<()>;
+
+    /// Removes all shape keys from this object (`obj.shape_key_clear()`).
+    fn clear_shape_keys(&self, py: Python) -> Result<()>;
 
     /// Appends a material to this object's data, creating a new material slot.
     fn add_material(&self, py: Python, material: &Material) -> Result<()>;
@@ -486,6 +501,38 @@ impl ObjectExt for Object {
             .getattr(intern!(py, "vertex_groups"))?
             .extract::<VertexGroups>()?;
         groups.clear(py)?;
+        Ok(())
+    }
+
+    fn add_shape_key(&self, py: Python, name: &str, from_mix: bool) -> Result<ShapeKey> {
+        Ok(self.shape_key_add(py, name, from_mix)?)
+    }
+
+    fn shape_key(&self, py: Python, name: &str) -> Result<Option<ShapeKey>> {
+        let shape_keys = self
+            .bind(py)
+            .getattr(intern!(py, "data"))?
+            .getattr(intern!(py, "shape_keys"))?;
+        if shape_keys.is_none() {
+            return Ok(None);
+        }
+        let block = shape_keys
+            .getattr(intern!(py, "key_blocks"))?
+            .call_method1(intern!(py, "get"), (name,))?;
+        if block.is_none() {
+            Ok(None)
+        } else {
+            Ok(Some(block.extract::<ShapeKey>()?))
+        }
+    }
+
+    fn remove_shape_key(&self, py: Python, key: &ShapeKey) -> Result<()> {
+        self.shape_key_remove(py, key)?;
+        Ok(())
+    }
+
+    fn clear_shape_keys(&self, py: Python) -> Result<()> {
+        self.shape_key_clear(py)?;
         Ok(())
     }
 

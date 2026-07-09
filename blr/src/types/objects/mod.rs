@@ -13,12 +13,13 @@ pub mod mesh_geometry;
 pub mod modifier;
 pub mod object;
 pub mod primitives;
+pub mod shape_key;
 pub mod vertex_group;
 
 pub use blr_sys::bpy::types::{
-    Attribute, Attribute_data_type, Attribute_domain, Constraint, Constraint_type, Depsgraph,
-    Light_type, Mesh, Modifier, Modifier_type, Object, Object_mode, Object_type, VertexGroup,
-    VertexGroupMethods, VertexGroups,
+    Attribute, Attribute_data_type, Attribute_domain, Constraint, Constraint_type, Depsgraph, Key,
+    Light_type, Mesh, Modifier, Modifier_type, Object, Object_mode, Object_type, ShapeKey,
+    ShapeKeyMethods, VertexGroup, VertexGroupMethods, VertexGroups,
 };
 pub use camera::{Camera, CameraExt, Camera_type};
 pub use constraint::{
@@ -44,4 +45,5 @@ pub use modifier::{
 };
 pub use object::ObjectExt;
 pub use primitives::{MeshPrimitivesExt, ObjectPrimitivesExt};
+pub use shape_key::ShapeKeyExt;
 pub use vertex_group::{VertexGroupAssign, VertexGroupExt};

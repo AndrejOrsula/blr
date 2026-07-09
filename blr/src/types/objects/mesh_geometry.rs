@@ -39,7 +39,7 @@ use crate::result::Result;
 
 /// Reads `len` floats from `collection.foreach_get(attr, buf)` via an `array.array('f')` out-buffer
 /// (a Rust `Vec` passed to `foreach_get` is not filled in place).
-fn foreach_get_f32<'py>(
+pub(crate) fn foreach_get_f32<'py>(
     collection: &Bound<'py, PyAny>,
     py: Python<'py>,
     attr: &str,
