@@ -19,6 +19,7 @@ mod tests {
             // Basis (reference) then a morph target; both copy the base mesh.
             let _basis = cube.add_shape_key(py, "Basis", false).expect("basis");
             let morph = cube.add_shape_key(py, "Morph", false).expect("morph");
+            assert_eq!(cube.shape_keys(py).expect("keys").len(), 2);
 
             // Author the morph: lift every vertex by 1.0 along Z.
             let base = morph.positions(py).expect("read morph positions");

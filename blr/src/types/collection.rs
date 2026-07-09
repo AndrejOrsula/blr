@@ -30,6 +30,7 @@
 use blr_sys::bpy::types::{Collection, Object, ViewLayer};
 use pyo3::{intern, prelude::*};
 
+use crate::utils::pyx::{get_opt, scene_master_collection};
 use crate::{error::BlError, result::Result};
 
 /// Recursively finds the `LayerCollection` node whose `.collection` is `target` and sets its
@@ -58,6 +59,10 @@ pub trait CollectionExt: Sized {
     /// collection is NOT yet linked into any scene — call [`link_to_scene`](Self::link_to_scene)
     /// or `parent.link_child(&it)` to make it visible.
     fn new(py: Python, name: &str) -> Result<Self>;
+
+    /// Returns the collection named `name`, or `None` if there is none such
+    /// (`bpy.data.collections.get`).
+    fn try_from_name(py: Python, name: &str) -> Result<Option<Self>>;
     /// Links `obj` into this collection (`self.objects.link(obj)`).
     fn link_object(&self, py: Python, obj: &Object) -> Result<()>;
     /// Unlinks `obj` from this collection (`self.objects.unlink(obj)`).
@@ -82,6 +87,14 @@ impl CollectionExt for Collection {
             .getattr(intern!(py, "collections"))?
             .call_method1(intern!(py, "new"), (name,))?
             .extract()?)
+    }
+
+    fn try_from_name(py: Python, name: &str) -> Result<Option<Collection>> {
+        let collections = py
+            .import(intern!(py, "bpy"))?
+            .getattr(intern!(py, "data"))?
+            .getattr(intern!(py, "collections"))?;
+        get_opt(&collections, py, name)
     }
 
     fn link_object(&self, py: Python, obj: &Object) -> Result<()> {
@@ -113,10 +126,7 @@ impl CollectionExt for Collection {
     }
 
     fn link_to_scene(&self, py: Python) -> Result<()> {
-        py.import(intern!(py, "bpy"))?
-            .getattr(intern!(py, "context"))?
-            .getattr(intern!(py, "scene"))?
-            .getattr(intern!(py, "collection"))?
+        scene_master_collection(py)?
             .getattr(intern!(py, "children"))?
             .call_method1(intern!(py, "link"), (self.bind(py),))?;
         Ok(())

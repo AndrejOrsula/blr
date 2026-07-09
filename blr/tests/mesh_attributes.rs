@@ -17,7 +17,7 @@ mod tests {
             let _cube =
                 Object::new_mesh_primitive_cube(py, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])
                     .expect("cube");
-            let mesh = Mesh::try_from_active(py).expect("active mesh");
+            let mesh = Mesh::from_active(py).expect("active mesh");
 
             let n_verts = mesh
                 .bind(py)
@@ -142,7 +142,7 @@ mod tests {
 
             // Generic create + idempotent remove.
             let _ids = mesh
-                .create_attribute(
+                .add_attribute(
                     py,
                     "fid",
                     blr::Attribute_data_type::Int,

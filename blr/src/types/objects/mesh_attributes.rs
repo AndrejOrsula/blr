@@ -20,12 +20,12 @@
 //! pyo3::Python::attach(|py| -> BlResult<()> {
 //!     let _blend = BlendProject::empty(py)?;
 //!     let _cube = Object::new_mesh_primitive_cube(py, 1.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
-//!     let mesh = Mesh::try_from_active(py)?;
+//!     let mesh = Mesh::from_active(py)?;
 //!     // Author a UV map and a per-corner color, then a generic per-face integer attribute.
 //!     let n_loops = 24usize; // default cube: 6 quad faces x 4 corners
 //!     mesh.set_uv_map(py, "UVMap", &vec![[0.0, 0.0]; n_loops])?;
 //!     mesh.set_color_attribute(py, "Col", Attribute_domain::Corner, &vec![[1.0, 0.0, 0.0, 1.0]; n_loops])?;
-//!     let _ids = mesh.create_attribute(py, "face_id", Attribute_data_type::Int, Attribute_domain::Face)?;
+//!     let _ids = mesh.add_attribute(py, "face_id", Attribute_data_type::Int, Attribute_domain::Face)?;
 //!     mesh.remove_attribute(py, "face_id")?;
 //!     Ok(())
 //! })
@@ -34,6 +34,7 @@
 use blr_sys::bpy::types::{Attribute, Attribute_data_type, Attribute_domain, Mesh};
 use pyo3::{intern, prelude::*};
 
+use crate::utils::pyx::flatten;
 use crate::{error::BlError, result::Result};
 
 /// Number of elements in `domain` for this mesh (`mesh.attributes.domain_size(domain)`), e.g.
@@ -119,9 +120,9 @@ where
 
 /// Attribute-authoring ergonomics for the generated [`Mesh`] newtype.
 pub trait MeshAttributeExt: Sized {
-    /// Creates an empty named attribute (default values) of `data_type` on `domain`
+    /// Adds an empty named attribute (default values) of `data_type` on `domain`
     /// (`mesh.attributes.new(name, type, domain)`), returning it.
-    fn create_attribute(
+    fn add_attribute(
         &self,
         py: Python,
         name: &str,
@@ -204,7 +205,7 @@ pub trait MeshAttributeExt: Sized {
 }
 
 impl MeshAttributeExt for Mesh {
-    fn create_attribute(
+    fn add_attribute(
         &self,
         py: Python,
         name: &str,
@@ -308,8 +309,7 @@ impl MeshAttributeExt for Mesh {
             Attribute_data_type::FloatVector,
             domain,
         )?;
-        let flat: Vec<f32> = values.iter().flatten().copied().collect();
-        write_foreach(&attr, py, "vector", flat)?;
+        write_foreach(&attr, py, "vector", flatten(values))?;
         Ok(attr)
     }
 
@@ -333,8 +333,7 @@ impl MeshAttributeExt for Mesh {
         self.bind(py)
             .getattr(intern!(py, "color_attributes"))?
             .setattr(intern!(py, "active_color"), attr.bind(py))?;
-        let flat: Vec<f32> = values.iter().flatten().copied().collect();
-        write_foreach(&attr, py, "color", flat)?;
+        write_foreach(&attr, py, "color", flatten(values))?;
         Ok(attr)
     }
 
@@ -349,10 +348,9 @@ impl MeshAttributeExt for Mesh {
         };
         // Make it the active render UV (deterministic on both the create and reuse paths).
         layer.setattr(intern!(py, "active_render"), true)?;
-        let flat: Vec<f32> = uvs.iter().flatten().copied().collect();
         layer
             .getattr(intern!(py, "data"))?
-            .call_method1(intern!(py, "foreach_set"), ("uv", flat))?;
+            .call_method1(intern!(py, "foreach_set"), ("uv", flatten(uvs)))?;
         Ok(())
     }
 }

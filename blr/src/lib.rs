@@ -74,15 +74,16 @@ pub mod prelude {
     };
     pub use blr_sys::bpy::types::{
         ActionConstraintMethods, AreaLightMethods, ArmatureConstraintMethods, ArrayModifierMethods,
-        BevelModifierMethods, BlendDataMethods, BoneMethods, BooleanModifierMethods, CameraMethods,
-        CameraSolverConstraintMethods, CastModifierMethods, ChildOfConstraintMethods,
-        ClampToConstraintMethods, CompositorNodeGroupMethods, CompositorNodeTreeMethods,
-        ConstraintMethods, CopyLocationConstraintMethods, CopyRotationConstraintMethods,
-        CopyScaleConstraintMethods, CopyTransformsConstraintMethods, CurveMethods,
-        DampedTrackConstraintMethods, DecimateModifierMethods, DisplaceModifierMethods,
-        FloorConstraintMethods, FollowPathConstraintMethods, FollowTrackConstraintMethods,
+        AttributeMethods, BevelModifierMethods, BlendDataMethods, BoneMethods,
+        BooleanModifierMethods, CameraMethods, CameraSolverConstraintMethods, CastModifierMethods,
+        ChildOfConstraintMethods, ClampToConstraintMethods, CollectionMethods,
+        CompositorNodeGroupMethods, CompositorNodeTreeMethods, ConstraintMethods,
+        CopyLocationConstraintMethods, CopyRotationConstraintMethods, CopyScaleConstraintMethods,
+        CopyTransformsConstraintMethods, CurveMethods, DampedTrackConstraintMethods,
+        DecimateModifierMethods, DisplaceModifierMethods, FloorConstraintMethods,
+        FollowPathConstraintMethods, FollowTrackConstraintMethods,
         GeometryAttributeConstraintMethods, GeometryNodeGroupMethods, GeometryNodeTreeMethods,
-        IDMethods, ImageMethods, KinematicConstraintMethods, LightMethods,
+        IDMethods, ImageMethods, KeyMethods, KinematicConstraintMethods, LightMethods,
         LimitDistanceConstraintMethods, LimitLocationConstraintMethods,
         LimitRotationConstraintMethods, LimitScaleConstraintMethods, LockedTrackConstraintMethods,
         MaintainVolumeConstraintMethods, MaterialMethods, MeshMethods, MirrorModifierMethods,
@@ -97,8 +98,8 @@ pub mod prelude {
         SplineIKConstraintMethods, SpotLightMethods, StretchToConstraintMethods,
         SubsurfModifierMethods, SunLightMethods, TextCurveMethods, TextureNodeTreeMethods,
         TrackToConstraintMethods, TransformCacheConstraintMethods, TransformConstraintMethods,
-        VertexGroupMethods, ViewLayerMethods, WaveModifierMethods, WeldModifierMethods,
-        WireframeModifierMethods, WorldMethods,
+        VertexGroupMethods, VertexGroupsMethods, ViewLayerMethods, WaveModifierMethods,
+        WeldModifierMethods, WireframeModifierMethods, WorldMethods,
     };
     pub use blr_sys::PyObjectBase;
     pub use blr_sys::PyTypeMarker;

@@ -36,21 +36,7 @@ use pyo3::prelude::*;
 use pyo3::{intern, Bound};
 
 use crate::result::Result;
-
-/// Reads `len` floats from `collection.foreach_get(attr, buf)` via an `array.array('f')` out-buffer
-/// (a Rust `Vec` passed to `foreach_get` is not filled in place).
-pub(crate) fn foreach_get_f32<'py>(
-    collection: &Bound<'py, PyAny>,
-    py: Python<'py>,
-    attr: &str,
-    len: usize,
-) -> Result<Vec<f32>> {
-    let buf = py
-        .import("array")?
-        .call_method1(intern!(py, "array"), ("f", vec![0.0f32; len]))?;
-    collection.call_method1(intern!(py, "foreach_get"), (attr, &buf))?;
-    Ok(buf.extract::<Vec<f32>>()?)
-}
+use crate::utils::pyx::foreach_get_f32;
 
 /// Reads `len` ints from `collection.foreach_get(attr, buf)` via an `array.array('i')` out-buffer.
 fn foreach_get_i32<'py>(
@@ -86,14 +72,14 @@ impl MeshGeometryExt for Mesh {
     fn positions(&self, py: Python) -> Result<Vec<[f32; 3]>> {
         let vertices = self.bind(py).getattr(intern!(py, "vertices"))?;
         let n = vertices.len()?;
-        let flat = foreach_get_f32(&vertices, py, "co", n * 3)?;
+        let flat = foreach_get_f32(&vertices, py, Some("co"), n * 3)?;
         Ok(flat.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect())
     }
 
     fn normals(&self, py: Python) -> Result<Vec<[f32; 3]>> {
         let vertices = self.bind(py).getattr(intern!(py, "vertices"))?;
         let n = vertices.len()?;
-        let flat = foreach_get_f32(&vertices, py, "normal", n * 3)?;
+        let flat = foreach_get_f32(&vertices, py, Some("normal"), n * 3)?;
         Ok(flat.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect())
     }
 

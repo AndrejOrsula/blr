@@ -1,6 +1,6 @@
 //! Armature / bone ergonomics — the `BoneSpec` skeleton descriptor and the generated
 //! armature type surface. The armature *methods* live on [`crate::ObjectExt`]
-//! (`new_armature` / `create_bones` / `bones` / `bone`) because bones are created in the
+//! (`new_armature` / `add_bones` / `bones` / `bone`) because bones are created in the
 //! object's EDIT mode.
 //!
 //! # Example
@@ -13,7 +13,7 @@
 //! pyo3::Python::attach(|py| -> BlResult<()> {
 //!     let _blend = BlendProject::empty(py)?;
 //!     let armature = Object::new_armature(py, [0.0; 3], [0.0; 3])?;
-//!     armature.create_bones(
+//!     armature.add_bones(
 //!         py,
 //!         &[
 //!             BoneSpec {
@@ -41,7 +41,7 @@
 // the armature methods themselves are on `ObjectExt`.
 pub use blr_sys::bpy::types::{Armature, Bone, BoneMethods, EditBone};
 
-/// A rest-pose bone to create via [`crate::ObjectExt::create_bones`]. `head`/`tail` are in
+/// A rest-pose bone to create via [`crate::ObjectExt::add_bones`]. `head`/`tail` are in
 /// armature-local space; `parent` is another bone's name, resolved within the armature.
 #[derive(Clone, Debug, Default)]
 pub struct BoneSpec {

@@ -8,6 +8,7 @@
 use crate::types::armature::BoneSpec;
 use crate::types::nodes::{GeometryNodeTree, NodesModifier};
 use crate::types::objects::modifier::ModifierExt;
+use crate::utils::pyx::{finish_with_cleanup, get_opt, scene_master_collection};
 use crate::{
     bpy,
     enums::{Alignment, OriginCenter, OriginType},
@@ -68,24 +69,24 @@ fn build_bones(object: &Object, py: Python, bones: &[BoneSpec]) -> Result<()> {
 /// `use blr::types::ObjectExt;` then `Object::new_mesh(py, [0.0; 3], [0.0; 3])`.
 pub trait ObjectExt: Sized {
     /// Creates a new camera object at the given world-space location and Euler rotation, leaving it active.
-    fn new_camera(py: Python, location: [f64; 3], rotation: [f64; 3]) -> Result<Object>;
+    fn new_camera(py: Python, location: [f64; 3], rotation: [f64; 3]) -> Result<Self>;
     /// Creates a new plain-axes empty object at the given world-space location and Euler rotation.
-    fn new_empty(py: Python, location: [f64; 3], rotation: [f64; 3]) -> Result<Object>;
+    fn new_empty(py: Python, location: [f64; 3], rotation: [f64; 3]) -> Result<Self>;
     /// Creates a new light object of the given [`Light_type`] at the given location and Euler rotation.
     fn new_light(
         py: Python,
         r#type: Light_type,
         location: [f64; 3],
         rotation: [f64; 3],
-    ) -> Result<Object>;
+    ) -> Result<Self>;
     /// Creates a new empty mesh object at the given world-space location and Euler rotation.
-    fn new_mesh(py: Python, location: [f64; 3], rotation: [f64; 3]) -> Result<Object>;
+    fn new_mesh(py: Python, location: [f64; 3], rotation: [f64; 3]) -> Result<Self>;
     /// Creates a new point-cloud object at the given world-space location and Euler rotation.
-    fn new_pointcloud(py: Python, location: [f64; 3], rotation: [f64; 3]) -> Result<Object>;
+    fn new_pointcloud(py: Python, location: [f64; 3], rotation: [f64; 3]) -> Result<Self>;
     /// Creates a new text object at the given world-space location and Euler rotation.
-    fn new_text(py: Python, location: [f64; 3], rotation: [f64; 3]) -> Result<Object>;
+    fn new_text(py: Python, location: [f64; 3], rotation: [f64; 3]) -> Result<Self>;
     /// Creates a new volume object at the given world-space location and Euler rotation.
-    fn new_volume(py: Python, location: [f64; 3], rotation: [f64; 3]) -> Result<Object>;
+    fn new_volume(py: Python, location: [f64; 3], rotation: [f64; 3]) -> Result<Self>;
 
     /// Looks up an object by name in `bpy.data.objects`, erroring if no such object exists.
     fn from_name(py: Python, name: &str) -> Result<Object>;
@@ -211,24 +212,37 @@ pub trait ObjectExt: Sized {
         py: Python,
         collection: &Collection,
         location: [f64; 3],
-    ) -> Result<Object>;
+    ) -> Result<Self>;
 
     /// Creates an empty armature object (`bpy.data.armatures.new` + `objects.new`, scene-linked)
-    /// at `location` with XYZ Euler `rotation`. Add bones with [`create_bones`](Self::create_bones).
-    fn new_armature(py: Python, location: [f64; 3], rotation: [f64; 3]) -> Result<Object>;
+    /// at `location` with XYZ Euler `rotation`. Add bones with [`add_bones`](Self::add_bones).
+    fn new_armature(py: Python, location: [f64; 3], rotation: [f64; 3]) -> Result<Self>;
 
     /// Builds this armature's bones from `bones` in a single edit-mode session (enter Edit, create
     /// and parent by name, always return to Object mode — committing to the rest bones). Returns
     /// [`BlError::ValueError`] if a spec's `parent` names no bone. Bones are created before parents
     /// are resolved, so any created before a parent error remain committed (the build is additive,
     /// not atomic).
-    fn create_bones(&self, py: Python, bones: &[BoneSpec]) -> Result<()>;
+    fn add_bones(&self, py: Python, bones: &[BoneSpec]) -> Result<()>;
 
     /// This armature's rest bones (`object.data.bones`).
     fn bones(&self, py: Python) -> Result<Vec<Bone>>;
 
     /// A rest bone by name, or `None` if there is none such (`object.data.bones.get`).
     fn bone(&self, py: Python, name: &str) -> Result<Option<Bone>>;
+
+    /// The `bone`'s parent bone, or `None` if it is a root bone (`bone.parent`, `None`-safe —
+    /// unlike the generated `BoneMethods::parent`, which errors on a root).
+    fn bone_parent(&self, py: Python, bone: &Bone) -> Result<Option<Bone>>;
+
+    /// This object's vertex groups as an owned `Vec` (`object.vertex_groups`).
+    ///
+    /// Named `vertex_group_list` (not `vertex_groups`) to avoid shadowing the generated
+    /// `ObjectMethods::vertex_groups` accessor when both traits are in scope via the prelude.
+    fn vertex_group_list(&self, py: Python) -> Result<Vec<VertexGroup>>;
+
+    /// This object's shape keys (`object.data.shape_keys.key_blocks`); empty if the mesh has none.
+    fn shape_keys(&self, py: Python) -> Result<Vec<ShapeKey>>;
 }
 
 /// Builds the `align`/`location`/`rotation`/`scale` keyword set shared by `object.*_add` ops.
@@ -462,14 +476,8 @@ impl ObjectExt for Object {
         let mesh = evaluated.to_mesh(py, preserve_all_data_layers, depsgraph)?;
         let out = f(py, &mesh);
         // Always free the temporary mesh; a closure error outranks a clear error.
-        let cleared = evaluated.to_mesh_clear(py);
-        match out {
-            Err(e) => Err(e),
-            Ok(v) => {
-                cleared?;
-                Ok(v)
-            }
-        }
+        let cleared = evaluated.to_mesh_clear(py).map(|_| ()).map_err(Into::into);
+        finish_with_cleanup(out, cleared)
     }
 
     fn parent_to(&self, py: Python, parent: &Object, keep_transform: bool) -> Result<()> {
@@ -524,15 +532,11 @@ impl ObjectExt for Object {
     }
 
     fn vertex_group(&self, py: Python, name: &str) -> Result<Option<VertexGroup>> {
-        let existing = self
-            .bind(py)
-            .getattr(intern!(py, "vertex_groups"))?
-            .call_method1(intern!(py, "get"), (name,))?;
-        if existing.is_none() {
-            Ok(None)
-        } else {
-            Ok(Some(existing.extract::<VertexGroup>()?))
-        }
+        get_opt(
+            &self.bind(py).getattr(intern!(py, "vertex_groups"))?,
+            py,
+            name,
+        )
     }
 
     fn remove_vertex_group(&self, py: Python, group: &VertexGroup) -> Result<()> {
@@ -565,14 +569,7 @@ impl ObjectExt for Object {
         if shape_keys.is_none() {
             return Ok(None);
         }
-        let block = shape_keys
-            .getattr(intern!(py, "key_blocks"))?
-            .call_method1(intern!(py, "get"), (name,))?;
-        if block.is_none() {
-            Ok(None)
-        } else {
-            Ok(Some(block.extract::<ShapeKey>()?))
-        }
+        get_opt(&shape_keys.getattr(intern!(py, "key_blocks"))?, py, name)
     }
 
     fn remove_shape_key(&self, py: Python, key: &ShapeKey) -> Result<()> {
@@ -645,9 +642,9 @@ impl ObjectExt for Object {
         collection: &Collection,
         location: [f64; 3],
     ) -> Result<Object> {
-        let bpy_mod = py.import(intern!(py, "bpy"))?;
         // `data.objects.new(name, None)` creates an Empty (no object-data).
-        let object: Object = bpy_mod
+        let object: Object = py
+            .import(intern!(py, "bpy"))?
             .getattr(intern!(py, "data"))?
             .getattr(intern!(py, "objects"))?
             .call_method1(intern!(py, "new"), ("Collection Instance", py.None()))?
@@ -656,10 +653,7 @@ impl ObjectExt for Object {
         bound.setattr(intern!(py, "instance_type"), "COLLECTION")?;
         bound.setattr(intern!(py, "instance_collection"), collection.bind(py))?;
         bound.setattr(intern!(py, "location"), location)?;
-        bpy_mod
-            .getattr(intern!(py, "context"))?
-            .getattr(intern!(py, "scene"))?
-            .getattr(intern!(py, "collection"))?
+        scene_master_collection(py)?
             .getattr(intern!(py, "objects"))?
             .call_method1(intern!(py, "link"), (bound,))?;
         Ok(object)
@@ -679,25 +673,19 @@ impl ObjectExt for Object {
         let bound = object.bind(py);
         bound.setattr(intern!(py, "location"), location)?;
         bound.setattr(intern!(py, "rotation_euler"), rotation)?;
-        py.import(intern!(py, "bpy"))?
-            .getattr(intern!(py, "context"))?
-            .getattr(intern!(py, "scene"))?
-            .getattr(intern!(py, "collection"))?
+        scene_master_collection(py)?
             .getattr(intern!(py, "objects"))?
             .call_method1(intern!(py, "link"), (bound,))?;
         Ok(object)
     }
 
-    fn create_bones(&self, py: Python, bones: &[BoneSpec]) -> Result<()> {
+    fn add_bones(&self, py: Python, bones: &[BoneSpec]) -> Result<()> {
         // `set_mode` makes the object active first, so no explicit `set_active` is needed.
         self.set_mode(py, Object_mode::Edit)?;
         let result = build_bones(self, py, bones);
         // Always return to Object mode (committing the edit bones); the build error wins.
         let exited = self.set_mode(py, Object_mode::Object);
-        match result {
-            Err(e) => Err(e),
-            Ok(()) => exited,
-        }
+        finish_with_cleanup(result, exited)
     }
 
     fn bones(&self, py: Python) -> Result<Vec<Bone>> {
@@ -713,15 +701,46 @@ impl ObjectExt for Object {
     }
 
     fn bone(&self, py: Python, name: &str) -> Result<Option<Bone>> {
-        let bone = self
-            .bind(py)
-            .getattr(intern!(py, "data"))?
-            .getattr(intern!(py, "bones"))?
-            .call_method1(intern!(py, "get"), (name,))?;
-        if bone.is_none() {
+        get_opt(
+            &self
+                .bind(py)
+                .getattr(intern!(py, "data"))?
+                .getattr(intern!(py, "bones"))?,
+            py,
+            name,
+        )
+    }
+
+    fn bone_parent(&self, py: Python, bone: &Bone) -> Result<Option<Bone>> {
+        let parent = bone.bind(py).getattr(intern!(py, "parent"))?;
+        if parent.is_none() {
             Ok(None)
         } else {
-            Ok(Some(bone.extract::<Bone>()?))
+            Ok(Some(parent.extract::<Bone>()?))
         }
+    }
+
+    fn vertex_group_list(&self, py: Python) -> Result<Vec<VertexGroup>> {
+        let groups = self.bind(py).getattr(intern!(py, "vertex_groups"))?;
+        let mut out = Vec::new();
+        for group in groups.try_iter()? {
+            out.push(group?.extract::<VertexGroup>()?);
+        }
+        Ok(out)
+    }
+
+    fn shape_keys(&self, py: Python) -> Result<Vec<ShapeKey>> {
+        let shape_keys = self
+            .bind(py)
+            .getattr(intern!(py, "data"))?
+            .getattr(intern!(py, "shape_keys"))?;
+        if shape_keys.is_none() {
+            return Ok(Vec::new());
+        }
+        let mut out = Vec::new();
+        for key in shape_keys.getattr(intern!(py, "key_blocks"))?.try_iter()? {
+            out.push(key?.extract::<ShapeKey>()?);
+        }
+        Ok(out)
     }
 }

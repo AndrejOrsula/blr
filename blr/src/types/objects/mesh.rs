@@ -15,9 +15,9 @@ pub use blr_sys::bpy::types::MeshMethods;
 /// Ergonomic extension methods for the generated [`Mesh`] newtype.
 pub trait MeshExt: Sized {
     /// Looks up an existing mesh data-block by name.
-    fn try_from_name(py: Python, name: &str) -> Result<Mesh>;
+    fn from_name(py: Python, name: &str) -> Result<Mesh>;
     /// Returns the mesh data-block of the active object.
-    fn try_from_active(py: Python) -> Result<Mesh>;
+    fn from_active(py: Python) -> Result<Mesh>;
     /// Fills this mesh from raw vertex/edge/face data and validates it.
     ///
     /// Consumes and returns `self`; mirrors bpy's `Mesh.from_pydata`, hence the `from_`
@@ -40,14 +40,14 @@ pub trait MeshExt: Sized {
 }
 
 impl MeshExt for Mesh {
-    fn try_from_name(py: Python, name: &str) -> Result<Mesh> {
+    fn from_name(py: Python, name: &str) -> Result<Mesh> {
         bpy::data(py)?
             .meshes(py)?
             .get_by_key(py, name)?
             .ok_or_else(|| BlError::ValueError(format!("There is no mesh named '{name}'")))
     }
 
-    fn try_from_active(py: Python) -> Result<Mesh> {
+    fn from_active(py: Python) -> Result<Mesh> {
         let object = <Object as ObjectExt>::from_active(py)?
             .ok_or_else(|| BlError::ValueError("There is no active object".to_string()))?;
         Ok(object

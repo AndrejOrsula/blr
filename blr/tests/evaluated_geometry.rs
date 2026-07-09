@@ -17,7 +17,7 @@ mod tests {
                 .expect("cube");
 
             // Base mesh readers: cube is 8 verts, 12 triangles, 6 quad faces.
-            let base = Mesh::try_from_active(py).expect("active mesh");
+            let base = Mesh::from_active(py).expect("active mesh");
             assert_eq!(base.positions(py).expect("base positions").len(), 8);
             assert_eq!(base.normals(py).expect("base normals").len(), 8);
             assert_eq!(base.triangles(py).expect("base triangles").len(), 12);

@@ -26,6 +26,7 @@
 //! })
 //! .unwrap();
 //! ```
+use crate::utils::pyx::get_opt;
 use crate::{error::BlError, result::Result};
 use pyo3::{intern, prelude::*};
 use std::path::Path;
@@ -54,9 +55,11 @@ pub trait ImageExt: Sized {
     /// image's pixel count (`width * height * channels`); a mismatch returns [`BlError::ValueError`].
     fn write_pixels(&self, py: Python, pixels: &[f32]) -> Result<()>;
 
+    // Named save_as/resize (not save/scale) to avoid shadowing the generated ImageMethods::save/scale in the prelude.
     /// Saves the image to disk at `filepath` (wraps `save`; Blender's quality/no-copy defaults).
     fn save_as(&self, py: Python, filepath: impl AsRef<Path>) -> Result<()>;
 
+    // Named save_as/resize (not save/scale) to avoid shadowing the generated ImageMethods::save/scale in the prelude.
     /// Resizes the image (wraps `scale`; Blender's frame/tile defaults).
     fn resize(&self, py: Python, width: u32, height: u32) -> Result<()>;
 }
@@ -81,26 +84,17 @@ impl ImageExt for Image {
     }
 
     fn try_from_name(py: Python, name: &str) -> Result<Option<Image>> {
-        let existing = py
+        let images = py
             .import(intern!(py, "bpy"))?
             .getattr(intern!(py, "data"))?
-            .getattr(intern!(py, "images"))?
-            .call_method1(intern!(py, "get"), (name,))?;
-        if existing.is_none() {
-            Ok(None)
-        } else {
-            Ok(Some(existing.extract::<Image>()?))
-        }
+            .getattr(intern!(py, "images"))?;
+        get_opt(&images, py, name)
     }
 
     fn read_pixels(&self, py: Python) -> Result<Vec<f32>> {
         let pixels = self.bind(py).getattr(intern!(py, "pixels"))?;
         let n = pixels.len()?;
-        let buf = py
-            .import(intern!(py, "array"))?
-            .call_method1(intern!(py, "array"), ("f", vec![0.0f32; n]))?;
-        pixels.call_method1(intern!(py, "foreach_get"), (&buf,))?;
-        Ok(buf.extract::<Vec<f32>>()?)
+        crate::utils::pyx::foreach_get_f32(&pixels, py, None, n)
     }
 
     fn write_pixels(&self, py: Python, pixels: &[f32]) -> Result<()> {

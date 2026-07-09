@@ -33,7 +33,7 @@
 use blr_sys::bpy::types::ShapeKey;
 use pyo3::{intern, prelude::*};
 
-use crate::types::objects::mesh_geometry::foreach_get_f32;
+use crate::utils::pyx::{flatten, foreach_get_f32};
 use crate::{error::BlError, result::Result};
 
 /// Per-vertex position operations for the generated [`ShapeKey`] newtype.
@@ -56,15 +56,14 @@ impl ShapeKeyExt for ShapeKey {
                 positions.len()
             )));
         }
-        let flat: Vec<f32> = positions.iter().flatten().copied().collect();
-        data.call_method1(intern!(py, "foreach_set"), ("co", flat))?;
+        data.call_method1(intern!(py, "foreach_set"), ("co", flatten(positions)))?;
         Ok(())
     }
 
     fn positions(&self, py: Python) -> Result<Vec<[f32; 3]>> {
         let data = self.bind(py).getattr(intern!(py, "data"))?;
         let n = data.len()?;
-        let flat = foreach_get_f32(&data, py, "co", n * 3)?;
+        let flat = foreach_get_f32(&data, py, Some("co"), n * 3)?;
         Ok(flat.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect())
     }
 }

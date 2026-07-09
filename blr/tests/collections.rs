@@ -21,6 +21,12 @@ mod tests {
             // Create + link into the scene.
             let props = Collection::new(py, "Props")?;
             props.link_to_scene(py)?;
+            assert!(Collection::try_from_name(py, "Props")
+                .expect("lookup")
+                .is_some());
+            assert!(Collection::try_from_name(py, "Nope")
+                .expect("lookup miss")
+                .is_none());
 
             // Link an object; assert it appears in the collection's objects.
             let cube =

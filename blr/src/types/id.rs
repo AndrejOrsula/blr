@@ -43,6 +43,7 @@ use blr_sys::bpy::types::IDMethods;
 use pyo3::{intern, prelude::*};
 
 use crate::result::Result;
+use crate::utils::pyx::get_opt;
 
 /// Custom-property (ID-property) access for any Blender datablock (blanket-implemented
 /// over the generated [`IDMethods`]).
@@ -70,17 +71,7 @@ pub trait IdExt: IDMethods {
     ) -> Result<Option<T>> {
         // bpy's `.get(key)` returns Python `None` when absent (id-properties never store
         // a real `None`), which avoids `KeyError` handling.
-        let got = self
-            .__pyo3_obj()
-            .bind(py)
-            .call_method1(intern!(py, "get"), (key,))?;
-        if got.is_none() {
-            Ok(None)
-        } else {
-            // `T::Error` is only bound `Into<PyErr>` (not `Into<BlError>`), so `?` cannot convert
-            // it directly; route it through `PyErr` (which `BlError` does implement `From` for).
-            Ok(Some(got.extract::<T>().map_err(Into::<PyErr>::into)?))
-        }
+        get_opt::<T>(self.__pyo3_obj().bind(py), py, key)
     }
 
     /// Returns whether custom property `key` is set (`key in id`).

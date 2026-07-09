@@ -19,6 +19,7 @@ mod tests {
             // Create a group and assign three vertices at weight 0.5.
             let group = cube.add_vertex_group(py, "Group").expect("add group");
             assert_eq!(group.name(py).expect("name"), "Group");
+            assert_eq!(cube.vertex_group_list(py).expect("groups").len(), 1);
             group
                 .assign(py, &[0, 1, 2], 0.5, VertexGroupAssign::Replace)
                 .expect("assign");

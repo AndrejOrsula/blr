@@ -10,6 +10,7 @@
 //! any scene** — make them visible with the collection API
 //! (e.g. [`CollectionExt::link_object`](crate::CollectionExt::link_object)).
 use crate::project::BlendProject;
+use crate::utils::pyx::finish_with_cleanup;
 use crate::{error::BlError, result::Result};
 use blr_sys::bpy::types::{Collection, Material, NodeTree, Object};
 use pyo3::{intern, prelude::*, types::PyDict};
@@ -31,7 +32,7 @@ where
 {
     if !filepath.is_file() {
         return Err(BlError::ValueError(format!(
-            "Filepath '{}' does not point to a valid file.",
+            "file {:?} does not exist",
             filepath.display()
         )));
     }
@@ -47,31 +48,31 @@ where
 
     // `data_from, data_to = ctx.__enter__()`
     let entered = ctx.call_method0(intern!(py, "__enter__"))?;
-    let data_from = entered.get_item(0usize)?;
-    let data_to = entered.get_item(1usize)?;
-
-    // Validate the requested names exist in the source file for this kind.
-    let available: Vec<String> = data_from.getattr(attr)?.extract()?;
-    let missing: Vec<&str> = names
-        .iter()
-        .copied()
-        .filter(|name| !available.iter().any(|a| a == name))
-        .collect();
-    if !missing.is_empty() {
-        // Close the context without selecting anything (loads nothing), then report.
-        ctx.call_method1(intern!(py, "__exit__"), (py.None(), py.None(), py.None()))?;
-        return Err(BlError::ValueError(format!(
-            "{attr} {missing:?} not found in '{}' (available: {available:?})",
-            filepath.display()
-        )));
-    }
-
-    // Select the datablocks to load, then commit via `__exit__`.
-    data_to.setattr(attr, names)?;
-    ctx.call_method1(intern!(py, "__exit__"), (py.None(), py.None(), py.None()))?;
-
-    // After `__exit__`, `data_to.<attr>` is the list of loaded datablocks.
-    Ok(data_to.getattr(attr)?.extract::<Vec<T>>()?)
+    // Run the whole load body, then ALWAYS `__exit__` (which commits + closes the handle),
+    // combining so a body error is never masked by the exit.
+    let body = (|| -> Result<Vec<T>> {
+        let data_from = entered.get_item(0usize)?;
+        let data_to = entered.get_item(1usize)?;
+        let available: Vec<String> = data_from.getattr(attr)?.extract()?;
+        let missing: Vec<&str> = names
+            .iter()
+            .copied()
+            .filter(|name| !available.iter().any(|a| a == name))
+            .collect();
+        if !missing.is_empty() {
+            return Err(BlError::ValueError(format!(
+                "{attr} {missing:?} not found in {:?} (available: {available:?})",
+                filepath.display()
+            )));
+        }
+        data_to.setattr(attr, names)?;
+        Ok(data_to.getattr(attr)?.extract::<Vec<T>>()?)
+    })();
+    let exit = ctx
+        .call_method1(intern!(py, "__exit__"), (py.None(), py.None(), py.None()))
+        .map(|_| ())
+        .map_err(Into::into);
+    finish_with_cleanup(body, exit)
 }
 
 impl BlendProject {

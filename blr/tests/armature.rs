@@ -17,7 +17,7 @@ mod tests {
 
             // A two-bone skeleton: child parented to root.
             armature
-                .create_bones(
+                .add_bones(
                     py,
                     &[
                         BoneSpec {
@@ -46,6 +46,22 @@ mod tests {
                 .expect("child exists");
             let parent = child.parent(py).expect("child parent");
             assert_eq!(parent.name(py).expect("parent name"), "root");
+
+            // None-safe parent walk: child -> root -> None.
+            let child_parent = armature
+                .bone_parent(py, &child)
+                .expect("child parent")
+                .expect("child has a parent");
+            assert_eq!(child_parent.name(py).expect("name"), "root");
+            let root = armature
+                .bone(py, "root")
+                .expect("root lookup")
+                .expect("root exists");
+            assert!(armature
+                .bone_parent(py, &root)
+                .expect("root parent")
+                .is_none());
+
             let head = child.head_local(py).expect("head_local");
             for (got, want) in head.iter().zip([0.0, 1.0, 0.0].iter()) {
                 assert!(
@@ -58,7 +74,7 @@ mod tests {
 
             // An unknown parent -> ValueError, and the object is left back in Object mode
             // (a subsequent read succeeds).
-            let bad = armature.create_bones(
+            let bad = armature.add_bones(
                 py,
                 &[BoneSpec {
                     name: "orphan".into(),
