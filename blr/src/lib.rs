@@ -52,11 +52,11 @@ pub mod prelude {
     pub use crate::project::BlendProject;
     pub use crate::result::BlResult;
     pub use crate::types::{
-        Attribute, Attribute_data_type, Attribute_domain, BezierPoint, CameraExt, CollectionExt,
-        ConstraintExt, Constraint_type, CurveExt, Depsgraph, IdExt, Image, ImageExt,
-        ImageFormatSettings_file_format, Key, LightExt, Light_type, MaterialExt, MeshAttributeExt,
-        MeshExt, MeshGeometryExt, MeshPrimitivesExt, ModifierExt, Modifier_type, NodeExt,
-        NodeTreeExt, NodeTreeInterfaceExt, NodeTreeInterfaceSocketExt,
+        Armature, Attribute, Attribute_data_type, Attribute_domain, BezierPoint, Bone, BoneSpec,
+        CameraExt, CollectionExt, ConstraintExt, Constraint_type, CurveExt, Depsgraph, EditBone,
+        IdExt, Image, ImageExt, ImageFormatSettings_file_format, Key, LightExt, Light_type,
+        MaterialExt, MeshAttributeExt, MeshExt, MeshGeometryExt, MeshPrimitivesExt, ModifierExt,
+        Modifier_type, NodeExt, NodeTreeExt, NodeTreeInterfaceExt, NodeTreeInterfaceSocketExt,
         NodeTreeInterfaceSocket_attribute_domain, NodeTreeInterfaceSocket_default_input,
         NodeTreeNewExt, NodesModifierBake_bake_mode, NodesModifierBake_bake_target,
         NodesModifierExt, NodesModifier_bake_target, ObjectExt, ObjectPrimitivesExt, Object_mode,
@@ -74,7 +74,7 @@ pub mod prelude {
     };
     pub use blr_sys::bpy::types::{
         ActionConstraintMethods, AreaLightMethods, ArmatureConstraintMethods, ArrayModifierMethods,
-        BevelModifierMethods, BlendDataMethods, BooleanModifierMethods, CameraMethods,
+        BevelModifierMethods, BlendDataMethods, BoneMethods, BooleanModifierMethods, CameraMethods,
         CameraSolverConstraintMethods, CastModifierMethods, ChildOfConstraintMethods,
         ClampToConstraintMethods, CompositorNodeGroupMethods, CompositorNodeTreeMethods,
         ConstraintMethods, CopyLocationConstraintMethods, CopyRotationConstraintMethods,

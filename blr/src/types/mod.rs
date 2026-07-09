@@ -3,6 +3,7 @@
 //! The raw per-type newtypes, trait hierarchy, collections, modifiers, nodes and materials are
 //! generated into the sibling `blr_sys` crate. This module re-exports the relevant generated
 //! newtypes and adds the hand-authored ergonomics that survive the migration as extension traits.
+pub mod armature;
 pub mod collection;
 pub mod curve;
 pub mod id;
@@ -13,6 +14,7 @@ pub mod objects;
 pub mod scene;
 pub mod temp_override;
 
+pub use armature::{Armature, Bone, BoneMethods, BoneSpec, EditBone};
 pub use blr_sys::bpy::types::Collection;
 pub use collection::CollectionExt;
 pub use curve::{

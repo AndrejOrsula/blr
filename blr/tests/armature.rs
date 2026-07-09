@@ -1,0 +1,82 @@
+//! Live round-trip for armature/bones — run one-test-per-process in the bpy container
+//! (`bpy` is thread-bound). Compile-verified locally with `--no-run`.
+
+#[cfg(test)]
+mod tests {
+    use blr::prelude::*;
+    use blr::Object; // BlError comes from the prelude glob
+    use pyo3::prelude::*;
+
+    #[test]
+    #[ignore = "requires a live bpy interpreter; run in the bpy container"]
+    fn armature_round_trip() {
+        Python::initialize();
+        Python::attach(|py| {
+            let _blend = BlendProject::empty(py).expect("factory reset");
+            let armature = Object::new_armature(py, [0.0; 3], [0.0; 3]).expect("armature");
+
+            // A two-bone skeleton: child parented to root.
+            armature
+                .create_bones(
+                    py,
+                    &[
+                        BoneSpec {
+                            name: "root".into(),
+                            head: [0.0, 0.0, 0.0],
+                            tail: [0.0, 1.0, 0.0],
+                            ..Default::default()
+                        },
+                        BoneSpec {
+                            name: "child".into(),
+                            head: [0.0, 1.0, 0.0],
+                            tail: [0.0, 2.0, 0.0],
+                            parent: Some("root".into()),
+                            ..Default::default()
+                        },
+                    ],
+                )
+                .expect("create bones");
+
+            assert_eq!(armature.bones(py).expect("bones").len(), 2);
+            assert!(armature.bone(py, "root").expect("root lookup").is_some());
+
+            let child = armature
+                .bone(py, "child")
+                .expect("child lookup")
+                .expect("child exists");
+            let parent = child.parent(py).expect("child parent");
+            assert_eq!(parent.name(py).expect("parent name"), "root");
+            let head = child.head_local(py).expect("head_local");
+            for (got, want) in head.iter().zip([0.0, 1.0, 0.0].iter()) {
+                assert!(
+                    (got - want).abs() < 1e-5,
+                    "head_local: got {got} want {want}"
+                );
+            }
+
+            assert!(armature.bone(py, "Nope").expect("missing lookup").is_none());
+
+            // An unknown parent -> ValueError, and the object is left back in Object mode
+            // (a subsequent read succeeds).
+            let bad = armature.create_bones(
+                py,
+                &[BoneSpec {
+                    name: "orphan".into(),
+                    head: [0.0, 0.0, 0.0],
+                    tail: [0.0, 1.0, 0.0],
+                    parent: Some("ghost".into()),
+                    ..Default::default()
+                }],
+            );
+            assert!(matches!(bad, Err(BlError::ValueError(_))));
+            // The guard must have restored Object mode even though the build errored.
+            let mode: String = armature
+                .bind(py)
+                .getattr(pyo3::intern!(py, "mode"))
+                .expect("mode attr")
+                .extract()
+                .expect("mode string");
+            assert_eq!(mode, "OBJECT", "edit-mode guard must restore Object mode");
+        });
+    }
+}

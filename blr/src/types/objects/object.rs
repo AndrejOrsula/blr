@@ -5,6 +5,7 @@
 //! ergonomics that survive the migration, rebased onto `blr_sys` + the [`crate::math`] layer and
 //! standardized on `f64`. Operator calls go through `bpy::ops_call` (keyword dict) because the
 //! generated operators are all-positional/all-required.
+use crate::types::armature::BoneSpec;
 use crate::types::nodes::{GeometryNodeTree, NodesModifier};
 use crate::types::objects::modifier::ModifierExt;
 use crate::{
@@ -15,10 +16,10 @@ use crate::{
     result::Result,
 };
 use blr_sys::bpy::types::{
-    BlendDataMethods, Camera, Collection, Constraint, Constraint_type, Depsgraph, IDMethods, Light,
-    Light_type, Material, Mesh, Modifier, ModifierMethods, Modifier_type, NodesModifierMethods,
-    Object, ObjectMethods, Object_mode, Object_type, ShapeKey, VertexGroup, VertexGroups,
-    VertexGroupsMethods, ViewLayerMethods,
+    BlendDataMethods, Bone, Camera, Collection, Constraint, Constraint_type, Depsgraph, IDMethods,
+    Light, Light_type, Material, Mesh, Modifier, ModifierMethods, Modifier_type,
+    NodesModifierMethods, Object, ObjectMethods, Object_mode, Object_type, ShapeKey, VertexGroup,
+    VertexGroups, VertexGroupsMethods, ViewLayerMethods,
 };
 use blr_sys::PyObjectBase;
 use nalgebra::UnitQuaternion;
@@ -28,6 +29,37 @@ use pyo3::{intern, prelude::*, types::PyDict};
 fn active_object_required(py: Python) -> Result<Object> {
     bpy::context_manifest::active_object(py)?
         .ok_or_else(|| BlError::ValueError("There is no active object".to_string()))
+}
+
+/// Builds `bones` on `object`'s armature data — assumes the object is already in Edit mode.
+/// Two passes: create every bone (head/tail/roll), then wire parents by name (order-independent).
+/// Returns [`BlError::ValueError`] if a spec's parent names no bone in the armature.
+fn build_bones(object: &Object, py: Python, bones: &[BoneSpec]) -> Result<()> {
+    let edit_bones = object
+        .bind(py)
+        .getattr(intern!(py, "data"))?
+        .getattr(intern!(py, "edit_bones"))?;
+    for spec in bones {
+        let edit_bone = edit_bones.call_method1(intern!(py, "new"), (spec.name.as_str(),))?;
+        edit_bone.setattr(intern!(py, "head"), spec.head)?;
+        edit_bone.setattr(intern!(py, "tail"), spec.tail)?;
+        edit_bone.setattr(intern!(py, "roll"), spec.roll)?;
+    }
+    for spec in bones {
+        if let Some(parent_name) = &spec.parent {
+            let parent_bone =
+                edit_bones.call_method1(intern!(py, "get"), (parent_name.as_str(),))?;
+            if parent_bone.is_none() {
+                return Err(BlError::ValueError(format!(
+                    "bone {:?} references unknown parent {:?}",
+                    spec.name, parent_name
+                )));
+            }
+            let child_bone = edit_bones.call_method1(intern!(py, "get"), (spec.name.as_str(),))?;
+            child_bone.setattr(intern!(py, "parent"), &parent_bone)?;
+        }
+    }
+    Ok(())
 }
 
 /// Ergonomic extension methods for the generated [`Object`] newtype.
@@ -180,6 +212,23 @@ pub trait ObjectExt: Sized {
         collection: &Collection,
         location: [f64; 3],
     ) -> Result<Object>;
+
+    /// Creates an empty armature object (`bpy.data.armatures.new` + `objects.new`, scene-linked)
+    /// at `location` with XYZ Euler `rotation`. Add bones with [`create_bones`](Self::create_bones).
+    fn new_armature(py: Python, location: [f64; 3], rotation: [f64; 3]) -> Result<Object>;
+
+    /// Builds this armature's bones from `bones` in a single edit-mode session (enter Edit, create
+    /// and parent by name, always return to Object mode — committing to the rest bones). Returns
+    /// [`BlError::ValueError`] if a spec's `parent` names no bone. Bones are created before parents
+    /// are resolved, so any created before a parent error remain committed (the build is additive,
+    /// not atomic).
+    fn create_bones(&self, py: Python, bones: &[BoneSpec]) -> Result<()>;
+
+    /// This armature's rest bones (`object.data.bones`).
+    fn bones(&self, py: Python) -> Result<Vec<Bone>>;
+
+    /// A rest bone by name, or `None` if there is none such (`object.data.bones.get`).
+    fn bone(&self, py: Python, name: &str) -> Result<Option<Bone>>;
 }
 
 /// Builds the `align`/`location`/`rotation`/`scale` keyword set shared by `object.*_add` ops.
@@ -614,5 +663,65 @@ impl ObjectExt for Object {
             .getattr(intern!(py, "objects"))?
             .call_method1(intern!(py, "link"), (bound,))?;
         Ok(object)
+    }
+
+    fn new_armature(py: Python, location: [f64; 3], rotation: [f64; 3]) -> Result<Object> {
+        let bpy_data = py
+            .import(intern!(py, "bpy"))?
+            .getattr(intern!(py, "data"))?;
+        let armature = bpy_data
+            .getattr(intern!(py, "armatures"))?
+            .call_method1(intern!(py, "new"), ("Armature",))?;
+        let object: Object = bpy_data
+            .getattr(intern!(py, "objects"))?
+            .call_method1(intern!(py, "new"), ("Armature", &armature))?
+            .extract()?;
+        let bound = object.bind(py);
+        bound.setattr(intern!(py, "location"), location)?;
+        bound.setattr(intern!(py, "rotation_euler"), rotation)?;
+        py.import(intern!(py, "bpy"))?
+            .getattr(intern!(py, "context"))?
+            .getattr(intern!(py, "scene"))?
+            .getattr(intern!(py, "collection"))?
+            .getattr(intern!(py, "objects"))?
+            .call_method1(intern!(py, "link"), (bound,))?;
+        Ok(object)
+    }
+
+    fn create_bones(&self, py: Python, bones: &[BoneSpec]) -> Result<()> {
+        // `set_mode` makes the object active first, so no explicit `set_active` is needed.
+        self.set_mode(py, Object_mode::Edit)?;
+        let result = build_bones(self, py, bones);
+        // Always return to Object mode (committing the edit bones); the build error wins.
+        let exited = self.set_mode(py, Object_mode::Object);
+        match result {
+            Err(e) => Err(e),
+            Ok(()) => exited,
+        }
+    }
+
+    fn bones(&self, py: Python) -> Result<Vec<Bone>> {
+        let bones = self
+            .bind(py)
+            .getattr(intern!(py, "data"))?
+            .getattr(intern!(py, "bones"))?;
+        let mut out = Vec::new();
+        for bone in bones.try_iter()? {
+            out.push(bone?.extract::<Bone>()?);
+        }
+        Ok(out)
+    }
+
+    fn bone(&self, py: Python, name: &str) -> Result<Option<Bone>> {
+        let bone = self
+            .bind(py)
+            .getattr(intern!(py, "data"))?
+            .getattr(intern!(py, "bones"))?
+            .call_method1(intern!(py, "get"), (name,))?;
+        if bone.is_none() {
+            Ok(None)
+        } else {
+            Ok(Some(bone.extract::<Bone>()?))
+        }
     }
 }
