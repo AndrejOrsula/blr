@@ -15,7 +15,7 @@ version = "0.2.0"
 blr_sys = { path = "../blr_sys", version = "0.1.0", features = ["python"] }
 builder_derive_more = { workspace = true }
 derive_builder = { workspace = true }
-glam = { version = "0.29", optional = true }
+glam = { version = "0.33", optional = true }
 nalgebra = { workspace = true }
 pyo3 = { workspace = true }
 semver = { workspace = true }
