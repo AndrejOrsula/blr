@@ -19,8 +19,8 @@ use crate::{
 use blr_sys::bpy::types::{
     BlendDataMethods, Bone, Camera, Collection, Constraint, Constraint_type, Depsgraph, IDMethods,
     Light, Light_type, Material, Mesh, Modifier, ModifierMethods, Modifier_type,
-    NodesModifierMethods, Object, ObjectMethods, Object_mode, Object_type, ShapeKey, VertexGroup,
-    VertexGroups, VertexGroupsMethods, ViewLayerMethods,
+    NodesModifierMethods, Object, ObjectMethods, Object_mode, Object_type, PoseBone, ShapeKey,
+    VertexGroup, VertexGroups, VertexGroupsMethods, ViewLayerMethods,
 };
 use blr_sys::PyObjectBase;
 use nalgebra::UnitQuaternion;
@@ -234,6 +234,14 @@ pub trait ObjectExt: Sized {
     /// The `bone`'s parent bone, or `None` if it is a root bone (`bone.parent`, `None`-safe —
     /// unlike the generated `BoneMethods::parent`, which errors on a root).
     fn bone_parent(&self, py: Python, bone: &Bone) -> Result<Option<Bone>>;
+
+    /// This object's pose bone named `name`, or `None` if there is none such
+    /// (`object.pose.bones.get`). Pose bones carry the pose transform; the rest bones are `bone`.
+    /// Expects an armature object; on a non-armature the missing `pose` surfaces as an error.
+    fn pose_bone(&self, py: Python, name: &str) -> Result<Option<PoseBone>>;
+
+    /// This object's pose bones (`object.pose.bones`).
+    fn pose_bones(&self, py: Python) -> Result<Vec<PoseBone>>;
 
     /// This object's vertex groups as an owned `Vec` (`object.vertex_groups`).
     ///
@@ -718,6 +726,26 @@ impl ObjectExt for Object {
         } else {
             Ok(Some(parent.extract::<Bone>()?))
         }
+    }
+
+    fn pose_bone(&self, py: Python, name: &str) -> Result<Option<PoseBone>> {
+        let bones = self
+            .bind(py)
+            .getattr(intern!(py, "pose"))?
+            .getattr(intern!(py, "bones"))?;
+        crate::utils::pyx::get_opt(&bones, py, name)
+    }
+
+    fn pose_bones(&self, py: Python) -> Result<Vec<PoseBone>> {
+        let bones = self
+            .bind(py)
+            .getattr(intern!(py, "pose"))?
+            .getattr(intern!(py, "bones"))?;
+        let mut out = Vec::new();
+        for pose_bone in bones.try_iter()? {
+            out.push(pose_bone?.extract::<PoseBone>()?);
+        }
+        Ok(out)
     }
 
     fn vertex_group_list(&self, py: Python) -> Result<Vec<VertexGroup>> {

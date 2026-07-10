@@ -60,8 +60,8 @@ pub mod prelude {
         NodeTreeInterfaceSocket_attribute_domain, NodeTreeInterfaceSocket_default_input,
         NodeTreeNewExt, NodesModifierBake_bake_mode, NodesModifierBake_bake_target,
         NodesModifierExt, NodesModifier_bake_target, ObjectExt, ObjectPrimitivesExt, Object_mode,
-        SceneExt, ShapeKey, ShapeKeyExt, TempOverride, TextCurveExt, VertexGroup,
-        VertexGroupAssign, VertexGroupExt, VertexGroups, ViewLayerExt, WorldExt,
+        Pose, PoseBone, PoseBoneExt, SceneExt, ShapeKey, ShapeKeyExt, TempOverride, TextCurveExt,
+        VertexGroup, VertexGroupAssign, VertexGroupExt, VertexGroups, ViewLayerExt, WorldExt,
     };
     // Generated per-type method traits (the getters/setters) for the newtypes the ergonomics
     // above hand back, so `use blr::prelude::*` makes the full generated API usable on an obtained
@@ -92,14 +92,14 @@ pub mod prelude {
         NodeSocketStringMethods, NodeSocketVectorMethods, NodeTreeInterfaceMethods,
         NodeTreeInterfaceSocketMethods, NodeTreeMethods, NodesMethods, NodesModifierBakeMethods,
         NodesModifierMethods, ObjectMethods, ObjectSolverConstraintMethods, PivotConstraintMethods,
-        PointLightMethods, RemeshModifierMethods, SceneMethods, ShaderNodeGroupMethods,
-        ShaderNodeTreeMethods, ShapeKeyMethods, ShrinkwrapConstraintMethods,
-        ShrinkwrapModifierMethods, SimpleDeformModifierMethods, SolidifyModifierMethods,
-        SplineIKConstraintMethods, SpotLightMethods, StretchToConstraintMethods,
-        SubsurfModifierMethods, SunLightMethods, TextCurveMethods, TextureNodeTreeMethods,
-        TrackToConstraintMethods, TransformCacheConstraintMethods, TransformConstraintMethods,
-        VertexGroupMethods, VertexGroupsMethods, ViewLayerMethods, WaveModifierMethods,
-        WeldModifierMethods, WireframeModifierMethods, WorldMethods,
+        PointLightMethods, PoseBoneMethods, PoseMethods, RemeshModifierMethods, SceneMethods,
+        ShaderNodeGroupMethods, ShaderNodeTreeMethods, ShapeKeyMethods,
+        ShrinkwrapConstraintMethods, ShrinkwrapModifierMethods, SimpleDeformModifierMethods,
+        SolidifyModifierMethods, SplineIKConstraintMethods, SpotLightMethods,
+        StretchToConstraintMethods, SubsurfModifierMethods, SunLightMethods, TextCurveMethods,
+        TextureNodeTreeMethods, TrackToConstraintMethods, TransformCacheConstraintMethods,
+        TransformConstraintMethods, VertexGroupMethods, VertexGroupsMethods, ViewLayerMethods,
+        WaveModifierMethods, WeldModifierMethods, WireframeModifierMethods, WorldMethods,
     };
     pub use blr_sys::PyObjectBase;
     pub use blr_sys::PyTypeMarker;
