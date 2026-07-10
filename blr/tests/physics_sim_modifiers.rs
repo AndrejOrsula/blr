@@ -1,0 +1,48 @@
+//! Live cloth/collision/soft-body round-trip (`#[ignore]`: needs a bpy runtime).
+use blr::prelude::*;
+use pyo3::Python;
+
+#[test]
+#[ignore = "requires a Blender runtime"]
+fn sim_modifiers_round_trip() {
+    Python::initialize();
+    Python::attach(|py| {
+        let cloth =
+            Object::new_mesh_primitive_cube(py, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3]).unwrap();
+        assert!(cloth.cloth_settings(py).unwrap().is_none());
+        let cs = cloth
+            .enable_cloth(py, &ClothSpec::default().mass(0.5).quality(7))
+            .unwrap();
+        assert_eq!(cs.mass(py).unwrap(), 0.5);
+        assert!(cloth.cloth_settings(py).unwrap().is_some());
+
+        let col =
+            Object::new_mesh_primitive_cube(py, 2.0, true, [3.0, 0.0, 0.0], [0.0; 3], [1.0; 3])
+                .unwrap();
+        let cols = col
+            .enable_collision(
+                py,
+                &CollisionSpec::default()
+                    .thickness_outer(0.1)
+                    .cloth_friction(3.0),
+            )
+            .unwrap();
+        assert_eq!(cols.thickness_outer(py).unwrap(), 0.1);
+        assert_eq!(cols.cloth_friction(py).unwrap(), 3.0);
+        assert!(col.collision_settings(py).unwrap().is_some());
+
+        let soft =
+            Object::new_mesh_primitive_cube(py, 2.0, true, [6.0, 0.0, 0.0], [0.0; 3], [1.0; 3])
+                .unwrap();
+        let ss = soft
+            .enable_soft_body(py, &SoftBodySpec::default().mass(1.5))
+            .unwrap();
+        assert_eq!(ss.mass(py).unwrap(), 1.5);
+        assert!(soft.soft_body_settings(py).unwrap().is_some());
+
+        let plain =
+            Object::new_mesh_primitive_cube(py, 2.0, true, [9.0, 0.0, 0.0], [0.0; 3], [1.0; 3])
+                .unwrap();
+        assert!(plain.cloth_settings(py).unwrap().is_none());
+    });
+}

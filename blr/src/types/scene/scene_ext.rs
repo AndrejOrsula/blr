@@ -7,7 +7,8 @@ use crate::types::nodes::{CompositorNodeTree, NodeTreeNewExt};
 use crate::types::TempOverride;
 use crate::{bpy, error::BlError, result::Result};
 use blr_sys::bpy::types::{
-    ImageFormatSettingsMethods, RenderSettingsMethods, Scene, SceneMethods, World, WorldMethods,
+    ImageFormatSettingsMethods, RenderSettingsMethods, RigidBodyWorld, Scene, SceneMethods, World,
+    WorldMethods,
 };
 use pyo3::{intern, prelude::*, types::PyDict};
 use std::path::Path;
@@ -65,6 +66,9 @@ pub trait SceneExt: Sized {
     /// Returns the scene's compositor node group (typed), creating and assigning a new
     /// `CompositorNodeTree` named `name` if the scene has none.
     fn ensure_compositor(&self, py: Python, name: &str) -> Result<CompositorNodeTree>;
+    /// Ensures the scene has a rigid-body world (creating one via `rigidbody.world_add` if
+    /// absent) and returns it.
+    fn ensure_rigidbody_world(&self, py: Python) -> Result<RigidBodyWorld>;
 }
 
 impl SceneExt for Scene {
@@ -180,5 +184,16 @@ impl SceneExt for Scene {
         let tree = CompositorNodeTree::new(py, name)?;
         self.set_compositor(py, &tree)?;
         Ok(tree)
+    }
+
+    fn ensure_rigidbody_world(&self, py: Python) -> Result<RigidBodyWorld> {
+        let scene = self.bind(py);
+        if scene.getattr(intern!(py, "rigidbody_world"))?.is_none() {
+            let overrides = PyDict::new(py);
+            overrides.set_item(intern!(py, "scene"), self.bind(py))?;
+            let _guard = TempOverride::new(py, &overrides)?;
+            bpy::ops_call(py, "rigidbody", "world_add", &PyDict::new(py))?;
+        }
+        Ok(scene.getattr(intern!(py, "rigidbody_world"))?.extract()?)
     }
 }

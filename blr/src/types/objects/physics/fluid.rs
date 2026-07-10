@@ -1,0 +1,280 @@
+//! Fluid ergonomics. A fluid modifier is one of three roles selected by `fluid_type`;
+//! each exposes its own settings struct.
+use blr_sys::bpy::types::{
+    FluidDomainSettings, FluidDomainSettingsMethods, FluidDomainSettings_cache_type,
+    FluidDomainSettings_domain_type, FluidEffectorSettings, FluidEffectorSettingsMethods,
+    FluidEffectorSettings_effector_type, FluidFlowSettings, FluidFlowSettingsMethods,
+    FluidFlowSettings_flow_behavior, FluidFlowSettings_flow_type, FluidModifier,
+    FluidModifierMethods, FluidModifier_fluid_type, ModifierMethods, Modifier_type, Object,
+    ObjectMethods,
+};
+use pyo3::prelude::*;
+
+use crate::result::Result;
+use crate::types::objects::modifier::ModifierExt;
+use crate::types::objects::object::ObjectExt;
+
+/// Common fluid-domain settings.
+#[derive(Clone, Debug)]
+pub struct FluidDomainSpec {
+    /// Gas (smoke/fire) or Liquid domain type.
+    pub domain_type: FluidDomainSettings_domain_type,
+    /// Base resolution divisions.
+    pub resolution_max: i64,
+    /// Shrink the domain to the simulation bounds.
+    pub use_adaptive_domain: bool,
+    /// Enable the noise (upres) pass.
+    pub use_noise: bool,
+    /// Cache strategy.
+    pub cache_type: FluidDomainSettings_cache_type,
+    /// Simulation time scale.
+    pub time_scale: f64,
+}
+
+impl Default for FluidDomainSpec {
+    fn default() -> Self {
+        Self {
+            domain_type: FluidDomainSettings_domain_type::Gas,
+            resolution_max: 32,
+            use_adaptive_domain: false,
+            use_noise: false,
+            cache_type: FluidDomainSettings_cache_type::Replay,
+            time_scale: 1.0,
+        }
+    }
+}
+
+impl FluidDomainSpec {
+    /// Gas (smoke/fire) or Liquid.
+    pub fn domain_type(mut self, v: FluidDomainSettings_domain_type) -> Self {
+        self.domain_type = v;
+        self
+    }
+    /// Base resolution divisions.
+    pub fn resolution_max(mut self, v: i64) -> Self {
+        self.resolution_max = v;
+        self
+    }
+    /// Shrink the domain to the simulation bounds.
+    pub fn use_adaptive_domain(mut self, on: bool) -> Self {
+        self.use_adaptive_domain = on;
+        self
+    }
+    /// Enable the noise (upres) pass.
+    pub fn use_noise(mut self, on: bool) -> Self {
+        self.use_noise = on;
+        self
+    }
+    /// Cache strategy.
+    pub fn cache_type(mut self, v: FluidDomainSettings_cache_type) -> Self {
+        self.cache_type = v;
+        self
+    }
+    /// Simulation time scale.
+    pub fn time_scale(mut self, v: f64) -> Self {
+        self.time_scale = v;
+        self
+    }
+}
+
+/// Common fluid-flow settings.
+#[derive(Clone, Debug)]
+pub struct FluidFlowSpec {
+    /// Smoke, Fire, Both, or Liquid flow type.
+    pub flow_type: FluidFlowSettings_flow_type,
+    /// Inflow, Outflow, or Geometry behavior.
+    pub flow_behavior: FluidFlowSettings_flow_behavior,
+    /// Whether the flow is emitting.
+    pub use_inflow: bool,
+    /// Emission surface distance.
+    pub surface_distance: f64,
+    /// Sub-frame sampling.
+    pub subframes: i64,
+}
+
+impl Default for FluidFlowSpec {
+    fn default() -> Self {
+        Self {
+            flow_type: FluidFlowSettings_flow_type::Smoke,
+            flow_behavior: FluidFlowSettings_flow_behavior::Geometry,
+            use_inflow: true,
+            surface_distance: 1.5,
+            subframes: 0,
+        }
+    }
+}
+
+impl FluidFlowSpec {
+    /// Smoke, Fire, Both, or Liquid.
+    pub fn flow_type(mut self, v: FluidFlowSettings_flow_type) -> Self {
+        self.flow_type = v;
+        self
+    }
+    /// Inflow, Outflow, or Geometry.
+    pub fn flow_behavior(mut self, v: FluidFlowSettings_flow_behavior) -> Self {
+        self.flow_behavior = v;
+        self
+    }
+    /// Whether the flow is emitting.
+    pub fn use_inflow(mut self, on: bool) -> Self {
+        self.use_inflow = on;
+        self
+    }
+    /// Emission surface distance.
+    pub fn surface_distance(mut self, v: f64) -> Self {
+        self.surface_distance = v;
+        self
+    }
+    /// Sub-frame sampling.
+    pub fn subframes(mut self, v: i64) -> Self {
+        self.subframes = v;
+        self
+    }
+}
+
+/// Common fluid-effector settings.
+#[derive(Clone, Debug)]
+pub struct FluidEffectorSpec {
+    /// Collision or Guide effector type.
+    pub effector_type: FluidEffectorSettings_effector_type,
+    /// Effector surface distance.
+    pub surface_distance: f64,
+    /// Whether the effector is active.
+    pub use_effector: bool,
+    /// Treat the mesh as a closed plane.
+    pub use_plane_init: bool,
+}
+
+impl Default for FluidEffectorSpec {
+    fn default() -> Self {
+        Self {
+            effector_type: FluidEffectorSettings_effector_type::Collision,
+            surface_distance: 0.0,
+            use_effector: true,
+            use_plane_init: false,
+        }
+    }
+}
+
+impl FluidEffectorSpec {
+    /// Collision or Guide.
+    pub fn effector_type(mut self, v: FluidEffectorSettings_effector_type) -> Self {
+        self.effector_type = v;
+        self
+    }
+    /// Effector surface distance.
+    pub fn surface_distance(mut self, v: f64) -> Self {
+        self.surface_distance = v;
+        self
+    }
+    /// Whether the effector is active.
+    pub fn use_effector(mut self, on: bool) -> Self {
+        self.use_effector = on;
+        self
+    }
+    /// Treat the mesh as a closed plane.
+    pub fn use_plane_init(mut self, on: bool) -> Self {
+        self.use_plane_init = on;
+        self
+    }
+}
+
+fn as_fluid_of_type(
+    object: &Object,
+    py: Python,
+    wanted: FluidModifier_fluid_type,
+) -> Result<Option<FluidModifier>> {
+    for modifier in object.modifiers(py)?.iter(py)? {
+        if matches!(modifier.r#type(py)?, Modifier_type::Fluid) {
+            let fluid = modifier.as_fluid(py)?;
+            if fluid.fluid_type(py)? == wanted {
+                return Ok(Some(fluid));
+            }
+        }
+    }
+    Ok(None)
+}
+
+pub(crate) fn enable_fluid_domain(
+    object: &Object,
+    py: Python,
+    spec: &FluidDomainSpec,
+) -> Result<FluidDomainSettings> {
+    let fluid = object
+        .add_modifier(py, Modifier_type::Fluid)?
+        .as_fluid(py)?;
+    fluid.set_fluid_type(py, &FluidModifier_fluid_type::Domain)?;
+    let settings = fluid.domain_settings(py)?;
+    settings.set_domain_type(py, &spec.domain_type)?;
+    settings.set_resolution_max(py, spec.resolution_max)?;
+    settings.set_use_adaptive_domain(py, spec.use_adaptive_domain)?;
+    settings.set_use_noise(py, spec.use_noise)?;
+    settings.set_cache_type(py, &spec.cache_type)?;
+    settings.set_time_scale(py, spec.time_scale)?;
+    Ok(settings)
+}
+
+pub(crate) fn enable_fluid_flow(
+    object: &Object,
+    py: Python,
+    spec: &FluidFlowSpec,
+) -> Result<FluidFlowSettings> {
+    let fluid = object
+        .add_modifier(py, Modifier_type::Fluid)?
+        .as_fluid(py)?;
+    fluid.set_fluid_type(py, &FluidModifier_fluid_type::Flow)?;
+    let settings = fluid.flow_settings(py)?;
+    settings.set_flow_type(py, &spec.flow_type)?;
+    settings.set_flow_behavior(py, &spec.flow_behavior)?;
+    settings.set_use_inflow(py, spec.use_inflow)?;
+    settings.set_surface_distance(py, spec.surface_distance)?;
+    settings.set_subframes(py, spec.subframes)?;
+    Ok(settings)
+}
+
+pub(crate) fn enable_fluid_effector(
+    object: &Object,
+    py: Python,
+    spec: &FluidEffectorSpec,
+) -> Result<FluidEffectorSettings> {
+    let fluid = object
+        .add_modifier(py, Modifier_type::Fluid)?
+        .as_fluid(py)?;
+    fluid.set_fluid_type(py, &FluidModifier_fluid_type::Effector)?;
+    let settings = fluid.effector_settings(py)?;
+    settings.set_effector_type(py, &spec.effector_type)?;
+    settings.set_surface_distance(py, spec.surface_distance)?;
+    settings.set_use_effector(py, spec.use_effector)?;
+    settings.set_use_plane_init(py, spec.use_plane_init)?;
+    Ok(settings)
+}
+
+pub(crate) fn fluid_domain_settings(
+    object: &Object,
+    py: Python,
+) -> Result<Option<FluidDomainSettings>> {
+    match as_fluid_of_type(object, py, FluidModifier_fluid_type::Domain)? {
+        Some(fluid) => Ok(Some(fluid.domain_settings(py)?)),
+        None => Ok(None),
+    }
+}
+
+pub(crate) fn fluid_flow_settings(
+    object: &Object,
+    py: Python,
+) -> Result<Option<FluidFlowSettings>> {
+    match as_fluid_of_type(object, py, FluidModifier_fluid_type::Flow)? {
+        Some(fluid) => Ok(Some(fluid.flow_settings(py)?)),
+        None => Ok(None),
+    }
+}
+
+pub(crate) fn fluid_effector_settings(
+    object: &Object,
+    py: Python,
+) -> Result<Option<FluidEffectorSettings>> {
+    match as_fluid_of_type(object, py, FluidModifier_fluid_type::Effector)? {
+        Some(fluid) => Ok(Some(fluid.effector_settings(py)?)),
+        None => Ok(None),
+    }
+}

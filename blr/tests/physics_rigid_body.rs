@@ -1,0 +1,54 @@
+//! Live rigid-body round-trip (`#[ignore]`: needs a bpy runtime).
+use blr::prelude::*;
+use pyo3::Python;
+
+#[test]
+#[ignore = "requires a Blender runtime"]
+fn rigid_body_round_trip() {
+    Python::initialize();
+    Python::attach(|py| {
+        let cube =
+            Object::new_mesh_primitive_cube(py, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3]).unwrap();
+
+        let rb = cube
+            .enable_rigid_body(
+                py,
+                &RigidBodySpec::default()
+                    .kind(RigidBodyObject_type::Passive)
+                    .mass(2.0)
+                    .friction(0.25),
+            )
+            .unwrap();
+        assert!(matches!(
+            rb.r#type(py).unwrap(),
+            RigidBodyObject_type::Passive
+        ));
+        assert_eq!(rb.mass(py).unwrap(), 2.0);
+        assert!(cube.rigid_body_object(py).unwrap().is_some());
+
+        let other =
+            Object::new_mesh_primitive_cube(py, 2.0, true, [3.0, 0.0, 0.0], [0.0; 3], [1.0; 3])
+                .unwrap();
+        other
+            .enable_rigid_body(py, &RigidBodySpec::default())
+            .unwrap();
+        let con = cube
+            .enable_rigid_body_constraint(
+                py,
+                &RigidBodyConstraintSpec::default().kind(RigidBodyConstraint_type::Hinge),
+                &cube,
+                &other,
+            )
+            .unwrap();
+        assert!(matches!(
+            con.r#type(py).unwrap(),
+            RigidBodyConstraint_type::Hinge
+        ));
+        assert!(cube.rigid_body_constraint_object(py).unwrap().is_some());
+
+        cube.remove_rigid_body_constraint(py).unwrap();
+        assert!(cube.rigid_body_constraint_object(py).unwrap().is_none());
+        cube.remove_rigid_body(py).unwrap();
+        assert!(cube.rigid_body_object(py).unwrap().is_none());
+    });
+}

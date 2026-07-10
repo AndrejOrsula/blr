@@ -1,6 +1,6 @@
 //! Shared raw-pyo3 idioms used across the hand type layer, kept in one place so the
 //! `Ext` modules don't each re-implement them.
-use pyo3::{intern, prelude::*, Bound};
+use pyo3::{intern, prelude::*, types::PyDict, Bound};
 
 use crate::result::Result;
 
@@ -63,6 +63,19 @@ where
 /// `foreach_set`.
 pub(crate) fn flatten<const K: usize>(rows: &[[f32; K]]) -> Vec<f32> {
     rows.iter().flatten().copied().collect()
+}
+
+/// A `bpy.context.temp_override` kwargs dict targeting a single object as the active +
+/// sole selected object — the context most object-scoped `bpy.ops` operators read.
+pub(crate) fn single_object_override<'py>(
+    py: Python<'py>,
+    object: &Bound<'py, PyAny>,
+) -> Result<Bound<'py, PyDict>> {
+    let overrides = PyDict::new(py);
+    overrides.set_item(intern!(py, "object"), object)?;
+    overrides.set_item(intern!(py, "active_object"), object)?;
+    overrides.set_item(intern!(py, "selected_objects"), vec![object])?;
+    Ok(overrides)
 }
 
 /// The active scene's master collection (`bpy.context.scene.collection`).

@@ -8,4 +8,6 @@ pub use view_layer::ViewLayerExt;
 pub use world::WorldExt;
 
 // Repointed at the generated `blr_sys` newtypes (previously `&'py PyAny` aliases).
-pub use blr_sys::bpy::types::{Scene, Screen, SpaceView3D, ViewLayer, Window, World};
+pub use blr_sys::bpy::types::{
+    RigidBodyWorld, RigidBodyWorldMethods, Scene, Screen, SpaceView3D, ViewLayer, Window, World,
+};

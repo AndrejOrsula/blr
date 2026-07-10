@@ -15,13 +15,16 @@ use pyo3::prelude::*;
 // importing from `blr_sys`. The subtype method traits (SubsurfModifierMethods, ...) are in the
 // prelude.
 pub use blr_sys::bpy::types::{
-    ArrayModifier, BevelModifier, BooleanModifier, CastModifier, DecimateModifier,
-    DisplaceModifier, MirrorModifier, RemeshModifier, ShrinkwrapModifier, SimpleDeformModifier,
-    SolidifyModifier, SubsurfModifier, WaveModifier, WeldModifier, WireframeModifier,
+    ArrayModifier, BevelModifier, BooleanModifier, CastModifier, ClothModifier, DecimateModifier,
+    DisplaceModifier, FluidModifier, MirrorModifier, RemeshModifier, ShrinkwrapModifier,
+    SimpleDeformModifier, SolidifyModifier, SubsurfModifier, WaveModifier, WeldModifier,
+    WireframeModifier,
 };
 
 /// Ergonomic subtype downcasts for the generated [`Modifier`] newtype.
 pub trait ModifierExt: Sized {
+    /// Downcasts to the concrete [`ClothModifier`], erroring if this modifier is not a cloth.
+    fn as_cloth(&self, py: Python) -> Result<ClothModifier>;
     /// Downcasts to the concrete [`SubsurfModifier`], erroring if this modifier is not a subsurf.
     fn as_subsurf(&self, py: Python) -> Result<SubsurfModifier>;
     /// Downcasts to the concrete [`MirrorModifier`], erroring if this modifier is not a mirror.
@@ -52,11 +55,17 @@ pub trait ModifierExt: Sized {
     fn as_wireframe(&self, py: Python) -> Result<WireframeModifier>;
     /// Downcasts to the concrete [`SimpleDeformModifier`], erroring if this modifier is not a simple-deform.
     fn as_simple_deform(&self, py: Python) -> Result<SimpleDeformModifier>;
+    /// Downcasts to the concrete [`FluidModifier`], erroring if this modifier is not a fluid.
+    fn as_fluid(&self, py: Python) -> Result<FluidModifier>;
     /// Checked downcast to a geometry-nodes modifier (`type == 'NODES'`).
     fn as_nodes(&self, py: Python) -> Result<NodesModifier>;
 }
 
 impl ModifierExt for Modifier {
+    fn as_cloth(&self, py: Python) -> Result<ClothModifier> {
+        Ok(self.downcast::<ClothModifier>(py)?)
+    }
+
     fn as_subsurf(&self, py: Python) -> Result<SubsurfModifier> {
         Ok(self.downcast::<SubsurfModifier>(py)?)
     }
@@ -115,6 +124,10 @@ impl ModifierExt for Modifier {
 
     fn as_simple_deform(&self, py: Python) -> Result<SimpleDeformModifier> {
         Ok(self.downcast::<SimpleDeformModifier>(py)?)
+    }
+
+    fn as_fluid(&self, py: Python) -> Result<FluidModifier> {
+        Ok(self.downcast::<FluidModifier>(py)?)
     }
 
     fn as_nodes(&self, py: Python) -> Result<NodesModifier> {
