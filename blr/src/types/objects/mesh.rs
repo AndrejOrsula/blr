@@ -31,9 +31,9 @@ pub trait MeshExt: Sized {
         edges: Vec<[usize; 2]>,
         faces: Vec<Vec<usize>>,
     ) -> Result<Mesh>;
-    /// Returns every mesh-type object whose name the mesh's full name contains.
-    fn get_parent_objects(&self, py: Python) -> Result<Vec<Object>>;
-    /// Returns the first parent object (mesh shares the object's name), if any.
+    /// Returns every mesh-type object that uses this mesh as its data block.
+    fn parent_objects(&self, py: Python) -> Result<Vec<Object>>;
+    /// Returns the first mesh-type object that uses this mesh as its data block, if any.
     fn find_parent_object(&self, py: Python) -> Result<Option<Object>>;
     /// Activates the parent object and switches it to edit mode.
     fn set_edit_mode(&self, py: Python) -> Result<()>;
@@ -48,7 +48,7 @@ impl MeshExt for Mesh {
     }
 
     fn from_active(py: Python) -> Result<Mesh> {
-        let object = <Object as ObjectExt>::from_active(py)?
+        let object = <Object as ObjectExt>::try_from_active(py)?
             .ok_or_else(|| BlError::ValueError("There is no active object".to_string()))?;
         Ok(object
             .bind(py)
@@ -79,12 +79,16 @@ impl MeshExt for Mesh {
         }
     }
 
-    fn get_parent_objects(&self, py: Python) -> Result<Vec<Object>> {
-        let mesh_name = self.name_full(py)?;
+    fn parent_objects(&self, py: Python) -> Result<Vec<Object>> {
+        let self_bound = self.bind(py);
         let mut parents = Vec::new();
         for object in bpy::data(py)?.objects(py)?.iter(py)? {
             if matches!(object.r#type(py)?, Object_type::Mesh)
-                && mesh_name.contains(&object.name_full(py)?)
+                && object
+                    .bind(py)
+                    .getattr(intern!(py, "data"))
+                    .map(|data| data.is(self_bound))
+                    .unwrap_or(false)
             {
                 parents.push(object);
             }
@@ -93,10 +97,14 @@ impl MeshExt for Mesh {
     }
 
     fn find_parent_object(&self, py: Python) -> Result<Option<Object>> {
-        let mesh_name = self.name_full(py)?;
+        let self_bound = self.bind(py);
         for object in bpy::data(py)?.objects(py)?.iter(py)? {
             if matches!(object.r#type(py)?, Object_type::Mesh)
-                && mesh_name.contains(&object.name_full(py)?)
+                && object
+                    .bind(py)
+                    .getattr(intern!(py, "data"))
+                    .map(|data| data.is(self_bound))
+                    .unwrap_or(false)
             {
                 return Ok(Some(object));
             }

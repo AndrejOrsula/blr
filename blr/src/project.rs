@@ -83,7 +83,7 @@ impl BlendProject {
     /// or if called from a thread other than the one that first instantiated this type.
     /// Error is also returned if the given `filepath` does not point to a valid file.
     /// Furthermore, exceptions from the Python API of Blender are propagated.
-    pub fn open(&self, py: Python, filepath: impl AsRef<Path>) -> Result<Self> {
+    pub fn open(py: Python, filepath: impl AsRef<Path>) -> Result<Self> {
         crate::thread_safety::ensure_thread_safety()?;
         crate::utils::requirements::ensure_bpy_requirements()?;
 

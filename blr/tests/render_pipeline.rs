@@ -10,7 +10,8 @@
 mod tests {
     use blr::prelude::*;
     use blr::{ImageFormatSettings_file_format, Light_type, Material, Object};
-    use pyo3::Python;
+    use pyo3::prelude::*;
+    use pyo3::types::PyDictMethods;
     use tempfile::tempdir;
 
     #[test]
@@ -88,6 +89,36 @@ mod tests {
             assert!(png.exists(), "render did not write {}", png.display());
             let bytes = std::fs::metadata(&png).unwrap().len();
             assert!(bytes > 0, "rendered PNG is empty");
+
+            // 9. Multi-scene targeting — verify render_to_file targets `self`, not context.scene.
+            //
+            // Create a second scene, make it the context scene, then call render_to_file on the
+            // *original* scene. The output must land at the original scene's path, proving that
+            // the `temp_override(scene=self)` guard directs the operator to `self` not to the
+            // context scene.
+            let other_scene: blr::Scene = py
+                .import(pyo3::intern!(py, "bpy"))?
+                .getattr(pyo3::intern!(py, "data"))?
+                .getattr(pyo3::intern!(py, "scenes"))?
+                .call_method1(pyo3::intern!(py, "new"), ("OtherScene",))?
+                .extract()?;
+            // Make `other_scene` the context scene so a naive (unfixed) implementation would
+            // render to the wrong path.
+            {
+                let ctx_overrides = pyo3::types::PyDict::new(py);
+                ctx_overrides.set_item(pyo3::intern!(py, "scene"), other_scene.bind(py))?;
+                let _ctx_guard = blr::TempOverride::new(py, &ctx_overrides)?;
+                // While context.scene == other_scene, render the original scene to a new path.
+                let out2 = dir.path().join("frame2");
+                scene.set_render_resolution(py, 8, 8)?;
+                scene.render_to_file(py, &out2)?;
+                let png2 = out2.with_extension("png");
+                assert!(
+                    png2.exists(),
+                    "multi-scene render did not write {} (render targeted wrong scene)",
+                    png2.display()
+                );
+            }
 
             Ok(())
         })

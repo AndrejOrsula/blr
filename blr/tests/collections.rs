@@ -55,10 +55,30 @@ mod tests {
                 "Sub should be un-nested"
             );
 
-            // Per-view-layer exclusion toggles.
+            // Per-view-layer exclusion toggles — assert the LayerCollection.exclude flag actually
+            // changes (not just "no panic").
             let view_layer = blr::bpy::context::view_layer(py)?;
+            // Walk to the Props LayerCollection so we can read back its `exclude` flag.
+            let vl_root = view_layer
+                .bind(py)
+                .getattr(intern!(py, "layer_collection"))?;
+            let props_layer = vl_root
+                .getattr(intern!(py, "children"))?
+                .get_item("Props")?;
+
             props.set_excluded(py, &view_layer, true)?;
+            let is_excluded: bool = props_layer.getattr(intern!(py, "exclude"))?.extract()?;
+            assert!(
+                is_excluded,
+                "set_excluded(true) must set LayerCollection.exclude"
+            );
+
             props.set_excluded(py, &view_layer, false)?;
+            let is_excluded: bool = props_layer.getattr(intern!(py, "exclude"))?.extract()?;
+            assert!(
+                !is_excluded,
+                "set_excluded(false) must clear LayerCollection.exclude"
+            );
 
             // set_excluded on a collection not in the view layer's tree -> ValueError.
             let orphan = Collection::new(py, "Orphan")?;

@@ -48,9 +48,11 @@ where
 
     // `data_from, data_to = ctx.__enter__()`
     let entered = ctx.call_method0(intern!(py, "__enter__"))?;
-    // Run the whole load body, then ALWAYS `__exit__` (which commits + closes the handle),
+    // Assign the requested names (validating availability first) and hand back the `data_to`
+    // handle, then ALWAYS `__exit__` (which is what actually commits the load, swapping the
+    // assigned name-strings into loaded datablock instances, and closes the handle),
     // combining so a body error is never masked by the exit.
-    let body = (|| -> Result<Vec<T>> {
+    let body = (|| -> Result<Bound<'py, PyAny>> {
         let data_from = entered.get_item(0usize)?;
         let data_to = entered.get_item(1usize)?;
         let available: Vec<String> = data_from.getattr(attr)?.extract()?;
@@ -66,13 +68,16 @@ where
             )));
         }
         data_to.setattr(attr, names)?;
-        Ok(data_to.getattr(attr)?.extract::<Vec<T>>()?)
+        Ok(data_to)
     })();
     let exit = ctx
         .call_method1(intern!(py, "__exit__"), (py.None(), py.None(), py.None()))
         .map(|_| ())
         .map_err(Into::into);
-    finish_with_cleanup(body, exit)
+    // Only after `__exit__` has committed the load do the assigned attributes hold the loaded
+    // datablock instances (not the name-strings), so extract the typed handles here.
+    let data_to = finish_with_cleanup(body, exit)?;
+    Ok(data_to.getattr(attr)?.extract::<Vec<T>>()?)
 }
 
 impl BlendProject {

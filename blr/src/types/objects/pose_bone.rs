@@ -4,7 +4,7 @@
 //! (`object.data.bones`, the [`crate::ObjectExt::bones`] side). Fetch one with
 //! [`crate::ObjectExt::pose_bone`], then transform it: [`PoseBoneExt`] offers a `nalgebra`-quaternion
 //! rotation (matching [`crate::ObjectExt::rotate_quaternion`]), while location/scale use the
-//! already-`f64` generated [`PoseBoneMethods`](blr_sys::bpy::types::PoseBoneMethods)
+//! already-`f64` generated [`PoseBoneMethods`]
 //! (`set_location`/`set_scale`, both `&[f64; 3]`).
 //!
 //! # Example

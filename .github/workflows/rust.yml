@@ -3,6 +3,7 @@ name: Rust
 on:
   push:
     branches:
+      - dev
       - main
   pull_request:
   release:

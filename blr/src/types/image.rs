@@ -106,7 +106,7 @@ impl ImageExt for Image {
                 pixels.len()
             )));
         }
-        pixel_array.call_method1(intern!(py, "foreach_set"), (pixels.to_vec(),))?;
+        pixel_array.call_method1(intern!(py, "foreach_set"), (pixels,))?;
         Ok(())
     }
 

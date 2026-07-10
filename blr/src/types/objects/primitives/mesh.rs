@@ -6,8 +6,9 @@ use crate::{
     error::BlError,
     result::Result,
     types::objects::{mesh::MeshExt, object::ObjectExt},
+    utils::pyx::finish_with_cleanup,
 };
-use blr_sys::bpy::types::{Mesh, Object};
+use blr_sys::bpy::types::{IDMethods, Mesh, Object, Object_mode};
 use pyo3::{intern, prelude::*, types::PyDict};
 
 /// Builds a keyword dict from string-literal keys.
@@ -20,7 +21,7 @@ macro_rules! kw {
 }
 
 fn active_object_required(py: Python) -> Result<Object> {
-    <Object as ObjectExt>::from_active(py)?
+    <Object as ObjectExt>::try_from_active(py)?
         .ok_or_else(|| BlError::ValueError("There is no active object".to_string()))
 }
 
@@ -387,14 +388,25 @@ impl MeshPrimitivesExt for Mesh {
         rotation: [f64; 3],
         scale: [f64; 3],
     ) -> Result<()> {
+        // Resolve the parent object before entering edit mode so we can exit it unconditionally.
+        let parent = self.find_parent_object(py)?.ok_or_else(|| {
+            BlError::ValueError(format!(
+                "Mesh '{}' has no parent object",
+                self.name(py).unwrap_or_default()
+            ))
+        })?;
         self.set_edit_mode(py)?;
         let kwargs = kw!(py {
             "vertices": vertices, "radius": radius, "fill_type": fill_type,
             "calc_uvs": calc_uvs, "enter_editmode": false, "align": Alignment::World,
             "location": location, "rotation": rotation, "scale": scale,
         });
-        bpy::ops_call(py, "mesh", "primitive_circle_add", &kwargs)?;
-        Ok(())
+        let result: Result<()> = bpy::ops_call(py, "mesh", "primitive_circle_add", &kwargs)
+            .map(|_| ())
+            .map_err(Into::into);
+        // Always return to Object mode (commits bmesh edits); the op error outranks an exit error.
+        let exited = ObjectExt::set_mode(&parent, py, Object_mode::Object);
+        finish_with_cleanup(result, exited)
     }
 
     fn add_primitive_cube(
@@ -406,13 +418,24 @@ impl MeshPrimitivesExt for Mesh {
         rotation: [f64; 3],
         scale: [f64; 3],
     ) -> Result<()> {
+        // Resolve the parent object before entering edit mode so we can exit it unconditionally.
+        let parent = self.find_parent_object(py)?.ok_or_else(|| {
+            BlError::ValueError(format!(
+                "Mesh '{}' has no parent object",
+                self.name(py).unwrap_or_default()
+            ))
+        })?;
         self.set_edit_mode(py)?;
         let kwargs = kw!(py {
             "size": size, "calc_uvs": calc_uvs, "enter_editmode": false,
             "align": Alignment::World, "location": location, "rotation": rotation, "scale": scale,
         });
-        bpy::ops_call(py, "mesh", "primitive_cube_add", &kwargs)?;
-        Ok(())
+        let result: Result<()> = bpy::ops_call(py, "mesh", "primitive_cube_add", &kwargs)
+            .map(|_| ())
+            .map_err(Into::into);
+        // Always return to Object mode (commits bmesh edits); the op error outranks an exit error.
+        let exited = ObjectExt::set_mode(&parent, py, Object_mode::Object);
+        finish_with_cleanup(result, exited)
     }
 
     fn add_primitive_uv_sphere(
@@ -426,13 +449,24 @@ impl MeshPrimitivesExt for Mesh {
         rotation: [f64; 3],
         scale: [f64; 3],
     ) -> Result<()> {
+        // Resolve the parent object before entering edit mode so we can exit it unconditionally.
+        let parent = self.find_parent_object(py)?.ok_or_else(|| {
+            BlError::ValueError(format!(
+                "Mesh '{}' has no parent object",
+                self.name(py).unwrap_or_default()
+            ))
+        })?;
         self.set_edit_mode(py)?;
         let kwargs = kw!(py {
             "segments": segments, "ring_count": ring_count, "radius": radius, "calc_uvs": calc_uvs,
             "enter_editmode": false, "align": Alignment::World,
             "location": location, "rotation": rotation, "scale": scale,
         });
-        bpy::ops_call(py, "mesh", "primitive_uv_sphere_add", &kwargs)?;
-        Ok(())
+        let result: Result<()> = bpy::ops_call(py, "mesh", "primitive_uv_sphere_add", &kwargs)
+            .map(|_| ())
+            .map_err(Into::into);
+        // Always return to Object mode (commits bmesh edits); the op error outranks an exit error.
+        let exited = ObjectExt::set_mode(&parent, py, Object_mode::Object);
+        finish_with_cleanup(result, exited)
     }
 }

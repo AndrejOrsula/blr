@@ -1,5 +1,8 @@
 # `cargo deny` is only intended to run these targets for this project
 [graph]
+# Scan the full feature-gated dependency tree (e.g. optional glam / pyo3 features),
+# not just default features, so no advisory/license/source slips through unchecked.
+all-features = true
 targets = [
     { triple = "aarch64-unknown-linux-gnu" },
     { triple = "x86_64-unknown-linux-gnu" },

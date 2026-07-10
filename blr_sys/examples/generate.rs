@@ -13,8 +13,8 @@
 //! cargo run -p blr_sys --example generate            # regenerate generated/blr.rs
 //! cargo run -p blr_sys --example generate -- --check # verify committed output is fresh
 //! ```
-//! Override the generator with `PYO3_BINDGEN_BIN`, or its checkout with
-//! `PYO3_BINDGEN_MANIFEST_DIR` (defaults to the sibling `../../pyo3_bindgen`).
+//! Override the generator with `PYO3_BINDGEN_BIN`, or its Cargo.toml path with
+//! `PYO3_BINDGEN_MANIFEST_DIR` (defaults to `../../pyo3_bindgen/Cargo.toml`).
 
 use std::{env, error::Error, path::PathBuf, process::Command};
 
@@ -34,6 +34,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .arg(&ir_out)
         .status()?;
     if !status.success() {
+        let _ = std::fs::remove_file(&ir_out);
         return Err("RNA -> SchemaIr provider (tools/build_schema_ir.py) failed".into());
     }
     eprintln!("[1/2] SchemaIr ready -> {}", ir_out.display());

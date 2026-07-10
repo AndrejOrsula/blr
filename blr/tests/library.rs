@@ -73,4 +73,60 @@ mod tests {
             Ok(())
         })
     }
+
+    /// Regression test for the `load_ids` bug: before the fix, `Vec<T>` was extracted from
+    /// `data_to` *before* `__exit__` committed the load, so elements were still Python
+    /// name-strings rather than loaded datablock instances.  After the fix the extraction happens
+    /// after `__exit__`, so each element must be a real typed datablock.
+    #[test]
+    #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
+    fn load_ids_returns_datablocks_not_strings() -> BlResult<()> {
+        Python::initialize();
+        Python::attach(|py| -> BlResult<()> {
+            let dir = tempdir()?;
+            let src = dir.path().join("datablocks.blend");
+
+            // Build a minimal source .blend with one mesh object and one material.
+            {
+                let project = BlendProject::empty(py)?;
+                let obj = Object::new_mesh(py, [0.0; 3], [0.0; 3])?;
+                obj.bind(py).setattr(intern!(py, "name"), "Prop")?;
+                let mat = Material::new(py, "Paint")?;
+                mat.bind(py).setattr(intern!(py, "use_fake_user"), true)?;
+                project.save(py, &src)?;
+            }
+
+            let project = BlendProject::empty(py)?;
+
+            // append_objects must return real Object datablocks, not Python name-strings.
+            // If the pre-fix bug regresses, IDMethods::name would error (strings have no `name`
+            // attribute) or return an unexpected value.
+            let objs = project.append_objects(py, &src, &["Prop"])?;
+            assert_eq!(
+                objs.len(),
+                1,
+                "append_objects: expected one datablock in the Vec"
+            );
+            assert_eq!(
+                objs[0].name(py)?,
+                "Prop",
+                "append_objects: element must be a real Object datablock, not a name-string"
+            );
+
+            // link_materials must likewise return real Material datablocks.
+            let mats = project.link_materials(py, &src, &["Paint"])?;
+            assert_eq!(
+                mats.len(),
+                1,
+                "link_materials: expected one datablock in the Vec"
+            );
+            assert_eq!(
+                mats[0].name(py)?,
+                "Paint",
+                "link_materials: element must be a real Material datablock, not a name-string"
+            );
+
+            Ok(())
+        })
+    }
 }

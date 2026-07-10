@@ -59,7 +59,7 @@ pub fn evaluated_depsgraph_get(py: Python) -> Result<Depsgraph> {
 ///
 /// Call it with the override keyword dict and drive `__enter__`/`__exit__` — see
 /// [`crate::types::temp_override::TempOverride`].
-pub fn fn_temp_override(py: Python<'_>) -> Result<Bound<'_, PyAny>> {
+pub(crate) fn fn_temp_override(py: Python<'_>) -> Result<Bound<'_, PyAny>> {
     Ok(py
         .import(intern!(py, "bpy"))?
         .getattr(intern!(py, "context"))?

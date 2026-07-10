@@ -2,8 +2,10 @@
 //! real, embedded `bpy` — not merely that they compile.
 //!
 //! Unlike the `cr*` tests (which are compile-only `#[allow(unused)]` functions that
-//! are never run), this test embeds the bundled CPython interpreter via pyo3
-//! `auto-initialize`, imports Blender's `bpy`, and reads REAL values from the
+//! are never run), this test embeds the bundled CPython interpreter via an explicit
+//! `Python::initialize()` call (auto-initialize is deliberately off — pyo3's build
+//! script refuses it against Blender's static-only `libpython3.13.a`), imports
+//! Blender's `bpy`, and reads REAL values from the
 //! factory-startup scene THROUGH the generated typed API: newtypes, supertrait
 //! accessor methods, the generic `PyCollection<Element>` wrapper, generated enum
 //! mirrors, and the checked `try_downcast`.

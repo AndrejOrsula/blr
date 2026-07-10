@@ -4,6 +4,7 @@
 //! and the `bpy.ops.render.render` operator so callers can configure output and produce image
 //! files in a few typed calls, e.g. for capturing renders as observations.
 use crate::types::nodes::{CompositorNodeTree, NodeTreeNewExt};
+use crate::types::TempOverride;
 use crate::{bpy, error::BlError, result::Result};
 use blr_sys::bpy::types::{
     ImageFormatSettingsMethods, RenderSettingsMethods, Scene, SceneMethods, World, WorldMethods,
@@ -73,6 +74,9 @@ impl SceneExt for Scene {
     }
 
     fn render_still(&self, py: Python) -> Result<()> {
+        let overrides = PyDict::new(py);
+        overrides.set_item(intern!(py, "scene"), self.bind(py))?;
+        let _guard = TempOverride::new(py, &overrides)?;
         let kwargs = PyDict::new(py);
         kwargs.set_item(intern!(py, "write_still"), true)?;
         bpy::ops_call(py, "render", "render", &kwargs)?;
@@ -80,6 +84,9 @@ impl SceneExt for Scene {
     }
 
     fn render_animation(&self, py: Python) -> Result<()> {
+        let overrides = PyDict::new(py);
+        overrides.set_item(intern!(py, "scene"), self.bind(py))?;
+        let _guard = TempOverride::new(py, &overrides)?;
         let kwargs = PyDict::new(py);
         kwargs.set_item(intern!(py, "animation"), true)?;
         bpy::ops_call(py, "render", "render", &kwargs)?;

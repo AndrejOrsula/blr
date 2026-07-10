@@ -19,7 +19,7 @@ use pyo3::prelude::*;
 /// `BlendProject` facade: open / empty / save / export.
 fn smoke_project(py: Python) -> BlResult<()> {
     let project = BlendProject::empty(py)?;
-    let opened = project.open(py, "scene.blend")?;
+    let opened = BlendProject::open(py, "scene.blend")?;
     let _saved = opened.save(py, "out.blend")?;
     opened.export(GltfExporter::default(), "out.glb")?;
     opened.export_default("out.obj")?;
@@ -41,6 +41,8 @@ fn smoke_object(py: Python) -> BlResult<()> {
     cube.set_mode(py, Object_mode::Object)?;
 
     let by_name = Object::from_name(py, "Cube")?;
+    // Smoke: Mesh::from_name compiles and accepts the same lookup key type as Object::from_name.
+    let _mesh_by_name = Mesh::from_name(py, "Cube")?;
     Ok(())
 }
 

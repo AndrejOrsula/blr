@@ -392,8 +392,12 @@ mod tests {
             )?;
 
             let modifier = cube.add_geometry_nodes(py, &tree)?;
-            // Full-range simulation cache + clear must both succeed headless.
+            // Full-range simulation cache bake must succeed headless.
             modifier.bake_simulations(py)?;
+            // Observable assertion: after baking the node group must still be wired (bake must not
+            // corrupt the modifier state).
+            let tree_name = modifier.node_group(py)?.name(py)?;
+            assert_eq!(tree_name, "Sim", "node group must survive bake_simulations");
             modifier.delete_simulations(py)?;
             Ok(())
         })

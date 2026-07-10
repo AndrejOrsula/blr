@@ -5,7 +5,7 @@
 //! ergonomics that survive the migration, rebased onto `blr_sys` + the [`crate::math`] layer and
 //! standardized on `f64`. Operator calls go through `bpy::ops_call` (keyword dict) because the
 //! generated operators are all-positional/all-required.
-use crate::types::armature::BoneSpec;
+use crate::types::armature::{is_zero_length, BoneSpec};
 use crate::types::nodes::{GeometryNodeTree, NodesModifier};
 use crate::types::objects::modifier::ModifierExt;
 use crate::utils::pyx::{finish_with_cleanup, get_opt, scene_master_collection};
@@ -19,8 +19,8 @@ use crate::{
 use blr_sys::bpy::types::{
     BlendDataMethods, Bone, Camera, Collection, Constraint, Constraint_type, Depsgraph, IDMethods,
     Light, Light_type, Material, Mesh, Modifier, ModifierMethods, Modifier_type,
-    NodesModifierMethods, Object, ObjectMethods, Object_mode, Object_type, PoseBone, ShapeKey,
-    VertexGroup, VertexGroups, VertexGroupsMethods, ViewLayerMethods,
+    NodesModifierMethods, Object, ObjectMethods, Object_mode, Object_rotation_mode, Object_type,
+    PoseBone, ShapeKey, VertexGroup, VertexGroups, VertexGroupsMethods, ViewLayerMethods,
 };
 use blr_sys::PyObjectBase;
 use nalgebra::UnitQuaternion;
@@ -81,7 +81,9 @@ pub trait ObjectExt: Sized {
     ) -> Result<Self>;
     /// Creates a new empty mesh object at the given world-space location and Euler rotation.
     fn new_mesh(py: Python, location: [f64; 3], rotation: [f64; 3]) -> Result<Self>;
-    /// Creates a new point-cloud object at the given world-space location and Euler rotation.
+    /// Creates a new randomly-populated point-cloud object at the given world-space location and
+    /// Euler rotation. Uses `object.pointcloud_random_add` (always available in Blender 5.2),
+    /// which seeds the cloud with a small set of random points; the cloud is **not** empty.
     fn new_pointcloud(py: Python, location: [f64; 3], rotation: [f64; 3]) -> Result<Self>;
     /// Creates a new text object at the given world-space location and Euler rotation.
     fn new_text(py: Python, location: [f64; 3], rotation: [f64; 3]) -> Result<Self>;
@@ -91,7 +93,7 @@ pub trait ObjectExt: Sized {
     /// Looks up an object by name in `bpy.data.objects`, erroring if no such object exists.
     fn from_name(py: Python, name: &str) -> Result<Object>;
     /// Returns the currently active object, or `None` if there is none.
-    fn from_active(py: Python) -> Result<Option<Object>>;
+    fn try_from_active(py: Python) -> Result<Option<Object>>;
 
     /// Makes this object the active object in the current view layer.
     fn set_active(&self, py: Python) -> Result<()>;
@@ -342,7 +344,7 @@ impl ObjectExt for Object {
             .ok_or_else(|| BlError::ValueError(format!("There is no object named '{name}'")))
     }
 
-    fn from_active(py: Python) -> Result<Option<Object>> {
+    fn try_from_active(py: Python) -> Result<Option<Object>> {
         bpy::context_manifest::active_object(py)
     }
 
@@ -387,6 +389,9 @@ impl ObjectExt for Object {
     }
 
     fn rotate_quaternion(&self, py: Python, rotation: UnitQuaternion<f64>) -> Result<()> {
+        // Switch to QUATERNION mode first so Blender actually honours the write; on the default
+        // Euler XYZ mode the `rotation_quaternion` write is silently ignored.
+        self.set_rotation_mode(py, &Object_rotation_mode::Quaternion)?;
         let current = math::quat_from_wxyz(self.rotation_quaternion(py)?);
         let result = current * rotation;
         self.set_rotation_quaternion(py, &math::quat_to_wxyz(&result))?;
@@ -418,7 +423,7 @@ impl ObjectExt for Object {
     }
 
     fn force_object_mode(py: Python) -> Result<()> {
-        if let Some(object) = Self::from_active(py)? {
+        if let Some(object) = Self::try_from_active(py)? {
             object.set_mode(py, Object_mode::Object)?;
         }
         Ok(())
@@ -688,6 +693,15 @@ impl ObjectExt for Object {
     }
 
     fn add_bones(&self, py: Python, bones: &[BoneSpec]) -> Result<()> {
+        // Validate ALL specs before touching the armature so a bad spec leaves it untouched.
+        for spec in bones {
+            if is_zero_length(spec) {
+                return Err(BlError::ValueError(format!(
+                    "bone {:?} has zero length (head == tail); Blender would silently delete it",
+                    spec.name
+                )));
+            }
+        }
         // `set_mode` makes the object active first, so no explicit `set_active` is needed.
         self.set_mode(py, Object_mode::Edit)?;
         let result = build_bones(self, py, bones);

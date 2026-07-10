@@ -26,10 +26,16 @@ use blr_sys::bpy::types::{
     ParticleSystem, PointCloud, PoseBone, Property, Scene, SoftBodyModifier, Speaker, Strip,
     StripModifier, Text, Texture, TextureSlot, UIList, Volume, World, ID,
 };
-use pyo3::{exceptions::PyAttributeError, intern, prelude::*};
+use pyo3::{exceptions::PyAttributeError, intern, prelude::*, types::PyString};
 
 /// Resolves `bpy.context.<name>`, mapping both Python `None` and a missing attribute to `None`.
-fn ctx_attr<'py>(py: Python<'py>, name: &str) -> Result<Option<Bound<'py, PyAny>>> {
+///
+/// `name` must be an interned [`PyString`] (use `intern!(py, "…")` at the call site) to avoid
+/// allocating a transient Python string object on every invocation.
+fn ctx_attr<'py>(
+    py: Python<'py>,
+    name: &Bound<'py, PyString>,
+) -> Result<Option<Bound<'py, PyAny>>> {
     let context = py
         .import(intern!(py, "bpy"))?
         .getattr(intern!(py, "context"))?;
@@ -46,7 +52,7 @@ macro_rules! ctx_opt {
     ($fn:ident, $ty:ty, $key:literal) => {
         #[doc = concat!("`bpy.context.", $key, "` as `Option<", stringify!($ty), ">` (absent -> `None`).")]
         pub fn $fn(py: Python) -> Result<Option<$ty>> {
-            match ctx_attr(py, $key)? {
+            match ctx_attr(py, intern!(py, $key))? {
                 Some(value) => Ok(Some(value.extract::<$ty>()?)),
                 None => Ok(None),
             }
@@ -59,7 +65,7 @@ macro_rules! ctx_vec {
     ($fn:ident, $ty:ty, $key:literal) => {
         #[doc = concat!("`bpy.context.", $key, "` as `Vec<", stringify!($ty), ">` (absent -> empty).")]
         pub fn $fn(py: Python) -> Result<Vec<$ty>> {
-            match ctx_attr(py, $key)? {
+            match ctx_attr(py, intern!(py, $key))? {
                 Some(value) => {
                     let mut out = Vec::new();
                     for item in value.try_iter()? {
@@ -78,7 +84,7 @@ macro_rules! ctx_stub {
     ($fn:ident, $key:literal) => {
         #[doc = concat!("`bpy.context.", $key, "` as a raw `Bound<PyAny>` (polymorphic type; absent -> `None`).")]
         pub fn $fn(py: Python<'_>) -> Result<Option<Bound<'_, PyAny>>> {
-            ctx_attr(py, $key)
+            ctx_attr(py, intern!(py, $key))
         }
     };
 }

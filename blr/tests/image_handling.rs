@@ -35,7 +35,14 @@ mod tests {
             let path = dir.path().join("tex.png");
             image.save_as(py, &path).expect("save");
             assert!(path.exists(), "save_as must write a file");
-            let _loaded = Image::load(py, &path).expect("load");
+            let loaded = Image::load(py, &path).expect("load");
+            // The loaded image must be a real Image datablock with the saved dimensions (not just a
+            // file reference with no readable metadata).
+            assert_eq!(
+                loaded.size(py).expect("loaded image size"),
+                [4, 4],
+                "loaded image must retain the dimensions it was saved with"
+            );
 
             // Resize changes the reported size.
             image.resize(py, 8, 8).expect("resize");

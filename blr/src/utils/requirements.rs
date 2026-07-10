@@ -5,7 +5,7 @@ use semver::{Version, VersionReq};
 
 /// Verifies that the current environment meets the requirements to use the Python API of Blender.
 pub fn verify_bpy_requirements() -> Result<()> {
-    const REQ_SEMVER_PYTHON: &str = "3.10";
+    const REQ_SEMVER_PYTHON: &str = ">=3.10";
     const REQ_SEMVER_BPY: &str = ">=5.2, <6";
 
     // Version of Python

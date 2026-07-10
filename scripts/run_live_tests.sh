@@ -6,60 +6,67 @@
 # whole lifetime, but Rust's libtest hands every `#[test]` a *fresh* thread. A
 # multi-test binary executed under a single `cargo test -- --ignored` process
 # therefore cannot pass once bpy has been initialised on the first test's thread.
-# So each ignored test is invoked in its own `cargo test` process.
+# So every ignored test is invoked in its own `cargo test` process (a binary that
+# holds a single ignored test simply runs one process).
 #
-# Single-test binaries hold exactly one ignored test each, so the whole file is run
-# directly with `--ignored`. Multi-test binaries are enumerated with
-# `--ignored --list` (libtest prints `path::to::test: test`) and each name is run
-# with `--exact` in a separate process.
+# Test binaries are DISCOVERED from `blr/tests/*.rs` — there is deliberately no
+# hardcoded allow-list, so a newly added test file is covered automatically. A
+# binary with no ignored tests (pure unit/smoke files) is skipped with a visible
+# note. To make "no ignored tests" unambiguous (vs. a binary that failed to
+# compile and enumerated nothing), all test binaries are compiled up front; a
+# compile failure aborts the whole run before enumeration.
 #
 # Any non-zero invocation aborts the whole run (and, in Docker, fails the build).
 set -euo pipefail
 
-# One ignored test per file — run the whole binary.
-SINGLE_TEST_BINS=(blr compositor curve node_group render_pipeline)
-# Several ignored tests per file — run one process per test name.
-MULTI_TEST_BINS=(bmesh modcon nodes shader)
+# Anchor to the repo root regardless of the caller's CWD.
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "${REPO_ROOT}"
 
-for bin in "${SINGLE_TEST_BINS[@]}"; do
-  echo "== live suite: ${bin} (single test) =="
-  cargo test -p blr --features python --test "${bin}" -- --ignored
-done
-
-for bin in "${MULTI_TEST_BINS[@]}"; do
-  echo "== live suite: ${bin} (one process per test) =="
-  # Enumerate the ignored test names. `--list` output lines look like
-  # `tests::foo: test`; strip the trailing `: test` to get the exact filter.
+# Run every ignored test in test binary $2 of package $1, one process per test.
+run_bin() {
+  local pkg="$1" bin="$2"
+  local names=()
+  # Enumerate the ignored test names. `--list` lines look like `tests::foo: test`;
+  # strip the trailing `: test` to get the exact filter. Compilation already
+  # succeeded (see the up-front --no-run), so an empty list means the binary
+  # genuinely has no ignored tests, not that it failed to build.
   mapfile -t names < <(
-    cargo test -p blr --features python --test "${bin}" -- --ignored --list 2>/dev/null \
+    cargo test -p "${pkg}" --features python --test "${bin}" -- --ignored --list 2>/dev/null \
       | sed -n 's/: test$//p'
   )
   if [[ ${#names[@]} -eq 0 ]]; then
-    echo "ERROR: no ignored tests enumerated for '${bin}' (broken --list parse?)" >&2
-    exit 1
+    echo "== live suite: ${pkg}::${bin} — no ignored tests, skipping =="
+    return 0
   fi
+  echo "== live suite: ${pkg}::${bin} (${#names[@]} ignored test(s), one process per test) =="
   for name in "${names[@]}"; do
     echo "-- ${bin}::${name}"
-    cargo test -p blr --features python --test "${bin}" -- --ignored --exact "${name}"
+    cargo test -p "${pkg}" --features python --test "${bin}" -- --ignored --exact "${name}"
   done
-done
+}
 
-# The `blr_sys` generated-bindings-vs-real-`bpy` proof (`runtime_bpy`). It lives in the
-# `blr_sys` package (not `blr`), and it is the one live target the embed-nopie knob in
-# `blr_sys/build.rs` already covers. Enumerated the same way (one process per test) so it
-# stays correct if more ignored tests are added there.
-echo "== live suite: blr_sys runtime_bpy (one process per test) =="
-mapfile -t rb_names < <(
-  cargo test -p blr_sys --features python --test runtime_bpy -- --ignored --list 2>/dev/null \
-    | sed -n 's/: test$//p'
-)
-if [[ ${#rb_names[@]} -eq 0 ]]; then
-  echo "ERROR: no ignored tests enumerated for 'blr_sys runtime_bpy' (broken --list parse?)" >&2
+# Compile every live test binary up front so an empty enumeration below can only
+# mean "no ignored tests", never "failed to compile".
+echo "== live suite: compiling all test binaries =="
+cargo test -p blr --features python --no-run
+cargo test -p blr_sys --features python --test runtime_bpy --no-run
+
+# blr crate: discover and run every integration-test binary.
+shopt -s nullglob
+found_any=false
+for path in blr/tests/*.rs; do
+  found_any=true
+  run_bin blr "$(basename "${path}" .rs)"
+done
+if [[ "${found_any}" != true ]]; then
+  echo "ERROR: no test files found under blr/tests/*.rs (wrong CWD or moved dir?)" >&2
   exit 1
 fi
-for name in "${rb_names[@]}"; do
-  echo "-- runtime_bpy::${name}"
-  cargo test -p blr_sys --features python --test runtime_bpy -- --ignored --exact "${name}"
-done
+
+# The `blr_sys` generated-bindings-vs-real-`bpy` proof (`runtime_bpy`). It lives in
+# the `blr_sys` package (not `blr`), and it is the one live target the embed-nopie
+# knob in `blr_sys/build.rs` already covers.
+run_bin blr_sys runtime_bpy
 
 echo "== live suite: all ignored tests passed =="

@@ -63,4 +63,129 @@ mod tests {
             assert_eq!(owned_count, eval_positions.len());
         });
     }
+
+    /// Regression test for the mesh-parent identity bug: before the fix, `find_parent_object`
+    /// matched by name substring so an object named "Cube" would be returned for a mesh that
+    /// belongs to "Cube.001".  The fix uses Python pointer identity (`.is()`), which correctly
+    /// distinguishes the two objects even when one name is a prefix of the other.
+    #[test]
+    #[ignore = "requires a live bpy interpreter; run in the bpy container"]
+    fn find_parent_object_uses_identity_not_substring() {
+        Python::initialize();
+        Python::attach(|py| {
+            let _blend = BlendProject::empty(py).expect("factory reset");
+
+            // Create two cubes; Blender auto-names them "Cube" and "Cube.001" — the second name
+            // starts with the first, which was the trigger for the old name-substring bug.
+            let cube1 =
+                Object::new_mesh_primitive_cube(py, 1.0, true, [0.0; 3], [0.0; 3], [1.0; 3])
+                    .expect("cube1");
+            let cube2 =
+                Object::new_mesh_primitive_cube(py, 1.0, true, [3.0, 0.0, 0.0], [0.0; 3], [1.0; 3])
+                    .expect("cube2");
+
+            let name1 = cube1.name(py).expect("cube1 name");
+            let name2 = cube2.name(py).expect("cube2 name");
+            // Guard: name2 must start with name1 (classic bug trigger: "Cube.001" starts with "Cube").
+            assert!(
+                name2.starts_with(&name1),
+                "test precondition: '{name2}' must start with '{name1}'"
+            );
+
+            // Retrieve each object's mesh data-block.
+            let mesh1: Mesh = cube1
+                .bind(py)
+                .getattr("data")
+                .expect("cube1 data")
+                .extract()
+                .expect("mesh1");
+            let mesh2: Mesh = cube2
+                .bind(py)
+                .getattr("data")
+                .expect("cube2 data")
+                .extract()
+                .expect("mesh2");
+
+            // find_parent_object on mesh2 must return cube2, NOT cube1 (which is what the old
+            // substring match would have returned, since "Cube" is a prefix of "Cube.001").
+            let parent2 = mesh2
+                .find_parent_object(py)
+                .expect("find_parent_object mesh2")
+                .expect("mesh2 must have a parent object");
+            assert!(
+                parent2.bind(py).is(cube2.bind(py)),
+                "find_parent_object must use pointer identity: expected '{name2}', \
+                 but a substring match would return '{name1}'"
+            );
+
+            // And mesh1's parent must be cube1.
+            let parent1 = mesh1
+                .find_parent_object(py)
+                .expect("find_parent_object mesh1")
+                .expect("mesh1 must have a parent object");
+            assert!(
+                parent1.bind(py).is(cube1.bind(py)),
+                "find_parent_object for mesh1 must return cube1"
+            );
+        });
+    }
+
+    /// Regression test for bug #7: `add_primitive_*` methods entered edit mode but never exited,
+    /// so (a) the new geometry was not committed back to the mesh data-block and (b) the object
+    /// was left stranded in edit mode. After the fix the geometry must be immediately readable and
+    /// the object's mode must be `"OBJECT"`.
+    #[test]
+    #[ignore = "requires a live bpy interpreter; run in the bpy container"]
+    fn add_primitive_exits_edit_mode_and_commits_geometry() {
+        Python::initialize();
+        Python::attach(|py| {
+            let _blend = BlendProject::empty(py).expect("factory reset");
+
+            // Create an empty mesh object (no geometry yet — 0 vertices).
+            let obj = Object::new_mesh(py, [0.0; 3], [0.0; 3]).expect("new empty mesh object");
+            let mesh: Mesh = obj
+                .bind(py)
+                .getattr(pyo3::intern!(py, "data"))
+                .expect("obj.data")
+                .extract()
+                .expect("Mesh");
+
+            // Before: no vertices.
+            let verts_before = mesh
+                .bind(py)
+                .getattr(pyo3::intern!(py, "vertices"))
+                .expect("vertices")
+                .len()
+                .expect("len");
+            assert_eq!(verts_before, 0, "fresh mesh must start with 0 vertices");
+
+            // Act: add a 32-vertex circle into the mesh.
+            mesh.add_primitive_circle(py, 32, 1.0, "NOTHING", false, [0.0; 3], [0.0; 3], [1.0; 3])
+                .expect("add_primitive_circle");
+
+            // Assert (a): geometry was committed — vertices are now readable immediately.
+            let verts_after = mesh
+                .bind(py)
+                .getattr(pyo3::intern!(py, "vertices"))
+                .expect("vertices after")
+                .len()
+                .expect("len after");
+            assert_eq!(
+                verts_after, 32,
+                "circle primitive must commit 32 vertices; got {verts_after}"
+            );
+
+            // Assert (b): object mode was restored to OBJECT (no mode leak).
+            let mode: String = obj
+                .bind(py)
+                .getattr(pyo3::intern!(py, "mode"))
+                .expect("mode attr")
+                .extract()
+                .expect("mode string");
+            assert_eq!(
+                mode, "OBJECT",
+                "add_primitive_circle must leave object in OBJECT mode"
+            );
+        });
+    }
 }

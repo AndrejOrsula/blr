@@ -54,9 +54,11 @@ fn committed_blr_rs_matches_pinned_schema() {
 
     assert!(
         status.success(),
-        "committed {} drifts from the pinned schema; \
+        "committed {} regeneration failed or drifted from the pinned schema \
+         (pyo3_bindgen CLI exited {}); \
          re-run `cargo run -p blr_sys --example generate` to regenerate",
-        generated.display()
+        generated.display(),
+        status
     );
 }
 

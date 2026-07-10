@@ -72,6 +72,31 @@ mod tests {
 
             assert!(armature.bone(py, "Nope").expect("missing lookup").is_none());
 
+            // A zero-length bone (head == tail) -> ValueError BEFORE entering edit mode.
+            let zero = armature.add_bones(
+                py,
+                &[BoneSpec {
+                    name: "degenerate".into(),
+                    head: [0.0, 0.0, 0.0],
+                    tail: [0.0, 0.0, 0.0],
+                    ..Default::default()
+                }],
+            );
+            assert!(
+                matches!(zero, Err(BlError::ValueError(_))),
+                "zero-length bone must be rejected with ValueError, got: {:?}",
+                zero
+            );
+            // Armature must still be intact (2 bones, not 3).
+            assert_eq!(
+                armature
+                    .bones(py)
+                    .expect("bones after zero-length rejection")
+                    .len(),
+                2,
+                "armature must be untouched after zero-length rejection"
+            );
+
             // An unknown parent -> ValueError, and the object is left back in Object mode
             // (a subsequent read succeeds).
             let bad = armature.add_bones(

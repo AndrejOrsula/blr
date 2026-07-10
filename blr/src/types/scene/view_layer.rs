@@ -14,10 +14,6 @@ pub trait ViewLayerExt: Sized {
     fn new_copy(py: Python) -> Result<ViewLayer>;
     /// Adds a new, empty view layer.
     fn new_empty(py: Python) -> Result<ViewLayer>;
-    /// Reads the `use` property (a Rust keyword, so not a generated trait getter).
-    fn r#use(&self, py: Python) -> Result<bool>;
-    /// Writes the `use` property.
-    fn set_use(&self, py: Python, value: bool) -> Result<()>;
     /// Enables (or disables) the render passes most useful as observation channels in one call:
     /// depth (`use_pass_z`), surface `use_pass_normal`, and `use_pass_object_index` (segmentation
     /// keyed by each object's `pass_index`).
@@ -48,15 +44,6 @@ impl ViewLayerExt for ViewLayer {
 
     fn new_empty(py: Python) -> Result<ViewLayer> {
         add_view_layer(py, "EMPTY")
-    }
-
-    fn r#use(&self, py: Python) -> Result<bool> {
-        Ok(self.bind(py).getattr(intern!(py, "use"))?.extract()?)
-    }
-
-    fn set_use(&self, py: Python, value: bool) -> Result<()> {
-        self.bind(py).setattr(intern!(py, "use"), value)?;
-        Ok(())
     }
 
     fn set_observation_passes(
