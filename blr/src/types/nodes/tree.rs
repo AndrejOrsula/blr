@@ -1,11 +1,10 @@
 //! Node-tree ergonomics shared by every tree type: standalone group creation, typed node
 //! creation, socket linking and node lookup.
 use blr_sys::bpy::types::{
-    Node, NodeLink, NodeLinks, NodeLinksMethods, NodeMethods, NodeSocket, NodeSocketMethods,
-    NodeTreeMethods, Nodes, NodesMethods,
+    Node, NodeLink, NodeMethods, NodeSocket, NodeSocketMethods, NodeTreeMethods,
 };
 use blr_sys::{PyObjectBase, PyTypeMarker};
-use pyo3::{intern, prelude::*};
+use pyo3::{intern, prelude::*, types::PyDict};
 
 use crate::types::nodes::{bl_idname, NodeExt, NodeGroupInstance};
 use crate::{error::BlError, result::Result};
@@ -52,8 +51,11 @@ pub trait NodeTreeExt: NodeTreeMethods {
     }
     /// Dynamic escape hatch: adds a node by its `bl_idname` string, returning the base [`Node`].
     fn add_node_by_name(&self, py: Python, bl_idname: &str) -> Result<Node> {
-        let nodes: Nodes = self.nodes(py)?.bind(py).extract()?;
-        Ok(nodes.new(py, bl_idname)?)
+        let nodes = self.nodes(py)?;
+        let node = nodes
+            .bind(py)
+            .call_method1(intern!(py, "new"), (bl_idname,))?;
+        Ok(node.extract()?)
     }
     /// Links `from`'s output socket named `output` to `to`'s input socket named `input` (first
     /// name match on both sides; use [`NodeExt::output_at`]/[`NodeExt::input_at`] +
@@ -83,8 +85,19 @@ pub trait NodeTreeExt: NodeTreeMethods {
                 to.name(py)?
             )));
         }
-        let links: NodeLinks = self.links(py)?.bind(py).extract()?;
-        Ok(links.new(py, from, to, true, true)?)
+        // Blender 5.2 made `verify_limits` / `handle_dynamic_sockets` keyword-only on
+        // `NodeLinks.new(input, output, ...)`, so they must be passed as kwargs (the
+        // collection itself is duck-typed — `isinstance(links, bpy.types.NodeLinks)` is False).
+        let links = self.links(py)?;
+        let kwargs = PyDict::new(py);
+        kwargs.set_item(intern!(py, "verify_limits"), true)?;
+        kwargs.set_item(intern!(py, "handle_dynamic_sockets"), true)?;
+        let link = links.bind(py).call_method(
+            intern!(py, "new"),
+            (from.bind(py), to.bind(py)),
+            Some(&kwargs),
+        )?;
+        Ok(link.extract()?)
     }
     /// Returns the node named `name`, or a `ValueError` listing the tree's node names.
     fn find_node(&self, py: Python, name: &str) -> Result<Node> {

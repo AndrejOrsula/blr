@@ -28,7 +28,7 @@
 //! ```
 use crate::utils::pyx::get_opt;
 use crate::{error::BlError, result::Result};
-use pyo3::{intern, prelude::*};
+use pyo3::{intern, prelude::*, types::PyDict};
 use std::path::Path;
 
 // Re-exported (publicly) so callers can name the type via `blr::types::Image`; the `pub use` also
@@ -37,8 +37,11 @@ pub use blr_sys::bpy::types::Image;
 
 /// Ergonomic extension methods for the generated [`Image`] newtype.
 pub trait ImageExt: Sized {
-    /// Creates a blank RGBA image named `name` in `bpy.data.images` (Blender's `alpha`/8-bit/
-    /// non-data/non-tiled defaults). Returns it.
+    /// Creates a blank RGBA image named `name` in `bpy.data.images` (non-alpha/32-bit-float/
+    /// non-data/non-tiled). Float-buffered so [`ImageExt::write_pixels`]/[`ImageExt::read_pixels`]
+    /// round-trip exactly — Blender's own `float_buffer=False` default is an 8-bit/channel
+    /// buffer, which quantizes `foreach_set` values (e.g. `0.5` comes back as `0.50196078...`,
+    /// the nearest `n/255`).
     fn new(py: Python, name: &str, width: u32, height: u32) -> Result<Self>;
 
     /// Loads an image from disk (`bpy.data.images.load`, `check_existing = true`).
@@ -56,7 +59,8 @@ pub trait ImageExt: Sized {
     fn write_pixels(&self, py: Python, pixels: &[f32]) -> Result<()>;
 
     // Named save_as/resize (not save/scale) to avoid shadowing the generated ImageMethods::save/scale in the prelude.
-    /// Saves the image to disk at `filepath` (wraps `save`; Blender's quality/no-copy defaults).
+    /// Saves the image to disk at `filepath` (wraps `save` with `save_copy=True`, so this image's
+    /// own source is left intact and it stays usable — e.g. resizable — after saving).
     fn save_as(&self, py: Python, filepath: impl AsRef<Path>) -> Result<()>;
 
     // Named save_as/resize (not save/scale) to avoid shadowing the generated ImageMethods::save/scale in the prelude.
@@ -66,20 +70,38 @@ pub trait ImageExt: Sized {
 
 impl ImageExt for Image {
     fn new(py: Python, name: &str, width: u32, height: u32) -> Result<Image> {
+        // Blender 5.2 made `alpha` / `float_buffer` keyword-only on `BlendDataImages.new`.
+        // `float_buffer=True` gives a 32-bit-float buffer so `foreach_set`/`foreach_get` round-trip
+        // exactly; Blender's default (`float_buffer=False`) is an 8-bit/channel buffer that
+        // quantizes values (e.g. `0.5` reads back as `0.50196...`, the nearest `n/255`).
+        let kwargs = PyDict::new(py);
+        kwargs.set_item(intern!(py, "alpha"), false)?;
+        kwargs.set_item(intern!(py, "float_buffer"), true)?;
         Ok(py
             .import(intern!(py, "bpy"))?
             .getattr(intern!(py, "data"))?
             .getattr(intern!(py, "images"))?
-            .call_method1(intern!(py, "new"), (name, width as i64, height as i64))?
+            .call_method(
+                intern!(py, "new"),
+                (name, width as i64, height as i64),
+                Some(&kwargs),
+            )?
             .extract()?)
     }
 
     fn load(py: Python, filepath: impl AsRef<Path>) -> Result<Image> {
+        // Blender 5.2 made `check_existing` keyword-only on `BlendDataImages.load()`.
+        let kwargs = PyDict::new(py);
+        kwargs.set_item(intern!(py, "check_existing"), true)?;
         Ok(py
             .import(intern!(py, "bpy"))?
             .getattr(intern!(py, "data"))?
             .getattr(intern!(py, "images"))?
-            .call_method1(intern!(py, "load"), (filepath.as_ref(), true))?
+            .call_method(
+                intern!(py, "load"),
+                (crate::bpy::filepath_arg(filepath.as_ref())?,),
+                Some(&kwargs),
+            )?
             .extract()?)
     }
 
@@ -111,8 +133,19 @@ impl ImageExt for Image {
     }
 
     fn save_as(&self, py: Python, filepath: impl AsRef<Path>) -> Result<()> {
+        // Blender 5.2 made `filepath` keyword-only on `Image.save()`. `save_copy=True` writes a
+        // copy to `filepath` WITHOUT re-pointing this image's own source at the saved file — the
+        // default (`save_copy=False`) turns a generated image into a file-backed one and drops its
+        // in-memory buffer, so a subsequent operation (e.g. `resize`) fails with
+        // "failed to load image buffer".
+        let kwargs = PyDict::new(py);
+        kwargs.set_item(
+            intern!(py, "filepath"),
+            crate::bpy::filepath_arg(filepath.as_ref())?,
+        )?;
+        kwargs.set_item(intern!(py, "save_copy"), true)?;
         self.bind(py)
-            .call_method1(intern!(py, "save"), (filepath.as_ref(),))?;
+            .call_method(intern!(py, "save"), (), Some(&kwargs))?;
         Ok(())
     }
 

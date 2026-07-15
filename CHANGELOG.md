@@ -14,6 +14,9 @@ All notable changes to this project are documented here. The format is based on
 - Target Blender **5.2 LTS** (was 3.6/4.x); runtime is Blender's bundled CPython 3.13.
 - Upgraded to **pyo3 0.29** (was 0.20); MSRV **1.92**.
 - `0.2.0` is a full break from the hand-written `0.1.0`; APIs are not source-compatible.
+- Pinned RNA schema re-dumped from the **final Blender 5.2.0 LTS release** (tag `v5.2.0`;
+  was 5.2.0 LTS Beta); `blr_sys` bindings regenerated. Live suite validated against a
+  from-source final `bpy`.
 
 ### Added
 

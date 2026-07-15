@@ -27,7 +27,10 @@ fn sim_modifiers_round_trip() {
                     .cloth_friction(3.0),
             )
             .unwrap();
-        assert_eq!(cols.thickness_outer(py).unwrap(), 0.1);
+        // `thickness_outer` is a single-precision (f32) RNA property, so `0.1` (not exactly
+        // representable in binary) round-trips as `0.10000000149…` widened to f64 — compare with
+        // an epsilon rather than for exact equality.
+        assert!((cols.thickness_outer(py).unwrap() - 0.1).abs() < 1e-6);
         assert_eq!(cols.cloth_friction(py).unwrap(), 3.0);
         assert!(col.collision_settings(py).unwrap().is_some());
 

@@ -32,7 +32,7 @@
 //! .unwrap();
 //! ```
 use blr_sys::bpy::types::{Attribute, Attribute_data_type, Attribute_domain, Mesh};
-use pyo3::{intern, prelude::*};
+use pyo3::{intern, prelude::*, types::PyDict};
 
 use crate::utils::pyx::flatten;
 use crate::{error::BlError, result::Result};
@@ -342,7 +342,12 @@ impl MeshAttributeExt for Mesh {
         let uv_layers = self.bind(py).getattr(intern!(py, "uv_layers"))?;
         let existing = uv_layers.call_method1(intern!(py, "get"), (name,))?;
         let layer = if existing.is_none() {
-            uv_layers.call_method1(intern!(py, "new"), (name,))?
+            // Bypass positional `new`: Blender 5.2 made `name` keyword-only
+            // (`UVLoopLayers.new(name="UVMap", do_init=True)`), so the positional call raises
+            // `TypeError`.
+            let kwargs = PyDict::new(py);
+            kwargs.set_item(intern!(py, "name"), name)?;
+            uv_layers.call_method(intern!(py, "new"), (), Some(&kwargs))?
         } else {
             existing
         };

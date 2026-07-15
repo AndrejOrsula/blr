@@ -16,7 +16,7 @@ toolchain container, then run the dumper with the bundled Python.
 
 ```bash
 # 1. 5.2 worktree + precompiled libs (Git LFS submodule)
-git worktree add --detach ../blender-v5.2 origin/blender-v5.2-release
+git worktree add --detach ../blender-v5.2 v5.2.0
 ( cd ../blender-v5.2 && python3 build_files/utils/make_update.py --no-blender )
 
 # 2. build bpy in the gcc-14 container, run the dumper
@@ -33,5 +33,5 @@ docker run --rm -v "$PWD/../..:/work" -w /work blr-bpy-builder bash -c '
 python3 build_schema_ir.py ../schema/rna_5_2.json /tmp/schema_ir.json
 ```
 
-> Pre-release pin: the current dump is **5.2.0 LTS Beta**. Re-pin against the final
-> 5.2 LTS release and re-run the drift check before publishing (D7).
+> Pinned to the **final 5.2.0 LTS release** (tag `v5.2.0`). Re-run this pipeline and the
+> drift check only when re-pinning to a newer Blender release.

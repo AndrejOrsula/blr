@@ -44,7 +44,11 @@ where
     let kwargs = PyDict::new(py);
     kwargs.set_item(intern!(py, "link"), link)?;
     // `libraries.load(filepath, link=link)` returns a context-manager object.
-    let ctx = libraries.call_method(intern!(py, "load"), (filepath,), Some(&kwargs))?;
+    let ctx = libraries.call_method(
+        intern!(py, "load"),
+        (crate::bpy::filepath_arg(filepath)?,),
+        Some(&kwargs),
+    )?;
 
     // `data_from, data_to = ctx.__enter__()`
     let entered = ctx.call_method0(intern!(py, "__enter__"))?;

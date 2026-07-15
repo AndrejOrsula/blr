@@ -248,7 +248,7 @@ pub mod bpy {
     #[doc(hidden)]
     pub const PYO3_BINDGEN_MODULE_NAME: &str = "bpy";
     #[doc(hidden)]
-    pub const PYO3_BINDGEN_INPUT_HASH: &str = "fnv1a64:2b0cc65431413e6c";
+    pub const PYO3_BINDGEN_INPUT_HASH: &str = "fnv1a64:8d6d7e06d5ae8267";
     pub fn data<'py>(
         py: ::pyo3::marker::Python<'py>,
     ) -> ::pyo3::PyResult<types::BlendData> {
@@ -279,7 +279,7 @@ pub mod bpy {
         #[doc(hidden)]
         pub const PYO3_BINDGEN_MODULE_NAME: &str = "bpy.types";
         #[doc(hidden)]
-        pub const PYO3_BINDGEN_INPUT_HASH: &str = "fnv1a64:35a3ff009e0a94cf";
+        pub const PYO3_BINDGEN_INPUT_HASH: &str = "fnv1a64:c03e85ce6c73b640";
         /// Python enum mirror for `bpy.types.AOV_type`.
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
         pub enum AOV_type {
@@ -24783,6 +24783,24 @@ pub mod bpy {
             /// Python enum member `bpy.types.EnumPropertyItem_icon.QUESTION` with value `'QUESTION'`.
             #[doc(alias = "QUESTION")]
             Question,
+            /// Python enum member `bpy.types.EnumPropertyItem_icon.STATUS_ERROR` with value `'STATUS_ERROR'`.
+            #[doc(alias = "STATUS_ERROR")]
+            StatusError,
+            /// Python enum member `bpy.types.EnumPropertyItem_icon.STATUS_ERROR_FILLED` with value `'STATUS_ERROR_FILLED'`.
+            #[doc(alias = "STATUS_ERROR_FILLED")]
+            StatusErrorFilled,
+            /// Python enum member `bpy.types.EnumPropertyItem_icon.STATUS_INFO` with value `'STATUS_INFO'`.
+            #[doc(alias = "STATUS_INFO")]
+            StatusInfo,
+            /// Python enum member `bpy.types.EnumPropertyItem_icon.STATUS_INFO_FILLED` with value `'STATUS_INFO_FILLED'`.
+            #[doc(alias = "STATUS_INFO_FILLED")]
+            StatusInfoFilled,
+            /// Python enum member `bpy.types.EnumPropertyItem_icon.STATUS_WARNING` with value `'STATUS_WARNING'`.
+            #[doc(alias = "STATUS_WARNING")]
+            StatusWarning,
+            /// Python enum member `bpy.types.EnumPropertyItem_icon.STATUS_WARNING_FILLED` with value `'STATUS_WARNING_FILLED'`.
+            #[doc(alias = "STATUS_WARNING_FILLED")]
+            StatusWarningFilled,
             /// Python enum member `bpy.types.EnumPropertyItem_icon.ADD` with value `'ADD'`.
             #[doc(alias = "ADD")]
             Add,
@@ -27768,6 +27786,12 @@ pub mod bpy {
                     Self::Cancel => "CANCEL",
                     Self::Error => "ERROR",
                     Self::Question => "QUESTION",
+                    Self::StatusError => "STATUS_ERROR",
+                    Self::StatusErrorFilled => "STATUS_ERROR_FILLED",
+                    Self::StatusInfo => "STATUS_INFO",
+                    Self::StatusInfoFilled => "STATUS_INFO_FILLED",
+                    Self::StatusWarning => "STATUS_WARNING",
+                    Self::StatusWarningFilled => "STATUS_WARNING_FILLED",
                     Self::Add => "ADD",
                     Self::ArrowLeftright => "ARROW_LEFTRIGHT",
                     Self::Auto => "AUTO",
@@ -28823,6 +28847,18 @@ pub mod bpy {
                     "CANCEL" => ::std::result::Result::Ok(Self::Cancel),
                     "ERROR" => ::std::result::Result::Ok(Self::Error),
                     "QUESTION" => ::std::result::Result::Ok(Self::Question),
+                    "STATUS_ERROR" => ::std::result::Result::Ok(Self::StatusError),
+                    "STATUS_ERROR_FILLED" => {
+                        ::std::result::Result::Ok(Self::StatusErrorFilled)
+                    }
+                    "STATUS_INFO" => ::std::result::Result::Ok(Self::StatusInfo),
+                    "STATUS_INFO_FILLED" => {
+                        ::std::result::Result::Ok(Self::StatusInfoFilled)
+                    }
+                    "STATUS_WARNING" => ::std::result::Result::Ok(Self::StatusWarning),
+                    "STATUS_WARNING_FILLED" => {
+                        ::std::result::Result::Ok(Self::StatusWarningFilled)
+                    }
                     "ADD" => ::std::result::Result::Ok(Self::Add),
                     "ARROW_LEFTRIGHT" => ::std::result::Result::Ok(Self::ArrowLeftright),
                     "AUTO" => ::std::result::Result::Ok(Self::Auto),
@@ -56264,6 +56300,24 @@ pub mod bpy {
             /// Python enum member `bpy.types.Node_bl_icon.QUESTION` with value `'QUESTION'`.
             #[doc(alias = "QUESTION")]
             Question,
+            /// Python enum member `bpy.types.Node_bl_icon.STATUS_ERROR` with value `'STATUS_ERROR'`.
+            #[doc(alias = "STATUS_ERROR")]
+            StatusError,
+            /// Python enum member `bpy.types.Node_bl_icon.STATUS_ERROR_FILLED` with value `'STATUS_ERROR_FILLED'`.
+            #[doc(alias = "STATUS_ERROR_FILLED")]
+            StatusErrorFilled,
+            /// Python enum member `bpy.types.Node_bl_icon.STATUS_INFO` with value `'STATUS_INFO'`.
+            #[doc(alias = "STATUS_INFO")]
+            StatusInfo,
+            /// Python enum member `bpy.types.Node_bl_icon.STATUS_INFO_FILLED` with value `'STATUS_INFO_FILLED'`.
+            #[doc(alias = "STATUS_INFO_FILLED")]
+            StatusInfoFilled,
+            /// Python enum member `bpy.types.Node_bl_icon.STATUS_WARNING` with value `'STATUS_WARNING'`.
+            #[doc(alias = "STATUS_WARNING")]
+            StatusWarning,
+            /// Python enum member `bpy.types.Node_bl_icon.STATUS_WARNING_FILLED` with value `'STATUS_WARNING_FILLED'`.
+            #[doc(alias = "STATUS_WARNING_FILLED")]
+            StatusWarningFilled,
             /// Python enum member `bpy.types.Node_bl_icon.ADD` with value `'ADD'`.
             #[doc(alias = "ADD")]
             Add,
@@ -59249,6 +59303,12 @@ pub mod bpy {
                     Self::Cancel => "CANCEL",
                     Self::Error => "ERROR",
                     Self::Question => "QUESTION",
+                    Self::StatusError => "STATUS_ERROR",
+                    Self::StatusErrorFilled => "STATUS_ERROR_FILLED",
+                    Self::StatusInfo => "STATUS_INFO",
+                    Self::StatusInfoFilled => "STATUS_INFO_FILLED",
+                    Self::StatusWarning => "STATUS_WARNING",
+                    Self::StatusWarningFilled => "STATUS_WARNING_FILLED",
                     Self::Add => "ADD",
                     Self::ArrowLeftright => "ARROW_LEFTRIGHT",
                     Self::Auto => "AUTO",
@@ -60304,6 +60364,18 @@ pub mod bpy {
                     "CANCEL" => ::std::result::Result::Ok(Self::Cancel),
                     "ERROR" => ::std::result::Result::Ok(Self::Error),
                     "QUESTION" => ::std::result::Result::Ok(Self::Question),
+                    "STATUS_ERROR" => ::std::result::Result::Ok(Self::StatusError),
+                    "STATUS_ERROR_FILLED" => {
+                        ::std::result::Result::Ok(Self::StatusErrorFilled)
+                    }
+                    "STATUS_INFO" => ::std::result::Result::Ok(Self::StatusInfo),
+                    "STATUS_INFO_FILLED" => {
+                        ::std::result::Result::Ok(Self::StatusInfoFilled)
+                    }
+                    "STATUS_WARNING" => ::std::result::Result::Ok(Self::StatusWarning),
+                    "STATUS_WARNING_FILLED" => {
+                        ::std::result::Result::Ok(Self::StatusWarningFilled)
+                    }
                     "ADD" => ::std::result::Result::Ok(Self::Add),
                     "ARROW_LEFTRIGHT" => ::std::result::Result::Ok(Self::ArrowLeftright),
                     "AUTO" => ::std::result::Result::Ok(Self::Auto),
@@ -69462,6 +69534,24 @@ pub mod bpy {
             /// Python enum member `bpy.types.Panel_bl_icon.QUESTION` with value `'QUESTION'`.
             #[doc(alias = "QUESTION")]
             Question,
+            /// Python enum member `bpy.types.Panel_bl_icon.STATUS_ERROR` with value `'STATUS_ERROR'`.
+            #[doc(alias = "STATUS_ERROR")]
+            StatusError,
+            /// Python enum member `bpy.types.Panel_bl_icon.STATUS_ERROR_FILLED` with value `'STATUS_ERROR_FILLED'`.
+            #[doc(alias = "STATUS_ERROR_FILLED")]
+            StatusErrorFilled,
+            /// Python enum member `bpy.types.Panel_bl_icon.STATUS_INFO` with value `'STATUS_INFO'`.
+            #[doc(alias = "STATUS_INFO")]
+            StatusInfo,
+            /// Python enum member `bpy.types.Panel_bl_icon.STATUS_INFO_FILLED` with value `'STATUS_INFO_FILLED'`.
+            #[doc(alias = "STATUS_INFO_FILLED")]
+            StatusInfoFilled,
+            /// Python enum member `bpy.types.Panel_bl_icon.STATUS_WARNING` with value `'STATUS_WARNING'`.
+            #[doc(alias = "STATUS_WARNING")]
+            StatusWarning,
+            /// Python enum member `bpy.types.Panel_bl_icon.STATUS_WARNING_FILLED` with value `'STATUS_WARNING_FILLED'`.
+            #[doc(alias = "STATUS_WARNING_FILLED")]
+            StatusWarningFilled,
             /// Python enum member `bpy.types.Panel_bl_icon.ADD` with value `'ADD'`.
             #[doc(alias = "ADD")]
             Add,
@@ -72447,6 +72537,12 @@ pub mod bpy {
                     Self::Cancel => "CANCEL",
                     Self::Error => "ERROR",
                     Self::Question => "QUESTION",
+                    Self::StatusError => "STATUS_ERROR",
+                    Self::StatusErrorFilled => "STATUS_ERROR_FILLED",
+                    Self::StatusInfo => "STATUS_INFO",
+                    Self::StatusInfoFilled => "STATUS_INFO_FILLED",
+                    Self::StatusWarning => "STATUS_WARNING",
+                    Self::StatusWarningFilled => "STATUS_WARNING_FILLED",
                     Self::Add => "ADD",
                     Self::ArrowLeftright => "ARROW_LEFTRIGHT",
                     Self::Auto => "AUTO",
@@ -73502,6 +73598,18 @@ pub mod bpy {
                     "CANCEL" => ::std::result::Result::Ok(Self::Cancel),
                     "ERROR" => ::std::result::Result::Ok(Self::Error),
                     "QUESTION" => ::std::result::Result::Ok(Self::Question),
+                    "STATUS_ERROR" => ::std::result::Result::Ok(Self::StatusError),
+                    "STATUS_ERROR_FILLED" => {
+                        ::std::result::Result::Ok(Self::StatusErrorFilled)
+                    }
+                    "STATUS_INFO" => ::std::result::Result::Ok(Self::StatusInfo),
+                    "STATUS_INFO_FILLED" => {
+                        ::std::result::Result::Ok(Self::StatusInfoFilled)
+                    }
+                    "STATUS_WARNING" => ::std::result::Result::Ok(Self::StatusWarning),
+                    "STATUS_WARNING_FILLED" => {
+                        ::std::result::Result::Ok(Self::StatusWarningFilled)
+                    }
                     "ADD" => ::std::result::Result::Ok(Self::Add),
                     "ARROW_LEFTRIGHT" => ::std::result::Result::Ok(Self::ArrowLeftright),
                     "AUTO" => ::std::result::Result::Ok(Self::Auto),
@@ -83179,6 +83287,24 @@ pub mod bpy {
             /// Python enum member `bpy.types.Property_icon.QUESTION` with value `'QUESTION'`.
             #[doc(alias = "QUESTION")]
             Question,
+            /// Python enum member `bpy.types.Property_icon.STATUS_ERROR` with value `'STATUS_ERROR'`.
+            #[doc(alias = "STATUS_ERROR")]
+            StatusError,
+            /// Python enum member `bpy.types.Property_icon.STATUS_ERROR_FILLED` with value `'STATUS_ERROR_FILLED'`.
+            #[doc(alias = "STATUS_ERROR_FILLED")]
+            StatusErrorFilled,
+            /// Python enum member `bpy.types.Property_icon.STATUS_INFO` with value `'STATUS_INFO'`.
+            #[doc(alias = "STATUS_INFO")]
+            StatusInfo,
+            /// Python enum member `bpy.types.Property_icon.STATUS_INFO_FILLED` with value `'STATUS_INFO_FILLED'`.
+            #[doc(alias = "STATUS_INFO_FILLED")]
+            StatusInfoFilled,
+            /// Python enum member `bpy.types.Property_icon.STATUS_WARNING` with value `'STATUS_WARNING'`.
+            #[doc(alias = "STATUS_WARNING")]
+            StatusWarning,
+            /// Python enum member `bpy.types.Property_icon.STATUS_WARNING_FILLED` with value `'STATUS_WARNING_FILLED'`.
+            #[doc(alias = "STATUS_WARNING_FILLED")]
+            StatusWarningFilled,
             /// Python enum member `bpy.types.Property_icon.ADD` with value `'ADD'`.
             #[doc(alias = "ADD")]
             Add,
@@ -86164,6 +86290,12 @@ pub mod bpy {
                     Self::Cancel => "CANCEL",
                     Self::Error => "ERROR",
                     Self::Question => "QUESTION",
+                    Self::StatusError => "STATUS_ERROR",
+                    Self::StatusErrorFilled => "STATUS_ERROR_FILLED",
+                    Self::StatusInfo => "STATUS_INFO",
+                    Self::StatusInfoFilled => "STATUS_INFO_FILLED",
+                    Self::StatusWarning => "STATUS_WARNING",
+                    Self::StatusWarningFilled => "STATUS_WARNING_FILLED",
                     Self::Add => "ADD",
                     Self::ArrowLeftright => "ARROW_LEFTRIGHT",
                     Self::Auto => "AUTO",
@@ -87219,6 +87351,18 @@ pub mod bpy {
                     "CANCEL" => ::std::result::Result::Ok(Self::Cancel),
                     "ERROR" => ::std::result::Result::Ok(Self::Error),
                     "QUESTION" => ::std::result::Result::Ok(Self::Question),
+                    "STATUS_ERROR" => ::std::result::Result::Ok(Self::StatusError),
+                    "STATUS_ERROR_FILLED" => {
+                        ::std::result::Result::Ok(Self::StatusErrorFilled)
+                    }
+                    "STATUS_INFO" => ::std::result::Result::Ok(Self::StatusInfo),
+                    "STATUS_INFO_FILLED" => {
+                        ::std::result::Result::Ok(Self::StatusInfoFilled)
+                    }
+                    "STATUS_WARNING" => ::std::result::Result::Ok(Self::StatusWarning),
+                    "STATUS_WARNING_FILLED" => {
+                        ::std::result::Result::Ok(Self::StatusWarningFilled)
+                    }
                     "ADD" => ::std::result::Result::Ok(Self::Add),
                     "ARROW_LEFTRIGHT" => ::std::result::Result::Ok(Self::ArrowLeftright),
                     "AUTO" => ::std::result::Result::Ok(Self::Auto),
@@ -127238,6 +127382,24 @@ pub mod bpy {
             /// Python enum member `bpy.types.NodeTree_bl_icon.QUESTION` with value `'QUESTION'`.
             #[doc(alias = "QUESTION")]
             Question,
+            /// Python enum member `bpy.types.NodeTree_bl_icon.STATUS_ERROR` with value `'STATUS_ERROR'`.
+            #[doc(alias = "STATUS_ERROR")]
+            StatusError,
+            /// Python enum member `bpy.types.NodeTree_bl_icon.STATUS_ERROR_FILLED` with value `'STATUS_ERROR_FILLED'`.
+            #[doc(alias = "STATUS_ERROR_FILLED")]
+            StatusErrorFilled,
+            /// Python enum member `bpy.types.NodeTree_bl_icon.STATUS_INFO` with value `'STATUS_INFO'`.
+            #[doc(alias = "STATUS_INFO")]
+            StatusInfo,
+            /// Python enum member `bpy.types.NodeTree_bl_icon.STATUS_INFO_FILLED` with value `'STATUS_INFO_FILLED'`.
+            #[doc(alias = "STATUS_INFO_FILLED")]
+            StatusInfoFilled,
+            /// Python enum member `bpy.types.NodeTree_bl_icon.STATUS_WARNING` with value `'STATUS_WARNING'`.
+            #[doc(alias = "STATUS_WARNING")]
+            StatusWarning,
+            /// Python enum member `bpy.types.NodeTree_bl_icon.STATUS_WARNING_FILLED` with value `'STATUS_WARNING_FILLED'`.
+            #[doc(alias = "STATUS_WARNING_FILLED")]
+            StatusWarningFilled,
             /// Python enum member `bpy.types.NodeTree_bl_icon.ADD` with value `'ADD'`.
             #[doc(alias = "ADD")]
             Add,
@@ -130223,6 +130385,12 @@ pub mod bpy {
                     Self::Cancel => "CANCEL",
                     Self::Error => "ERROR",
                     Self::Question => "QUESTION",
+                    Self::StatusError => "STATUS_ERROR",
+                    Self::StatusErrorFilled => "STATUS_ERROR_FILLED",
+                    Self::StatusInfo => "STATUS_INFO",
+                    Self::StatusInfoFilled => "STATUS_INFO_FILLED",
+                    Self::StatusWarning => "STATUS_WARNING",
+                    Self::StatusWarningFilled => "STATUS_WARNING_FILLED",
                     Self::Add => "ADD",
                     Self::ArrowLeftright => "ARROW_LEFTRIGHT",
                     Self::Auto => "AUTO",
@@ -131278,6 +131446,18 @@ pub mod bpy {
                     "CANCEL" => ::std::result::Result::Ok(Self::Cancel),
                     "ERROR" => ::std::result::Result::Ok(Self::Error),
                     "QUESTION" => ::std::result::Result::Ok(Self::Question),
+                    "STATUS_ERROR" => ::std::result::Result::Ok(Self::StatusError),
+                    "STATUS_ERROR_FILLED" => {
+                        ::std::result::Result::Ok(Self::StatusErrorFilled)
+                    }
+                    "STATUS_INFO" => ::std::result::Result::Ok(Self::StatusInfo),
+                    "STATUS_INFO_FILLED" => {
+                        ::std::result::Result::Ok(Self::StatusInfoFilled)
+                    }
+                    "STATUS_WARNING" => ::std::result::Result::Ok(Self::StatusWarning),
+                    "STATUS_WARNING_FILLED" => {
+                        ::std::result::Result::Ok(Self::StatusWarningFilled)
+                    }
                     "ADD" => ::std::result::Result::Ok(Self::Add),
                     "ARROW_LEFTRIGHT" => ::std::result::Result::Ok(Self::ArrowLeftright),
                     "AUTO" => ::std::result::Result::Ok(Self::Auto),
@@ -228513,7 +228693,40 @@ pub mod bpy {
             }
         }
         #[automatically_derived]
-        impl AssetLibrary {}
+        impl AssetLibrary {
+            pub fn online_assets_url<'py>(
+                py: ::pyo3::marker::Python<'py>,
+            ) -> ::pyo3::PyResult<::std::string::String> {
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyAnyMethods::extract(
+                        &::pyo3::types::PyAnyMethods::call_method0(
+                            ::pyo3::types::PyAnyMethods::getattr(
+                                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
+                                    ::pyo3::intern!(py, "AssetLibrary"),
+                                )?
+                                .as_any(),
+                            ::pyo3::intern!(py, "online_assets_url"),
+                        )?,
+                    )?,
+                )
+            }
+            pub fn online_assets_cache_path<'py>(
+                py: ::pyo3::marker::Python<'py>,
+            ) -> ::pyo3::PyResult<::std::string::String> {
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyAnyMethods::extract(
+                        &::pyo3::types::PyAnyMethods::call_method0(
+                            ::pyo3::types::PyAnyMethods::getattr(
+                                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
+                                    ::pyo3::intern!(py, "AssetLibrary"),
+                                )?
+                                .as_any(),
+                            ::pyo3::intern!(py, "online_assets_cache_path"),
+                        )?,
+                    )?,
+                )
+            }
+        }
         /// These methods are defined on the owning Python object wrapper.
         #[doc(alias = "AssetLibrary")]
         #[automatically_derived]

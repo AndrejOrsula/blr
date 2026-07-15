@@ -9,7 +9,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 RUN apt-get update && apt-get install -y --no-install-recommends \
       gcc-14 g++-14 \
-      build-essential cmake ninja-build make git git-lfs python3 \
+      build-essential cmake ninja-build make git git-lfs python3 ca-certificates \
       libx11-dev libxxf86vm-dev libxcursor-dev libxi-dev libxrandr-dev \
       libxinerama-dev libxkbcommon-dev libwayland-dev libdecor-0-dev \
       wayland-protocols libdbus-1-dev libgl-dev libegl-dev \
@@ -74,7 +74,8 @@ ENV PYO3_PYTHON="/opt/python/bin/python3.13" \
     PYTHONPATH="/opt/bpy" \
     LD_LIBRARY_PATH="/opt/python/lib" \
     BLR_SYS_PYLIB_DIR="/opt/python/lib" \
-    BLR_SYS_EMBED_NOPIE="1"
+    BLR_SYS_EMBED_NOPIE="1" \
+    RUSTFLAGS="-L native=/opt/python/lib"
 
 WORKDIR /ws
 COPY . /ws

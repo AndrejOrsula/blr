@@ -94,12 +94,21 @@ pub trait IdExt: IDMethods {
     /// Returns the datablock's custom-property keys (`id.keys()`). The list is bpy's
     /// verbatim id-property keys; it may include the reserved `"_RNA_UI"` key if UI
     /// metadata was set elsewhere (this crate never writes it).
+    ///
+    /// `id.keys()` returns an `IDPropertyGroupViewKeys` view (like a dict-keys view): it is
+    /// iterable but does not implement the `Sequence` protocol, so it is collected through the
+    /// iterator protocol rather than extracted directly (a direct `Vec<String>` extraction
+    /// requires `Sequence` and errors with "object is not an instance of 'Sequence'").
     fn custom_property_keys(&self, py: Python) -> Result<Vec<String>> {
-        Ok(self
+        let keys = self
             .__pyo3_obj()
             .bind(py)
-            .call_method0(intern!(py, "keys"))?
-            .extract()?)
+            .call_method0(intern!(py, "keys"))?;
+        let mut result = Vec::new();
+        for key in keys.try_iter()? {
+            result.push(key?.extract::<String>()?);
+        }
+        Ok(result)
     }
 }
 

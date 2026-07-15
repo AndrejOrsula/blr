@@ -48,7 +48,10 @@ pub trait BlendExport: Sized {
 
         Python::attach(|py| -> Result<()> {
             let kwargs = self.to_kwargs(py)?;
-            kwargs.set_item(intern!(py, "filepath"), filepath.as_path())?;
+            kwargs.set_item(
+                intern!(py, "filepath"),
+                bpy::filepath_arg(filepath.as_path())?,
+            )?;
             bpy::ops_call(py, module, operator, &kwargs)?;
             Ok(())
         })?;
@@ -148,7 +151,7 @@ impl BlendExporter {
                     }
                     ext if GltfExporter::EXTENSIONS.contains(&ext) => Ok(Self::Gltf(match ext {
                         "gltf" => GltfExporter::builder()
-                            .export_format("GLTF_EMBEDDED")
+                            .export_format("GLTF_SEPARATE")
                             .build(),
                         "glb" => GltfExporter::builder().export_format("GLB").build(),
                         _ => unreachable!(),
@@ -658,7 +661,7 @@ pub struct GltfExporter {
     /// Unique identifier for the glTF generator entry.
     #[builder(setter(into))]
     pub gltf_export_id: String,
-    /// Output format: `"GLB"` (binary) or `"GLTF_EMBEDDED"` (JSON with embedded data).
+    /// Output format: `"GLB"` (binary) or `"GLTF_SEPARATE"` (JSON with separate resources).
     #[builder(setter(into))]
     pub export_format: String,
     /// Active UI tab at export time (internal; no effect on output).

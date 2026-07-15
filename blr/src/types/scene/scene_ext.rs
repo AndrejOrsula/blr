@@ -136,7 +136,11 @@ impl SceneExt for Scene {
     }
 
     fn set_frame(&self, py: Python, frame: i32) -> Result<()> {
-        self.frame_set(py, i64::from(frame), 0.0)?;
+        // Bypass the generated `frame_set`: Blender 5.2 made `subframe` keyword-only, so the
+        // generated 2-positional-arg call raises `TypeError`. Omitting it entirely lets Python
+        // default it to `0.0` (the value this used to pass explicitly), so behavior is unchanged.
+        self.bind(py)
+            .call_method1(intern!(py, "frame_set"), (i64::from(frame),))?;
         Ok(())
     }
 

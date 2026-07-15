@@ -102,7 +102,7 @@ fn gltf_format_string_selects_extension() {
     );
     assert_eq!(
         GltfExporter::builder()
-            .export_format("GLTF_EMBEDDED")
+            .export_format("GLTF_SEPARATE")
             .build()
             .extension(),
         "gltf"

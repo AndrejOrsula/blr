@@ -96,7 +96,7 @@ impl BlendProject {
         }
 
         let kwargs = PyDict::new(py);
-        kwargs.set_item(intern!(py, "filepath"), filepath)?;
+        kwargs.set_item(intern!(py, "filepath"), bpy::filepath_arg(filepath)?)?;
         bpy::ops_call(py, "wm", "open_mainfile", &kwargs)?;
 
         Ok(Self {
@@ -118,7 +118,10 @@ impl BlendProject {
         let filepath = Self::check_save_filepath(filepath)?;
 
         let kwargs = PyDict::new(py);
-        kwargs.set_item(intern!(py, "filepath"), filepath.as_path())?;
+        kwargs.set_item(
+            intern!(py, "filepath"),
+            bpy::filepath_arg(filepath.as_path())?,
+        )?;
         bpy::ops_call(py, "wm", "save_mainfile", &kwargs)?;
 
         Ok(filepath)

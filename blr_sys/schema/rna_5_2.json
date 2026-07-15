@@ -4,12 +4,12 @@
   2,
   0
  ],
- "blender_version_string": "5.2.0 LTS Beta",
+ "blender_version_string": "5.2.0 LTS",
  "counts": {
   "types": 1865,
   "operators": 2491,
-  "functions": 3011,
-  "functions_on_types": 3011,
+  "functions": 3013,
+  "functions_on_types": 3013,
   "function_args_total": 3503,
   "operator_args_total": 6226,
   "properties_total": 10340,
@@ -4227,8 +4227,53 @@
    "base": null,
    "bases": [],
    "nested": null,
-   "n_functions": 0,
-   "functions": [],
+   "n_functions": 2,
+   "functions": [
+    {
+     "identifier": "online_assets_url",
+     "is_classmethod": true,
+     "args": [],
+     "returns": [
+      {
+       "identifier": "url",
+       "type": "string",
+       "subtype": "NONE",
+       "is_array": false,
+       "array_length": 0,
+       "array_dimensions": [],
+       "is_readonly": false,
+       "is_required": false,
+       "is_never_none": true,
+       "is_argument_optional": false,
+       "default_str": "\"\"",
+       "fixed_type": null,
+       "collection_srna": null
+      }
+     ]
+    },
+    {
+     "identifier": "online_assets_cache_path",
+     "is_classmethod": true,
+     "args": [],
+     "returns": [
+      {
+       "identifier": "path",
+       "type": "string",
+       "subtype": "NONE",
+       "is_array": false,
+       "array_length": 0,
+       "array_dimensions": [],
+       "is_readonly": false,
+       "is_required": false,
+       "is_never_none": true,
+       "is_argument_optional": false,
+       "default_str": "\"\"",
+       "fixed_type": null,
+       "collection_srna": null
+      }
+     ]
+    }
+   ],
    "properties": [
     {
      "identifier": "type",
@@ -40095,6 +40140,36 @@
       [
        "QUESTION",
        "QUESTION",
+       ""
+      ],
+      [
+       "STATUS_ERROR",
+       "STATUS_ERROR",
+       ""
+      ],
+      [
+       "STATUS_ERROR_FILLED",
+       "STATUS_ERROR_FILLED",
+       ""
+      ],
+      [
+       "STATUS_INFO",
+       "STATUS_INFO",
+       ""
+      ],
+      [
+       "STATUS_INFO_FILLED",
+       "STATUS_INFO_FILLED",
+       ""
+      ],
+      [
+       "STATUS_WARNING",
+       "STATUS_WARNING",
+       ""
+      ],
+      [
+       "STATUS_WARNING_FILLED",
+       "STATUS_WARNING_FILLED",
        ""
       ],
       [
@@ -92478,6 +92553,36 @@
        ""
       ],
       [
+       "STATUS_ERROR",
+       "STATUS_ERROR",
+       ""
+      ],
+      [
+       "STATUS_ERROR_FILLED",
+       "STATUS_ERROR_FILLED",
+       ""
+      ],
+      [
+       "STATUS_INFO",
+       "STATUS_INFO",
+       ""
+      ],
+      [
+       "STATUS_INFO_FILLED",
+       "STATUS_INFO_FILLED",
+       ""
+      ],
+      [
+       "STATUS_WARNING",
+       "STATUS_WARNING",
+       ""
+      ],
+      [
+       "STATUS_WARNING_FILLED",
+       "STATUS_WARNING_FILLED",
+       ""
+      ],
+      [
        "ADD",
        "ADD",
        ""
@@ -114561,6 +114666,36 @@
        ""
       ],
       [
+       "STATUS_ERROR",
+       "STATUS_ERROR",
+       ""
+      ],
+      [
+       "STATUS_ERROR_FILLED",
+       "STATUS_ERROR_FILLED",
+       ""
+      ],
+      [
+       "STATUS_INFO",
+       "STATUS_INFO",
+       ""
+      ],
+      [
+       "STATUS_INFO_FILLED",
+       "STATUS_INFO_FILLED",
+       ""
+      ],
+      [
+       "STATUS_WARNING",
+       "STATUS_WARNING",
+       ""
+      ],
+      [
+       "STATUS_WARNING_FILLED",
+       "STATUS_WARNING_FILLED",
+       ""
+      ],
+      [
        "ADD",
        "ADD",
        ""
@@ -131017,6 +131152,36 @@
       [
        "QUESTION",
        "QUESTION",
+       ""
+      ],
+      [
+       "STATUS_ERROR",
+       "STATUS_ERROR",
+       ""
+      ],
+      [
+       "STATUS_ERROR_FILLED",
+       "STATUS_ERROR_FILLED",
+       ""
+      ],
+      [
+       "STATUS_INFO",
+       "STATUS_INFO",
+       ""
+      ],
+      [
+       "STATUS_INFO_FILLED",
+       "STATUS_INFO_FILLED",
+       ""
+      ],
+      [
+       "STATUS_WARNING",
+       "STATUS_WARNING",
+       ""
+      ],
+      [
+       "STATUS_WARNING_FILLED",
+       "STATUS_WARNING_FILLED",
        ""
       ],
       [
@@ -170477,6 +170642,36 @@
          ""
         ],
         [
+         "STATUS_ERROR",
+         "STATUS_ERROR",
+         ""
+        ],
+        [
+         "STATUS_ERROR_FILLED",
+         "STATUS_ERROR_FILLED",
+         ""
+        ],
+        [
+         "STATUS_INFO",
+         "STATUS_INFO",
+         ""
+        ],
+        [
+         "STATUS_INFO_FILLED",
+         "STATUS_INFO_FILLED",
+         ""
+        ],
+        [
+         "STATUS_WARNING",
+         "STATUS_WARNING",
+         ""
+        ],
+        [
+         "STATUS_WARNING_FILLED",
+         "STATUS_WARNING_FILLED",
+         ""
+        ],
+        [
          "ADD",
          "ADD",
          ""
@@ -175942,6 +176137,36 @@
          ""
         ],
         [
+         "STATUS_ERROR",
+         "STATUS_ERROR",
+         ""
+        ],
+        [
+         "STATUS_ERROR_FILLED",
+         "STATUS_ERROR_FILLED",
+         ""
+        ],
+        [
+         "STATUS_INFO",
+         "STATUS_INFO",
+         ""
+        ],
+        [
+         "STATUS_INFO_FILLED",
+         "STATUS_INFO_FILLED",
+         ""
+        ],
+        [
+         "STATUS_WARNING",
+         "STATUS_WARNING",
+         ""
+        ],
+        [
+         "STATUS_WARNING_FILLED",
+         "STATUS_WARNING_FILLED",
+         ""
+        ],
+        [
          "ADD",
          "ADD",
          ""
@@ -181174,6 +181399,36 @@
         [
          "QUESTION",
          "QUESTION",
+         ""
+        ],
+        [
+         "STATUS_ERROR",
+         "STATUS_ERROR",
+         ""
+        ],
+        [
+         "STATUS_ERROR_FILLED",
+         "STATUS_ERROR_FILLED",
+         ""
+        ],
+        [
+         "STATUS_INFO",
+         "STATUS_INFO",
+         ""
+        ],
+        [
+         "STATUS_INFO_FILLED",
+         "STATUS_INFO_FILLED",
+         ""
+        ],
+        [
+         "STATUS_WARNING",
+         "STATUS_WARNING",
+         ""
+        ],
+        [
+         "STATUS_WARNING_FILLED",
+         "STATUS_WARNING_FILLED",
          ""
         ],
         [
@@ -186439,6 +186694,36 @@
         [
          "QUESTION",
          "QUESTION",
+         ""
+        ],
+        [
+         "STATUS_ERROR",
+         "STATUS_ERROR",
+         ""
+        ],
+        [
+         "STATUS_ERROR_FILLED",
+         "STATUS_ERROR_FILLED",
+         ""
+        ],
+        [
+         "STATUS_INFO",
+         "STATUS_INFO",
+         ""
+        ],
+        [
+         "STATUS_INFO_FILLED",
+         "STATUS_INFO_FILLED",
+         ""
+        ],
+        [
+         "STATUS_WARNING",
+         "STATUS_WARNING",
+         ""
+        ],
+        [
+         "STATUS_WARNING_FILLED",
+         "STATUS_WARNING_FILLED",
          ""
         ],
         [
@@ -191832,6 +192117,36 @@
          ""
         ],
         [
+         "STATUS_ERROR",
+         "STATUS_ERROR",
+         ""
+        ],
+        [
+         "STATUS_ERROR_FILLED",
+         "STATUS_ERROR_FILLED",
+         ""
+        ],
+        [
+         "STATUS_INFO",
+         "STATUS_INFO",
+         ""
+        ],
+        [
+         "STATUS_INFO_FILLED",
+         "STATUS_INFO_FILLED",
+         ""
+        ],
+        [
+         "STATUS_WARNING",
+         "STATUS_WARNING",
+         ""
+        ],
+        [
+         "STATUS_WARNING_FILLED",
+         "STATUS_WARNING_FILLED",
+         ""
+        ],
+        [
          "ADD",
          "ADD",
          ""
@@ -197094,6 +197409,36 @@
         [
          "QUESTION",
          "QUESTION",
+         ""
+        ],
+        [
+         "STATUS_ERROR",
+         "STATUS_ERROR",
+         ""
+        ],
+        [
+         "STATUS_ERROR_FILLED",
+         "STATUS_ERROR_FILLED",
+         ""
+        ],
+        [
+         "STATUS_INFO",
+         "STATUS_INFO",
+         ""
+        ],
+        [
+         "STATUS_INFO_FILLED",
+         "STATUS_INFO_FILLED",
+         ""
+        ],
+        [
+         "STATUS_WARNING",
+         "STATUS_WARNING",
+         ""
+        ],
+        [
+         "STATUS_WARNING_FILLED",
+         "STATUS_WARNING_FILLED",
          ""
         ],
         [
@@ -202399,6 +202744,36 @@
          ""
         ],
         [
+         "STATUS_ERROR",
+         "STATUS_ERROR",
+         ""
+        ],
+        [
+         "STATUS_ERROR_FILLED",
+         "STATUS_ERROR_FILLED",
+         ""
+        ],
+        [
+         "STATUS_INFO",
+         "STATUS_INFO",
+         ""
+        ],
+        [
+         "STATUS_INFO_FILLED",
+         "STATUS_INFO_FILLED",
+         ""
+        ],
+        [
+         "STATUS_WARNING",
+         "STATUS_WARNING",
+         ""
+        ],
+        [
+         "STATUS_WARNING_FILLED",
+         "STATUS_WARNING_FILLED",
+         ""
+        ],
+        [
          "ADD",
          "ADD",
          ""
@@ -207692,6 +208067,36 @@
         [
          "QUESTION",
          "QUESTION",
+         ""
+        ],
+        [
+         "STATUS_ERROR",
+         "STATUS_ERROR",
+         ""
+        ],
+        [
+         "STATUS_ERROR_FILLED",
+         "STATUS_ERROR_FILLED",
+         ""
+        ],
+        [
+         "STATUS_INFO",
+         "STATUS_INFO",
+         ""
+        ],
+        [
+         "STATUS_INFO_FILLED",
+         "STATUS_INFO_FILLED",
+         ""
+        ],
+        [
+         "STATUS_WARNING",
+         "STATUS_WARNING",
+         ""
+        ],
+        [
+         "STATUS_WARNING_FILLED",
+         "STATUS_WARNING_FILLED",
          ""
         ],
         [
@@ -213058,6 +213463,36 @@
          ""
         ],
         [
+         "STATUS_ERROR",
+         "STATUS_ERROR",
+         ""
+        ],
+        [
+         "STATUS_ERROR_FILLED",
+         "STATUS_ERROR_FILLED",
+         ""
+        ],
+        [
+         "STATUS_INFO",
+         "STATUS_INFO",
+         ""
+        ],
+        [
+         "STATUS_INFO_FILLED",
+         "STATUS_INFO_FILLED",
+         ""
+        ],
+        [
+         "STATUS_WARNING",
+         "STATUS_WARNING",
+         ""
+        ],
+        [
+         "STATUS_WARNING_FILLED",
+         "STATUS_WARNING_FILLED",
+         ""
+        ],
+        [
          "ADD",
          "ADD",
          ""
@@ -218276,6 +218711,36 @@
         [
          "QUESTION",
          "QUESTION",
+         ""
+        ],
+        [
+         "STATUS_ERROR",
+         "STATUS_ERROR",
+         ""
+        ],
+        [
+         "STATUS_ERROR_FILLED",
+         "STATUS_ERROR_FILLED",
+         ""
+        ],
+        [
+         "STATUS_INFO",
+         "STATUS_INFO",
+         ""
+        ],
+        [
+         "STATUS_INFO_FILLED",
+         "STATUS_INFO_FILLED",
+         ""
+        ],
+        [
+         "STATUS_WARNING",
+         "STATUS_WARNING",
+         ""
+        ],
+        [
+         "STATUS_WARNING_FILLED",
+         "STATUS_WARNING_FILLED",
          ""
         ],
         [
@@ -223514,6 +223979,36 @@
          ""
         ],
         [
+         "STATUS_ERROR",
+         "STATUS_ERROR",
+         ""
+        ],
+        [
+         "STATUS_ERROR_FILLED",
+         "STATUS_ERROR_FILLED",
+         ""
+        ],
+        [
+         "STATUS_INFO",
+         "STATUS_INFO",
+         ""
+        ],
+        [
+         "STATUS_INFO_FILLED",
+         "STATUS_INFO_FILLED",
+         ""
+        ],
+        [
+         "STATUS_WARNING",
+         "STATUS_WARNING",
+         ""
+        ],
+        [
+         "STATUS_WARNING_FILLED",
+         "STATUS_WARNING_FILLED",
+         ""
+        ],
+        [
          "ADD",
          "ADD",
          ""
@@ -228746,6 +229241,36 @@
         [
          "QUESTION",
          "QUESTION",
+         ""
+        ],
+        [
+         "STATUS_ERROR",
+         "STATUS_ERROR",
+         ""
+        ],
+        [
+         "STATUS_ERROR_FILLED",
+         "STATUS_ERROR_FILLED",
+         ""
+        ],
+        [
+         "STATUS_INFO",
+         "STATUS_INFO",
+         ""
+        ],
+        [
+         "STATUS_INFO_FILLED",
+         "STATUS_INFO_FILLED",
+         ""
+        ],
+        [
+         "STATUS_WARNING",
+         "STATUS_WARNING",
+         ""
+        ],
+        [
+         "STATUS_WARNING_FILLED",
+         "STATUS_WARNING_FILLED",
          ""
         ],
         [
@@ -234003,6 +234528,36 @@
         [
          "QUESTION",
          "QUESTION",
+         ""
+        ],
+        [
+         "STATUS_ERROR",
+         "STATUS_ERROR",
+         ""
+        ],
+        [
+         "STATUS_ERROR_FILLED",
+         "STATUS_ERROR_FILLED",
+         ""
+        ],
+        [
+         "STATUS_INFO",
+         "STATUS_INFO",
+         ""
+        ],
+        [
+         "STATUS_INFO_FILLED",
+         "STATUS_INFO_FILLED",
+         ""
+        ],
+        [
+         "STATUS_WARNING",
+         "STATUS_WARNING",
+         ""
+        ],
+        [
+         "STATUS_WARNING_FILLED",
+         "STATUS_WARNING_FILLED",
          ""
         ],
         [
@@ -243479,6 +244034,36 @@
          ""
         ],
         [
+         "STATUS_ERROR",
+         "STATUS_ERROR",
+         ""
+        ],
+        [
+         "STATUS_ERROR_FILLED",
+         "STATUS_ERROR_FILLED",
+         ""
+        ],
+        [
+         "STATUS_INFO",
+         "STATUS_INFO",
+         ""
+        ],
+        [
+         "STATUS_INFO_FILLED",
+         "STATUS_INFO_FILLED",
+         ""
+        ],
+        [
+         "STATUS_WARNING",
+         "STATUS_WARNING",
+         ""
+        ],
+        [
+         "STATUS_WARNING_FILLED",
+         "STATUS_WARNING_FILLED",
+         ""
+        ],
+        [
          "ADD",
          "ADD",
          ""
@@ -248711,6 +249296,36 @@
         [
          "QUESTION",
          "QUESTION",
+         ""
+        ],
+        [
+         "STATUS_ERROR",
+         "STATUS_ERROR",
+         ""
+        ],
+        [
+         "STATUS_ERROR_FILLED",
+         "STATUS_ERROR_FILLED",
+         ""
+        ],
+        [
+         "STATUS_INFO",
+         "STATUS_INFO",
+         ""
+        ],
+        [
+         "STATUS_INFO_FILLED",
+         "STATUS_INFO_FILLED",
+         ""
+        ],
+        [
+         "STATUS_WARNING",
+         "STATUS_WARNING",
+         ""
+        ],
+        [
+         "STATUS_WARNING_FILLED",
+         "STATUS_WARNING_FILLED",
          ""
         ],
         [
@@ -288402,6 +289017,36 @@
        ""
       ],
       [
+       "STATUS_ERROR",
+       "STATUS_ERROR",
+       ""
+      ],
+      [
+       "STATUS_ERROR_FILLED",
+       "STATUS_ERROR_FILLED",
+       ""
+      ],
+      [
+       "STATUS_INFO",
+       "STATUS_INFO",
+       ""
+      ],
+      [
+       "STATUS_INFO_FILLED",
+       "STATUS_INFO_FILLED",
+       ""
+      ],
+      [
+       "STATUS_WARNING",
+       "STATUS_WARNING",
+       ""
+      ],
+      [
+       "STATUS_WARNING_FILLED",
+       "STATUS_WARNING_FILLED",
+       ""
+      ],
+      [
        "ADD",
        "ADD",
        ""
@@ -299298,6 +299943,36 @@
          ""
         ],
         [
+         "STATUS_ERROR",
+         "STATUS_ERROR",
+         ""
+        ],
+        [
+         "STATUS_ERROR_FILLED",
+         "STATUS_ERROR_FILLED",
+         ""
+        ],
+        [
+         "STATUS_INFO",
+         "STATUS_INFO",
+         ""
+        ],
+        [
+         "STATUS_INFO_FILLED",
+         "STATUS_INFO_FILLED",
+         ""
+        ],
+        [
+         "STATUS_WARNING",
+         "STATUS_WARNING",
+         ""
+        ],
+        [
+         "STATUS_WARNING_FILLED",
+         "STATUS_WARNING_FILLED",
+         ""
+        ],
+        [
          "ADD",
          "ADD",
          ""
@@ -304598,6 +305273,36 @@
         [
          "QUESTION",
          "QUESTION",
+         ""
+        ],
+        [
+         "STATUS_ERROR",
+         "STATUS_ERROR",
+         ""
+        ],
+        [
+         "STATUS_ERROR_FILLED",
+         "STATUS_ERROR_FILLED",
+         ""
+        ],
+        [
+         "STATUS_INFO",
+         "STATUS_INFO",
+         ""
+        ],
+        [
+         "STATUS_INFO_FILLED",
+         "STATUS_INFO_FILLED",
+         ""
+        ],
+        [
+         "STATUS_WARNING",
+         "STATUS_WARNING",
+         ""
+        ],
+        [
+         "STATUS_WARNING_FILLED",
+         "STATUS_WARNING_FILLED",
          ""
         ],
         [
@@ -545391,7 +546096,7 @@
      "is_required": false,
      "is_never_none": false,
      "is_argument_optional": false,
-     "default_str": "'REMOTE'",
+     "default_str": "'LOCAL'",
      "fixed_type": null,
      "collection_srna": null,
      "is_enum_flag": false,

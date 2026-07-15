@@ -7,8 +7,8 @@
 #[cfg(test)]
 mod tests {
     use blr::blr_sys::bpy::types::{
-        Material, NodeSocketColor, ShaderNodeBackground, ShaderNodeBsdfPrincipled,
-        ShaderNodeTexImage, World,
+        Material, NodeSocketColor, NodeSocketFloatFactor, NodeSocketFloatFactorMethods,
+        ShaderNodeBackground, ShaderNodeBsdfPrincipled, ShaderNodeTexImage, World,
     };
     use blr::prelude::*;
     use blr::{error::BlError, NodeSocketFloat};
@@ -43,7 +43,7 @@ mod tests {
                 .find_node_of::<ShaderNodeBsdfPrincipled>(py)?;
             let roughness: f64 = bsdf
                 .input(py, "Roughness")?
-                .downcast::<NodeSocketFloat>(py)?
+                .downcast::<NodeSocketFloatFactor>(py)?
                 .default_value(py)?;
             assert!(
                 (roughness - 0.7).abs() < 1e-6,
@@ -185,7 +185,7 @@ mod tests {
                 .shader_node_tree(py)?
                 .find_node_of::<ShaderNodeBsdfPrincipled>(py)?
                 .input(py, "Metallic")?
-                .downcast::<NodeSocketFloat>(py)?
+                .downcast::<NodeSocketFloatFactor>(py)?
                 .default_value(py)?;
             assert!(
                 (metallic - 0.25).abs() < 1e-6,

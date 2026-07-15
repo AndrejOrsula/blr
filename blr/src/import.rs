@@ -40,7 +40,7 @@ pub trait BlendImport: Sized {
 
         Python::attach(|py| -> Result<()> {
             let kwargs = self.to_kwargs(py)?;
-            kwargs.set_item(intern!(py, "filepath"), filepath)?;
+            kwargs.set_item(intern!(py, "filepath"), bpy::filepath_arg(filepath)?)?;
             bpy::ops_call(py, module, operator, &kwargs)?;
             Ok(())
         })?;

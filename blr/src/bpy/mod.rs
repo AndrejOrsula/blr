@@ -19,6 +19,23 @@ pub use blr_sys::bpy::types::*;
 pub use context::evaluated_depsgraph_get;
 
 use pyo3::{intern, prelude::*, types::PyDict};
+use std::path::Path;
+
+/// Converts a filesystem path into the `str` a Blender operator's `filepath` argument requires.
+///
+/// Blender operator properties reject Python path-like objects — passing a `Path` straight
+/// through pyo3 yields a `PosixPath`, which the operator rejects with
+/// `"filepath expected a string type, not PosixPath"` — so the path must be handed over as a
+/// plain `str`. Errors if the path is not valid UTF-8 (consistent with this crate's other
+/// path handling).
+pub(crate) fn filepath_arg(path: &Path) -> crate::result::Result<&str> {
+    path.to_str().ok_or_else(|| {
+        crate::error::BlError::ValueError(format!(
+            "Filepath is not valid UTF-8: '{}'",
+            path.display()
+        ))
+    })
+}
 
 /// Calls a Blender operator `bpy.ops.<module>.<op>(**kwargs)` via dynamic attribute access.
 ///

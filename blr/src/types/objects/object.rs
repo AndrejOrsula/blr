@@ -20,7 +20,7 @@ use blr_sys::bpy::types::{
     BlendDataMethods, Bone, Camera, Collection, Constraint, Constraint_type, Depsgraph, IDMethods,
     Light, Light_type, Material, Mesh, Modifier, ModifierMethods, Modifier_type,
     NodesModifierMethods, Object, ObjectMethods, Object_mode, Object_rotation_mode, Object_type,
-    PoseBone, ShapeKey, VertexGroup, VertexGroups, VertexGroupsMethods, ViewLayerMethods,
+    PoseBone, ShapeKey, VertexGroup, ViewLayerMethods,
 };
 use blr_sys::PyObjectBase;
 use nalgebra::UnitQuaternion;
@@ -486,7 +486,18 @@ impl ObjectExt for Object {
         // The temporary mesh is owned by whichever object created it, so `to_mesh_clear` is called
         // on that same evaluated object.
         let evaluated = self.evaluated_get(py, depsgraph)?.downcast::<Object>(py)?;
-        let mesh = evaluated.to_mesh(py, preserve_all_data_layers, depsgraph)?;
+        // Bypass the generated `to_mesh`: Blender 5.2 made both `preserve_all_data_layers` and
+        // `depsgraph` keyword-only, so the generated positional call raises `TypeError`.
+        let kwargs = PyDict::new(py);
+        kwargs.set_item(
+            intern!(py, "preserve_all_data_layers"),
+            preserve_all_data_layers,
+        )?;
+        kwargs.set_item(intern!(py, "depsgraph"), depsgraph.bind(py))?;
+        let mesh: Mesh = evaluated
+            .bind(py)
+            .call_method(intern!(py, "to_mesh"), (), Some(&kwargs))?
+            .extract()?;
         let out = f(py, &mesh);
         // Always free the temporary mesh; a closure error outranks a clear error.
         let cleared = evaluated.to_mesh_clear(py).map(|_| ()).map_err(Into::into);
@@ -537,11 +548,18 @@ impl ObjectExt for Object {
     }
 
     fn add_vertex_group(&self, py: Python, name: &str) -> Result<VertexGroup> {
-        let groups = self
+        // Bypass the generated `VertexGroupsMethods::new`: Blender 5.2 made `name` keyword-only
+        // (`VertexGroups.new(name="Group")`), so the generated positional call raises `TypeError`.
+        // `obj.vertex_groups` also no longer passes `isinstance(_, bpy.types.VertexGroups)` in
+        // 5.2, so it can't be `extract`ed to the typed collection either — call `new` duck-typed
+        // on the raw attribute instead.
+        let kwargs = PyDict::new(py);
+        kwargs.set_item(intern!(py, "name"), name)?;
+        let group = self
             .bind(py)
             .getattr(intern!(py, "vertex_groups"))?
-            .extract::<VertexGroups>()?;
-        Ok(groups.new(py, name)?)
+            .call_method(intern!(py, "new"), (), Some(&kwargs))?;
+        Ok(group.extract()?)
     }
 
     fn vertex_group(&self, py: Python, name: &str) -> Result<Option<VertexGroup>> {
@@ -553,25 +571,30 @@ impl ObjectExt for Object {
     }
 
     fn remove_vertex_group(&self, py: Python, group: &VertexGroup) -> Result<()> {
-        let groups = self
-            .bind(py)
+        self.bind(py)
             .getattr(intern!(py, "vertex_groups"))?
-            .extract::<VertexGroups>()?;
-        groups.remove(py, group)?;
+            .call_method1(intern!(py, "remove"), (group.bind(py),))?;
         Ok(())
     }
 
     fn clear_vertex_groups(&self, py: Python) -> Result<()> {
-        let groups = self
-            .bind(py)
+        self.bind(py)
             .getattr(intern!(py, "vertex_groups"))?
-            .extract::<VertexGroups>()?;
-        groups.clear(py)?;
+            .call_method0(intern!(py, "clear"))?;
         Ok(())
     }
 
     fn add_shape_key(&self, py: Python, name: &str, from_mix: bool) -> Result<ShapeKey> {
-        Ok(self.shape_key_add(py, name, from_mix)?)
+        // Bypass the generated `shape_key_add`: Blender 5.2 made both `name` and `from_mix`
+        // keyword-only (`Object.shape_key_add(name="Key", from_mix=True)`), so the generated
+        // positional call raises `TypeError`.
+        let kwargs = PyDict::new(py);
+        kwargs.set_item(intern!(py, "name"), name)?;
+        kwargs.set_item(intern!(py, "from_mix"), from_mix)?;
+        let key = self
+            .bind(py)
+            .call_method(intern!(py, "shape_key_add"), (), Some(&kwargs))?;
+        Ok(key.extract()?)
     }
 
     fn shape_key(&self, py: Python, name: &str) -> Result<Option<ShapeKey>> {
