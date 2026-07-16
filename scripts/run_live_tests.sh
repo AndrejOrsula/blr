@@ -50,7 +50,7 @@ run_bin() {
 # mean "no ignored tests", never "failed to compile".
 echo "== live suite: compiling all test binaries =="
 cargo test -p blr --features python --no-run
-cargo test -p blr_sys --features python --test runtime_bpy --no-run
+cargo test -p blr_sys --features python --no-run
 
 # blr crate: discover and run every integration-test binary.
 shopt -s nullglob
@@ -74,9 +74,20 @@ if [[ "${found_any}" != true ]]; then
   exit 1
 fi
 
-# The `blr_sys` generated-bindings-vs-real-`bpy` proof (`runtime_bpy`). It lives in
-# the `blr_sys` package (not `blr`), and it is the one live target the embed-nopie
-# knob in `blr_sys/build.rs` already covers.
-run_bin blr_sys runtime_bpy
+# blr_sys crate: discover and run every integration-test binary the same way as `blr`
+# (the `runtime_bpy` generated-bindings-vs-real-`bpy` proof lives here, not in `blr`).
+# The embed-nopie knob in `blr_sys/build.rs` covers the whole package build, so any
+# blr_sys live test links the same way; a host-only file (e.g. the drift test)
+# enumerates no ignored tests and is skipped with a visible note.
+found_any_sys=false
+for path in blr_sys/tests/*.rs; do
+  found_any_sys=true
+  bin="$(basename "${path}" .rs)"
+  run_bin blr_sys "${bin}"
+done
+if [[ "${found_any_sys}" != true ]]; then
+  echo "ERROR: no test files found under blr_sys/tests/*.rs (wrong CWD or moved dir?)" >&2
+  exit 1
+fi
 
 echo "== live suite: all ignored tests passed =="

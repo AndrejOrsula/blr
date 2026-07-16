@@ -14,24 +14,41 @@ once per Blender release, and require a built `bpy` — not needed for normal `c
 Blender 5.2 has no published `bpy` wheel yet, so build the module from source in the
 toolchain container, then run the dumper with the bundled Python.
 
-```bash
-# 1. 5.2 worktree + precompiled libs (Git LFS submodule)
-git worktree add --detach ../blender-v5.2 v5.2.0
-( cd ../blender-v5.2 && python3 build_files/utils/make_update.py --no-blender )
+All paths below are anchored to a single **workspace root** `$WS` — the directory that
+contains this repository checkout (`$WS/blr`) alongside a sibling `external/` holding the
+(large, out-of-repo) Blender source and build tree. This is the layout the current pin was
+actually produced with; keep every command anchored to `$WS` so the paths stay consistent:
 
-# 2. build bpy in the gcc-14 container, run the dumper
-docker build -t blr-bpy-builder -f Dockerfile.blr .
-docker run --rm -v "$PWD/../..:/work" -w /work/external/blender-v5.2 blr-bpy-builder bash -c '
+```
+$WS/blr/                       ← this repository
+$WS/external/blender-v5.2/     ← Blender source at tag v5.2.0
+$WS/external/build_linux_bpy/  ← incremental `make bpy` output
+```
+
+```bash
+WS="$(cd "$(git rev-parse --show-toplevel)/.." && pwd)"   # parent of the repo checkout
+
+# 1. Blender 5.2 source at the pinned tag + precompiled libs (large; out of repo).
+#    `--branch v5.2.0 --depth 1` avoids cloning Blender's full history for a one-off dump.
+git clone --branch v5.2.0 --depth 1 \
+  https://projects.blender.org/blender/blender.git "$WS/external/blender-v5.2"
+( cd "$WS/external/blender-v5.2" && python3 build_files/utils/make_update.py --no-blender )
+
+# 2. build bpy in the gcc-14 container (mount $WS as /work), then run the dumper.
+( cd "$WS/blr/blr_sys" && docker build -t blr-bpy-builder -f tools/Dockerfile.blr . )
+docker run --rm -v "$WS:/work" -w /work/external/blender-v5.2 blr-bpy-builder bash -c '
   CC=gcc-14 CXX=g++-14 make bpy'
-docker run --rm -v "$PWD/../..:/work" -w /work blr-bpy-builder bash -c '
+docker run --rm -v "$WS:/work" -w /work blr-bpy-builder bash -c '
   BIN=/work/external/build_linux_bpy/bin
   PYBIN=/work/external/blender-v5.2/lib/linux_x64/python/bin/python3.13
   LD_LIBRARY_PATH="$BIN/lib:$BIN" PYTHONPATH="$BIN" "$PYBIN" \
     blr/blr_sys/tools/dump_rna.py blr/blr_sys/schema/rna_5_2.json'
 
-# 3. (optional) regenerate + self-check the generic IR
-python3 build_schema_ir.py ../schema/rna_5_2.json /tmp/schema_ir.json
+# 3. (optional) regenerate + self-check the generic IR.
+python3 "$WS/blr/blr_sys/tools/build_schema_ir.py" \
+  "$WS/blr/blr_sys/schema/rna_5_2.json" /tmp/schema_ir.json
 ```
 
 > Pinned to the **final 5.2.0 LTS release** (tag `v5.2.0`). Re-run this pipeline and the
-> drift check only when re-pinning to a newer Blender release.
+> drift check only when re-pinning to a newer Blender release, and dry-run it end to end
+> first — the paths above are anchored to `$WS` so they resolve regardless of your CWD.

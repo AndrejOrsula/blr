@@ -42,19 +42,16 @@ pub trait BlendExport: Sized {
     /// Exports the current scene to `filepath` using this exporter's configuration.
     ///
     /// If `filepath` has no extension, the canonical extension is appended automatically.
-    fn export(self, filepath: impl AsRef<Path>) -> Result<PathBuf> {
+    fn export(self, py: Python<'_>, filepath: impl AsRef<Path>) -> Result<PathBuf> {
         let filepath = self.check_export_filepath(filepath)?;
         let (module, operator) = self.operator()?;
 
-        Python::attach(|py| -> Result<()> {
-            let kwargs = self.to_kwargs(py)?;
-            kwargs.set_item(
-                intern!(py, "filepath"),
-                bpy::filepath_arg(filepath.as_path())?,
-            )?;
-            bpy::ops_call(py, module, operator, &kwargs)?;
-            Ok(())
-        })?;
+        let kwargs = self.to_kwargs(py)?;
+        kwargs.set_item(
+            intern!(py, "filepath"),
+            bpy::filepath_arg(filepath.as_path())?,
+        )?;
+        bpy::ops_call(py, module, operator, &kwargs)?;
 
         Ok(filepath)
     }
@@ -200,7 +197,7 @@ impl BlendExporter {
     enum_wrap_inner_fn! {
         {
             /// Exports the scene to `filepath`, dispatching to the wrapped exporter.
-            pub fn export(self, filepath: impl AsRef<Path>) -> Result<PathBuf>
+            pub fn export(self, py: Python<'_>, filepath: impl AsRef<Path>) -> Result<PathBuf>
         }
         for [
             Self::Abc, Self::Dae, Self::Fbx, Self::Gltf, Self::Obj,

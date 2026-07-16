@@ -338,7 +338,35 @@ impl ObjectPrimitivesExt for Object {
     }
 }
 
+/// Runs a `mesh.primitive_*_add` op against an existing mesh: resolve the parent object, enter
+/// its edit mode, run the op, then unconditionally return to Object mode (committing the bmesh
+/// edits). Shared body for every [`MeshPrimitivesExt`] method.
+fn add_primitive_in_edit_mode(
+    mesh: &Mesh,
+    py: Python,
+    op: &str,
+    kwargs: &Bound<'_, PyDict>,
+) -> Result<()> {
+    // Resolve the parent object before entering edit mode so we can exit it unconditionally.
+    let parent = mesh.find_parent_object(py)?.ok_or_else(|| {
+        BlError::ValueError(format!(
+            "Mesh '{}' has no parent object",
+            mesh.name(py).unwrap_or_default()
+        ))
+    })?;
+    mesh.set_edit_mode(py)?;
+    let result: Result<()> = bpy::ops_call(py, "mesh", op, kwargs)
+        .map(|_| ())
+        .map_err(Into::into);
+    // Always return to Object mode (commits bmesh edits); the op error outranks an exit error.
+    let exited = ObjectExt::set_mode(&parent, py, Object_mode::Object);
+    finish_with_cleanup(result, exited)
+}
+
 /// Adds mesh primitives to an existing mesh (entering the parent object's edit mode first).
+///
+/// Mirrors [`ObjectPrimitivesExt`]'s constructors one-for-one, but appends the primitive to the
+/// receiver's geometry instead of creating a new object.
 pub trait MeshPrimitivesExt: Sized {
     /// Adds a circle primitive to this mesh, entering the parent object's edit mode first.
     fn add_primitive_circle(
@@ -347,6 +375,20 @@ pub trait MeshPrimitivesExt: Sized {
         vertices: u32,
         radius: f64,
         fill_type: &str,
+        calc_uvs: bool,
+        location: [f64; 3],
+        rotation: [f64; 3],
+        scale: [f64; 3],
+    ) -> Result<()>;
+    /// Adds a cone primitive to this mesh, entering the parent object's edit mode first.
+    fn add_primitive_cone(
+        &self,
+        py: Python,
+        vertices: u32,
+        radius1: f64,
+        radius2: f64,
+        depth: f64,
+        end_fill_type: &str,
         calc_uvs: bool,
         location: [f64; 3],
         rotation: [f64; 3],
@@ -361,6 +403,77 @@ pub trait MeshPrimitivesExt: Sized {
         location: [f64; 3],
         rotation: [f64; 3],
         scale: [f64; 3],
+    ) -> Result<()>;
+    /// Adds a cylinder primitive to this mesh, entering the parent object's edit mode first.
+    fn add_primitive_cylinder(
+        &self,
+        py: Python,
+        vertices: u32,
+        radius: f64,
+        depth: f64,
+        end_fill_type: &str,
+        calc_uvs: bool,
+        location: [f64; 3],
+        rotation: [f64; 3],
+        scale: [f64; 3],
+    ) -> Result<()>;
+    /// Adds a grid primitive to this mesh, entering the parent object's edit mode first.
+    fn add_primitive_grid(
+        &self,
+        py: Python,
+        x_subdivisions: u32,
+        y_subdivisions: u32,
+        size: f64,
+        calc_uvs: bool,
+        location: [f64; 3],
+        rotation: [f64; 3],
+        scale: [f64; 3],
+    ) -> Result<()>;
+    /// Adds an icosphere primitive to this mesh, entering the parent object's edit mode first.
+    fn add_primitive_ico_sphere(
+        &self,
+        py: Python,
+        subdivisions: u32,
+        radius: f64,
+        calc_uvs: bool,
+        location: [f64; 3],
+        rotation: [f64; 3],
+        scale: [f64; 3],
+    ) -> Result<()>;
+    /// Adds a Suzanne (monkey) primitive to this mesh, entering the parent object's edit mode first.
+    fn add_primitive_monkey(
+        &self,
+        py: Python,
+        size: f64,
+        calc_uvs: bool,
+        location: [f64; 3],
+        rotation: [f64; 3],
+        scale: [f64; 3],
+    ) -> Result<()>;
+    /// Adds a plane primitive to this mesh, entering the parent object's edit mode first.
+    fn add_primitive_plane(
+        &self,
+        py: Python,
+        size: f64,
+        calc_uvs: bool,
+        location: [f64; 3],
+        rotation: [f64; 3],
+        scale: [f64; 3],
+    ) -> Result<()>;
+    /// Adds a torus primitive to this mesh, entering the parent object's edit mode first.
+    fn add_primitive_torus(
+        &self,
+        py: Python,
+        location: [f64; 3],
+        rotation: [f64; 3],
+        major_segments: u32,
+        minor_segments: u32,
+        mode: &str,
+        major_radius: f64,
+        minor_radius: f64,
+        abso_major_rad: f64,
+        abso_minor_rad: f64,
+        generate_uvs: bool,
     ) -> Result<()>;
     /// Adds a UV sphere primitive to this mesh, entering the parent object's edit mode first.
     fn add_primitive_uv_sphere(
@@ -388,25 +501,33 @@ impl MeshPrimitivesExt for Mesh {
         rotation: [f64; 3],
         scale: [f64; 3],
     ) -> Result<()> {
-        // Resolve the parent object before entering edit mode so we can exit it unconditionally.
-        let parent = self.find_parent_object(py)?.ok_or_else(|| {
-            BlError::ValueError(format!(
-                "Mesh '{}' has no parent object",
-                self.name(py).unwrap_or_default()
-            ))
-        })?;
-        self.set_edit_mode(py)?;
         let kwargs = kw!(py {
             "vertices": vertices, "radius": radius, "fill_type": fill_type,
             "calc_uvs": calc_uvs, "enter_editmode": false, "align": Alignment::World,
             "location": location, "rotation": rotation, "scale": scale,
         });
-        let result: Result<()> = bpy::ops_call(py, "mesh", "primitive_circle_add", &kwargs)
-            .map(|_| ())
-            .map_err(Into::into);
-        // Always return to Object mode (commits bmesh edits); the op error outranks an exit error.
-        let exited = ObjectExt::set_mode(&parent, py, Object_mode::Object);
-        finish_with_cleanup(result, exited)
+        add_primitive_in_edit_mode(self, py, "primitive_circle_add", &kwargs)
+    }
+
+    fn add_primitive_cone(
+        &self,
+        py: Python,
+        vertices: u32,
+        radius1: f64,
+        radius2: f64,
+        depth: f64,
+        end_fill_type: &str,
+        calc_uvs: bool,
+        location: [f64; 3],
+        rotation: [f64; 3],
+        scale: [f64; 3],
+    ) -> Result<()> {
+        let kwargs = kw!(py {
+            "vertices": vertices, "radius1": radius1, "radius2": radius2, "depth": depth,
+            "end_fill_type": end_fill_type, "calc_uvs": calc_uvs, "enter_editmode": false,
+            "align": Alignment::World, "location": location, "rotation": rotation, "scale": scale,
+        });
+        add_primitive_in_edit_mode(self, py, "primitive_cone_add", &kwargs)
     }
 
     fn add_primitive_cube(
@@ -418,24 +539,124 @@ impl MeshPrimitivesExt for Mesh {
         rotation: [f64; 3],
         scale: [f64; 3],
     ) -> Result<()> {
-        // Resolve the parent object before entering edit mode so we can exit it unconditionally.
-        let parent = self.find_parent_object(py)?.ok_or_else(|| {
-            BlError::ValueError(format!(
-                "Mesh '{}' has no parent object",
-                self.name(py).unwrap_or_default()
-            ))
-        })?;
-        self.set_edit_mode(py)?;
         let kwargs = kw!(py {
             "size": size, "calc_uvs": calc_uvs, "enter_editmode": false,
             "align": Alignment::World, "location": location, "rotation": rotation, "scale": scale,
         });
-        let result: Result<()> = bpy::ops_call(py, "mesh", "primitive_cube_add", &kwargs)
-            .map(|_| ())
-            .map_err(Into::into);
-        // Always return to Object mode (commits bmesh edits); the op error outranks an exit error.
-        let exited = ObjectExt::set_mode(&parent, py, Object_mode::Object);
-        finish_with_cleanup(result, exited)
+        add_primitive_in_edit_mode(self, py, "primitive_cube_add", &kwargs)
+    }
+
+    fn add_primitive_cylinder(
+        &self,
+        py: Python,
+        vertices: u32,
+        radius: f64,
+        depth: f64,
+        end_fill_type: &str,
+        calc_uvs: bool,
+        location: [f64; 3],
+        rotation: [f64; 3],
+        scale: [f64; 3],
+    ) -> Result<()> {
+        let kwargs = kw!(py {
+            "vertices": vertices, "radius": radius, "depth": depth, "end_fill_type": end_fill_type,
+            "calc_uvs": calc_uvs, "enter_editmode": false, "align": Alignment::World,
+            "location": location, "rotation": rotation, "scale": scale,
+        });
+        add_primitive_in_edit_mode(self, py, "primitive_cylinder_add", &kwargs)
+    }
+
+    fn add_primitive_grid(
+        &self,
+        py: Python,
+        x_subdivisions: u32,
+        y_subdivisions: u32,
+        size: f64,
+        calc_uvs: bool,
+        location: [f64; 3],
+        rotation: [f64; 3],
+        scale: [f64; 3],
+    ) -> Result<()> {
+        let kwargs = kw!(py {
+            "x_subdivisions": x_subdivisions, "y_subdivisions": y_subdivisions, "size": size,
+            "calc_uvs": calc_uvs, "enter_editmode": false, "align": Alignment::World,
+            "location": location, "rotation": rotation, "scale": scale,
+        });
+        add_primitive_in_edit_mode(self, py, "primitive_grid_add", &kwargs)
+    }
+
+    fn add_primitive_ico_sphere(
+        &self,
+        py: Python,
+        subdivisions: u32,
+        radius: f64,
+        calc_uvs: bool,
+        location: [f64; 3],
+        rotation: [f64; 3],
+        scale: [f64; 3],
+    ) -> Result<()> {
+        let kwargs = kw!(py {
+            "subdivisions": subdivisions, "radius": radius, "calc_uvs": calc_uvs,
+            "enter_editmode": false, "align": Alignment::World,
+            "location": location, "rotation": rotation, "scale": scale,
+        });
+        add_primitive_in_edit_mode(self, py, "primitive_ico_sphere_add", &kwargs)
+    }
+
+    fn add_primitive_monkey(
+        &self,
+        py: Python,
+        size: f64,
+        calc_uvs: bool,
+        location: [f64; 3],
+        rotation: [f64; 3],
+        scale: [f64; 3],
+    ) -> Result<()> {
+        let kwargs = kw!(py {
+            "size": size, "calc_uvs": calc_uvs, "enter_editmode": false,
+            "align": Alignment::World, "location": location, "rotation": rotation, "scale": scale,
+        });
+        add_primitive_in_edit_mode(self, py, "primitive_monkey_add", &kwargs)
+    }
+
+    fn add_primitive_plane(
+        &self,
+        py: Python,
+        size: f64,
+        calc_uvs: bool,
+        location: [f64; 3],
+        rotation: [f64; 3],
+        scale: [f64; 3],
+    ) -> Result<()> {
+        let kwargs = kw!(py {
+            "size": size, "calc_uvs": calc_uvs, "enter_editmode": false,
+            "align": Alignment::World, "location": location, "rotation": rotation, "scale": scale,
+        });
+        add_primitive_in_edit_mode(self, py, "primitive_plane_add", &kwargs)
+    }
+
+    fn add_primitive_torus(
+        &self,
+        py: Python,
+        location: [f64; 3],
+        rotation: [f64; 3],
+        major_segments: u32,
+        minor_segments: u32,
+        mode: &str,
+        major_radius: f64,
+        minor_radius: f64,
+        abso_major_rad: f64,
+        abso_minor_rad: f64,
+        generate_uvs: bool,
+    ) -> Result<()> {
+        let kwargs = kw!(py {
+            "align": Alignment::World, "location": location, "rotation": rotation,
+            "major_segments": major_segments, "minor_segments": minor_segments, "mode": mode,
+            "major_radius": major_radius, "minor_radius": minor_radius,
+            "abso_major_rad": abso_major_rad, "abso_minor_rad": abso_minor_rad,
+            "generate_uvs": generate_uvs,
+        });
+        add_primitive_in_edit_mode(self, py, "primitive_torus_add", &kwargs)
     }
 
     fn add_primitive_uv_sphere(
@@ -449,24 +670,11 @@ impl MeshPrimitivesExt for Mesh {
         rotation: [f64; 3],
         scale: [f64; 3],
     ) -> Result<()> {
-        // Resolve the parent object before entering edit mode so we can exit it unconditionally.
-        let parent = self.find_parent_object(py)?.ok_or_else(|| {
-            BlError::ValueError(format!(
-                "Mesh '{}' has no parent object",
-                self.name(py).unwrap_or_default()
-            ))
-        })?;
-        self.set_edit_mode(py)?;
         let kwargs = kw!(py {
             "segments": segments, "ring_count": ring_count, "radius": radius, "calc_uvs": calc_uvs,
             "enter_editmode": false, "align": Alignment::World,
             "location": location, "rotation": rotation, "scale": scale,
         });
-        let result: Result<()> = bpy::ops_call(py, "mesh", "primitive_uv_sphere_add", &kwargs)
-            .map(|_| ())
-            .map_err(Into::into);
-        // Always return to Object mode (commits bmesh edits); the op error outranks an exit error.
-        let exited = ObjectExt::set_mode(&parent, py, Object_mode::Object);
-        finish_with_cleanup(result, exited)
+        add_primitive_in_edit_mode(self, py, "primitive_uv_sphere_add", &kwargs)
     }
 }

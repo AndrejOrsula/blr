@@ -25,9 +25,9 @@ fn smoke_project(py: Python) -> BlResult<()> {
     let project = BlendProject::empty(py)?;
     let opened = BlendProject::open(py, "scene.blend")?;
     let _saved = opened.save(py, "out.blend")?;
-    opened.export(GltfExporter::default(), "out.glb")?;
-    opened.export_default("out.obj")?;
-    opened.import_default("in.obj")?;
+    opened.export(py, GltfExporter::default(), "out.glb")?;
+    opened.export_default(py, "out.obj")?;
+    opened.import_default(py, "in.obj")?;
     Ok(())
 }
 

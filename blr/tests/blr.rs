@@ -26,10 +26,51 @@ mod tests {
             thread_safety(py)?;
             parse_version(py)?;
             let blend = setup_scene(py)?;
-            export(&blend)?;
+            export(py, &blend)?;
             import_roundtrip(py)?;
+            project_open_and_default(py)?;
             Ok(())
         })
+    }
+
+    /// Round-trips a project through `save` + `open`, then loads factory settings via `Default` —
+    /// the only live coverage of `BlendProject::open` and `BlendProject::default` (every other
+    /// test uses `empty`). Runs last: `Default` loads the factory startup file, resetting the
+    /// scene.
+    fn project_open_and_default(py: Python) -> BlResult<()> {
+        // Save a project containing a distinctively-resolvable object.
+        let blend = BlendProject::empty(py)?;
+        let _cube = Object::new_mesh_primitive_cube(
+            py,
+            2.0,
+            true,
+            [0.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0],
+            [1.0, 1.0, 1.0],
+        )?;
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("roundtrip.blend");
+        blend.save(py, &path)?;
+
+        // Open it fresh; the saved object must come back by name.
+        let _opened = BlendProject::open(py, &path)?;
+        assert!(
+            Object::from_name(py, "Cube").is_ok(),
+            "opening the saved project restores its objects"
+        );
+
+        // `Default` loads the factory startup file (non-empty), which ships default objects.
+        let _factory = BlendProject::default();
+        let object_count = py
+            .import("bpy")?
+            .getattr("data")?
+            .getattr("objects")?
+            .len()?;
+        assert!(
+            object_count >= 1,
+            "factory settings load a non-empty scene (found {object_count})"
+        );
+        Ok(())
     }
 
     fn thread_safety(py: Python) -> BlResult<()> {
@@ -106,11 +147,11 @@ mod tests {
         )?;
         let dir = tempdir().unwrap();
         let filepath = dir.path().join("roundtrip.obj");
-        blend.export(ObjExporter::default(), &filepath)?;
+        blend.export(py, ObjExporter::default(), &filepath)?;
 
         // Act: a fresh empty scene, then extension-dispatched import of the just-written file.
         let reimported = BlendProject::empty(py)?;
-        reimported.import_default(&filepath)?;
+        reimported.import_default(py, &filepath)?;
 
         // Assert: the import produced at least one object.
         let object_count = py
@@ -125,20 +166,21 @@ mod tests {
         Ok(())
     }
 
-    fn export(blend: &BlendProject) -> BlResult<()> {
+    fn export(py: Python, blend: &BlendProject) -> BlResult<()> {
         // Act + Assert
-        export_default(blend)?;
-        export_default_from_extension(blend)?;
-        export_with_builder(blend)?;
-        export_invalid_filepath(blend);
-        export_removed_formats(blend);
+        export_default(py, blend)?;
+        export_default_from_extension(py, blend)?;
+        export_with_builder(py, blend)?;
+        export_invalid_filepath(py, blend);
+        export_removed_formats(py, blend);
 
-        fn export_default(blend: &BlendProject) -> BlResult<()> {
+        fn export_default(py: Python, blend: &BlendProject) -> BlResult<()> {
             // Arrange
             let tempdir = tempdir().unwrap();
             let dirpath = tempdir.path();
 
             fn test_with<T: BlendExport + Default>(
+                py: Python,
                 blend: &BlendProject,
                 dirpath: &Path,
             ) -> BlResult<()> {
@@ -147,28 +189,29 @@ mod tests {
                 let filepath = dirpath.join(format!("test.{}", exporter.extension()));
 
                 // Act
-                let result_filepath = blend.export(exporter, &filepath)?;
+                let result_filepath = blend.export(py, exporter, &filepath)?;
 
                 // Assert
                 assert_eq!(result_filepath, filepath);
                 Ok(())
             }
-            test_with::<AbcExporter>(blend, dirpath)?;
-            test_with::<FbxExporter>(blend, dirpath)?;
-            test_with::<GltfExporter>(blend, dirpath)?;
-            test_with::<ObjExporter>(blend, dirpath)?;
-            test_with::<PlyExporter>(blend, dirpath)?;
-            test_with::<StlExporter>(blend, dirpath)?;
-            test_with::<UsdExporter>(blend, dirpath)?;
+            test_with::<AbcExporter>(py, blend, dirpath)?;
+            test_with::<FbxExporter>(py, blend, dirpath)?;
+            test_with::<GltfExporter>(py, blend, dirpath)?;
+            test_with::<ObjExporter>(py, blend, dirpath)?;
+            test_with::<PlyExporter>(py, blend, dirpath)?;
+            test_with::<StlExporter>(py, blend, dirpath)?;
+            test_with::<UsdExporter>(py, blend, dirpath)?;
             Ok(())
         }
 
-        fn export_default_from_extension(blend: &BlendProject) -> BlResult<()> {
+        fn export_default_from_extension(py: Python, blend: &BlendProject) -> BlResult<()> {
             // Arrange
             let tempdir = tempdir().unwrap();
             let dirpath = tempdir.path();
 
             fn test_with<T: BlendExport + Default>(
+                py: Python,
                 blend: &BlendProject,
                 dirpath: &Path,
             ) -> BlResult<()> {
@@ -176,23 +219,23 @@ mod tests {
                 let filepath = dirpath.join(format!("test.{}", T::EXTENSIONS[0]));
 
                 // Act
-                let result_filepath = blend.export_default(&filepath)?;
+                let result_filepath = blend.export_default(py, &filepath)?;
 
                 // Assert
                 assert_eq!(result_filepath, filepath);
                 Ok(())
             }
-            test_with::<AbcExporter>(blend, dirpath)?;
-            test_with::<FbxExporter>(blend, dirpath)?;
-            test_with::<GltfExporter>(blend, dirpath)?;
-            test_with::<ObjExporter>(blend, dirpath)?;
-            test_with::<PlyExporter>(blend, dirpath)?;
-            test_with::<StlExporter>(blend, dirpath)?;
-            test_with::<UsdExporter>(blend, dirpath)?;
+            test_with::<AbcExporter>(py, blend, dirpath)?;
+            test_with::<FbxExporter>(py, blend, dirpath)?;
+            test_with::<GltfExporter>(py, blend, dirpath)?;
+            test_with::<ObjExporter>(py, blend, dirpath)?;
+            test_with::<PlyExporter>(py, blend, dirpath)?;
+            test_with::<StlExporter>(py, blend, dirpath)?;
+            test_with::<UsdExporter>(py, blend, dirpath)?;
             Ok(())
         }
 
-        fn export_with_builder(blend: &BlendProject) -> BlResult<()> {
+        fn export_with_builder(py: Python, blend: &BlendProject) -> BlResult<()> {
             // Arrange
             let tempdir = tempdir().unwrap();
             let dirpath = tempdir.path();
@@ -205,7 +248,7 @@ mod tests {
                     let ext = exporter.extension().to_string();
 
                     // Act
-                    let result_filepath = blend.export(exporter, &filepath)?;
+                    let result_filepath = blend.export(py, exporter, &filepath)?;
 
                     // Assert
                     assert_eq!(
@@ -224,39 +267,39 @@ mod tests {
             Ok(())
         }
 
-        fn export_invalid_filepath(blend: &BlendProject) {
+        fn export_invalid_filepath(py: Python, blend: &BlendProject) {
             // Arrange
             let dir = tempdir().unwrap();
             let dirpath = dir.path();
 
             // Act + Assert (invalid filepath - existing directory)
-            let result = blend.export(StlExporter::default(), dirpath);
+            let result = blend.export(py, StlExporter::default(), dirpath);
             assert!(result.is_err());
 
             // Act + Assert (invalid filepath - invalid extension)
-            let result = blend.export(ObjExporter::default(), dirpath.join("test.stl"));
+            let result = blend.export(py, ObjExporter::default(), dirpath.join("test.stl"));
             assert!(result.is_err());
 
             // Act + Assert (invalid filepath - unsupported extension)
-            let result = blend.export_default(dirpath.join("test.txt"));
+            let result = blend.export_default(py, dirpath.join("test.txt"));
             assert!(result.is_err());
 
             // Act + Assert (invalid filepath - no extension)
-            let result = blend.export_default(dirpath.join("test"));
+            let result = blend.export_default(py, dirpath.join("test"));
             assert!(result.is_err());
         }
 
         /// COLLADA (.dae) and X3D (.x3d) were removed in Blender 5.2; their exporters must
         /// report the format as unsupported instead of writing a file.
-        fn export_removed_formats(blend: &BlendProject) {
+        fn export_removed_formats(py: Python, blend: &BlendProject) {
             let dir = tempdir().unwrap();
             let dirpath = dir.path();
 
             assert!(blend
-                .export(DaeExporter::default(), dirpath.join("test.dae"))
+                .export(py, DaeExporter::default(), dirpath.join("test.dae"))
                 .is_err());
             assert!(blend
-                .export(X3dExporter::default(), dirpath.join("test.x3d"))
+                .export(py, X3dExporter::default(), dirpath.join("test.x3d"))
                 .is_err());
         }
 

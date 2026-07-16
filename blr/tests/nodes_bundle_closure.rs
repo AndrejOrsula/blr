@@ -27,10 +27,10 @@ mod tests {
 
             // Add the first item and read it back IMMEDIATELY, before any further mutation of
             // `bundle_items`: on Blender 5.2, item storage reallocates on every `new`, so a
-            // handle returned by an earlier `add_item` dangles once another item is added (or
+            // handle returned by an earlier `add_bundle_item` dangles once another item is added (or
             // removed/cleared/moved) on the SAME collection — reading it afterwards can SIGSEGV
             // the process (see the `items` module docs).
-            let geo = combine.add_item(py, SocketItemType::Geometry, "geo")?;
+            let geo = combine.add_bundle_item(py, SocketItemType::Geometry, "geo")?;
 
             // Typed read-back through the shared vocabulary.
             assert_eq!(
@@ -49,8 +49,8 @@ mod tests {
             );
 
             // Add the remaining items; `geo` must not be read again past this point.
-            combine.add_item(py, SocketItemType::Float, "scale")?;
-            combine.add_item(py, SocketItemType::Boolean, "flag")?;
+            combine.add_bundle_item(py, SocketItemType::Float, "scale")?;
+            combine.add_bundle_item(py, SocketItemType::Boolean, "flag")?;
             assert_eq!(combine.bundle_items(py)?.len(py)?, 3);
 
             // The items materialize as node input sockets.
@@ -58,7 +58,7 @@ mod tests {
             combine.input(py, "scale")?;
 
             // move: "flag" from index 2 to 0.
-            combine.move_item(py, 2, 0)?;
+            combine.move_bundle_item(py, 2, 0)?;
             let first = combine
                 .bundle_items(py)?
                 .get(py, 0)?
@@ -67,39 +67,39 @@ mod tests {
 
             // remove + clear: re-fetch the item to remove from the collection after the move
             // rather than reusing a handle returned before it (same dangling-reference hazard).
-            combine.remove_item(py, &first)?;
+            combine.remove_bundle_item(py, &first)?;
             assert_eq!(combine.bundle_items(py)?.len(py)?, 2);
-            combine.clear_items(py)?;
+            combine.clear_bundle_items(py)?;
             assert_eq!(combine.bundle_items(py)?.len(py)?, 0);
 
             // Separate side: same grammar, items become OUTPUT sockets. A different collection
             // on a different node, so none of this touches `combine`'s (already-cleared) items.
             let separate = tree.add_node::<NodeSeparateBundle>(py)?;
-            separate.add_item(py, SocketItemType::Geometry, "geo")?;
+            separate.add_bundle_item(py, SocketItemType::Geometry, "geo")?;
             separate.output(py, "geo")?;
 
-            separate.add_item(py, SocketItemType::Float, "scale")?;
-            separate.add_item(py, SocketItemType::Boolean, "flag")?;
+            separate.add_bundle_item(py, SocketItemType::Float, "scale")?;
+            separate.add_bundle_item(py, SocketItemType::Boolean, "flag")?;
             assert_eq!(separate.bundle_items(py)?.len(py)?, 3);
 
             // move: "flag" (index 2) to index 0.
-            separate.move_item(py, 2, 0)?;
+            separate.move_bundle_item(py, 2, 0)?;
             let sep_first = separate
                 .bundle_items(py)?
                 .get(py, 0)?
                 .expect("index 0 present after move");
             assert_eq!(sep_first.name(py)?, "flag");
 
-            // remove_item_at: the handle-free removal path (no live handle needed).
-            separate.remove_item_at(py, 0)?;
+            // remove_bundle_item_at: the handle-free removal path (no live handle needed).
+            separate.remove_bundle_item_at(py, 0)?;
             assert_eq!(separate.bundle_items(py)?.len(py)?, 2);
             let sep_remaining = separate
                 .bundle_items(py)?
                 .get(py, 0)?
-                .expect("index 0 present after remove_item_at");
+                .expect("index 0 present after remove_bundle_item_at");
             assert_eq!(sep_remaining.name(py)?, "geo");
 
-            separate.clear_items(py)?;
+            separate.clear_bundle_items(py)?;
             assert_eq!(separate.bundle_items(py)?.len(py)?, 0);
             Ok(())
         })
@@ -196,28 +196,28 @@ mod tests {
 
             // Closure-to-list items (extra read-only identifier field).
             let to_list = tree.add_node::<GeometryNodeClosureToList>(py)?;
-            let li = to_list.add_item(py, SocketItemType::Float, "value")?;
+            let li = to_list.add_list_item(py, SocketItemType::Float, "value")?;
             let _identifier: i64 = li.identifier(py)?;
             assert_eq!(to_list.list_items(py)?.len(py)?, 1);
 
             // Add two more items, then exercise move/remove_at before the final clear.
-            to_list.add_item(py, SocketItemType::Int, "count")?;
-            to_list.add_item(py, SocketItemType::Boolean, "flag")?;
+            to_list.add_list_item(py, SocketItemType::Int, "count")?;
+            to_list.add_list_item(py, SocketItemType::Boolean, "flag")?;
             assert_eq!(to_list.list_items(py)?.len(py)?, 3);
 
             // move: "flag" (index 2) to index 0.
-            to_list.move_item(py, 2, 0)?;
+            to_list.move_list_item(py, 2, 0)?;
             let to_list_first = to_list
                 .list_items(py)?
                 .get(py, 0)?
                 .expect("index 0 present after move");
             assert_eq!(to_list_first.name(py)?, "flag");
 
-            // remove_item_at: the handle-free removal path (no live handle needed).
-            to_list.remove_item_at(py, 0)?;
+            // remove_list_item_at: the handle-free removal path (no live handle needed).
+            to_list.remove_list_item_at(py, 0)?;
             assert_eq!(to_list.list_items(py)?.len(py)?, 2);
 
-            to_list.clear_items(py)?;
+            to_list.clear_list_items(py)?;
             assert_eq!(to_list.list_items(py)?.len(py)?, 0);
 
             // Nested socket types: closures/bundles nest inside signatures.
@@ -264,9 +264,9 @@ mod tests {
 
             // Pack the geometry through a bundle round-trip.
             let combine = tree.add_node::<NodeCombineBundle>(py)?;
-            combine.add_item(py, SocketItemType::Geometry, "geo")?;
+            combine.add_bundle_item(py, SocketItemType::Geometry, "geo")?;
             let separate = tree.add_node::<NodeSeparateBundle>(py)?;
-            separate.add_item(py, SocketItemType::Geometry, "geo")?;
+            separate.add_bundle_item(py, SocketItemType::Geometry, "geo")?;
             tree.link(py, &group_in, "Geometry", &combine, "geo")?;
             tree.link(py, &combine, "Bundle", &separate, "Bundle")?;
 

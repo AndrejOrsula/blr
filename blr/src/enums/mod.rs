@@ -6,17 +6,11 @@
 //! operator-argument convenience enums (not 1:1 with RNA) remain here.
 
 pub mod alignment;
-pub mod axis_xyz;
 pub mod direction_xyz;
-pub mod dtype;
 pub mod origin_center;
 pub mod origin_type;
-pub mod render_variant;
 
 pub use alignment::Alignment;
-pub use axis_xyz::AxisXYZ;
 pub use direction_xyz::{AxisEnum, DirectionXYZ};
-pub use dtype::Dtype;
 pub use origin_center::OriginCenter;
 pub use origin_type::OriginType;
-pub use render_variant::RenderVariant;

@@ -70,7 +70,7 @@ fn main() -> BlResult<()> {
         let _active: Option<Object> = bpy::context_manifest::active_object(py)?;
 
         // Export to glTF and save the project.
-        project.export(GltfExporter::default(), "scene.glb")?;
+        project.export(py, GltfExporter::default(), "scene.glb")?;
         project.save(py, "scene.blend")?;
         Ok(())
     })

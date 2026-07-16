@@ -138,8 +138,13 @@ impl BlendProject {
     ///
     /// Returns an error if the given `filepath` is not valid.
     /// Furthermore, exceptions from the Python API of Blender are propagated.
-    pub fn import<E: BlendImport>(&self, importer: E, filepath: impl AsRef<Path>) -> Result<()> {
-        importer.import(filepath)
+    pub fn import<E: BlendImport>(
+        &self,
+        py: Python<'_>,
+        importer: E,
+        filepath: impl AsRef<Path>,
+    ) -> Result<()> {
+        importer.import(py, filepath)
     }
 
     /// Imports an asset into the current Blender project from a given `filepath`. The importer is
@@ -154,8 +159,8 @@ impl BlendProject {
     /// Returns an error if the given `filepath` is not valid or if it cannot be mapped to a
     /// supported importer.
     /// Furthermore, exceptions from the Python API of Blender are propagated.
-    pub fn import_default(&self, filepath: impl AsRef<Path>) -> Result<()> {
-        BlendImporter::from_filepath_extension(&filepath)?.import(&filepath)
+    pub fn import_default(&self, py: Python<'_>, filepath: impl AsRef<Path>) -> Result<()> {
+        BlendImporter::from_filepath_extension(&filepath)?.import(py, &filepath)
     }
 
     /// Exports the current Blender project to a given `filepath` using a given `exporter`.
@@ -171,10 +176,11 @@ impl BlendProject {
     /// Furthermore, exceptions from the Python API of Blender are propagated.
     pub fn export<E: BlendExport>(
         &self,
+        py: Python<'_>,
         exporter: E,
         filepath: impl AsRef<Path>,
     ) -> Result<PathBuf> {
-        exporter.export(filepath)
+        exporter.export(py, filepath)
     }
 
     /// Exports the current Blender project to a given `filepath`. The exporter is determined
@@ -189,8 +195,8 @@ impl BlendProject {
     /// Returns an error if the given `filepath` is not valid or if it cannot be mapped to a
     /// supported exporter.
     /// Furthermore, exceptions from the Python API of Blender are propagated.
-    pub fn export_default(&self, filepath: impl AsRef<Path>) -> Result<PathBuf> {
-        BlendExporter::from_filepath_extension(&filepath)?.export(&filepath)
+    pub fn export_default(&self, py: Python<'_>, filepath: impl AsRef<Path>) -> Result<PathBuf> {
+        BlendExporter::from_filepath_extension(&filepath)?.export(py, &filepath)
     }
 
     fn check_save_filepath(filepath: impl AsRef<Path>) -> Result<PathBuf> {

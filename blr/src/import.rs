@@ -33,17 +33,14 @@ pub trait BlendImport: Sized {
     fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>>;
 
     /// Imports from `filepath` using this importer's configuration.
-    fn import(self, filepath: impl AsRef<Path>) -> Result<()> {
+    fn import(self, py: Python<'_>, filepath: impl AsRef<Path>) -> Result<()> {
         let filepath = filepath.as_ref();
         self.check_import_filepath(filepath)?;
         let (module, operator) = self.operator()?;
 
-        Python::attach(|py| -> Result<()> {
-            let kwargs = self.to_kwargs(py)?;
-            kwargs.set_item(intern!(py, "filepath"), bpy::filepath_arg(filepath)?)?;
-            bpy::ops_call(py, module, operator, &kwargs)?;
-            Ok(())
-        })?;
+        let kwargs = self.to_kwargs(py)?;
+        kwargs.set_item(intern!(py, "filepath"), bpy::filepath_arg(filepath)?)?;
+        bpy::ops_call(py, module, operator, &kwargs)?;
 
         Ok(())
     }
@@ -178,7 +175,7 @@ impl BlendImporter {
     enum_wrap_inner_fn! {
         {
             /// Imports from `filepath`, dispatching to the wrapped importer.
-            pub fn import(self, filepath: impl AsRef<Path>) -> Result<()>
+            pub fn import(self, py: Python<'_>, filepath: impl AsRef<Path>) -> Result<()>
         }
         for [
             Self::Abc, Self::Dae, Self::Fbx, Self::Gltf, Self::Obj,

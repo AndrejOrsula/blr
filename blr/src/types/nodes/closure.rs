@@ -355,26 +355,26 @@ pub trait GeometryNodeClosureToListExt {
     ///
     /// The returned item is valid only until the next mutation of this collection — see [the
     /// items module](super::items) for the validity rules.
-    fn add_item(
+    fn add_list_item(
         &self,
         py: Python<'_>,
         socket_type: SocketItemType,
         name: &str,
     ) -> Result<GeometryNodeClosureToListItem>;
     /// Removes `item` (`list_items.remove`).
-    fn remove_item(&self, py: Python<'_>, item: &GeometryNodeClosureToListItem) -> Result<()>;
+    fn remove_list_item(&self, py: Python<'_>, item: &GeometryNodeClosureToListItem) -> Result<()>;
     /// Removes the item at `index` (fetches a fresh handle via `list_items[index]`); the
     /// handle-free removal path — see [the items module](super::items) for why this matters when
     /// no live item handle exists.
-    fn remove_item_at(&self, py: Python<'_>, index: usize) -> Result<()>;
+    fn remove_list_item_at(&self, py: Python<'_>, index: usize) -> Result<()>;
     /// Removes all items (`list_items.clear`).
-    fn clear_items(&self, py: Python<'_>) -> Result<()>;
+    fn clear_list_items(&self, py: Python<'_>) -> Result<()>;
     /// Moves the item at `from_index` to `to_index` (`list_items.move`).
-    fn move_item(&self, py: Python<'_>, from_index: usize, to_index: usize) -> Result<()>;
+    fn move_list_item(&self, py: Python<'_>, from_index: usize, to_index: usize) -> Result<()>;
 }
 
 impl<T: GeometryNodeClosureToListMethods> GeometryNodeClosureToListExt for T {
-    fn add_item(
+    fn add_list_item(
         &self,
         py: Python<'_>,
         socket_type: SocketItemType,
@@ -389,19 +389,19 @@ impl<T: GeometryNodeClosureToListMethods> GeometryNodeClosureToListExt for T {
         )
     }
 
-    fn remove_item(&self, py: Python<'_>, item: &GeometryNodeClosureToListItem) -> Result<()> {
+    fn remove_list_item(&self, py: Python<'_>, item: &GeometryNodeClosureToListItem) -> Result<()> {
         items_remove(self.__pyo3_obj().bind(py), py, "list_items", item.bind(py))
     }
 
-    fn remove_item_at(&self, py: Python<'_>, index: usize) -> Result<()> {
+    fn remove_list_item_at(&self, py: Python<'_>, index: usize) -> Result<()> {
         items_remove_at(self.__pyo3_obj().bind(py), py, "list_items", index)
     }
 
-    fn clear_items(&self, py: Python<'_>) -> Result<()> {
+    fn clear_list_items(&self, py: Python<'_>) -> Result<()> {
         items_clear(self.__pyo3_obj().bind(py), py, "list_items")
     }
 
-    fn move_item(&self, py: Python<'_>, from_index: usize, to_index: usize) -> Result<()> {
+    fn move_list_item(&self, py: Python<'_>, from_index: usize, to_index: usize) -> Result<()> {
         items_move(
             self.__pyo3_obj().bind(py),
             py,
