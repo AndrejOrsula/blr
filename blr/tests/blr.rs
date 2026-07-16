@@ -10,7 +10,7 @@ mod tests {
         prelude::*,
         BlResult, Object,
     };
-    use pyo3::Python;
+    use pyo3::{prelude::PyAnyMethods, Python};
     use std::path::Path;
     use tempfile::tempdir;
 
@@ -27,6 +27,7 @@ mod tests {
             parse_version(py)?;
             let blend = setup_scene(py)?;
             export(&blend)?;
+            import_roundtrip(py)?;
             Ok(())
         })
     }
@@ -87,6 +88,41 @@ mod tests {
         )?;
 
         Ok(blend)
+    }
+
+    /// Exports a primitive to OBJ, then re-imports it into a fresh scene through the
+    /// extension-based dispatch — exercising the import path and its filepath validation, which
+    /// the rest of the live suite never touches.
+    fn import_roundtrip(py: Python) -> BlResult<()> {
+        // Arrange: a scene with a single cube, written to a temporary `.obj`.
+        let blend = BlendProject::empty(py)?;
+        let _cube = Object::new_mesh_primitive_cube(
+            py,
+            1.0,
+            true,
+            [0.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0],
+            [1.0, 1.0, 1.0],
+        )?;
+        let dir = tempdir().unwrap();
+        let filepath = dir.path().join("roundtrip.obj");
+        blend.export(ObjExporter::default(), &filepath)?;
+
+        // Act: a fresh empty scene, then extension-dispatched import of the just-written file.
+        let reimported = BlendProject::empty(py)?;
+        reimported.import_default(&filepath)?;
+
+        // Assert: the import produced at least one object.
+        let object_count = py
+            .import("bpy")?
+            .getattr("data")?
+            .getattr("objects")?
+            .len()?;
+        assert!(
+            object_count >= 1,
+            "extension-dispatched OBJ import must add at least one object (found {object_count})"
+        );
+        Ok(())
     }
 
     fn export(blend: &BlendProject) -> BlResult<()> {

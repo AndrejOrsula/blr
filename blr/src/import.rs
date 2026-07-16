@@ -48,7 +48,15 @@ pub trait BlendImport: Sized {
         Ok(())
     }
 
-    /// Validates that `filepath` points to an existing file; called internally by [`import`](Self::import).
+    /// Validates that `filepath` points to an existing file whose extension (if present) this
+    /// importer recognizes; called internally by [`import`](Self::import).
+    ///
+    /// Like [`BlendExport::check_export_filepath`](crate::export::BlendExport::check_export_filepath)
+    /// this guards against handing a wrong-format file to the Blender operator (e.g. an
+    /// [`AbcImporter`] pointed at a `.obj`). It differs in shape, not just direction: a *present*
+    /// extension outside the importer's family is rejected, but — unlike the export side, which
+    /// infers and appends a canonical extension — an extensionless path is allowed through, since
+    /// the importer type has already been chosen explicitly by the caller.
     fn check_import_filepath(&self, filepath: impl AsRef<Path>) -> Result<()> {
         let filepath = filepath.as_ref();
         if !filepath.is_file() {
@@ -58,7 +66,27 @@ pub trait BlendImport: Sized {
             )));
         }
 
-        Ok(())
+        match filepath.extension() {
+            Some(ext) => {
+                let ext = ext.to_str().ok_or_else(|| {
+                    BlError::ValueError(format!(
+                        "File extension is not valid UTF-8: '{}'",
+                        filepath.display()
+                    ))
+                })?;
+                if Self::EXTENSIONS.iter().any(|e| e.eq_ignore_ascii_case(ext)) {
+                    Ok(())
+                } else {
+                    Err(BlError::ValueError(format!(
+                        "Invalid file extension (expected one of: {expected:?}, actual: '{ext}')",
+                        expected = Self::EXTENSIONS,
+                    )))
+                }
+            }
+            // No extension: the importer was chosen explicitly, so there is nothing to infer and
+            // nothing to contradict — let the Blender operator attempt it.
+            None => Ok(()),
+        }
     }
 }
 
@@ -482,7 +510,10 @@ impl Default for ObjImporter {
 }
 
 impl BlendImport for ObjImporter {
-    const EXTENSIONS: &'static [&'static str] = &["obj", "mtl"];
+    // Only `.obj` is an importable scene; `.mtl` is a companion material file consumed *by* an
+    // OBJ import, never imported on its own. Listing it here would make auto-dispatch route a
+    // `.mtl` path to `wm.obj_import(filepath=<.mtl>)`.
+    const EXTENSIONS: &'static [&'static str] = &["obj"];
 
     fn operator(&self) -> Result<(&'static str, &'static str)> {
         Ok(("wm", "obj_import"))

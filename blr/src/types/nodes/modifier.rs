@@ -193,8 +193,21 @@ impl NodesModifierExt for NodesModifier {
         let item = input_item(self, py, key)?;
         // Force VALUE mode so the written value is authoritative even if the input was previously
         // switched to ATTRIBUTE (a value write alone is silently ignored in ATTRIBUTE mode).
+        //
+        // The `type` flip is committed before the `value` write, so if that write fails (e.g. a
+        // type-mismatched value) the flip must be rolled back — otherwise a failed call would
+        // silently discard the input's prior ATTRIBUTE binding. Capture the prior mode/binding
+        // first and best-effort restore both if the value write errors.
+        let previous_type = item.getattr(intern!(py, "type"))?;
+        let previous_attribute = item.getattr(intern!(py, "attribute_name")).ok();
         item.setattr(intern!(py, "type"), "VALUE")?;
-        item.setattr(intern!(py, "value"), value)?;
+        if let Err(err) = item.setattr(intern!(py, "value"), value) {
+            let _ = item.setattr(intern!(py, "type"), &previous_type);
+            if let Some(previous_attribute) = previous_attribute {
+                let _ = item.setattr(intern!(py, "attribute_name"), &previous_attribute);
+            }
+            return Err(err.into());
+        }
         tag_owner(self, py)
     }
 

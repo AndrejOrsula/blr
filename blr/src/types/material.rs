@@ -32,6 +32,10 @@ fn texture_path(image_path: &Path) -> Result<&str> {
 /// Loads an image from `path` into `bpy.data.images`. `data` marks a non-color data map
 /// (roughness/normal/etc.), which must be read linearly, so its colorspace is set to "Non-Color".
 fn load_image<'py>(py: Python<'py>, path: &str, data: bool) -> Result<Bound<'py, PyAny>> {
+    // Intentionally NOT `check_existing=true`: this loader assigns colorspace per role (the `data`
+    // flag flips it to "Non-Color"), so reusing one datablock for the same path across different
+    // roles would cross-contaminate colorspace. Distinct datablocks are required for correctness
+    // here; safe role-aware reuse is a tracked future enhancement.
     let image = py
         .import(intern!(py, "bpy"))?
         .getattr(intern!(py, "data"))?

@@ -260,6 +260,24 @@ mod tests {
                 "attribute name round-trips"
             );
 
+            // A value write that fails (a vector into a scalar Float input) must NOT leave the
+            // mode flipped to VALUE: the input's ATTRIBUTE binding has to survive intact.
+            assert!(
+                modifier
+                    .set_input(py, "Density", [1.0_f64, 2.0, 3.0])
+                    .is_err(),
+                "writing a vector value to a scalar Float input must fail"
+            );
+            assert!(
+                modifier.input_uses_attribute(py, "Density")?,
+                "a failed set_input must restore ATTRIBUTE mode, not leave it flipped to VALUE"
+            );
+            assert_eq!(
+                modifier.input_attribute(py, "Density")?,
+                Some("my_density".to_string()),
+                "the attribute binding must survive a failed value write"
+            );
+
             // set_input flips the input back to VALUE mode and the value takes effect.
             modifier.set_input(py, "Density", 1.5)?;
             assert!(

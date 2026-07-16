@@ -85,6 +85,9 @@ pub trait BlendExport: Sized {
                         filepath.display()
                     ))
                 })?;
+                // Family membership (not an exact match against `self.extension()`): formats like
+                // USD select an ASCII/binary/zip sub-format *from* the extension, so every
+                // extension in `EXTENSIONS` is a legitimate target for the same exporter.
                 if Self::EXTENSIONS.iter().any(|e| e.eq_ignore_ascii_case(ext)) {
                     Ok(filepath.into())
                 } else {
@@ -214,7 +217,9 @@ operator_config! {
 pub struct AbcExporter {
     /// First frame to export; pass `i32::MIN` to inherit the scene start frame.
     pub start: i32,
-    /// Last frame to export; pass `i32::MAX` to inherit the scene end frame.
+    /// Last frame to export; pass `i32::MIN` to inherit the scene end frame (Blender's
+    /// `alembic_export` uses the same `INT_MIN` sentinel for both frame bounds, which is why
+    /// [`AbcExporter::default`] leaves both at `i32::MIN`).
     pub end: i32,
     /// Transform samples per frame (subframe precision for object transforms).
     pub xsamples: u32,

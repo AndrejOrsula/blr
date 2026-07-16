@@ -22,6 +22,19 @@ All notable changes to this project are documented here. The format is based on
 
 - Generated coverage of the `bpy` type/operator surface (`blr_sys`), plus hand ergonomics
   for objects, meshes, curves/text, modifiers/constraints, scenes, materials, and `bmesh`.
+- Datablock and ID ergonomics: custom ID properties (`IdExt`), typed collection membership
+  (`CollectionExt`), and `.blend` library linking/appending of objects, collections,
+  materials, and node groups via `BlendProject`.
+- Mesh data ergonomics: named mesh attributes (`MeshAttributeExt`), evaluated-geometry
+  readback (`ObjectExt::evaluated_mesh`/`with_evaluated_mesh` plus `MeshGeometryExt`
+  positions/normals/triangles/polygon indices), vertex groups (`VertexGroupExt`), and shape
+  keys (`ShapeKeyExt`).
+- Image datablock ergonomics (`ImageExt`): create/load/lookup with existing-datablock reuse,
+  plus pixel read/write, resize, and save-as.
+- Armature ergonomics: rest-pose bone construction (`ObjectExt::new_armature`/`add_bones`)
+  and pose-bone transform access (`PoseBoneExt`).
+- Physics authoring (`ObjectPhysicsExt`): rigid bodies (with constraints and world),
+  force fields, cloth/collision/soft-body, fluid, and particle systems.
 - Typed node-graph ergonomics: geometry/shader/compositor/texture trees, nested node
   groups, `NodesModifier` value/attribute inputs, interface attribute hints, and the
   geometry-nodes bake API (static bakes + simulation zones).

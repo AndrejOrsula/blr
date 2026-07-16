@@ -49,6 +49,11 @@ impl WorldExt for World {
             ))
         })?;
         let tree = self.shader_node_tree(py)?;
+        // Intentionally NOT `check_existing=true`: image colorspace is assigned per role (see
+        // `material.rs`'s `load_image`), so reusing one datablock for a path already loaded in a
+        // different role would let a later "Non-Color" assignment corrupt an earlier sRGB texture
+        // that shares the path. Distinct datablocks are required for correctness; safe role-aware
+        // reuse is a tracked future enhancement.
         let image = py
             .import(intern!(py, "bpy"))?
             .getattr(intern!(py, "data"))?
