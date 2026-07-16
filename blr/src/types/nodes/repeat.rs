@@ -1,0 +1,173 @@
+//! Ergonomics for Blender geometry-node repeat zones — zone pairing and repeat-item management.
+//!
+//! A repeat zone is a paired [`GeometryNodeRepeatInput`]/[`GeometryNodeRepeatOutput`]
+//! ([`NodeTreeRepeatExt::add_repeat_zone`]); the loop's carried values live entirely on the OUTPUT
+//! node as `repeat_items` ([`GeometryNodeRepeatOutputExt::add_repeat_item`]), like the closure and
+//! simulation zones. Repeat items are the simplest item family: each carries only `name`,
+//! `socket_type`, and `color` — no `structure_type` and no `attribute_domain`.
+//!
+//! The number of iterations is a fixed `Iterations` input socket on the INPUT node (set it through
+//! [`NodeExt::set_input`](super::node::NodeExt::set_input)); the input node also exposes the
+//! current `Iteration` index as an output socket.
+//!
+//! Item handles obey the validity rules in [the items module](super::items): a returned
+//! [`RepeatItem`] is valid only until the next mutation of `repeat_items`. Read a repeat item's
+//! socket type back through [`SocketItemType::from`].
+//!
+//! # Example
+//!
+//! ```no_run
+//! use blr::prelude::*;
+//! use blr::{GeometryNodeTree, SocketItemType};
+//!
+//! pyo3::Python::initialize();
+//! pyo3::Python::attach(|py| -> BlResult<()> {
+//!     let _blend = BlendProject::empty(py)?;
+//!     let tree = GeometryNodeTree::new(py, "Repeat")?;
+//!
+//!     // Zone pairing: the input/output node pair defines the repeat zone. The output node is
+//!     // created WITH a default "Geometry" repeat item, so the zone is geometry-ready.
+//!     let (repeat_in, repeat_out) = tree.add_repeat_zone(py)?;
+//!     assert_eq!(repeat_in.paired_output_node(py)?.name(py)?, repeat_out.name(py)?);
+//!
+//!     // The loop count is the `Iterations` input socket on the input node.
+//!     repeat_in.set_input(py, "Iterations", 4_i64)?;
+//!
+//!     // Extra carried values are repeat items on the OUTPUT node.
+//!     let fac = repeat_out.add_repeat_item(py, SocketItemType::Float, "Fac")?;
+//!     assert_eq!(SocketItemType::from(fac.socket_type(py)?), SocketItemType::Float);
+//!     Ok(())
+//! })
+//! .unwrap();
+//! ```
+use super::items::{
+    items_clear, items_move, items_new, items_remove, items_remove_at, SocketItemType,
+};
+use super::tree::NodeTreeExt;
+use crate::error::BlError;
+use crate::result::Result;
+use blr_sys::bpy::types::{
+    GeometryNodeRepeatInputMethods, GeometryNodeRepeatOutputMethods, NodeTreeMethods,
+};
+use blr_sys::PyObjectBase;
+use pyo3::prelude::*;
+
+// Re-exported (publicly) so callers can name the node/item types via `blr::types::...`.
+pub use blr_sys::bpy::types::{GeometryNodeRepeatInput, GeometryNodeRepeatOutput, RepeatItem};
+
+/// Repeat-zone creation on any node tree.
+pub trait NodeTreeRepeatExt {
+    /// Adds a paired [`GeometryNodeRepeatInput`]/[`GeometryNodeRepeatOutput`] zone.
+    /// Errors with [`BlError::ValueError`] if Blender declines the pairing.
+    ///
+    /// Blender creates the output node WITH a default `Geometry` repeat item (probe-verified on
+    /// 5.2.0 final), so the zone is geometry-ready as returned; adding another item named
+    /// `Geometry` would be deduplicated to `Geometry.001` (Blender's standard suffixing). The
+    /// input node carries the fixed `Iterations` input socket that controls the loop count.
+    fn add_repeat_zone(
+        &self,
+        py: Python<'_>,
+    ) -> Result<(GeometryNodeRepeatInput, GeometryNodeRepeatOutput)>;
+}
+
+impl<T: NodeTreeMethods> NodeTreeRepeatExt for T {
+    fn add_repeat_zone(
+        &self,
+        py: Python<'_>,
+    ) -> Result<(GeometryNodeRepeatInput, GeometryNodeRepeatOutput)> {
+        let input: GeometryNodeRepeatInput = self.add_node(py)?;
+        let output: GeometryNodeRepeatOutput = self.add_node(py)?;
+        if !input.pair_with_output(py, output.as_ref())? {
+            return Err(BlError::ValueError(
+                "pairing GeometryNodeRepeatInput with GeometryNodeRepeatOutput was declined"
+                    .to_string(),
+            ));
+        }
+        Ok((input, output))
+    }
+}
+
+/// Typed pairing read-back for [`GeometryNodeRepeatInput`].
+pub trait GeometryNodeRepeatInputExt {
+    /// The paired output node, downcast to the concrete [`GeometryNodeRepeatOutput`] (the
+    /// generated [`paired_output`](GeometryNodeRepeatInputMethods::paired_output) returns the bare
+    /// `Node`).
+    fn paired_output_node(&self, py: Python<'_>) -> Result<GeometryNodeRepeatOutput>;
+}
+
+impl<T: GeometryNodeRepeatInputMethods> GeometryNodeRepeatInputExt for T {
+    fn paired_output_node(&self, py: Python<'_>) -> Result<GeometryNodeRepeatOutput> {
+        Ok(self
+            .paired_output(py)?
+            .downcast::<GeometryNodeRepeatOutput>(py)?)
+    }
+}
+
+/// Repeat-item management for [`GeometryNodeRepeatOutput`] — the zone's carried values live here.
+pub trait GeometryNodeRepeatOutputExt {
+    /// Adds a repeat item (`repeat_items.new`); both zone nodes gain matching sockets.
+    ///
+    /// The returned item is valid only until the next mutation of this collection — see [the
+    /// items module](super::items) for the validity rules. Read its socket type back through
+    /// [`SocketItemType::from`].
+    fn add_repeat_item(
+        &self,
+        py: Python<'_>,
+        socket_type: SocketItemType,
+        name: &str,
+    ) -> Result<RepeatItem>;
+    /// Removes `item` (`repeat_items.remove`).
+    fn remove_repeat_item(&self, py: Python<'_>, item: &RepeatItem) -> Result<()>;
+    /// Removes the item at `index` (fetches a fresh handle via `repeat_items[index]`); the
+    /// handle-free removal path — see [the items module](super::items) for why this matters when
+    /// no live item handle exists.
+    fn remove_repeat_item_at(&self, py: Python<'_>, index: usize) -> Result<()>;
+    /// Removes all repeat items (`repeat_items.clear`).
+    fn clear_repeat_items(&self, py: Python<'_>) -> Result<()>;
+    /// Moves the item at `from_index` to `to_index` (`repeat_items.move`).
+    fn move_repeat_item(&self, py: Python<'_>, from_index: usize, to_index: usize) -> Result<()>;
+}
+
+impl<T: GeometryNodeRepeatOutputMethods> GeometryNodeRepeatOutputExt for T {
+    fn add_repeat_item(
+        &self,
+        py: Python<'_>,
+        socket_type: SocketItemType,
+        name: &str,
+    ) -> Result<RepeatItem> {
+        items_new(
+            self.__pyo3_obj().bind(py),
+            py,
+            "repeat_items",
+            socket_type,
+            name,
+        )
+    }
+
+    fn remove_repeat_item(&self, py: Python<'_>, item: &RepeatItem) -> Result<()> {
+        items_remove(
+            self.__pyo3_obj().bind(py),
+            py,
+            "repeat_items",
+            item.bind(py),
+        )
+    }
+
+    fn remove_repeat_item_at(&self, py: Python<'_>, index: usize) -> Result<()> {
+        items_remove_at(self.__pyo3_obj().bind(py), py, "repeat_items", index)
+    }
+
+    fn clear_repeat_items(&self, py: Python<'_>) -> Result<()> {
+        items_clear(self.__pyo3_obj().bind(py), py, "repeat_items")
+    }
+
+    fn move_repeat_item(&self, py: Python<'_>, from_index: usize, to_index: usize) -> Result<()> {
+        items_move(
+            self.__pyo3_obj().bind(py),
+            py,
+            "repeat_items",
+            from_index,
+            to_index,
+        )
+    }
+}

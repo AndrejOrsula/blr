@@ -56,6 +56,7 @@ pub mod interface;
 pub mod items;
 pub mod modifier;
 pub mod node;
+pub mod repeat;
 pub mod simulation;
 pub mod tree;
 
@@ -90,6 +91,10 @@ pub use modifier::{
     NodesModifier_bake_target,
 };
 pub use node::NodeExt;
+pub use repeat::{
+    GeometryNodeRepeatInput, GeometryNodeRepeatInputExt, GeometryNodeRepeatOutput,
+    GeometryNodeRepeatOutputExt, NodeTreeRepeatExt, RepeatItem,
+};
 pub use simulation::{
     GeometryNodeSimulationInput, GeometryNodeSimulationInputExt, GeometryNodeSimulationOutput,
     GeometryNodeSimulationOutputExt, NodeTreeSimulationExt, SimulationStateItem,

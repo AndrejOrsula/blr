@@ -36,6 +36,10 @@ All notable changes to this project are documented here. The format is based on
   `GeometryNodeSimulationOutputExt` state-item management through the shared
   `SocketItemType` vocabulary, and typed pairing read-back. Plus prelude parity for
   `NodeSocketFloatFactor` (5.2's Principled `Roughness`/`Metallic` socket class).
+- Repeat-zone ergonomics completing the zone-helper family:
+  `NodeTreeRepeatExt::add_repeat_zone` (paired input/output),
+  `GeometryNodeRepeatOutputExt` repeat-item management through the shared `SocketItemType`
+  vocabulary, and typed pairing read-back.
 
 ## blr_sys [0.1.0] - unreleased
 
