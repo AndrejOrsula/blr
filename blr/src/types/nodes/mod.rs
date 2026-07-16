@@ -56,14 +56,15 @@ pub mod interface;
 pub mod items;
 pub mod modifier;
 pub mod node;
+pub mod simulation;
 pub mod tree;
 
 pub use blr_sys::bpy::types::{
     CompositorNodeGroup, CompositorNodeTree, GeometryNodeGroup, GeometryNodeTree, Node,
     NodeGroupInput, NodeGroupOutput, NodeLink, NodeLinks, NodeSocket, NodeSocketBool,
-    NodeSocketColor, NodeSocketFloat, NodeSocketGeometry, NodeSocketInt, NodeSocketString,
-    NodeSocketVector, NodeTree, NodeTreeInterface, NodeTreeInterfaceSocket, Nodes, NodesModifier,
-    NodesModifierBake, ShaderNodeGroup, ShaderNodeTree, TextureNodeTree,
+    NodeSocketColor, NodeSocketFloat, NodeSocketFloatFactor, NodeSocketGeometry, NodeSocketInt,
+    NodeSocketString, NodeSocketVector, NodeTree, NodeTreeInterface, NodeTreeInterfaceSocket,
+    Nodes, NodesModifier, NodesModifierBake, ShaderNodeGroup, ShaderNodeTree, TextureNodeTree,
 };
 pub use bundle::{
     GeometryNodeGetGeometryBundle, GeometryNodeSetGeometryBundle, NodeCombineBundle,
@@ -89,6 +90,11 @@ pub use modifier::{
     NodesModifier_bake_target,
 };
 pub use node::NodeExt;
+pub use simulation::{
+    GeometryNodeSimulationInput, GeometryNodeSimulationInputExt, GeometryNodeSimulationOutput,
+    GeometryNodeSimulationOutputExt, NodeTreeSimulationExt, SimulationStateItem,
+    SimulationStateItem_attribute_domain,
+};
 pub use tree::{NodeTreeExt, NodeTreeNewExt};
 
 /// Strips the module path from a `PyTypeMarker::PY_CLASS` (`"bpy.types.GeometryNodeExtrudeMesh"`

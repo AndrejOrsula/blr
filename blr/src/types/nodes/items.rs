@@ -1,9 +1,11 @@
-//! Shared vocabulary and collection plumbing for Blender 5.2 bundle/closure node items.
+//! Shared vocabulary and collection plumbing for Blender 5.2 bundle/closure/simulation node
+//! items.
 //!
-//! Every bundle/closure node stores its dynamic sockets as an item collection with the same
-//! grammar (`new(socket_type, name)` / `remove` / `clear` / `move`), but the generated layer
-//! exposes nine structurally identical `*_socket_type` enums (24 variants each) and nine
-//! `*_structure_type` enums (6 variants each) — one pair per item/node family. [`SocketItemType`]
+//! Every bundle/closure/simulation node stores its dynamic sockets as an item collection with
+//! the same grammar (`new(socket_type, name)` / `remove` / `clear` / `move`), but the generated
+//! layer exposes ten structurally identical `*_socket_type` enums (24 variants each) and nine
+//! `*_structure_type` enums (6 variants each) — one per item/node family; simulation state items
+//! carry an `attribute_domain` instead of a `structure_type`. [`SocketItemType`]
 //! and [`StructureType`] are the single hand-layer vocabulary; bidirectional [`From`] conversions
 //! with every generated counterpart let callers drive the generated getters/setters through the
 //! shared enums (e.g. `item.set_structure_type(py, &StructureType::Field.into())?`).
@@ -26,7 +28,7 @@
 use crate::result::Result;
 use pyo3::{intern, prelude::*};
 
-/// Socket type of a bundle/closure item — the shared vocabulary for all nine generated
+/// Socket type of a bundle/closure/simulation item — the shared vocabulary for all ten generated
 /// `*_socket_type` enums (identical 24 variants; verified by the drift tests below).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SocketItemType {
@@ -297,6 +299,7 @@ impl_socket_item_type_conversions!(
     blr_sys::bpy::types::NodeGetBundleItem_socket_type,
     blr_sys::bpy::types::NodeSeparateBundleItem_socket_type,
     blr_sys::bpy::types::NodeStoreBundleItem_socket_type,
+    blr_sys::bpy::types::SimulationStateItem_socket_type,
 );
 
 impl_structure_type_conversions!(
@@ -381,7 +384,7 @@ mod tests {
     use super::*;
 
     /// Pins [`SocketItemType`] to the generated schema: every variant must convert to each of the
-    /// nine generated enums such that `as_py_name` equals our token. A regeneration that adds,
+    /// ten generated enums such that `as_py_name` equals our token. A regeneration that adds,
     /// removes, or renames a variant fails here (host-only, no bpy needed).
     #[test]
     fn socket_item_type_tokens_match_generated_enums() {
@@ -404,6 +407,7 @@ mod tests {
             blr_sys::bpy::types::NodeGetBundleItem_socket_type,
             blr_sys::bpy::types::NodeSeparateBundleItem_socket_type,
             blr_sys::bpy::types::NodeStoreBundleItem_socket_type,
+            blr_sys::bpy::types::SimulationStateItem_socket_type,
         );
     }
 

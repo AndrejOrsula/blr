@@ -31,6 +31,11 @@ All notable changes to this project are documented here. The format is based on
   `NodeCombineBundle`/`NodeSeparateBundle`/`NodeClosureOutput`/`NodeEvaluateClosure`/
   `GeometryNodeClosureToList`, and `NodeTreeClosureExt::add_closure_zone` for paired
   closure zones.
+- Simulation-zone ergonomics for Blender 5.2 geometry nodes:
+  `NodeTreeSimulationExt::add_simulation_zone` (paired input/output),
+  `GeometryNodeSimulationOutputExt` state-item management through the shared
+  `SocketItemType` vocabulary, and typed pairing read-back. Plus prelude parity for
+  `NodeSocketFloatFactor` (5.2's Principled `Roughness`/`Metallic` socket class).
 
 ## blr_sys [0.1.0] - unreleased
 
