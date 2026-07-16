@@ -25,6 +25,12 @@ All notable changes to this project are documented here. The format is based on
 - Typed node-graph ergonomics: geometry/shader/compositor/texture trees, nested node
   groups, `NodesModifier` value/attribute inputs, interface attribute hints, and the
   geometry-nodes bake API (static bakes + simulation zones).
+- Typed ergonomics for the Blender 5.2 geometry bundle/closure node family: shared
+  `SocketItemType`/`StructureType` vocabulary (with conversions to every generated
+  `*_socket_type`/`*_structure_type` enum), item management on
+  `NodeCombineBundle`/`NodeSeparateBundle`/`NodeClosureOutput`/`NodeEvaluateClosure`/
+  `GeometryNodeClosureToList`, and `NodeTreeClosureExt::add_closure_zone` for paired
+  closure zones.
 
 ## blr_sys [0.1.0] - unreleased
 

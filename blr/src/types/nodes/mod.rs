@@ -49,8 +49,11 @@
 //! })
 //! .unwrap();
 //! ```
+pub mod bundle;
+pub mod closure;
 pub mod group;
 pub mod interface;
+pub mod items;
 pub mod modifier;
 pub mod node;
 pub mod tree;
@@ -62,11 +65,25 @@ pub use blr_sys::bpy::types::{
     NodeSocketVector, NodeTree, NodeTreeInterface, NodeTreeInterfaceSocket, Nodes, NodesModifier,
     NodesModifierBake, ShaderNodeGroup, ShaderNodeTree, TextureNodeTree,
 };
+pub use bundle::{
+    GeometryNodeGetGeometryBundle, GeometryNodeSetGeometryBundle, NodeCombineBundle,
+    NodeCombineBundleExt, NodeCombineBundleItem, NodeGetBundleItem, NodeGetNestedBundlePaths,
+    NodeJoinBundle, NodeSeparateBundle, NodeSeparateBundleExt, NodeSeparateBundleItem,
+    NodeSocketBundle, NodeStoreBundleItem,
+};
+pub use closure::{
+    GeometryNodeClosureToList, GeometryNodeClosureToListExt, GeometryNodeClosureToListItem,
+    NodeClosureInput, NodeClosureInputExt, NodeClosureInputItem, NodeClosureOutput,
+    NodeClosureOutputExt, NodeClosureOutputItem, NodeEvaluateClosure, NodeEvaluateClosureExt,
+    NodeEvaluateClosureInputItem, NodeEvaluateClosureOutputItem, NodeSocketClosure,
+    NodeTreeClosureExt,
+};
 pub use group::NodeGroupInstance;
 pub use interface::{
     NodeTreeInterfaceExt, NodeTreeInterfaceSocketExt, NodeTreeInterfaceSocket_attribute_domain,
     NodeTreeInterfaceSocket_default_input,
 };
+pub use items::{SocketItemType, StructureType};
 pub use modifier::{
     NodesModifierBake_bake_mode, NodesModifierBake_bake_target, NodesModifierExt,
     NodesModifier_bake_target,

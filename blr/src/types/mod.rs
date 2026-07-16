@@ -24,15 +24,23 @@ pub use id::IdExt;
 pub use image::{Image, ImageExt};
 pub use material::{Material, MaterialExt};
 pub use nodes::{
-    CompositorNodeGroup, CompositorNodeTree, GeometryNodeGroup, GeometryNodeTree, Node, NodeExt,
-    NodeGroupInput, NodeGroupInstance, NodeGroupOutput, NodeLink, NodeLinks, NodeSocket,
-    NodeSocketBool, NodeSocketColor, NodeSocketFloat, NodeSocketGeometry, NodeSocketInt,
-    NodeSocketString, NodeSocketVector, NodeTree, NodeTreeExt, NodeTreeInterface,
-    NodeTreeInterfaceExt, NodeTreeInterfaceSocket, NodeTreeInterfaceSocketExt,
-    NodeTreeInterfaceSocket_attribute_domain, NodeTreeInterfaceSocket_default_input,
-    NodeTreeNewExt, Nodes, NodesModifier, NodesModifierBake, NodesModifierBake_bake_mode,
-    NodesModifierBake_bake_target, NodesModifierExt, NodesModifier_bake_target, ShaderNodeGroup,
-    ShaderNodeTree, TextureNodeTree,
+    CompositorNodeGroup, CompositorNodeTree, GeometryNodeClosureToList,
+    GeometryNodeClosureToListExt, GeometryNodeClosureToListItem, GeometryNodeGetGeometryBundle,
+    GeometryNodeGroup, GeometryNodeSetGeometryBundle, GeometryNodeTree, Node, NodeClosureInput,
+    NodeClosureInputExt, NodeClosureInputItem, NodeClosureOutput, NodeClosureOutputExt,
+    NodeClosureOutputItem, NodeCombineBundle, NodeCombineBundleExt, NodeCombineBundleItem,
+    NodeEvaluateClosure, NodeEvaluateClosureExt, NodeEvaluateClosureInputItem,
+    NodeEvaluateClosureOutputItem, NodeExt, NodeGetBundleItem, NodeGetNestedBundlePaths,
+    NodeGroupInput, NodeGroupInstance, NodeGroupOutput, NodeJoinBundle, NodeLink, NodeLinks,
+    NodeSeparateBundle, NodeSeparateBundleExt, NodeSeparateBundleItem, NodeSocket, NodeSocketBool,
+    NodeSocketBundle, NodeSocketClosure, NodeSocketColor, NodeSocketFloat, NodeSocketGeometry,
+    NodeSocketInt, NodeSocketString, NodeSocketVector, NodeStoreBundleItem, NodeTree,
+    NodeTreeClosureExt, NodeTreeExt, NodeTreeInterface, NodeTreeInterfaceExt,
+    NodeTreeInterfaceSocket, NodeTreeInterfaceSocketExt, NodeTreeInterfaceSocket_attribute_domain,
+    NodeTreeInterfaceSocket_default_input, NodeTreeNewExt, Nodes, NodesModifier, NodesModifierBake,
+    NodesModifierBake_bake_mode, NodesModifierBake_bake_target, NodesModifierExt,
+    NodesModifier_bake_target, ShaderNodeGroup, ShaderNodeTree, SocketItemType, StructureType,
+    TextureNodeTree,
 };
 pub use objects::{
     ActionConstraint, AreaLight, ArmatureConstraint, ArrayModifier, Attribute, Attribute_data_type,
