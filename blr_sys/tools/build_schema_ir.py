@@ -28,7 +28,6 @@ Usage: build_schema_ir.py [rna_5_2.json] [schema_ir.json]
 import json
 import os
 import sys
-import collections
 
 SCHEMA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "schema")
 src_path = sys.argv[1] if len(sys.argv) > 1 else os.path.join(SCHEMA, "rna_5_2.json")
@@ -39,11 +38,125 @@ types = src["types"]
 ops = src["operators"]
 known = set(types.keys())
 
+# ---------------------------------------------------------------------------
+# Surface reduction (blocklist by omission): emit only the `bpy.types` classes the
+# `blr` hand-layer can actually reach; drop everything else.
+#
+# WHY: the pinned RNA schema defines ~1865 classes, the vast majority of which
+# `blr` never touches -- whole editor / UI / theme / VSE / grease-pencil / motion-
+# tracking subsystems and the enormous node catalog. Emitting them all bloats
+# `generated/blr.rs` with dead surface. `blr` reaches a datablock either by NAMING
+# its type (constructing it, `.extract()`-ing into it, or calling a typed method on
+# it) or DYNAMICALLY (getattr + `call_method` on a live handle, then extracting into
+# a named element type -- e.g. `bpy.data.images.new(...).extract::<Image>()`).
+# Dynamic access does not depend on a generated binding for the *container*, so the
+# set of classes worth emitting is exactly: the types blr names, plus their
+# ancestors (so inherited methods stay in each newtype's supertrait chain).
+#
+# WHY IT STAYS SOUND: pyo3_bindgen degrades every *reference* to an omitted type to
+# an untyped `Py<PyAny>` -- property/parameter/return refs are gated by `known`
+# below (they become `Any`/`list[Any]`), and the engine's own resolver falls back to
+# `PyAny` for anything not in scope. So no dangling type is ever emitted. The one
+# hard rule is base classes: a dangling *base* is a fatal `validate_class_bases`
+# error, so we keep the full ancestor closure and re-filter `base_classes` through
+# the survivors in the class loop below. Correctness is then verified by compiling
+# `blr` against the reduced surface (`cargo check -p blr`, which fails on any typed
+# use of a dropped class) and by the live bpy test suite. If blr starts using a new
+# type, add it to USED_TYPES and regenerate.
+#
+# USED_TYPES = blr's directly-referenced `bpy.types` surface, audited from blr/src,
+# blr/tests, and the committed blr_sys tests (cr2/cr34/cr5/cr76/runtime_bpy).
+USED_TYPES = {
+    "Action", "ActionConstraint", "AnnotationLayer", "Area", "AreaLight", "Armature",
+    "ArmatureConstraint", "ArrayModifier", "AssetLibraryReference", "AssetRepresentation",
+    "Attribute", "BevelModifier", "BlendData", "Bone", "BooleanModifier", "Brush", "Camera",
+    "CameraSolverConstraint", "CastModifier", "ChildOfConstraint", "ClampToConstraint",
+    "ClothCollisionSettings", "ClothModifier", "ClothSettings", "Collection", "CollisionModifier",
+    "CollisionSettings", "CompositorNodeGroup", "CompositorNodeTree", "Constraint", "Context",
+    "CopyLocationConstraint", "CopyRotationConstraint", "CopyScaleConstraint",
+    "CopyTransformsConstraint", "Curve", "Curves", "DampedTrackConstraint", "DecimateModifier",
+    "Depsgraph", "DisplaceModifier", "DynamicPaintModifier", "EditBone", "FCurve", "FieldSettings",
+    "FileSelectEntry", "FloorConstraint", "FluidDomainSettings", "FluidEffectorSettings",
+    "FluidFlowSettings", "FluidModifier", "FollowPathConstraint", "FollowTrackConstraint",
+    "FreestyleLineStyle", "GeometryAttributeConstraint", "GeometryNodeClosureToList",
+    "GeometryNodeClosureToListItem", "GeometryNodeGetGeometryBundle", "GeometryNodeGroup",
+    "GeometryNodeRepeatInput", "GeometryNodeRepeatOutput", "GeometryNodeSetGeometryBundle",
+    "GeometryNodeSimulationInput", "GeometryNodeSimulationOutput", "GeometryNodeTree", "GizmoGroup",
+    "GreasePencil", "ID", "Image", "Key", "Keyframe", "KinematicConstraint", "Lattice",
+    "LayerCollection", "Light", "LightProbe", "LimitDistanceConstraint", "LimitLocationConstraint",
+    "LimitRotationConstraint", "LimitScaleConstraint", "LockedTrackConstraint",
+    "MaintainVolumeConstraint", "Mask", "Material", "MaterialSlot", "Mesh", "MetaBall",
+    "MirrorModifier", "Modifier", "MovieClip", "MovieTrackingTrack", "NlaStrip", "NlaTrack", "Node",
+    "NodeClosureInput", "NodeClosureInputItem", "NodeClosureOutput", "NodeClosureOutputItem",
+    "NodeCombineBundle", "NodeCombineBundleItem", "NodeEvaluateClosure",
+    "NodeEvaluateClosureInputItem", "NodeEvaluateClosureOutputItem", "NodeGetBundleItem",
+    "NodeGetNestedBundlePaths", "NodeGroupInput", "NodeGroupOutput", "NodeJoinBundle", "NodeLink",
+    "NodeLinks", "Nodes", "NodeSeparateBundle", "NodeSeparateBundleItem", "NodesModifier",
+    "NodesModifierBake", "NodeSocket", "NodeSocketBool", "NodeSocketBundle", "NodeSocketClosure",
+    "NodeSocketColor", "NodeSocketFloat", "NodeSocketFloatFactor", "NodeSocketGeometry",
+    "NodeSocketInt", "NodeSocketString", "NodeSocketVector", "NodeStoreBundleItem", "NodeTree",
+    "NodeTreeInterface", "NodeTreeInterfaceSocket", "Object", "ObjectSolverConstraint", "Operator",
+    "ParticleSettings", "ParticleSystem", "PivotConstraint", "PointCloud", "PointLight", "Pose",
+    "PoseBone", "Preferences", "Property", "Region", "RegionView3D", "RemeshModifier", "RepeatItem",
+    "RigidBodyConstraint", "RigidBodyObject", "RigidBodyWorld", "Scene", "Screen",
+    "ShaderNodeBackground", "ShaderNodeBsdfPrincipled", "ShaderNodeGroup", "ShaderNodeNormalMap",
+    "ShaderNodeTexEnvironment", "ShaderNodeTexImage", "ShaderNodeTree", "ShapeKey",
+    "ShrinkwrapConstraint", "ShrinkwrapModifier", "SimpleDeformModifier", "SimulationStateItem",
+    "SoftBodyModifier", "SoftBodySettings", "SolidifyModifier", "Space", "SpaceView3D", "Speaker",
+    "SplineIKConstraint", "SpotLight", "StretchToConstraint", "Strip", "StripModifier",
+    "SubsurfModifier", "SunLight", "Text", "TextCurve", "Texture", "TextureNodeTree", "TextureSlot",
+    "ToolSettings", "TrackToConstraint", "TransformCacheConstraint", "TransformConstraint", "UIList",
+    "VertexGroup", "VertexGroups", "ViewLayer", "Volume", "WaveModifier", "WeldModifier", "Window",
+    "WindowManager", "WireframeModifier", "WorkSpace", "World",
+    # extra types implied by used *Methods traits but not named as structs
+    "ImageFormatSettings", "RenderSettings",
+    # blr's own integration-test types (reached via the `bpy::types::*` glob)
+    "CompositorNodeBlur", "CompositorNodeRLayers", "GeometryNodeBake", "GeometryNodeExtrudeMesh",
+    "GeometryNodeSetPosition", "ShaderNodeMath",
+    # committed blr_sys tests (cr2_inheritance / cr34_upcast_downcast / cr76_arrays_flagset)
+    "CompositorNodeZcombine", "CompositorNode", "NodeInternal", "AssetShelf",
+    # mesh-geometry element types read by the runtime_bpy smoke test as typed
+    # PyCollections (mesh.vertices -> PyCollection<MeshVertex>, mesh.polygons -> ...);
+    # keeping them preserves typed mesh-geometry access instead of degrading to Vec<Any>.
+    "MeshVertex", "MeshPolygon",
+}
+
+_missing = sorted(t for t in USED_TYPES if t not in known)
+if _missing:
+    # A typo or an upstream rename would silently drop a class blr needs; surface it
+    # loudly rather than fail a later `cargo check` with a cryptic missing-type error.
+    print(
+        "WARNING: %d USED_TYPES absent from the schema (ignored): %s"
+        % (len(_missing), ", ".join(_missing)),
+        file=sys.stderr,
+    )
+
+# Keep the used types plus their transitive ancestors (`bases` is already the full
+# ancestor closure per RNA), then restrict `types`/`known` to the survivors.
+keep = set(USED_TYPES)
+for _name in USED_TYPES:
+    keep.update(types.get(_name, {}).get("bases", []))
+keep &= known
+types = {name: info for name, info in types.items() if name in keep}
+known = set(types.keys())
+
 # RNA scalar -> Python-style annotation token (CR1; CR7 will add fixed arrays).
 SCALAR = {"float": "float", "int": "int", "boolean": "bool", "string": "str"}
 
 # Collected generic enums, keyed by their dotted name (deduped).
 enums = {}
+
+# Enum-level blocklist: a few RNA enum properties enumerate Blender's entire built-in
+# icon set -- 1033 variants each -- purely as UI metadata (`bl_icon` on nodes/trees,
+# `icon` on Property). `blr` never reads them, and each expands to a ~3k-line generated
+# enum (variants + FromPyObject + as_py_name), so they dominate what remains of the
+# enum surface. Suppressing them here degrades those properties to a plain `str` (their
+# owner classes stay). Keyed by dotted enum name (`<Class>_<prop>`).
+ENUM_BLOCKLIST = {
+    "bpy.types.Node_bl_icon",
+    "bpy.types.NodeTree_bl_icon",
+    "bpy.types.Property_icon",
+}
 
 
 def sanitize_variant(py_name):
@@ -103,6 +216,8 @@ def register_enum(class_name, prop):
     enum's dotted name if it has >=1 usable variant, else None (-> plain string)."""
     items = prop.get("enum_items", []) or []
     enum_name = "bpy.types." + class_name + "_" + prop["identifier"]
+    if enum_name in ENUM_BLOCKLIST:
+        return None  # never-used icon metadata -> plain `str`
     seen = set()
     variants = []
     for item in items:
@@ -214,38 +329,27 @@ for name, info in types.items():
     classes.append(
         {
             "name": "bpy.types." + name,
-            "base_classes": ["bpy.types." + b for b in info.get("bases", [])],
+            # Re-filter bases through the survivors: a base dropped by the keep-set
+            # above must not appear as a dangling supertrait (fatal validation).
+            "base_classes": ["bpy.types." + b for b in info.get("bases", []) if b in known],
             "properties": [prop_ir(name, p) for p in direct_props],
             "methods": [func_ir(name, f) for f in direct_funcs],
         }
     )
 
-# ---- operators: MODULE_OT_name -> bpy.ops.<module>.<name> ----
-op_modules = collections.defaultdict(dict)  # module -> {name: FunctionIr}
-for key, o in ops.items():
-    mod, sep, nm = key.partition("_OT_")
-    if sep:
-        mod = mod.lower()
-    else:
-        mod, nm = o.get("module", "ops"), key
-    op_modules[mod].setdefault(
-        nm,
-        {
-            "name": "bpy.ops." + mod + "." + nm,
-            "kind": "Function",
-            "params": [param_ir(a) for a in o.get("args", [])],
-            "return_type": "Any",
-        },
-    )
-
-ops_submodules = [
-    {
-        "name": "bpy.ops." + mod,
-        "is_package": True,
-        "functions": list(funcs.values()),
-    }
-    for mod, funcs in sorted(op_modules.items())
-]
+# ---- operators: INTENTIONALLY NOT EMITTED (blocklisted) ----
+# The `blr` hand-layer never touches the generated `bpy.ops.*` bindings: it invokes
+# every operator dynamically through `bpy.ops_call` (a getattr chain on the live
+# `bpy.ops` handle) plus the `operator_config!` keyword-dict builder. That indirection
+# is deliberate — pyo3_bindgen emits operators as all-positional, every-argument-
+# required functions (Python fills no defaults), which are unusable for the sparse,
+# builder-style operator calls this crate performs. See `blr/src/bpy/mod.rs`.
+#
+# So the entire `bpy.ops` tree (77 categories, ~2491 operator functions) is dead
+# weight in the generated artifact. Omitting it here drops it from `generated/blr.rs`
+# with zero downstream impact (operators carry no type references that any kept class
+# depends on). This is the single largest never-used surface in the bindings.
+n_ops_dropped = len(ops)
 
 # ---- module-attribute anchors: bpy.data / bpy.context -> class newtypes ----
 module_props = []
@@ -274,11 +378,6 @@ schema_ir = {
                     "classes": classes,
                     "enums": list(enums.values()),
                 },
-                {
-                    "name": "bpy.ops",
-                    "is_package": True,
-                    "submodules": ops_submodules,
-                },
             ],
         }
     ]
@@ -288,14 +387,12 @@ json.dump(schema_ir, open(out_path, "w"))
 
 n_props = sum(len(c["properties"]) for c in classes)
 n_methods = sum(len(c["methods"]) for c in classes)
-n_ops = sum(len(m["functions"]) for m in ops_submodules)
 print(
     "wrote %s (%.1f MB)" % (out_path, os.path.getsize(out_path) / 1e6),
     "\n  classes:", len(classes),
     "| direct props:", n_props,
     "| direct methods:", n_methods,
     "| enums:", len(enums),
-    "| op-modules:", len(ops_submodules),
-    "| operators:", n_ops,
+    "| operators dropped (blocklisted):", n_ops_dropped,
     "| module anchors:", len(module_props),
 )

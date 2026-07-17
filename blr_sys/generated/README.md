@@ -17,10 +17,22 @@ hand-edited**.
 
 ## Status
 
-`blr.rs` is the real generated artifact (~35 MB): the full `bpy` type/operator surface
-emitted from the pinned schema through `pyo3_bindgen`'s external schema-source seam
-(`--ir`). It is committed, shipped, and drift-checked. Regenerate it (never hand-edit) as
-below when re-pinning to a new Blender release.
+`blr.rs` is the real generated artifact (~7 MB): a **reduced** `bpy` surface emitted from
+the pinned schema through `pyo3_bindgen`'s external schema-source seam (`--ir`).
+`../tools/build_schema_ir.py` blocklists the parts of `bpy` the `blr` hand-layer never
+reaches, shrinking the artifact ~79 % (from ~34 MB / ~818k lines) with no loss of surface
+blr actually uses:
+
+- the entire `bpy.ops` operator tree (~2491 operators) — blr invokes operators
+  dynamically via `bpy::ops_call`, never through the generated bindings;
+- every `bpy.types` class outside the transitive base-closure of blr's audited
+  `USED_TYPES` keep-set (~1865 → ~215 classes) — references to dropped classes degrade
+  to `Py<PyAny>`, so the surface stays sound;
+- a few 1033-variant built-in UI icon enums that only appear as unused metadata.
+
+See the header and `USED_TYPES` set in `../tools/build_schema_ir.py` for the rationale. It
+is committed, shipped, and drift-checked. Regenerate it (never hand-edit) as below; if blr
+starts using a new `bpy.types` class, add it to `USED_TYPES` first, then regenerate.
 
 ## Regenerate
 
