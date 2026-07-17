@@ -410,10 +410,22 @@ mod tests {
             )?;
 
             let modifier = cube.add_geometry_nodes(py, &tree)?;
+
+            // Bake the simulation cache to disk so it produces observable artifacts, mirroring
+            // modifier_static_bake (the modifier's bake_target/bake_directory govern both).
+            let dir = std::env::temp_dir().join("blr_bake_sim");
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).expect("create sim bake dir");
+            modifier.set_bake_target(py, &NodesModifier_bake_target::Disk)?;
+            modifier.set_bake_directory(py, dir.to_str().expect("bake dir is UTF-8"))?;
+
             // Full-range simulation cache bake must succeed headless.
             modifier.bake_simulations(py)?;
-            // Observable assertion: after baking the node group must still be wired (bake must not
-            // corrupt the modifier state).
+            assert!(
+                std::fs::read_dir(&dir).expect("read sim bake dir").count() > 0,
+                "bake_simulations wrote cache artifacts to the bake directory"
+            );
+            // ...and it must not corrupt the modifier state: the node group is still wired.
             let tree_name = modifier.node_group(py)?.name(py)?;
             assert_eq!(tree_name, "Sim", "node group must survive bake_simulations");
             modifier.delete_simulations(py)?;

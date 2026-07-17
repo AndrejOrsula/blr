@@ -13,7 +13,6 @@
 //! (including flag-sets), fixed-size vectors/matrices, and operators. The generated bindings
 //! live behind the `python` feature (off by default so the workspace builds without a Python
 //! toolchain). Regenerate via the `generate` example — see `generated/README.md`.
-#![cfg_attr(docsrs, feature(doc_cfg))]
 
 #[cfg(feature = "python")]
 mod generated;

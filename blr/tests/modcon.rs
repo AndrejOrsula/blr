@@ -344,4 +344,123 @@ mod tests {
             Ok(())
         })
     }
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
+    fn modifier_subtype_downcasts() -> BlResult<()> {
+        Python::initialize();
+        Python::attach(|py| -> BlResult<()> {
+            let _blend = BlendProject::empty(py)?;
+            let cube = Object::new_mesh_primitive_cube(
+                py,
+                1.0,
+                true,
+                [0.0, 0.0, 0.0],
+                [0.0, 0.0, 0.0],
+                [1.0, 1.0, 1.0],
+            )?;
+
+            // Every remaining modifier subtype accessor must add its type and downcast to the
+            // concrete modifier (the downcast succeeding via `?` is the assertion).
+            let _ = cube.add_modifier(py, Modifier_type::Bevel)?.as_bevel(py)?;
+            let _ = cube.add_modifier(py, Modifier_type::Cast)?.as_cast(py)?;
+            let _ = cube
+                .add_modifier(py, Modifier_type::Displace)?
+                .as_displace(py)?;
+            let _ = cube
+                .add_modifier(py, Modifier_type::Mirror)?
+                .as_mirror(py)?;
+            let _ = cube
+                .add_modifier(py, Modifier_type::Remesh)?
+                .as_remesh(py)?;
+            let _ = cube
+                .add_modifier(py, Modifier_type::SimpleDeform)?
+                .as_simple_deform(py)?;
+            let _ = cube
+                .add_modifier(py, Modifier_type::Solidify)?
+                .as_solidify(py)?;
+            let _ = cube.add_modifier(py, Modifier_type::Wave)?.as_wave(py)?;
+            let _ = cube.add_modifier(py, Modifier_type::Weld)?.as_weld(py)?;
+            let _ = cube
+                .add_modifier(py, Modifier_type::Wireframe)?
+                .as_wireframe(py)?;
+
+            // Wrong-downcast contract: a bevel modifier is not a mirror modifier.
+            assert!(
+                cube.add_modifier(py, Modifier_type::Bevel)?
+                    .as_mirror(py)
+                    .is_err(),
+                "downcasting a BEVEL modifier to MirrorModifier must fail"
+            );
+            Ok(())
+        })
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
+    fn constraint_subtype_downcasts() -> BlResult<()> {
+        Python::initialize();
+        Python::attach(|py| -> BlResult<()> {
+            let _blend = BlendProject::empty(py)?;
+            let obj = Object::new_mesh_primitive_cube(
+                py,
+                1.0,
+                true,
+                [0.0, 0.0, 0.0],
+                [0.0, 0.0, 0.0],
+                [1.0, 1.0, 1.0],
+            )?;
+
+            // Every remaining constraint subtype accessor must add its type and downcast to the
+            // concrete constraint (the downcast succeeding via `?` is the assertion).
+            let _ = obj
+                .add_constraint(py, Constraint_type::Armature)?
+                .as_armature(py)?;
+            let _ = obj
+                .add_constraint(py, Constraint_type::ChildOf)?
+                .as_child_of(py)?;
+            let _ = obj
+                .add_constraint(py, Constraint_type::ClampTo)?
+                .as_clamp_to(py)?;
+            let _ = obj
+                .add_constraint(py, Constraint_type::CopyRotation)?
+                .as_copy_rotation(py)?;
+            let _ = obj
+                .add_constraint(py, Constraint_type::CopyTransforms)?
+                .as_copy_transforms(py)?;
+            let _ = obj
+                .add_constraint(py, Constraint_type::FollowPath)?
+                .as_follow_path(py)?;
+            let _ = obj
+                .add_constraint(py, Constraint_type::LimitLocation)?
+                .as_limit_location(py)?;
+            let _ = obj
+                .add_constraint(py, Constraint_type::LimitRotation)?
+                .as_limit_rotation(py)?;
+            let _ = obj
+                .add_constraint(py, Constraint_type::LimitScale)?
+                .as_limit_scale(py)?;
+            let _ = obj
+                .add_constraint(py, Constraint_type::LockedTrack)?
+                .as_locked_track(py)?;
+            let _ = obj
+                .add_constraint(py, Constraint_type::Pivot)?
+                .as_pivot(py)?;
+            let _ = obj
+                .add_constraint(py, Constraint_type::SplineIk)?
+                .as_spline_ik(py)?;
+            let _ = obj
+                .add_constraint(py, Constraint_type::TransformCache)?
+                .as_transform_cache(py)?;
+
+            // Wrong-downcast contract: a child-of constraint is not a pivot constraint.
+            assert!(
+                obj.add_constraint(py, Constraint_type::ChildOf)?
+                    .as_pivot(py)
+                    .is_err(),
+                "downcasting a CHILD_OF constraint to PivotConstraint must fail"
+            );
+            Ok(())
+        })
+    }
 }

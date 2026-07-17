@@ -106,6 +106,107 @@ macro_rules! operator_config {
 }
 pub(crate) use operator_config;
 
+/// Defines a string-backed operator-argument enum: a plain C-like enum plus the string
+/// round-trip glue every hand-authored enum needs — `TryFrom<&str>`, `Display`, `FromPyObject`,
+/// and `IntoPyObject` for both the value and its reference. Each variant's serialisation string
+/// is given inline (`Variant => "STRING"`), so a variant's wire encoding lives next to it.
+///
+/// Mirrors [`operator_config!`]'s approach (generate the repetitive glue from one declaration);
+/// a generated round-trip test proves every variant survives `to_string()` → `try_from`.
+macro_rules! string_enum {
+    (
+        $(#[$emeta:meta])*
+        $vis:vis enum $name:ident {
+            $( $(#[$vmeta:meta])* $variant:ident => $repr:literal ),+ $(,)?
+        }
+    ) => {
+        $(#[$emeta])*
+        #[repr(u8)]
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        $vis enum $name {
+            $( $(#[$vmeta])* $variant, )+
+        }
+
+        impl ::core::convert::TryFrom<&str> for $name {
+            type Error = $crate::BlError;
+            fn try_from(s: &str) -> $crate::result::Result<Self> {
+                ::core::result::Result::Ok(match s {
+                    $( $repr => Self::$variant, )+
+                    _ => {
+                        return ::core::result::Result::Err($crate::BlError::ValueError(
+                            ::std::format!(concat!("Unknown ", stringify!($name), ": {}"), s),
+                        ))
+                    }
+                })
+            }
+        }
+
+        impl ::std::fmt::Display for $name {
+            fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+                f.write_str(match self {
+                    $( Self::$variant => $repr, )+
+                })
+            }
+        }
+
+        impl<'py> ::pyo3::FromPyObject<'_, 'py> for $name {
+            type Error = ::pyo3::PyErr;
+            fn extract(
+                obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
+            ) -> ::pyo3::PyResult<Self> {
+                let s: ::std::string::String =
+                    ::pyo3::types::PyAnyMethods::extract(&obj.to_owned())?;
+                Self::try_from(s.as_str()).map_err(::std::convert::Into::into)
+            }
+        }
+
+        impl<'py> ::pyo3::IntoPyObject<'py> for $name {
+            type Target = ::pyo3::types::PyString;
+            type Output = ::pyo3::Bound<'py, ::pyo3::types::PyString>;
+            type Error = ::std::convert::Infallible;
+            fn into_pyobject(
+                self,
+                py: ::pyo3::Python<'py>,
+            ) -> ::std::result::Result<Self::Output, Self::Error> {
+                ::pyo3::IntoPyObject::into_pyobject(self.to_string(), py)
+            }
+        }
+
+        impl<'py> ::pyo3::IntoPyObject<'py> for &$name {
+            type Target = ::pyo3::types::PyString;
+            type Output = ::pyo3::Bound<'py, ::pyo3::types::PyString>;
+            type Error = ::std::convert::Infallible;
+            fn into_pyobject(
+                self,
+                py: ::pyo3::Python<'py>,
+            ) -> ::std::result::Result<Self::Output, Self::Error> {
+                ::pyo3::IntoPyObject::into_pyobject((*self).to_string(), py)
+            }
+        }
+
+        #[cfg(test)]
+        mod tests {
+            use super::$name;
+
+            #[test]
+            fn string_roundtrip() {
+                for (variant, repr) in [$( ($name::$variant, $repr), )+] {
+                    assert_eq!(variant.to_string(), repr);
+                    assert_eq!(
+                        <$name as ::core::convert::TryFrom<&str>>::try_from(repr).unwrap(),
+                        variant
+                    );
+                }
+                assert!(matches!(
+                    <$name as ::core::convert::TryFrom<&str>>::try_from("nonsense"),
+                    ::core::result::Result::Err($crate::BlError::ValueError(_))
+                ));
+            }
+        }
+    };
+}
+pub(crate) use string_enum;
+
 #[cfg(test)]
 mod operator_config_tests {
     #![allow(dead_code)]
