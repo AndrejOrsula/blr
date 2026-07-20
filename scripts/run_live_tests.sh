@@ -31,10 +31,15 @@ run_bin() {
   # strip the trailing `: test` to get the exact filter. Compilation already
   # succeeded (see the up-front --no-run), so an empty list means the binary
   # genuinely has no ignored tests, not that it failed to build.
-  mapfile -t names < <(
-    cargo test -p "${pkg}" --features python --test "${bin}" -- --ignored --list 2>/dev/null \
-      | sed -n 's/: test$//p'
-  )
+  # Capture `--list` output separately so its exit status is checked: inside a `< <(...)`
+  # process substitution the status escapes `set -e`, so a post-compile enumeration failure
+  # would masquerade as "no ignored tests". `if !` handles the failure without tripping `set -e`.
+  local list_output
+  if ! list_output="$(cargo test -p "${pkg}" --features python --test "${bin}" -- --ignored --list 2>/dev/null)"; then
+    echo "!! live suite: ${pkg}::${bin} — failed to enumerate ignored tests" >&2
+    return 1
+  fi
+  mapfile -t names < <(printf '%s\n' "${list_output}" | sed -n 's/: test$//p')
   if [[ ${#names[@]} -eq 0 ]]; then
     echo "== live suite: ${pkg}::${bin} — no ignored tests, skipping =="
     return 0

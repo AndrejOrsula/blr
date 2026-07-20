@@ -16,6 +16,12 @@ use pyo3::{
     types::{PyDict, PyList},
 };
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// Process-wide source of unique [`BMesh`] identities, so a [`BmGeom`] or [`BmVert`] captured from
+/// one bmesh is rejected by operators run on another. Starts at 1 so the `owner_id: 0` default of an
+/// unstamped [`BmGeom`] can never collide with a real bmesh identity.
+static NEXT_BMESH_ID: AtomicU64 = AtomicU64::new(1);
 
 mod ops;
 pub use ops::{Affect, DeleteContext, NgonMethod, QuadMethod};
@@ -59,12 +65,25 @@ fn partition<'py>(
 /// An opaque, `Copy` handle to a vertex created in a [`BMesh`].
 ///
 /// Returned by [`BMesh::add_vert`] and passed back to [`BMesh::add_edge`] / [`BMesh::add_face`].
-/// It is an index into the owning `BMesh`. A token that is out of range for the `BMesh` it is used
-/// with — e.g. one from a different, smaller `BMesh` — returns [`BlError::ValueError`]; a token is
-/// never a panic or undefined-behaviour risk. Detection is by bounds only: a foreign token whose
-/// index happens to be in range resolves to a valid-but-unintended vertex.
+/// It carries the identity and topology generation of the owning `BMesh`, so it only ever resolves
+/// to the vertex it actually names:
+/// - a token from a **different** `BMesh` is rejected (owner-id mismatch);
+/// - a token reused **after a mutating operator** — which may have freed the underlying C vertex —
+///   is rejected as stale (generation mismatch), closing a use-after-free reachable from safe Rust;
+/// - an out-of-range index is rejected on bounds.
+///
+/// Every rejection is a clean [`BlError::ValueError`] — never a panic or undefined behaviour. As with
+/// [`BmGeom`], rebuild or re-snapshot after an operator to keep editing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct BmVert(usize);
+pub struct BmVert {
+    /// Index into the owning `BMesh`'s vertex list.
+    index: usize,
+    /// Identity of the owning `BMesh`; guards against cross-bmesh reuse.
+    owner_id: u64,
+    /// Topology generation at which this vertex was created; guards against reuse across a mutating
+    /// operator that may have freed it.
+    generation: u64,
+}
 
 /// An RAII wrapper over a `bmesh.new()` object for procedural mesh construction.
 ///
@@ -75,6 +94,13 @@ pub struct BMesh {
     obj: Py<PyAny>,
     /// The `BMVert` Python handles created so far; a [`BmVert`] is an index into this vector.
     verts: Vec<Py<PyAny>>,
+    /// Unique identity of this bmesh (see [`NEXT_BMESH_ID`]); stamped onto every [`BmGeom`] it
+    /// produces so a snapshot cannot be used against a different bmesh.
+    id: u64,
+    /// Topology generation, bumped by every mutating operator. A [`BmGeom`] captured at an older
+    /// generation is rejected, closing the use-after-free from reusing a snapshot across a
+    /// destructive op.
+    generation: u64,
 }
 
 impl BMesh {
@@ -87,6 +113,8 @@ impl BMesh {
         Ok(BMesh {
             obj,
             verts: Vec::new(),
+            id: NEXT_BMESH_ID.fetch_add(1, Ordering::Relaxed),
+            generation: 0,
         })
     }
 
@@ -100,21 +128,38 @@ impl BMesh {
             .unbind();
         let index = self.verts.len();
         self.verts.push(vert);
-        Ok(BmVert(index))
+        Ok(BmVert {
+            index,
+            owner_id: self.id,
+            generation: self.generation,
+        })
     }
 
-    /// Resolves a [`BmVert`] token to its stored `BMVert` handle, bounds-checked.
+    /// Resolves a [`BmVert`] token to its stored `BMVert` handle.
     ///
-    /// An out-of-range index (a stale or foreign `BmVert`) yields [`BlError::ValueError`]
-    /// rather than a panic.
+    /// Rejects — as a clean [`BlError::ValueError`], never a panic or use-after-free — a token that
+    /// is foreign (created by a different bmesh), stale (created before a mutating operator that may
+    /// have freed the vertex), or out of range.
     fn resolve<'py>(&self, py: Python<'py>, v: BmVert) -> Result<Bound<'py, PyAny>> {
+        if v.owner_id != self.id {
+            return Err(BlError::ValueError(
+                "BmVert belongs to a different BMesh".to_string(),
+            ));
+        }
+        if v.generation != self.generation {
+            return Err(BlError::ValueError(
+                "BmVert is stale: a bmesh operator ran after this vertex was created (which may \
+                 have freed it); rebuild the vertex on the current bmesh"
+                    .to_string(),
+            ));
+        }
         self.verts
-            .get(v.0)
+            .get(v.index)
             .map(|handle| handle.bind(py).clone())
             .ok_or_else(|| {
                 BlError::ValueError(format!(
                     "BmVert index {} is out of range for this BMesh ({} verts)",
-                    v.0,
+                    v.index,
                     self.verts.len()
                 ))
             })
@@ -169,6 +214,8 @@ impl BMesh {
         Ok(BMesh {
             obj: obj.unbind(),
             verts: Vec::new(),
+            id: NEXT_BMESH_ID.fetch_add(1, Ordering::Relaxed),
+            generation: 0,
         })
     }
 }
@@ -177,15 +224,26 @@ impl BMesh {
 ///
 /// Produced by the whole-collection selectors ([`BMesh::all_verts`] etc.) and returned by the
 /// editing operators; passed back into operators to chain edits. Holds `Py<PyAny>` handles
-/// (GIL-independent). It is a **snapshot** of live element handles at the moment it was built — it
-/// does not track later topology changes, so an operator that deletes elements can leave a
-/// previously captured `BmGeom` holding stale handles (using them is a `bmesh` error surfaced as
-/// [`BlError`], never a panic).
+/// (GIL-independent).
+///
+/// A `BmGeom` is a **snapshot** taken at one bmesh topology generation. A topology-changing operator
+/// (delete, dissolve, remove-doubles, subdivide, triangulate, …) frees the underlying C elements,
+/// which would leave an earlier snapshot dangling. To keep the safe API sound, every `BmGeom` is
+/// stamped with its owning bmesh's identity and generation, and **every** mutating operator bumps
+/// the generation — a deliberately conservative superset of the element-freeing ones, so no unsound
+/// case can slip through. An operator therefore **rejects** a snapshot that is stale (captured
+/// before any mutating op — even a non-freeing one such as `translate`) or foreign (from another
+/// bmesh) with a clean [`BlError::ValueError`] — never undefined behaviour. To continue a chain,
+/// re-snapshot (e.g. [`BMesh::all_faces`]) or use the geometry the operator returned.
 #[derive(Default)]
 pub struct BmGeom {
     verts: Vec<Py<PyAny>>,
     edges: Vec<Py<PyAny>>,
     faces: Vec<Py<PyAny>>,
+    /// Identity of the owning [`BMesh`] (0 until stamped); guards against cross-bmesh reuse.
+    owner_id: u64,
+    /// Topology generation at capture; guards against reuse across a mutating op.
+    generation: u64,
 }
 
 impl BmGeom {
@@ -195,6 +253,8 @@ impl BmGeom {
             verts: self.verts.iter().map(|h| h.clone_ref(py)).collect(),
             edges: Vec::new(),
             faces: Vec::new(),
+            owner_id: self.owner_id,
+            generation: self.generation,
         }
     }
 
@@ -204,6 +264,8 @@ impl BmGeom {
             verts: Vec::new(),
             edges: self.edges.iter().map(|h| h.clone_ref(py)).collect(),
             faces: Vec::new(),
+            owner_id: self.owner_id,
+            generation: self.generation,
         }
     }
 
@@ -213,6 +275,8 @@ impl BmGeom {
             verts: Vec::new(),
             edges: Vec::new(),
             faces: self.faces.iter().map(|h| h.clone_ref(py)).collect(),
+            owner_id: self.owner_id,
+            generation: self.generation,
         }
     }
 
@@ -265,34 +329,44 @@ impl BMesh {
 
     /// All vertices currently in the bmesh, as a [`BmGeom`] (`list(bm.verts)`).
     pub fn all_verts(&self, py: Python) -> Result<BmGeom> {
-        Ok(BmGeom {
+        Ok(self.stamp(BmGeom {
             verts: self.snapshot(py, "verts")?,
-            edges: Vec::new(),
-            faces: Vec::new(),
-        })
+            ..Default::default()
+        }))
     }
 
     /// All edges currently in the bmesh, as a [`BmGeom`] (`list(bm.edges)`).
     pub fn all_edges(&self, py: Python) -> Result<BmGeom> {
-        Ok(BmGeom {
-            verts: Vec::new(),
+        Ok(self.stamp(BmGeom {
             edges: self.snapshot(py, "edges")?,
-            faces: Vec::new(),
-        })
+            ..Default::default()
+        }))
     }
 
     /// All faces currently in the bmesh, as a [`BmGeom`] (`list(bm.faces)`).
     pub fn all_faces(&self, py: Python) -> Result<BmGeom> {
-        Ok(BmGeom {
-            verts: Vec::new(),
-            edges: Vec::new(),
+        Ok(self.stamp(BmGeom {
             faces: self.snapshot(py, "faces")?,
-        })
+            ..Default::default()
+        }))
     }
 
     /// Calls a geometry-returning `bmesh.ops` operator and normalizes its result dict into one
     /// [`BmGeom`]. The bmesh is passed as the first positional arg; `kwargs` carries the rest.
-    fn run_op_returning(&self, py: Python, name: &str, kwargs: &Bound<PyDict>) -> Result<BmGeom> {
+    fn run_op_returning(
+        &mut self,
+        py: Python,
+        name: &str,
+        geom: &BmGeom,
+        kwargs: &Bound<PyDict>,
+    ) -> Result<BmGeom> {
+        self.check_geom(geom)?;
+        // Invalidate BEFORE running the operator, not after: a bmesh op can free C elements and then
+        // raise, which would otherwise leave snapshots captured before this call wrongly "current"
+        // (a use-after-free on next use). Bumping the generation first rejects them regardless of how
+        // the operator exits. `stamp` below re-stamps the RESULT at the new generation, so the
+        // returned geometry stays immediately usable.
+        self.invalidate_geom();
         let ops = py
             .import(intern!(py, "bmesh"))?
             .getattr(intern!(py, "ops"))?;
@@ -311,16 +385,59 @@ impl BMesh {
                 }
             }
         }
-        partition(py, all)
+        let result = partition(py, all)?;
+        Ok(self.stamp(result))
     }
 
     /// Calls an in-place `bmesh.ops` operator (one that returns no geometry, e.g. translate/delete).
-    fn run_op_inplace(&self, py: Python, name: &str, kwargs: &Bound<PyDict>) -> Result<()> {
+    fn run_op_inplace(
+        &mut self,
+        py: Python,
+        name: &str,
+        geom: &BmGeom,
+        kwargs: &Bound<PyDict>,
+    ) -> Result<()> {
+        self.check_geom(geom)?;
+        // See `run_op_returning`: invalidate before the call so a free-then-raise op cannot leave a
+        // snapshot captured before it looking current.
+        self.invalidate_geom();
         let ops = py
             .import(intern!(py, "bmesh"))?
             .getattr(intern!(py, "ops"))?;
         ops.call_method(name, (self.obj.bind(py),), Some(kwargs))?;
         Ok(())
+    }
+
+    /// Verifies a [`BmGeom`] belongs to this bmesh and was captured at the current topology
+    /// generation; a foreign or stale snapshot yields [`BlError::ValueError`] instead of feeding a
+    /// dangling element handle into `bmesh.ops`.
+    fn check_geom(&self, geom: &BmGeom) -> Result<()> {
+        if geom.owner_id != self.id {
+            return Err(BlError::ValueError(
+                "BmGeom belongs to a different BMesh".to_string(),
+            ));
+        }
+        if geom.generation != self.generation {
+            return Err(BlError::ValueError(
+                "BmGeom is stale: a bmesh operator ran after it was captured; \
+                 re-snapshot (e.g. `all_faces`) or use the geometry the operator returned"
+                    .to_string(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Records that a mutating operator ran, invalidating every previously captured [`BmGeom`] and
+    /// [`BmVert`].
+    fn invalidate_geom(&mut self) {
+        self.generation += 1;
+    }
+
+    /// Stamps a freshly built [`BmGeom`] with this bmesh's identity and current generation.
+    fn stamp(&self, mut geom: BmGeom) -> BmGeom {
+        geom.owner_id = self.id;
+        geom.generation = self.generation;
+        geom
     }
 }
 

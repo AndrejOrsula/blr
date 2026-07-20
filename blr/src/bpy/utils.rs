@@ -1,5 +1,6 @@
 //! Bindings for [`bpy.utils`](https://docs.blender.org/api/latest/bpy.utils.html).
 use crate::result::Result;
+use pyo3::types::{PyDict, PySet};
 use pyo3::{intern, prelude::*};
 use std::path::{Path, PathBuf};
 
@@ -61,14 +62,20 @@ pub fn register_submodule_factory<'py>(
         .extract()?)
 }
 
-/// `bpy.utils.register_tool(tool_cls, separator, group)` — registers a tool class.
+/// `bpy.utils.register_tool(tool_cls, *, separator, group)` — registers a tool class.
+///
+/// `separator` and `group` are keyword-only in Blender, so they are passed as keyword arguments
+/// (passing them positionally raises `TypeError`).
 pub fn register_tool(
     py: Python,
     tool_cls: &Bound<'_, PyAny>,
     separator: bool,
     group: bool,
 ) -> Result<()> {
-    utils(py)?.call_method1(intern!(py, "register_tool"), (tool_cls, separator, group))?;
+    let kwargs = PyDict::new(py);
+    kwargs.set_item(intern!(py, "separator"), separator)?;
+    kwargs.set_item(intern!(py, "group"), group)?;
+    utils(py)?.call_method(intern!(py, "register_tool"), (tool_cls,), Some(&kwargs))?;
     Ok(())
 }
 
@@ -113,19 +120,28 @@ pub fn is_path_builtin(py: Python, path: &Path) -> Result<bool> {
         .extract()?)
 }
 
-/// `bpy.utils.modules_from_path(path)` — imports and returns all Python modules found in `path`.
+/// `bpy.utils.modules_from_path(path, loaded_modules)` — imports and returns all Python modules
+/// found in `path`.
+///
+/// Blender requires the second `loaded_modules` argument (a set it records already-loaded module
+/// names into); an empty set is supplied here so the call is well-formed (omitting it raises
+/// `TypeError`).
 pub fn modules_from_path<'py>(py: Python<'py>, path: &Path) -> Result<Vec<Bound<'py, PyAny>>> {
+    let loaded_modules = PySet::empty(py)?;
     Ok(utils(py)?
-        .call_method1(intern!(py, "modules_from_path"), (path,))?
+        .call_method1(intern!(py, "modules_from_path"), (path, loaded_modules))?
         .extract()?)
 }
 
-/// `bpy.utils.load_scripts(reload_scripts, refresh_scripts)` — (re)loads Python scripts.
+/// `bpy.utils.load_scripts(*, reload_scripts, refresh_scripts)` — (re)loads Python scripts.
+///
+/// Both flags are keyword-only in Blender, so they are passed as keyword arguments (passing them
+/// positionally raises `TypeError`).
 pub fn load_scripts(py: Python, reload_scripts: bool, refresh_scripts: bool) -> Result<()> {
-    utils(py)?.call_method1(
-        intern!(py, "load_scripts"),
-        (reload_scripts, refresh_scripts),
-    )?;
+    let kwargs = PyDict::new(py);
+    kwargs.set_item(intern!(py, "reload_scripts"), reload_scripts)?;
+    kwargs.set_item(intern!(py, "refresh_scripts"), refresh_scripts)?;
+    utils(py)?.call_method(intern!(py, "load_scripts"), (), Some(&kwargs))?;
     Ok(())
 }
 
@@ -136,8 +152,11 @@ pub fn script_paths(py: Python) -> Result<Vec<PathBuf>> {
         .extract()?)
 }
 
-/// `bpy.utils.script_path_user()` — returns user-level script directories.
-pub fn script_path_user(py: Python) -> Result<Vec<PathBuf>> {
+/// `bpy.utils.script_path_user()` — returns the user-level script directory, if one is configured.
+///
+/// Unlike the plural `script_paths`/`script_paths_pref`, bpy returns a single path string (or
+/// `None`) here — not a list — so this yields `Option<PathBuf>`.
+pub fn script_path_user(py: Python) -> Result<Option<PathBuf>> {
     Ok(utils(py)?
         .call_method0(intern!(py, "script_path_user"))?
         .extract()?)

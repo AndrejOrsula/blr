@@ -195,14 +195,24 @@ fn as_fluid_of_type(
     Ok(None)
 }
 
+/// Returns the object's existing Fluid modifier, or adds one if it has none. Blender supports a
+/// single Fluid modifier per object (its `fluid_type` selects Domain/Flow/Effector), so the
+/// `enable_fluid_*` builders reuse it rather than stacking a duplicate on a repeat call.
+fn fluid_modifier_or_add(object: &Object, py: Python) -> Result<FluidModifier> {
+    for modifier in object.modifiers(py)?.iter(py)? {
+        if matches!(modifier.r#type(py)?, Modifier_type::Fluid) {
+            return modifier.as_fluid(py);
+        }
+    }
+    object.add_modifier(py, Modifier_type::Fluid)?.as_fluid(py)
+}
+
 pub(crate) fn enable_fluid_domain(
     object: &Object,
     py: Python,
     spec: &FluidDomainSpec,
 ) -> Result<FluidDomainSettings> {
-    let fluid = object
-        .add_modifier(py, Modifier_type::Fluid)?
-        .as_fluid(py)?;
+    let fluid = fluid_modifier_or_add(object, py)?;
     fluid.set_fluid_type(py, &FluidModifier_fluid_type::Domain)?;
     let settings = fluid.domain_settings(py)?;
     settings.set_domain_type(py, &spec.domain_type)?;
@@ -219,9 +229,7 @@ pub(crate) fn enable_fluid_flow(
     py: Python,
     spec: &FluidFlowSpec,
 ) -> Result<FluidFlowSettings> {
-    let fluid = object
-        .add_modifier(py, Modifier_type::Fluid)?
-        .as_fluid(py)?;
+    let fluid = fluid_modifier_or_add(object, py)?;
     fluid.set_fluid_type(py, &FluidModifier_fluid_type::Flow)?;
     let settings = fluid.flow_settings(py)?;
     settings.set_flow_type(py, &spec.flow_type)?;
@@ -237,9 +245,7 @@ pub(crate) fn enable_fluid_effector(
     py: Python,
     spec: &FluidEffectorSpec,
 ) -> Result<FluidEffectorSettings> {
-    let fluid = object
-        .add_modifier(py, Modifier_type::Fluid)?
-        .as_fluid(py)?;
+    let fluid = fluid_modifier_or_add(object, py)?;
     fluid.set_fluid_type(py, &FluidModifier_fluid_type::Effector)?;
     let settings = fluid.effector_settings(py)?;
     settings.set_effector_type(py, &spec.effector_type)?;

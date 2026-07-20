@@ -78,6 +78,10 @@ impl<T: NodeTreeMethods> NodeTreeRepeatExt for T {
         let input: GeometryNodeRepeatInput = self.add_node(py)?;
         let output: GeometryNodeRepeatOutput = self.add_node(py)?;
         if !input.pair_with_output(py, output.as_ref())? {
+            // Pairing declined: remove both freshly added nodes so the failure leaves the tree
+            // unchanged (best-effort; the pairing decline is the meaningful error).
+            let _ = self.remove_node(py, output.as_ref());
+            let _ = self.remove_node(py, input.as_ref());
             return Err(BlError::ValueError(
                 "pairing GeometryNodeRepeatInput with GeometryNodeRepeatOutput was declined"
                     .to_string(),

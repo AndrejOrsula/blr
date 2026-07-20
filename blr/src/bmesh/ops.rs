@@ -110,7 +110,7 @@ impl BMesh {
     pub fn extrude_faces(&mut self, py: Python, geom: &BmGeom) -> Result<BmGeom> {
         let kwargs = PyDict::new(py);
         kwargs.set_item(intern!(py, "geom"), geom.faces_bound(py))?;
-        self.run_op_returning(py, "extrude_face_region", &kwargs)
+        self.run_op_returning(py, "extrude_face_region", geom, &kwargs)
     }
 
     /// Subdivides the edges in `geom` with `cuts` cuts per edge
@@ -121,7 +121,7 @@ impl BMesh {
         kwargs.set_item(intern!(py, "edges"), geom.edges_bound(py))?;
         kwargs.set_item(intern!(py, "cuts"), cuts)?;
         kwargs.set_item(intern!(py, "use_grid_fill"), true)?;
-        self.run_op_returning(py, "subdivide_edges", &kwargs)
+        self.run_op_returning(py, "subdivide_edges", geom, &kwargs)
     }
 
     /// Bevels the elements in `geom` — its edges or its verts per `affect`
@@ -144,7 +144,7 @@ impl BMesh {
         kwargs.set_item(intern!(py, "offset"), offset)?;
         kwargs.set_item(intern!(py, "segments"), segments)?;
         kwargs.set_item(intern!(py, "affect"), affect.as_str())?;
-        self.run_op_returning(py, "bevel", &kwargs)
+        self.run_op_returning(py, "bevel", geom, &kwargs)
     }
 
     /// Insets the faces in `geom` as one region
@@ -163,7 +163,7 @@ impl BMesh {
         kwargs.set_item(intern!(py, "faces"), geom.faces_bound(py))?;
         kwargs.set_item(intern!(py, "thickness"), thickness)?;
         kwargs.set_item(intern!(py, "depth"), depth)?;
-        self.run_op_returning(py, "inset_region", &kwargs)
+        self.run_op_returning(py, "inset_region", geom, &kwargs)
     }
 
     /// Translates the vertices in `geom` by `vec` (`translate(vec=vec, verts=geom.verts)`).
@@ -172,7 +172,7 @@ impl BMesh {
         let kwargs = PyDict::new(py);
         kwargs.set_item(intern!(py, "vec"), vec)?;
         kwargs.set_item(intern!(py, "verts"), geom.verts_bound(py))?;
-        self.run_op_inplace(py, "translate", &kwargs)
+        self.run_op_inplace(py, "translate", geom, &kwargs)
     }
 
     /// Deletes every element in `geom` under the given `context`
@@ -181,7 +181,7 @@ impl BMesh {
         let kwargs = PyDict::new(py);
         kwargs.set_item(intern!(py, "geom"), geom.all(py))?;
         kwargs.set_item(intern!(py, "context"), context.as_str())?;
-        self.run_op_inplace(py, "delete", &kwargs)
+        self.run_op_inplace(py, "delete", geom, &kwargs)
     }
 
     /// Dissolves (merges) the faces in `geom` into as few faces as possible
@@ -192,7 +192,7 @@ impl BMesh {
         let kwargs = PyDict::new(py);
         kwargs.set_item(intern!(py, "faces"), geom.faces_bound(py))?;
         kwargs.set_item(intern!(py, "use_verts"), use_verts)?;
-        self.run_op_returning(py, "dissolve_faces", &kwargs)
+        self.run_op_returning(py, "dissolve_faces", geom, &kwargs)
     }
 
     /// Dissolves the edges in `geom`
@@ -209,7 +209,7 @@ impl BMesh {
         kwargs.set_item(intern!(py, "edges"), geom.edges_bound(py))?;
         kwargs.set_item(intern!(py, "use_verts"), use_verts)?;
         kwargs.set_item(intern!(py, "use_face_split"), use_face_split)?;
-        self.run_op_returning(py, "dissolve_edges", &kwargs)
+        self.run_op_returning(py, "dissolve_edges", geom, &kwargs)
     }
 
     /// Dissolves the vertices in `geom`
@@ -226,7 +226,7 @@ impl BMesh {
         kwargs.set_item(intern!(py, "verts"), geom.verts_bound(py))?;
         kwargs.set_item(intern!(py, "use_face_split"), use_face_split)?;
         kwargs.set_item(intern!(py, "use_boundary_tear"), use_boundary_tear)?;
-        self.run_op_inplace(py, "dissolve_verts", &kwargs)
+        self.run_op_inplace(py, "dissolve_verts", geom, &kwargs)
     }
 
     /// Triangulates the faces in `geom`
@@ -244,7 +244,7 @@ impl BMesh {
         kwargs.set_item(intern!(py, "faces"), geom.faces_bound(py))?;
         kwargs.set_item(intern!(py, "quad_method"), quad_method.as_str())?;
         kwargs.set_item(intern!(py, "ngon_method"), ngon_method.as_str())?;
-        self.run_op_returning(py, "triangulate", &kwargs)
+        self.run_op_returning(py, "triangulate", geom, &kwargs)
     }
 
     /// Recalculates outward-consistent normals for the faces in `geom`
@@ -252,7 +252,7 @@ impl BMesh {
     pub fn recalc_face_normals(&mut self, py: Python, geom: &BmGeom) -> Result<()> {
         let kwargs = PyDict::new(py);
         kwargs.set_item(intern!(py, "faces"), geom.faces_bound(py))?;
-        self.run_op_inplace(py, "recalc_face_normals", &kwargs)
+        self.run_op_inplace(py, "recalc_face_normals", geom, &kwargs)
     }
 
     /// Merges vertices in `geom` that are closer together than `dist`
@@ -262,7 +262,7 @@ impl BMesh {
         let kwargs = PyDict::new(py);
         kwargs.set_item(intern!(py, "verts"), geom.verts_bound(py))?;
         kwargs.set_item(intern!(py, "dist"), dist)?;
-        self.run_op_inplace(py, "remove_doubles", &kwargs)
+        self.run_op_inplace(py, "remove_doubles", geom, &kwargs)
     }
 
     /// Connects the vertices in `geom` with new edges, splitting the faces they share
@@ -271,7 +271,7 @@ impl BMesh {
     pub fn connect_verts(&mut self, py: Python, geom: &BmGeom) -> Result<BmGeom> {
         let kwargs = PyDict::new(py);
         kwargs.set_item(intern!(py, "verts"), geom.verts_bound(py))?;
-        self.run_op_returning(py, "connect_verts", &kwargs)
+        self.run_op_returning(py, "connect_verts", geom, &kwargs)
     }
 
     /// Bridges the edge loops in `geom`, connecting them with a band of faces
@@ -280,7 +280,7 @@ impl BMesh {
     pub fn bridge_loops(&mut self, py: Python, geom: &BmGeom) -> Result<BmGeom> {
         let kwargs = PyDict::new(py);
         kwargs.set_item(intern!(py, "edges"), geom.edges_bound(py))?;
-        self.run_op_returning(py, "bridge_loops", &kwargs)
+        self.run_op_returning(py, "bridge_loops", geom, &kwargs)
     }
 
     /// Spins (revolves/lathes) the geometry in `geom` around `center`/`axis` by `angle` radians
@@ -306,6 +306,6 @@ impl BMesh {
         kwargs.set_item(intern!(py, "angle"), angle)?;
         kwargs.set_item(intern!(py, "steps"), steps)?;
         kwargs.set_item(intern!(py, "use_duplicate"), use_duplicate)?;
-        self.run_op_returning(py, "spin", &kwargs)
+        self.run_op_returning(py, "spin", geom, &kwargs)
     }
 }

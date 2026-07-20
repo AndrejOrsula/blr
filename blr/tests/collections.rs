@@ -106,4 +106,61 @@ mod tests {
             Ok(())
         })
     }
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
+    fn collection_exclude_multi_linked() -> BlResult<()> {
+        Python::initialize();
+        Python::attach(|py| -> BlResult<()> {
+            let _blend = BlendProject::empty(py)?;
+
+            // A collection linked under two different parents expands to two independent
+            // LayerCollection nodes in the view layer, each with its own `exclude` flag.
+            let a = Collection::new(py, "ParentA")?;
+            let b = Collection::new(py, "ParentB")?;
+            a.link_to_scene(py)?;
+            b.link_to_scene(py)?;
+            let shared = Collection::new(py, "Shared")?;
+            a.link_child(py, &shared)?;
+            b.link_child(py, &shared)?;
+
+            let view_layer = blr::bpy::context::view_layer(py)?;
+            // Re-walk from the view layer on every read: setting `.exclude` resyncs the tree, so a
+            // freshly fetched wrapper is the robust way to read a specific instance's flag back.
+            let read_exclude = |parent: &str| -> BlResult<bool> {
+                Ok(view_layer
+                    .bind(py)
+                    .getattr(intern!(py, "layer_collection"))?
+                    .getattr(intern!(py, "children"))?
+                    .get_item(parent)?
+                    .getattr(intern!(py, "children"))?
+                    .get_item("Shared")?
+                    .getattr(intern!(py, "exclude"))?
+                    .extract()?)
+            };
+
+            shared.set_excluded(py, &view_layer, true)?;
+            assert!(
+                read_exclude("ParentA")?,
+                "Shared under ParentA must be excluded"
+            );
+            assert!(
+                read_exclude("ParentB")?,
+                "Shared under ParentB must be excluded"
+            );
+
+            // Re-including clears every instance too.
+            shared.set_excluded(py, &view_layer, false)?;
+            assert!(
+                !read_exclude("ParentA")?,
+                "Shared under ParentA must be re-included"
+            );
+            assert!(
+                !read_exclude("ParentB")?,
+                "Shared under ParentB must be re-included"
+            );
+
+            Ok(())
+        })
+    }
 }

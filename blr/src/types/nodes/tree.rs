@@ -57,6 +57,14 @@ pub trait NodeTreeExt: NodeTreeMethods {
             .call_method1(intern!(py, "new"), (bl_idname,))?;
         Ok(node.extract()?)
     }
+    /// Removes `node` from this tree (`tree.nodes.remove(node)`). The collection is duck-typed
+    /// (`isinstance(nodes, bpy.types.Nodes)` is False in 5.2), so the call goes on the live handle.
+    fn remove_node(&self, py: Python, node: &Node) -> Result<()> {
+        self.nodes(py)?
+            .bind(py)
+            .call_method1(intern!(py, "remove"), (node.bind(py),))?;
+        Ok(())
+    }
     /// Links `from`'s output socket named `output` to `to`'s input socket named `input` (first
     /// name match on both sides; use [`NodeExt::output_at`]/[`NodeExt::input_at`] +
     /// [`NodeTreeExt::link_sockets`] for duplicate socket names).

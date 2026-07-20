@@ -33,24 +33,27 @@ use pyo3::{intern, prelude::*};
 use crate::utils::pyx::{get_opt, scene_master_collection};
 use crate::{error::BlError, result::Result};
 
-/// Recursively finds the `LayerCollection` node whose `.collection` is `target` and sets its
-/// `.exclude`; returns whether a match was found.
-fn set_exclude_recursive(
-    py: Python,
-    node: &Bound<'_, PyAny>,
-    target: &Bound<'_, PyAny>,
-    excluded: bool,
-) -> Result<bool> {
+/// Recursively collects **every** `LayerCollection` node whose `.collection` is `target` into
+/// `out`. Read-only: it does not mutate the tree, so the collection is a clean pass before any
+/// `.exclude` write.
+///
+/// A single collection can be linked at several positions in the view-layer tree (a collection may
+/// be a child of more than one parent), and each position is a distinct `LayerCollection` with its
+/// own `.exclude`. Stopping at the first match — as this once did — would leave the collection
+/// still included through the other branches, so the whole tree is walked.
+fn collect_layer_nodes<'py>(
+    py: Python<'py>,
+    node: &Bound<'py, PyAny>,
+    target: &Bound<'py, PyAny>,
+    out: &mut Vec<Bound<'py, PyAny>>,
+) -> Result<()> {
     if node.getattr(intern!(py, "collection"))?.eq(target)? {
-        node.setattr(intern!(py, "exclude"), excluded)?;
-        return Ok(true);
+        out.push(node.clone());
     }
     for child in node.getattr(intern!(py, "children"))?.try_iter()? {
-        if set_exclude_recursive(py, &child?, target, excluded)? {
-            return Ok(true);
-        }
+        collect_layer_nodes(py, &child?, target, out)?;
     }
-    Ok(false)
+    Ok(())
 }
 
 /// Ergonomic collection management for the generated [`Collection`] newtype.
@@ -73,9 +76,10 @@ pub trait CollectionExt: Sized {
     fn unlink_child(&self, py: Python, child: &Collection) -> Result<()>;
     /// Links this collection into the active scene's master collection so it is visible.
     fn link_to_scene(&self, py: Python) -> Result<()>;
-    /// Sets whether this collection is excluded from `view_layer`. Errors with
-    /// [`BlError::ValueError`] if the collection is not in that view layer's tree (link it into
-    /// the scene first).
+    /// Sets whether this collection is excluded from `view_layer`, on **every** node where it
+    /// appears in that view layer's tree — a collection linked under several parents has one
+    /// independent exclusion per position, and all are set. Errors with [`BlError::ValueError`] if
+    /// the collection is not in that view layer's tree at all (link it into the scene first).
     fn set_excluded(&self, py: Python, view_layer: &ViewLayer, excluded: bool) -> Result<()>;
 }
 
@@ -136,16 +140,24 @@ impl CollectionExt for Collection {
         let root = view_layer
             .bind(py)
             .getattr(intern!(py, "layer_collection"))?;
-        if set_exclude_recursive(py, &root, self.bind(py), excluded)? {
-            Ok(())
-        } else {
+        let target = self.bind(py);
+        // Two-phase: collect every matching node read-only first, then write. Writing `.exclude`
+        // triggers a Blender view-layer resync, so mutating mid-traversal could invalidate the
+        // `.children` iterator; a clean collect pass avoids that.
+        let mut nodes = Vec::new();
+        collect_layer_nodes(py, &root, target, &mut nodes)?;
+        if nodes.is_empty() {
             let name: String = view_layer
                 .bind(py)
                 .getattr(intern!(py, "name"))?
                 .extract()?;
-            Err(BlError::ValueError(format!(
+            return Err(BlError::ValueError(format!(
                 "collection not found in view layer {name:?} (link it into the scene first)"
-            )))
+            )));
         }
+        for node in &nodes {
+            node.setattr(intern!(py, "exclude"), excluded)?;
+        }
+        Ok(())
     }
 }

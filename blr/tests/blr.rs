@@ -38,9 +38,11 @@ mod tests {
     /// test uses `empty`). Runs last: `Default` loads the factory startup file, resetting the
     /// scene.
     fn project_open_and_default(py: Python) -> BlResult<()> {
-        // Save a project containing a distinctively-resolvable object.
+        // Save a project containing a distinctively-NAMED object — a name absent from Blender's
+        // factory startup file, so a broken `open` that silently falls back to factory settings
+        // (which ship a "Cube") cannot make the assertion below pass spuriously.
         let blend = BlendProject::empty(py)?;
-        let _cube = Object::new_mesh_primitive_cube(
+        let cube = Object::new_mesh_primitive_cube(
             py,
             2.0,
             true,
@@ -48,15 +50,16 @@ mod tests {
             [0.0, 0.0, 0.0],
             [1.0, 1.0, 1.0],
         )?;
+        cube.set_name(py, "RoundtripProbe")?;
         let dir = tempdir().unwrap();
         let path = dir.path().join("roundtrip.blend");
         blend.save(py, &path)?;
 
-        // Open it fresh; the saved object must come back by name.
+        // Open it fresh; the distinctively-named saved object must come back by name.
         let _opened = BlendProject::open(py, &path)?;
         assert!(
-            Object::from_name(py, "Cube").is_ok(),
-            "opening the saved project restores its objects"
+            Object::from_name(py, "RoundtripProbe").is_ok(),
+            "opening the saved project restores its distinctively-named object"
         );
 
         // `Default` loads the factory startup file (non-empty), which ships default objects.
@@ -191,8 +194,18 @@ mod tests {
                 // Act
                 let result_filepath = blend.export(py, exporter, &filepath)?;
 
-                // Assert
+                // Assert: the returned path matches the request AND names a real, non-empty file on
+                // disk — guards against an exporter that returns a plausible path but writes nothing
+                // (only OBJ/PNG are proven to write bytes elsewhere in the suite).
                 assert_eq!(result_filepath, filepath);
+                assert!(
+                    result_filepath.exists(),
+                    "exporter did not write {result_filepath:?}"
+                );
+                let written = std::fs::metadata(&result_filepath)
+                    .map(|m| m.len())
+                    .unwrap_or(0);
+                assert!(written > 0, "exported file {result_filepath:?} is empty");
                 Ok(())
             }
             test_with::<AbcExporter>(py, blend, dirpath)?;

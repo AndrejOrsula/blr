@@ -160,8 +160,19 @@ ENUM_BLOCKLIST = {
 
 
 def sanitize_variant(py_name):
-    """Mirror pyo3_bindgen's `sanitize_variant_ident` so we can dedup colliding
-    enum variants *before* emission (CR1's enum builder rejects collisions)."""
+    """Predict pyo3_bindgen's `enum_variant_ident` so we can drop empties and dedup
+    colliding enum variants *before* emission (the enum builder hard-rejects a
+    collision or an unrepresentable member, aborting the whole emit).
+
+    This mirrors only the ASCII subset of the generator's rule -- which is all the
+    pinned Blender RNA enums exercise (every member is ASCII). The generator diverges
+    on inputs the schema never contains: it NFC-normalizes, keeps Unicode letters
+    (`café` -> `Café`, not `Caf`; a lone `é` it keeps, this drops), and renames a
+    reserved `self` to `VSelf` (this yields `Self`). So if a non-ASCII or `self` enum
+    member ever appears, this mirror must be upgraded to match. The
+    `enum_variant_mirror_matches_generator` test (blr_sys/tests/generated_drift.rs)
+    and the drift gate guard the real surface. See pyo3_bindgen
+    `syntax::naming::enum_variant_ident`."""
     out = []
     upper_next = True
     for ch in py_name:

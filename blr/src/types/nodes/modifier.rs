@@ -8,6 +8,7 @@ use blr_sys::bpy::types::{
     NodeTreeInterfaceMethods, NodeTreeMethods, NodesModifier, NodesModifierBakeMethods,
     NodesModifierMethods,
 };
+use pyo3::exceptions::PyAttributeError;
 use pyo3::types::{PyDict, PyList};
 use pyo3::{intern, prelude::*};
 
@@ -198,11 +199,23 @@ impl NodesModifierExt for NodesModifier {
         // type-mismatched value) the flip must be rolled back — otherwise a failed call would
         // silently discard the input's prior ATTRIBUTE binding. Capture the prior mode/binding
         // first and best-effort restore both if the value write errors.
-        let previous_type = item.getattr(intern!(py, "type"))?;
+        // Field-capable value sockets expose a `type` enum (VALUE/ATTRIBUTE); reference sockets
+        // (Object/Material/Collection/Image/String/Menu) have no attribute mode and therefore no
+        // `type` attribute. Only force VALUE mode when the toggle exists — reading it
+        // unconditionally would spuriously fail for a reference input.
+        let previous_type = match item.getattr(intern!(py, "type")) {
+            Ok(previous_type) => Some(previous_type),
+            Err(err) if err.is_instance_of::<PyAttributeError>(py) => None,
+            Err(err) => return Err(err.into()),
+        };
         let previous_attribute = item.getattr(intern!(py, "attribute_name")).ok();
-        item.setattr(intern!(py, "type"), "VALUE")?;
+        if previous_type.is_some() {
+            item.setattr(intern!(py, "type"), "VALUE")?;
+        }
         if let Err(err) = item.setattr(intern!(py, "value"), value) {
-            let _ = item.setattr(intern!(py, "type"), &previous_type);
+            if let Some(previous_type) = &previous_type {
+                let _ = item.setattr(intern!(py, "type"), previous_type);
+            }
             if let Some(previous_attribute) = previous_attribute {
                 let _ = item.setattr(intern!(py, "attribute_name"), &previous_attribute);
             }
@@ -232,15 +245,22 @@ impl NodesModifierExt for NodesModifier {
     }
 
     fn input_uses_attribute(&self, py: Python, key: &str) -> Result<bool> {
-        let mode: String = input_item(self, py, key)?
-            .getattr(intern!(py, "type"))?
-            .extract()?;
-        Ok(mode == "ATTRIBUTE")
+        // A reference input has no `type` toggle, so it can never be in ATTRIBUTE mode.
+        match input_item(self, py, key)?.getattr(intern!(py, "type")) {
+            Ok(mode) => Ok(mode.extract::<String>()? == "ATTRIBUTE"),
+            Err(err) if err.is_instance_of::<PyAttributeError>(py) => Ok(false),
+            Err(err) => Err(err.into()),
+        }
     }
 
     fn input_attribute(&self, py: Python, key: &str) -> Result<Option<String>> {
         let item = input_item(self, py, key)?;
-        let mode: String = item.getattr(intern!(py, "type"))?.extract()?;
+        // A reference input has no `type` toggle, so it is never in ATTRIBUTE mode.
+        let mode: String = match item.getattr(intern!(py, "type")) {
+            Ok(type_attr) => type_attr.extract()?,
+            Err(err) if err.is_instance_of::<PyAttributeError>(py) => return Ok(None),
+            Err(err) => return Err(err.into()),
+        };
         if mode != "ATTRIBUTE" {
             return Ok(None);
         }

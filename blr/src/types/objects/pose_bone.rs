@@ -31,7 +31,7 @@
 use nalgebra::UnitQuaternion;
 use pyo3::prelude::*;
 
-use crate::{math, result::Result};
+use crate::{error::BlError, math, result::Result};
 
 // Re-exported (publicly) so callers can name the pose types and use the generated pose methods;
 // the `pub use` also brings them into scope for use within this module.
@@ -46,7 +46,10 @@ pub trait PoseBoneExt: Sized {
     /// then sets `rotation_quaternion`.
     fn set_rotation(&self, py: Python, rotation: UnitQuaternion<f64>) -> Result<()>;
 
-    /// This pose bone's current rotation as a quaternion (reads `rotation_quaternion`).
+    /// This pose bone's current rotation as a quaternion, read from whichever representation is live
+    /// for its `rotation_mode`: `rotation_quaternion` (QUATERNION), `rotation_axis_angle`
+    /// (AXIS_ANGLE), or `rotation_euler` (XYZ Euler). A bone in one of the five non-XYZ Euler orders
+    /// yields [`BlError::ValueError`] (read `rotation_euler` directly for that order).
     fn rotation(&self, py: Python) -> Result<UnitQuaternion<f64>>;
 }
 
@@ -58,6 +61,25 @@ impl PoseBoneExt for PoseBone {
     }
 
     fn rotation(&self, py: Python) -> Result<UnitQuaternion<f64>> {
-        Ok(math::quat_from_wxyz(self.rotation_quaternion(py)?))
+        // Read the representation that is actually live for the bone's mode. Reading
+        // `rotation_quaternion` unconditionally returns a stale/identity value for a bone in an
+        // Euler or axis-angle mode — Blender only keeps `rotation_quaternion` current in QUATERNION
+        // mode.
+        match self.rotation_mode(py)? {
+            PoseBone_rotation_mode::Quaternion => {
+                Ok(math::quat_from_wxyz(self.rotation_quaternion(py)?))
+            }
+            PoseBone_rotation_mode::AxisAngle => {
+                let (angle, axis) = math::axis_angle_from(self.rotation_axis_angle(py)?);
+                Ok(UnitQuaternion::from_axis_angle(&axis, angle))
+            }
+            PoseBone_rotation_mode::Xyz => Ok(UnitQuaternion::from_rotation_matrix(
+                &math::euler_xyz_from(self.rotation_euler(py)?),
+            )),
+            other => Err(BlError::ValueError(format!(
+                "rotation() reads QUATERNION, AXIS_ANGLE, or XYZ-Euler pose bones; this bone is in \
+                 {other:?} mode — read `rotation_euler` directly for that Euler order"
+            ))),
+        }
     }
 }

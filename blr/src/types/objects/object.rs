@@ -102,7 +102,9 @@ pub trait ObjectExt: Sized {
     /// Returns this object's [`Object_type`] (MESH, CAMERA, LIGHT, …).
     fn object_type(&self, py: Python) -> Result<Object_type>;
 
-    /// Applies a world-space translation delta to this object's location.
+    /// Adds `translation` to this object's `location`. For an unparented object (what every
+    /// `new_*` constructor produces) this is a world-space delta; for a parented object `location`
+    /// is expressed in the parent's frame, so the delta is applied there, not in world space.
     fn translate(&self, py: Python, translation: [f64; 3]) -> Result<()>;
     /// Adds an XYZ Euler rotation (radians) to this object's current rotation.
     fn rotate_euler(&self, py: Python, rotation: [f64; 3]) -> Result<()>;
@@ -378,6 +380,15 @@ impl ObjectExt for Object {
     }
 
     fn rotate_euler(&self, py: Python, rotation: [f64; 3]) -> Result<()> {
+        // On QUATERNION or AXIS_ANGLE mode a `rotation_euler` write is silently ignored; switch to
+        // Euler XYZ first so the write is honoured (mirrors `rotate_quaternion`). An object already
+        // in an Euler mode keeps its order — `set_rotation_mode` converts the stored orientation.
+        if matches!(
+            self.rotation_mode(py)?,
+            Object_rotation_mode::Quaternion | Object_rotation_mode::AxisAngle
+        ) {
+            self.set_rotation_mode(py, &Object_rotation_mode::Xyz)?;
+        }
         let current = self.rotation_euler(py)?;
         let result = [
             current[0] + rotation[0],

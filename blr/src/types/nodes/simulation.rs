@@ -74,6 +74,10 @@ impl<T: NodeTreeMethods> NodeTreeSimulationExt for T {
         let input: GeometryNodeSimulationInput = self.add_node(py)?;
         let output: GeometryNodeSimulationOutput = self.add_node(py)?;
         if !input.pair_with_output(py, output.as_ref())? {
+            // Pairing declined: remove both freshly added nodes so the failure leaves the tree
+            // unchanged (best-effort; the pairing decline is the meaningful error).
+            let _ = self.remove_node(py, output.as_ref());
+            let _ = self.remove_node(py, input.as_ref());
             return Err(BlError::ValueError(
                 "pairing GeometryNodeSimulationInput with GeometryNodeSimulationOutput was declined"
                     .to_string(),

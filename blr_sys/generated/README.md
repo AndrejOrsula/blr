@@ -11,9 +11,13 @@ hand-edited**.
   dumped via `_rna_info.BuildRNAInfo()` — see `../tools/`).
 - Generic IR: produced by `../tools/build_schema_ir.py` (RNA → Blender-free `SchemaIr`).
 - Emitter: `pyo3_bindgen` via its external schema-source seam (`--ir`).
-- Generator pin: `pyo3_bindgen` 0.6.0 @ `944cb3410aa49a35901034bc4783282720234488`
-  (the CI drift job checks out this exact commit; bump it in lockstep when the
-  artifact is regenerated).
+- Generator pin: `pyo3_bindgen` 0.6.0 @ `2f891ea9af2133927d00c96d25af9d1ef1cb680d`.
+  The machine-readable pin lives in `pyo3_bindgen.pin` (this directory); both
+  `../examples/generate.rs` and the CI drift gate assert the resolved checkout's `git HEAD`
+  equals it before regenerating, so an off-pin checkout can never silently overwrite `blr.rs`.
+  Bump `pyo3_bindgen.pin`, this line, and the CI drift job (`.github/workflows/rust.yml`) in
+  lockstep when the artifact is regenerated. Emitted with `--lenient-ir --no-inherent-forwarders`
+  (see `../examples/generate.rs`).
 
 ## Status
 
@@ -27,7 +31,7 @@ blr actually uses:
   dynamically via `bpy::ops_call`, never through the generated bindings;
 - every `bpy.types` class outside the transitive base-closure of blr's audited
   `USED_TYPES` keep-set (~1865 → ~215 classes) — references to dropped classes degrade
-  to `Py<PyAny>`, so the surface stays sound;
+  to `Bound<'py, PyAny>`, so the surface stays sound;
 - a few 1033-variant built-in UI icon enums that only appear as unused metadata.
 
 See the header and `USED_TYPES` set in `../tools/build_schema_ir.py` for the rationale. It

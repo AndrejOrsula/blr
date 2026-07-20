@@ -71,12 +71,22 @@ impl MeshExt for Mesh {
             .call_method1(intern!(py, "validate"), (false, true))?
             .extract()?;
         if had_invalid_geometry {
-            Err(BlError::ValueError(format!(
-                "Mesh '{name}' contained invalid geometry that could not be used"
-            )))
-        } else {
-            Ok(self)
+            // `validate` returns true when it found and *repaired* invalid geometry (degenerate or
+            // duplicate faces, out-of-range indices, …). This constructor rejects malformed input;
+            // free the data-block we just created via `from_pydata` (best-effort dynamic
+            // `bpy.data.meshes.remove`) rather than orphaning it in `bpy.data.meshes`, and report
+            // accurately (the geometry was repairable, not unusable).
+            let _ = py
+                .import(intern!(py, "bpy"))
+                .and_then(|b| b.getattr(intern!(py, "data")))
+                .and_then(|d| d.getattr(intern!(py, "meshes")))
+                .and_then(|m| m.call_method1(intern!(py, "remove"), (&bound,)));
+            return Err(BlError::ValueError(format!(
+                "Mesh '{name}' contained invalid geometry that Blender had to repair; the input \
+                 was malformed and has been discarded"
+            )));
         }
+        Ok(self)
     }
 
     fn parent_objects(&self, py: Python) -> Result<Vec<Object>> {

@@ -889,6 +889,39 @@ impl BlendExport for GltfExporter {
         }
     }
 
+    /// glTF is unusual: the `export_format` field — not the path — decides the on-disk container,
+    /// and Blender forces the matching extension. Validate as usual, but normalize the extension to
+    /// the format-canonical one so the returned path names the file Blender actually writes: a
+    /// GLB-configured exporter handed `model.gltf` yields — and writes — `model.glb`, instead of
+    /// returning `model.gltf` while Blender writes `model.glb`.
+    fn check_export_filepath(&self, filepath: impl AsRef<Path>) -> Result<PathBuf> {
+        let filepath = filepath.as_ref();
+        if filepath.as_os_str().is_empty() {
+            return Err(BlError::ValueError("Filepath cannot be empty".to_string()));
+        }
+        if filepath.is_dir() {
+            return Err(BlError::ValueError(format!(
+                "Filepath cannot be a directory: '{}'",
+                filepath.display()
+            )));
+        }
+        if let Some(ext) = filepath.extension() {
+            let ext = ext.to_str().ok_or_else(|| {
+                BlError::ValueError(format!(
+                    "File extension is not valid UTF-8: '{}'",
+                    filepath.display()
+                ))
+            })?;
+            if !Self::EXTENSIONS.iter().any(|e| e.eq_ignore_ascii_case(ext)) {
+                return Err(BlError::ValueError(format!(
+                    "Invalid file extension (expected: '{expected_ext}', actual: '{ext}')",
+                    expected_ext = self.extension(),
+                )));
+            }
+        }
+        Ok(filepath.with_extension(self.extension()))
+    }
+
     fn operator(&self) -> Result<(&'static str, &'static str)> {
         Ok(("export_scene", "gltf"))
     }

@@ -51,6 +51,29 @@ mod tests {
                 "rotation angle diff {}",
                 read.angle_to(&q)
             );
+
+            // Mode-aware read: put the bone in XYZ-Euler mode with a rotation distinct from the
+            // quaternion above; `rotation()` must read `rotation_euler`, not the now-stale
+            // `rotation_quaternion` (the old code returned the latter regardless of mode).
+            let bound = root.bind(py);
+            bound.setattr("rotation_mode", "XYZ").expect("set XYZ mode");
+            bound
+                .setattr("rotation_euler", [0.5f64, -0.3, 0.2])
+                .expect("set euler");
+            let want = UnitQuaternion::from_euler_angles(0.5, -0.3, 0.2);
+            let read = root.rotation(py).expect("euler rotation");
+            assert!(
+                read.angle_to(&want) < 1e-5,
+                "euler-mode rotation angle diff {} (did rotation() read rotation_euler?)",
+                read.angle_to(&want)
+            );
+
+            // A non-XYZ Euler order is rejected rather than silently mis-read.
+            bound.setattr("rotation_mode", "XZY").expect("set XZY mode");
+            assert!(
+                matches!(root.rotation(py), Err(BlError::ValueError(_))),
+                "a non-XYZ Euler pose bone must yield BlError::ValueError"
+            );
         });
     }
 }

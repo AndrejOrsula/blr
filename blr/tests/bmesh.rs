@@ -44,11 +44,10 @@ mod tests {
             assert_eq!(n_verts, 4, "quad should have 4 vertices");
             assert_eq!(n_polys, 1, "quad should have 1 polygon");
 
-            // Never-panic guarantee: an out-of-range / foreign BmVert must return
-            // BlError::ValueError, not panic. `v0` belongs to `bm`; `bm2` is empty, so index 0 is
-            // out of range for it. (This is the Rust-only `resolve` bounds-check branch; the
-            // Python harness's duplicate-face case exercises a different path — bmesh's own
-            // PyErr propagation.)
+            // Never-panic guarantee: a foreign BmVert must return BlError::ValueError, not panic.
+            // `v0` belongs to `bm`; used against the distinct `bm2` it fails the owner-id check in
+            // `resolve` (never a bounds- or use-after-free hazard). The stale-after-op case is
+            // covered by `bmesh_stale_vert_rejected`.
             let mut bm2 = BMesh::new(py)?;
             let foreign = bm2.add_edge(py, v0, v0);
             assert!(
@@ -57,6 +56,38 @@ mod tests {
             );
 
             drop(bm); // exercise Drop -> free() explicitly before returning
+            Ok(())
+        })
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
+    fn bmesh_stale_vert_rejected() -> BlResult<()> {
+        Python::initialize();
+        Python::attach(|py| -> BlResult<()> {
+            let mut bm = BMesh::new(py)?;
+            // Two coincident verts plus a third; `remove_doubles` welds v1 into v0, freeing a C
+            // vertex and bumping the topology generation.
+            let v0 = bm.add_vert(py, [0.0, 0.0, 0.0])?;
+            let v1 = bm.add_vert(py, [0.0, 0.0, 0.0])?; // coincident with v0
+            let _v2 = bm.add_vert(py, [1.0, 0.0, 0.0])?;
+
+            let verts = bm.all_verts(py)?;
+            bm.remove_doubles(py, &verts, 0.001)?;
+
+            // Reusing a BmVert captured before that destructive op must be REJECTED with a clean
+            // BlError::ValueError — never a use-after-free of the freed C vertex fed into
+            // `bm.edges.new`. This is the sibling-token path the original BmGeom guard left open.
+            let stale = bm.add_edge(py, v0, v1);
+            assert!(
+                matches!(stale, Err(BlError::ValueError(_))),
+                "a BmVert reused after a destructive op must yield BlError::ValueError, got {stale:?}"
+            );
+
+            // The bmesh stays usable via a fresh snapshot / fresh verts at the current generation.
+            let v3 = bm.add_vert(py, [1.0, 1.0, 0.0])?;
+            let v4 = bm.add_vert(py, [0.0, 1.0, 0.0])?;
+            bm.add_edge(py, v3, v4)?;
             Ok(())
         })
     }
