@@ -405,13 +405,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Area_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -421,30 +416,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Area_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'", "bpy.types.Area_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -701,13 +675,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "AssetRepresentation_id_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -717,31 +686,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "AssetRepresentation_id_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.AssetRepresentation_id_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -900,13 +847,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "AssetShelf_bl_space_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -916,31 +858,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "AssetShelf_bl_space_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.AssetShelf_bl_space_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -1030,13 +950,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "AssetShelf_bl_options"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -1046,31 +961,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "AssetShelf_bl_options"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.AssetShelf_bl_options"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -1159,13 +1052,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "AssetShelf_asset_library_reference"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -1175,31 +1063,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "AssetShelf_asset_library_reference"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.AssetShelf_asset_library_reference"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -1332,13 +1198,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Attribute_data_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -1348,31 +1209,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Attribute_data_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Attribute_data_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -1444,13 +1283,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Attribute_storage_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -1460,31 +1294,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Attribute_storage_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Attribute_storage_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -1581,13 +1393,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Attribute_domain"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -1597,31 +1404,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Attribute_domain"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Attribute_domain"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -1708,13 +1493,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "RenderSettings_preview_pixel_size"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -1724,31 +1504,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "RenderSettings_preview_pixel_size"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.RenderSettings_preview_pixel_size"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -1821,13 +1579,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "RenderSettings_threads_mode"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -1837,31 +1590,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "RenderSettings_threads_mode"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.RenderSettings_threads_mode"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -1938,13 +1669,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "RenderSettings_motion_blur_position"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -1954,31 +1680,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "RenderSettings_motion_blur_position"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.RenderSettings_motion_blur_position"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -2056,13 +1760,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "RenderSettings_hair_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -2072,31 +1771,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "RenderSettings_hair_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.RenderSettings_hair_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -2183,13 +1860,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "RenderSettings_anisotropic_filter"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -2199,31 +1871,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "RenderSettings_anisotropic_filter"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.RenderSettings_anisotropic_filter"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -2296,13 +1946,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "RenderSettings_metadata_input"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -2312,31 +1957,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "RenderSettings_metadata_input"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.RenderSettings_metadata_input"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -2418,13 +2041,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "RenderSettings_sequencer_gl_preview"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -2434,31 +2052,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "RenderSettings_sequencer_gl_preview"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.RenderSettings_sequencer_gl_preview"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -2531,13 +2127,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "RenderSettings_views_format"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -2547,31 +2138,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "RenderSettings_views_format"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.RenderSettings_views_format"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -2638,13 +2207,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "RenderSettings_engine"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -2654,31 +2218,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "RenderSettings_engine"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.RenderSettings_engine"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -2750,13 +2292,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "RenderSettings_line_thickness_mode"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -2766,31 +2303,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "RenderSettings_line_thickness_mode"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.RenderSettings_line_thickness_mode"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -2863,13 +2378,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "RenderSettings_compositor_device"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -2879,31 +2389,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "RenderSettings_compositor_device"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.RenderSettings_compositor_device"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -2976,13 +2464,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "RenderSettings_compositor_precision"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -2992,31 +2475,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "RenderSettings_compositor_precision"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.RenderSettings_compositor_precision"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -3094,13 +2555,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "RenderSettings_compositor_denoise_device"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -3111,31 +2567,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "RenderSettings_compositor_denoise_device"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.RenderSettings_compositor_denoise_device"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -3215,15 +2649,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(
-                        py, "RenderSettings_compositor_denoise_preview_quality"
-                    ),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -3234,33 +2661,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(
-                        py, "RenderSettings_compositor_denoise_preview_quality"
-                    ),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.RenderSettings_compositor_denoise_preview_quality"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -3340,15 +2743,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(
-                        py, "RenderSettings_compositor_denoise_final_quality"
-                    ),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -3359,33 +2755,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(
-                        py, "RenderSettings_compositor_denoise_final_quality"
-                    ),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.RenderSettings_compositor_denoise_final_quality"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -3481,13 +2853,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Bone_display_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -3497,31 +2864,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Bone_display_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Bone_display_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -3613,13 +2958,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Bone_inherit_scale"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -3629,31 +2969,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Bone_inherit_scale"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Bone_inherit_scale"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -3725,13 +3043,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Bone_bbone_mapping_mode"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -3741,31 +3054,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Bone_bbone_mapping_mode"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Bone_bbone_mapping_mode"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -3847,13 +3138,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Bone_bbone_handle_type_start"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -3863,31 +3149,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Bone_bbone_handle_type_start"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Bone_bbone_handle_type_start"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -3969,13 +3233,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Bone_bbone_handle_type_end"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -3985,31 +3244,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Bone_bbone_handle_type_end"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Bone_bbone_handle_type_end"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -4191,13 +3428,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_blend"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -4207,31 +3439,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_blend"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Brush_blend"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -4459,13 +3669,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_sculpt_brush_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -4475,31 +3680,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_sculpt_brush_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Brush_sculpt_brush_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -4581,13 +3764,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_vertex_brush_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -4597,31 +3775,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_vertex_brush_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Brush_vertex_brush_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -4703,13 +3859,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_weight_brush_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -4719,31 +3870,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_weight_brush_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Brush_weight_brush_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -4835,13 +3964,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_image_brush_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -4851,31 +3975,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_image_brush_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Brush_image_brush_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -4957,13 +4059,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_gpencil_brush_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -4973,31 +4070,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_gpencil_brush_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Brush_gpencil_brush_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -5084,13 +4159,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_gpencil_vertex_brush_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -5100,31 +4170,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_gpencil_vertex_brush_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Brush_gpencil_vertex_brush_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -5231,13 +4279,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_gpencil_sculpt_brush_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -5247,31 +4290,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_gpencil_sculpt_brush_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Brush_gpencil_sculpt_brush_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -5353,13 +4374,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_gpencil_weight_brush_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -5369,31 +4385,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_gpencil_weight_brush_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Brush_gpencil_weight_brush_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -5510,13 +4504,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_curves_sculpt_brush_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -5526,31 +4515,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_curves_sculpt_brush_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Brush_curves_sculpt_brush_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -5622,13 +4589,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_direction"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -5638,31 +4600,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_direction"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Brush_direction"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -5759,13 +4699,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_stroke_method"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -5775,31 +4710,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_stroke_method"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Brush_stroke_method"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -5883,13 +4796,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_sculpt_plane"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -5899,31 +4807,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_sculpt_plane"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Brush_sculpt_plane"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -5995,13 +4881,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_mask_tool"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -6011,31 +4892,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_mask_tool"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Brush_mask_tool"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -6147,13 +5006,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_curve_distance_falloff_preset"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -6163,31 +5017,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_curve_distance_falloff_preset"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Brush_curve_distance_falloff_preset"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -6260,13 +5092,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_deform_target"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -6276,31 +5103,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_deform_target"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Brush_deform_target"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -6387,13 +5192,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_elastic_deform_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -6403,31 +5203,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_elastic_deform_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Brush_elastic_deform_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -6499,13 +5277,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_snake_hook_deform_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -6515,31 +5288,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_snake_hook_deform_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Brush_snake_hook_deform_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -6615,13 +5366,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_plane_inversion_mode"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -6631,31 +5377,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_plane_inversion_mode"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Brush_plane_inversion_mode"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -6727,13 +5451,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_project_ray_direction_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -6743,31 +5462,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_project_ray_direction_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Brush_project_ray_direction_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -6872,13 +5569,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_cloth_deform_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -6888,31 +5580,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_cloth_deform_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Brush_cloth_deform_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -6984,13 +5654,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_cloth_force_falloff_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -7000,31 +5665,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_cloth_force_falloff_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Brush_cloth_force_falloff_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -7101,13 +5744,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_cloth_simulation_area_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -7117,31 +5755,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_cloth_simulation_area_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Brush_cloth_simulation_area_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -7224,13 +5840,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_boundary_falloff_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -7240,31 +5851,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_boundary_falloff_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Brush_boundary_falloff_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -7336,13 +5925,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_smooth_deform_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -7352,31 +5936,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_smooth_deform_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Brush_smooth_deform_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -7453,13 +6015,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_smear_deform_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -7469,31 +6026,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_smear_deform_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Brush_smear_deform_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -7570,13 +6105,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_slide_deform_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -7586,31 +6116,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_slide_deform_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Brush_slide_deform_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -7702,13 +6210,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_boundary_deform_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -7718,31 +6221,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_boundary_deform_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Brush_boundary_deform_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -7819,13 +6300,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_pose_deform_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -7835,31 +6311,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_pose_deform_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Brush_pose_deform_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -7936,13 +6390,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_pose_origin_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -7952,31 +6401,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_pose_origin_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Brush_pose_origin_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -8048,13 +6475,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_jitter_unit"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -8064,31 +6486,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_jitter_unit"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Brush_jitter_unit"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -8160,13 +6560,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_falloff_shape"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -8176,31 +6571,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_falloff_shape"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Brush_falloff_shape"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -8272,13 +6645,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_blur_mode"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -8288,31 +6656,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_blur_mode"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Brush_blur_mode"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -8384,13 +6730,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_use_scene_spacing"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -8400,31 +6741,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_use_scene_spacing"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Brush_use_scene_spacing"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -8501,13 +6820,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_use_pressure_masking"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -8517,31 +6831,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_use_pressure_masking"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Brush_use_pressure_masking"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -8613,13 +6905,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_use_locked_size"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -8629,31 +6916,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_use_locked_size"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Brush_use_locked_size"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -8725,13 +6990,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_color_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -8741,31 +7001,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_color_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Brush_color_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -8842,13 +7080,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_gradient_stroke_mode"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -8858,31 +7091,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_gradient_stroke_mode"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Brush_gradient_stroke_mode"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -8954,13 +7165,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_gradient_fill_mode"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -8970,31 +7176,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Brush_gradient_fill_mode"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Brush_gradient_fill_mode"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -9076,13 +7260,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Camera_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -9092,31 +7271,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Camera_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Camera_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -9193,13 +7350,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Camera_sensor_fit"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -9209,31 +7361,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Camera_sensor_fit"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Camera_sensor_fit"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -9305,13 +7435,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Camera_lens_unit"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -9321,31 +7446,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Camera_lens_unit"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Camera_lens_unit"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -9452,13 +7555,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Camera_panorama_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -9468,31 +7566,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Camera_panorama_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Camera_panorama_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -9564,13 +7640,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Camera_custom_mode"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -9580,31 +7651,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Camera_custom_mode"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Camera_custom_mode"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -9676,13 +7725,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ClothSettings_bending_model"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -9692,31 +7736,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ClothSettings_bending_model"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ClothSettings_bending_model"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -9925,13 +7947,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Constraint_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -9941,31 +7958,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Constraint_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Constraint_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -10054,13 +8049,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Constraint_owner_space"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -10070,31 +8060,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Constraint_owner_space"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Constraint_owner_space"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -10190,13 +8158,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Constraint_target_space"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -10206,31 +8169,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Constraint_target_space"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Constraint_target_space"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -10437,13 +8378,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Context_mode"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -10453,31 +8389,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Context_mode"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Context_mode"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -10549,13 +8463,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Depsgraph_mode"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -10565,31 +8474,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Depsgraph_mode"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Depsgraph_mode"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -10683,13 +8570,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "EditBone_display_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -10699,31 +8581,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "EditBone_display_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.EditBone_display_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -10815,13 +8675,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "EditBone_inherit_scale"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -10831,31 +8686,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "EditBone_inherit_scale"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.EditBone_inherit_scale"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -10927,13 +8760,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "EditBone_bbone_mapping_mode"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -10943,31 +8771,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "EditBone_bbone_mapping_mode"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.EditBone_bbone_mapping_mode"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -11049,13 +8855,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "EditBone_bbone_handle_type_start"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -11065,31 +8866,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "EditBone_bbone_handle_type_start"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.EditBone_bbone_handle_type_start"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -11172,13 +8951,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "EditBone_bbone_handle_type_end"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -11188,31 +8962,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "EditBone_bbone_handle_type_end"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.EditBone_bbone_handle_type_end"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -11284,13 +9036,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FCurve_extrapolation"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -11300,31 +9047,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FCurve_extrapolation"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.FCurve_extrapolation"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -11406,13 +9131,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FCurve_color_mode"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -11422,31 +9142,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FCurve_color_mode"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.FCurve_color_mode"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -11518,13 +9216,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FCurve_auto_smoothing"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -11534,31 +9227,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FCurve_auto_smoothing"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.FCurve_auto_smoothing"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -11690,13 +9361,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FieldSettings_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -11706,31 +9372,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FieldSettings_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.FieldSettings_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -11817,13 +9461,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FieldSettings_shape"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -11833,31 +9472,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FieldSettings_shape"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.FieldSettings_shape"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -11934,13 +9551,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FieldSettings_falloff_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -11950,31 +9562,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FieldSettings_falloff_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.FieldSettings_falloff_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -12051,13 +9641,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FieldSettings_texture_mode"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -12067,31 +9652,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FieldSettings_texture_mode"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.FieldSettings_texture_mode"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -12168,13 +9731,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FieldSettings_z_direction"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -12184,31 +9742,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FieldSettings_z_direction"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.FieldSettings_z_direction"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -12305,13 +9841,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FieldSettings_guide_kink_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -12321,31 +9852,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FieldSettings_guide_kink_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.FieldSettings_guide_kink_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -12419,13 +9928,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FieldSettings_guide_kink_axis"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -12435,31 +9939,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FieldSettings_guide_kink_axis"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.FieldSettings_guide_kink_axis"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -12531,13 +10013,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FluidDomainSettings_domain_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -12547,31 +10024,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FluidDomainSettings_domain_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.FluidDomainSettings_domain_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -12648,13 +10103,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FluidDomainSettings_highres_sampling"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -12665,31 +10115,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FluidDomainSettings_highres_sampling"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.FluidDomainSettings_highres_sampling"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -12762,13 +10190,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FluidDomainSettings_simulation_method"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -12779,31 +10202,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FluidDomainSettings_simulation_method"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.FluidDomainSettings_simulation_method"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -12876,13 +10277,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FluidDomainSettings_mesh_generator"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -12892,31 +10288,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FluidDomainSettings_mesh_generator"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.FluidDomainSettings_mesh_generator"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -12989,13 +10363,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FluidDomainSettings_sndparticle_boundary"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -13006,31 +10375,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FluidDomainSettings_sndparticle_boundary"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.FluidDomainSettings_sndparticle_boundary"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -13122,15 +10469,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(
-                        py, "FluidDomainSettings_sndparticle_combined_export"
-                    ),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -13141,33 +10481,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(
-                        py, "FluidDomainSettings_sndparticle_combined_export"
-                    ),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.FluidDomainSettings_sndparticle_combined_export"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -13241,13 +10557,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FluidDomainSettings_guide_source"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -13257,31 +10568,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FluidDomainSettings_guide_source"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.FluidDomainSettings_guide_source"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -13359,13 +10648,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FluidDomainSettings_cache_mesh_format"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -13376,31 +10660,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FluidDomainSettings_cache_mesh_format"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.FluidDomainSettings_cache_mesh_format"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -13478,13 +10740,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FluidDomainSettings_cache_data_format"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -13495,31 +10752,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FluidDomainSettings_cache_data_format"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.FluidDomainSettings_cache_data_format"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -13597,13 +10832,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FluidDomainSettings_cache_particle_format"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -13614,31 +10844,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FluidDomainSettings_cache_particle_format"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.FluidDomainSettings_cache_particle_format"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -13717,13 +10925,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FluidDomainSettings_cache_noise_format"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -13734,31 +10937,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FluidDomainSettings_cache_noise_format"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.FluidDomainSettings_cache_noise_format"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -13836,13 +11017,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FluidDomainSettings_cache_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -13852,31 +11028,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FluidDomainSettings_cache_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.FluidDomainSettings_cache_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -13954,15 +11108,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(
-                        py, "FluidDomainSettings_openvdb_cache_compress_type"
-                    ),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -13973,33 +11120,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(
-                        py, "FluidDomainSettings_openvdb_cache_compress_type"
-                    ),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.FluidDomainSettings_openvdb_cache_compress_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -14068,13 +11191,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FluidDomainSettings_openvdb_data_depth"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -14085,31 +11203,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FluidDomainSettings_openvdb_data_depth"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.FluidDomainSettings_openvdb_data_depth"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -14189,13 +11285,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FluidDomainSettings_slice_axis"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -14205,31 +11296,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FluidDomainSettings_slice_axis"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.FluidDomainSettings_slice_axis"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -14306,13 +11375,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FluidDomainSettings_display_interpolation"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -14323,31 +11387,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FluidDomainSettings_display_interpolation"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.FluidDomainSettings_display_interpolation"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -14426,13 +11468,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FluidDomainSettings_vector_display_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -14443,31 +11480,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FluidDomainSettings_vector_display_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.FluidDomainSettings_vector_display_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -14545,13 +11560,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FluidDomainSettings_vector_field"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -14561,31 +11571,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FluidDomainSettings_vector_field"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.FluidDomainSettings_vector_field"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -14653,13 +11641,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FluidDomainSettings_color_ramp_field"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -14670,31 +11653,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FluidDomainSettings_color_ramp_field"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.FluidDomainSettings_color_ramp_field"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -14772,13 +11733,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FluidDomainSettings_gridlines_color_field"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -14789,31 +11745,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FluidDomainSettings_gridlines_color_field"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.FluidDomainSettings_gridlines_color_field"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -14907,13 +11841,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FluidDomainSettings_gridlines_cell_filter"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -14924,31 +11853,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FluidDomainSettings_gridlines_cell_filter"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.FluidDomainSettings_gridlines_cell_filter"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -15022,13 +11929,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FluidEffectorSettings_effector_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -15038,31 +11940,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FluidEffectorSettings_effector_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.FluidEffectorSettings_effector_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -15145,13 +12025,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FluidEffectorSettings_guide_mode"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -15161,31 +12036,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FluidEffectorSettings_guide_mode"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.FluidEffectorSettings_guide_mode"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -15268,13 +12121,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FluidFlowSettings_flow_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -15284,31 +12132,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FluidFlowSettings_flow_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.FluidFlowSettings_flow_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -15385,13 +12211,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FluidFlowSettings_flow_behavior"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -15401,31 +12222,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FluidFlowSettings_flow_behavior"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.FluidFlowSettings_flow_behavior"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -15492,13 +12291,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FluidFlowSettings_flow_source"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -15508,31 +12302,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FluidFlowSettings_flow_source"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.FluidFlowSettings_flow_source"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -15604,13 +12376,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FluidFlowSettings_texture_map_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -15620,31 +12387,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FluidFlowSettings_texture_map_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.FluidFlowSettings_texture_map_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -15827,13 +12572,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "GeometryNodeClosureToListItem_socket_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -15844,31 +12584,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "GeometryNodeClosureToListItem_socket_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.GeometryNodeClosureToListItem_socket_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -15963,13 +12681,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "GeometryNodeClosureToListItem_structure_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -15980,31 +12693,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "GeometryNodeClosureToListItem_structure_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.GeometryNodeClosureToListItem_structure_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -16165,13 +12856,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "GizmoGroup_bl_space_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -16181,31 +12867,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "GizmoGroup_bl_space_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.GizmoGroup_bl_space_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -16354,13 +13018,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "GizmoGroup_bl_region_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -16370,31 +13029,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "GizmoGroup_bl_region_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.GizmoGroup_bl_region_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -16508,13 +13145,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "GizmoGroup_bl_options"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -16524,31 +13156,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "GizmoGroup_bl_options"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.GizmoGroup_bl_options"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -16805,13 +13415,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ID_id_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -16821,31 +13426,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ID_id_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ID_id_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -16924,13 +13507,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ImageFormatSettings_media_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -16940,31 +13518,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ImageFormatSettings_media_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ImageFormatSettings_media_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -17108,13 +13664,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ImageFormatSettings_file_format"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -17124,31 +13675,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ImageFormatSettings_file_format"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ImageFormatSettings_file_format"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -17225,13 +13754,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ImageFormatSettings_color_mode"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -17241,31 +13765,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ImageFormatSettings_color_mode"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ImageFormatSettings_color_mode"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -17352,13 +13854,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ImageFormatSettings_color_depth"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -17368,31 +13865,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ImageFormatSettings_color_depth"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ImageFormatSettings_color_depth"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -17508,13 +13983,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ImageFormatSettings_exr_codec"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -17524,31 +13994,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ImageFormatSettings_exr_codec"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ImageFormatSettings_exr_codec"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -17620,13 +14068,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ImageFormatSettings_jpeg2k_codec"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -17636,31 +14079,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ImageFormatSettings_jpeg2k_codec"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ImageFormatSettings_jpeg2k_codec"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -17743,13 +14164,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ImageFormatSettings_tiff_codec"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -17759,31 +14175,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ImageFormatSettings_tiff_codec"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ImageFormatSettings_tiff_codec"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -17860,13 +14254,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ImageFormatSettings_views_format"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -17876,31 +14265,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ImageFormatSettings_views_format"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ImageFormatSettings_views_format"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -17973,13 +14340,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ImageFormatSettings_color_management"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -17990,31 +14352,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ImageFormatSettings_color_management"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ImageFormatSettings_color_management"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -18087,13 +14427,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Scene_time_jump_unit"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -18103,31 +14438,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Scene_time_jump_unit"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Scene_time_jump_unit"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -18204,13 +14517,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Scene_sync_mode"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -18220,31 +14528,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Scene_sync_mode"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Scene_sync_mode"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -18331,13 +14617,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Scene_playback_loop_mode"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -18347,31 +14628,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Scene_playback_loop_mode"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Scene_playback_loop_mode"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -18470,13 +14729,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Scene_audio_distance_model"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -18486,31 +14740,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Scene_audio_distance_model"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Scene_audio_distance_model"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -18597,13 +14829,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Keyframe_handle_left_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -18613,31 +14840,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Keyframe_handle_left_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Keyframe_handle_left_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -18724,13 +14929,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Keyframe_handle_right_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -18740,31 +14940,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Keyframe_handle_right_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Keyframe_handle_right_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -18891,13 +15069,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Keyframe_interpolation"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -18907,31 +15080,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Keyframe_interpolation"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Keyframe_interpolation"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -19023,13 +15174,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Keyframe_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -19039,31 +15185,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Keyframe_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Keyframe_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -19145,13 +15269,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Keyframe_easing"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -19161,31 +15280,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Keyframe_easing"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Keyframe_easing"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -19257,13 +15354,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "MaterialSlot_link"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -19273,31 +15365,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "MaterialSlot_link"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.MaterialSlot_link"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -19842,13 +15912,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Modifier_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -19858,31 +15923,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Modifier_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Modifier_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -19954,13 +15997,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "MovieTrackingTrack_pattern_match"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -19970,31 +16008,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "MovieTrackingTrack_pattern_match"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.MovieTrackingTrack_pattern_match"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -20084,13 +16100,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "MovieTrackingTrack_motion_model"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -20100,31 +16111,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "MovieTrackingTrack_motion_model"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.MovieTrackingTrack_motion_model"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -20206,13 +16195,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NlaStrip_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -20222,31 +16206,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NlaStrip_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.NlaStrip_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -20323,13 +16285,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NlaStrip_extrapolation"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -20339,31 +16296,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NlaStrip_extrapolation"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.NlaStrip_extrapolation"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -20450,13 +16385,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NlaStrip_blend_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -20466,31 +16396,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NlaStrip_blend_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.NlaStrip_blend_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -20574,13 +16482,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Node_warning_propagation"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -20590,31 +16493,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Node_warning_propagation"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Node_warning_propagation"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -20761,13 +16642,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Node_color_tag"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -20777,31 +16653,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Node_color_tag"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Node_color_tag"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -20983,13 +16837,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NodeClosureInputItem_socket_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -20999,31 +16848,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NodeClosureInputItem_socket_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.NodeClosureInputItem_socket_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -21116,13 +16943,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NodeClosureInputItem_structure_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -21132,31 +16954,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NodeClosureInputItem_structure_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.NodeClosureInputItem_structure_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -21339,13 +17139,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NodeClosureOutputItem_socket_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -21355,31 +17150,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NodeClosureOutputItem_socket_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.NodeClosureOutputItem_socket_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -21472,13 +17245,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NodeClosureOutputItem_structure_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -21489,31 +17257,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NodeClosureOutputItem_structure_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.NodeClosureOutputItem_structure_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -21696,13 +17442,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NodeCombineBundleItem_socket_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -21712,31 +17453,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NodeCombineBundleItem_socket_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.NodeCombineBundleItem_socket_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -21829,13 +17548,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NodeCombineBundleItem_structure_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -21846,31 +17560,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NodeCombineBundleItem_structure_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.NodeCombineBundleItem_structure_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -22053,13 +17745,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NodeEvaluateClosureInputItem_socket_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -22070,31 +17757,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NodeEvaluateClosureInputItem_socket_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.NodeEvaluateClosureInputItem_socket_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -22189,13 +17854,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NodeEvaluateClosureInputItem_structure_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -22206,31 +17866,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NodeEvaluateClosureInputItem_structure_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.NodeEvaluateClosureInputItem_structure_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -22414,13 +18052,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NodeEvaluateClosureOutputItem_socket_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -22431,31 +18064,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NodeEvaluateClosureOutputItem_socket_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.NodeEvaluateClosureOutputItem_socket_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -22550,13 +18161,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NodeEvaluateClosureOutputItem_structure_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -22567,31 +18173,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NodeEvaluateClosureOutputItem_structure_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.NodeEvaluateClosureOutputItem_structure_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -22775,13 +18359,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NodeSeparateBundleItem_socket_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -22791,31 +18370,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NodeSeparateBundleItem_socket_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.NodeSeparateBundleItem_socket_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -22908,13 +18465,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NodeSeparateBundleItem_structure_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -22925,31 +18477,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NodeSeparateBundleItem_structure_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.NodeSeparateBundleItem_structure_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -23137,13 +18667,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NodeSocket_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -23153,31 +18678,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NodeSocket_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.NodeSocket_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -23284,13 +18787,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NodeSocket_display_shape"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -23300,31 +18798,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NodeSocket_display_shape"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.NodeSocket_display_shape"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -23416,13 +18892,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NodeSocket_inferred_structure_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -23432,31 +18903,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NodeSocket_inferred_structure_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.NodeSocket_inferred_structure_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -23529,13 +18978,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NodeTreeInterfaceItem_item_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -23545,31 +18989,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NodeTreeInterfaceItem_item_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.NodeTreeInterfaceItem_item_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -23646,13 +19068,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NodesModifierBake_bake_target"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -23662,31 +19079,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NodesModifierBake_bake_target"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.NodesModifierBake_bake_target"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -23758,13 +19153,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NodesModifierBake_bake_mode"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -23774,31 +19164,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NodesModifierBake_bake_mode"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.NodesModifierBake_bake_mode"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -23940,13 +19308,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Object_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -23956,31 +19319,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Object_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Object_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -24120,13 +19461,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Object_mode"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -24136,31 +19472,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Object_mode"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Object_mode"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -24252,13 +19566,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Object_parent_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -24268,31 +19577,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Object_parent_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Object_parent_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -24384,13 +19671,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Object_track_axis"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -24400,31 +19682,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Object_track_axis"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Object_track_axis"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -24498,13 +19758,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Object_up_axis"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -24514,31 +19769,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Object_up_axis"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Object_up_axis"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -24640,13 +19873,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Object_rotation_mode"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -24656,31 +19884,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Object_rotation_mode"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Object_rotation_mode"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -24782,13 +19988,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Object_empty_display_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -24798,31 +19999,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Object_empty_display_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Object_empty_display_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -24899,13 +20078,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Object_empty_image_depth"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -24915,31 +20089,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Object_empty_image_depth"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Object_empty_image_depth"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -25016,13 +20168,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Object_empty_image_side"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -25032,31 +20179,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Object_empty_image_side"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Object_empty_image_side"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -25138,13 +20263,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Object_instance_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -25154,31 +20274,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Object_instance_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Object_instance_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -25260,13 +20358,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Object_display_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -25276,31 +20369,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Object_display_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Object_display_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -25387,13 +20458,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Object_display_bounds_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -25403,31 +20469,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Object_display_bounds_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Object_display_bounds_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -25551,13 +20595,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Operator_bl_options"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -25567,31 +20606,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Operator_bl_options"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Operator_bl_options"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -25783,13 +20800,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Operator_bl_cursor_pending"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -25799,31 +20811,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Operator_bl_cursor_pending"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Operator_bl_cursor_pending"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -25895,13 +20885,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Pose_ik_solver"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -25911,31 +20896,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Pose_ik_solver"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Pose_ik_solver"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -26037,13 +21000,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "PoseBone_rotation_mode"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -26053,31 +21011,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "PoseBone_rotation_mode"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.PoseBone_rotation_mode"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -26224,13 +21160,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Preferences_active_section"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -26240,31 +21171,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Preferences_active_section"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Preferences_active_section"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -26361,13 +21270,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Property_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -26377,31 +21281,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Property_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Property_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -26657,13 +21539,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Property_subtype"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -26673,31 +21550,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Property_subtype"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Property_subtype"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -26841,13 +21696,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Property_unit"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -26857,31 +21707,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Property_unit"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Property_unit"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -27030,13 +21858,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Region_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -27046,31 +21869,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Region_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Region_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -27179,13 +21980,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Region_alignment"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -27195,31 +21991,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Region_alignment"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Region_alignment"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -27286,13 +22060,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Region_active_panel_category"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -27302,31 +22071,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Region_active_panel_category"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Region_active_panel_category"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -27403,13 +22150,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "RegionView3D_view_perspective"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -27419,31 +22161,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "RegionView3D_view_perspective"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.RegionView3D_view_perspective"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -27625,13 +22345,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "RepeatItem_socket_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -27641,31 +22356,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "RepeatItem_socket_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.RepeatItem_socket_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -27767,13 +22460,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "RigidBodyConstraint_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -27783,31 +22471,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "RigidBodyConstraint_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.RigidBodyConstraint_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -27879,13 +22545,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "RigidBodyConstraint_spring_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -27895,31 +22556,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "RigidBodyConstraint_spring_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.RigidBodyConstraint_spring_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -27991,13 +22630,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "RigidBodyObject_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -28007,31 +22641,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "RigidBodyObject_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.RigidBodyObject_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -28108,13 +22720,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "RigidBodyObject_mesh_source"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -28124,31 +22731,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "RigidBodyObject_mesh_source"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.RigidBodyObject_mesh_source"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -28250,13 +22835,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "RigidBodyObject_collision_shape"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -28266,31 +22846,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "RigidBodyObject_collision_shape"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.RigidBodyObject_collision_shape"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -28372,13 +22930,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ShapeKey_interpolation"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -28388,31 +22941,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ShapeKey_interpolation"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ShapeKey_interpolation"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -28594,13 +23125,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "SimulationStateItem_socket_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -28610,31 +23136,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "SimulationStateItem_socket_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.SimulationStateItem_socket_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -28731,13 +23235,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "SimulationStateItem_attribute_domain"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -28748,31 +23247,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "SimulationStateItem_attribute_domain"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.SimulationStateItem_attribute_domain"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -28860,13 +23337,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "SoftBodySettings_collision_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -28876,31 +23348,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "SoftBodySettings_collision_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.SoftBodySettings_collision_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -28972,13 +23422,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "SoftBodySettings_aerodynamics_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -28988,31 +23433,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "SoftBodySettings_aerodynamics_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.SoftBodySettings_aerodynamics_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -29172,13 +23595,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Space_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -29188,31 +23606,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Space_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Space_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -29394,13 +23790,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Strip_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -29410,31 +23801,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Strip_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Strip_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -29626,13 +23995,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Strip_blend_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -29642,31 +24006,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Strip_blend_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Strip_blend_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -29778,13 +24120,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Strip_color_tag"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -29794,31 +24131,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Strip_color_tag"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Strip_color_tag"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -29935,13 +24250,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "StripModifier_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -29951,31 +24261,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "StripModifier_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.StripModifier_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -30047,13 +24335,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "StripModifier_input_mask_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -30063,31 +24346,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "StripModifier_input_mask_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.StripModifier_input_mask_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -30159,13 +24420,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "StripModifier_mask_time"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -30175,31 +24431,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "StripModifier_mask_time"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.StripModifier_mask_time"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -30341,13 +24575,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "TextureSlot_blend_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -30357,31 +24586,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "TextureSlot_blend_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.TextureSlot_blend_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -30448,13 +24655,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "TextureSlot_output_node"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -30464,31 +24666,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "TextureSlot_output_node"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.TextureSlot_output_node"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -30565,13 +24745,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ToolSettings_vertex_group_user"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -30581,31 +24756,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ToolSettings_vertex_group_user"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ToolSettings_vertex_group_user"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -30682,13 +24835,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ToolSettings_vertex_group_subset"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -30698,31 +24846,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ToolSettings_vertex_group_subset"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ToolSettings_vertex_group_subset"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -30795,13 +24921,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ToolSettings_workspace_tool_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -30811,31 +24932,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ToolSettings_workspace_tool_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ToolSettings_workspace_tool_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -30938,13 +25037,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ToolSettings_proportional_edit_falloff"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -30955,31 +25049,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ToolSettings_proportional_edit_falloff"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ToolSettings_proportional_edit_falloff"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -31071,13 +25143,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ToolSettings_transform_pivot_point"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -31087,31 +25154,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ToolSettings_transform_pivot_point"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ToolSettings_transform_pivot_point"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -31231,13 +25276,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ToolSettings_snap_elements"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -31247,31 +25287,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ToolSettings_snap_elements"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ToolSettings_snap_elements"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -31380,13 +25398,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ToolSettings_snap_elements_base"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -31396,31 +25409,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ToolSettings_snap_elements_base"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ToolSettings_snap_elements_base"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -31492,13 +25483,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ToolSettings_snap_elements_individual"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -31509,31 +25495,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ToolSettings_snap_elements_individual"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ToolSettings_snap_elements_individual"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -31611,13 +25575,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ToolSettings_snap_anim_element"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -31627,31 +25586,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ToolSettings_snap_anim_element"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ToolSettings_snap_anim_element"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -31737,13 +25674,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ToolSettings_snap_playhead_element"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -31753,31 +25685,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ToolSettings_snap_playhead_element"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ToolSettings_snap_playhead_element"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -31855,13 +25765,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ToolSettings_snap_uv_element"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -31871,31 +25776,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ToolSettings_snap_uv_element"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ToolSettings_snap_uv_element"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -31977,13 +25860,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ToolSettings_snap_target"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -31993,31 +25871,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ToolSettings_snap_target"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ToolSettings_snap_target"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -32091,13 +25947,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ToolSettings_plane_axis"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -32107,31 +25958,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ToolSettings_plane_axis"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ToolSettings_plane_axis"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -32208,13 +26037,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ToolSettings_plane_depth"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -32224,31 +26048,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ToolSettings_plane_depth"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ToolSettings_plane_depth"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -32320,13 +26122,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ToolSettings_plane_orientation"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -32336,31 +26133,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ToolSettings_plane_orientation"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ToolSettings_plane_orientation"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -32432,13 +26207,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ToolSettings_snap_elements_tool"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -32448,31 +26218,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ToolSettings_snap_elements_tool"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ToolSettings_snap_elements_tool"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -32555,13 +26303,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ToolSettings_gpencil_stroke_placement_view3d"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -32572,31 +26315,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ToolSettings_gpencil_stroke_placement_view3d"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ToolSettings_gpencil_stroke_placement_view3d"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -32675,13 +26396,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ToolSettings_gpencil_stroke_snap_mode"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -32692,31 +26408,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ToolSettings_gpencil_stroke_snap_mode"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ToolSettings_gpencil_stroke_snap_mode"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -32794,13 +26488,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ToolSettings_gpencil_selectmode_edit"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -32811,31 +26500,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ToolSettings_gpencil_selectmode_edit"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ToolSettings_gpencil_selectmode_edit"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -32909,15 +26576,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(
-                        py, "ToolSettings_annotation_stroke_placement_view2d"
-                    ),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -32928,33 +26588,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(
-                        py, "ToolSettings_annotation_stroke_placement_view2d"
-                    ),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ToolSettings_annotation_stroke_placement_view2d"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -33034,15 +26670,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(
-                        py, "ToolSettings_annotation_stroke_placement_view3d"
-                    ),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -33053,33 +26682,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(
-                        py, "ToolSettings_annotation_stroke_placement_view3d"
-                    ),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ToolSettings_annotation_stroke_placement_view3d"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -33153,13 +26758,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ToolSettings_auto_keying_mode"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -33169,31 +26769,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ToolSettings_auto_keying_mode"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ToolSettings_auto_keying_mode"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -33285,13 +26863,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ToolSettings_keyframe_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -33301,31 +26874,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ToolSettings_keyframe_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ToolSettings_keyframe_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -33402,13 +26953,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ToolSettings_uv_select_mode"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -33418,31 +26964,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ToolSettings_uv_select_mode"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ToolSettings_uv_select_mode"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -33519,13 +27043,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ToolSettings_uv_sticky_select_mode"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -33535,31 +27054,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ToolSettings_uv_sticky_select_mode"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ToolSettings_uv_sticky_select_mode"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -33632,13 +27129,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "UIList_layout_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -33648,31 +27140,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "UIList_layout_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.UIList_layout_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -33769,13 +27239,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "SpaceView3D_tracks_display_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -33785,31 +27250,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "SpaceView3D_tracks_display_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.SpaceView3D_tracks_display_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -33881,13 +27324,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "SpaceView3D_stereo_3d_eye"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -33897,31 +27335,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "SpaceView3D_stereo_3d_eye"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.SpaceView3D_stereo_3d_eye"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -33998,13 +27414,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "SpaceView3D_stereo_3d_camera"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -34014,31 +27425,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "SpaceView3D_stereo_3d_camera"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.SpaceView3D_stereo_3d_camera"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -34130,13 +27519,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "World_probe_resolution"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -34146,31 +27530,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "World_probe_resolution"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.World_probe_resolution"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -34267,13 +27629,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ActionConstraint_mix_mode"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -34283,31 +27640,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ActionConstraint_mix_mode"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ActionConstraint_mix_mode"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -34414,13 +27749,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ActionConstraint_transform_channel"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -34430,31 +27760,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ActionConstraint_transform_channel"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ActionConstraint_transform_channel"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -34537,13 +27845,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ClampToConstraint_main_axis"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -34553,31 +27856,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ClampToConstraint_main_axis"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ClampToConstraint_main_axis"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -34674,13 +27955,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "CopyRotationConstraint_euler_order"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -34690,31 +27966,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "CopyRotationConstraint_euler_order"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.CopyRotationConstraint_euler_order"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -34802,13 +28056,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "CopyRotationConstraint_mix_mode"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -34818,31 +28067,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "CopyRotationConstraint_mix_mode"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.CopyRotationConstraint_mix_mode"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -34939,13 +28166,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "CopyTransformsConstraint_mix_mode"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -34955,31 +28177,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "CopyTransformsConstraint_mix_mode"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.CopyTransformsConstraint_mix_mode"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -35072,13 +28272,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "DampedTrackConstraint_track_axis"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -35088,31 +28283,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "DampedTrackConstraint_track_axis"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.DampedTrackConstraint_track_axis"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -35205,13 +28378,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FloorConstraint_floor_location"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -35221,31 +28389,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FloorConstraint_floor_location"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.FloorConstraint_floor_location"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -35337,13 +28483,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FollowPathConstraint_forward_axis"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -35353,31 +28494,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FollowPathConstraint_forward_axis"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.FollowPathConstraint_forward_axis"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -35455,13 +28574,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FollowPathConstraint_up_axis"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -35471,31 +28585,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FollowPathConstraint_up_axis"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.FollowPathConstraint_up_axis"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -35572,13 +28664,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FollowTrackConstraint_frame_method"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -35588,31 +28675,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FollowTrackConstraint_frame_method"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.FollowTrackConstraint_frame_method"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -35705,13 +28770,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "GeometryAttributeConstraint_domain"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -35721,31 +28781,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "GeometryAttributeConstraint_domain"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.GeometryAttributeConstraint_domain"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -35823,13 +28861,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "GeometryAttributeConstraint_data_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -35840,31 +28873,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "GeometryAttributeConstraint_data_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.GeometryAttributeConstraint_data_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -35952,13 +28963,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "GeometryAttributeConstraint_mix_mode"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -35969,31 +28975,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "GeometryAttributeConstraint_mix_mode"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.GeometryAttributeConstraint_mix_mode"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -36066,13 +29050,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "KinematicConstraint_reference_axis"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -36082,31 +29061,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "KinematicConstraint_reference_axis"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.KinematicConstraint_reference_axis"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -36179,13 +29136,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "KinematicConstraint_ik_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -36195,31 +29147,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "KinematicConstraint_ik_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.KinematicConstraint_ik_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -36302,13 +29232,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "KinematicConstraint_limit_mode"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -36318,31 +29243,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "KinematicConstraint_limit_mode"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.KinematicConstraint_limit_mode"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -36425,13 +29328,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "LimitDistanceConstraint_limit_mode"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -36441,31 +29339,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "LimitDistanceConstraint_limit_mode"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.LimitDistanceConstraint_limit_mode"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -36563,13 +29439,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "LimitRotationConstraint_euler_order"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -36579,31 +29450,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "LimitRotationConstraint_euler_order"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.LimitRotationConstraint_euler_order"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -36696,13 +29545,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "LockedTrackConstraint_track_axis"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -36712,31 +29556,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "LockedTrackConstraint_track_axis"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.LockedTrackConstraint_track_axis"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -36814,13 +29636,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "LockedTrackConstraint_lock_axis"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -36830,31 +29647,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "LockedTrackConstraint_lock_axis"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.LockedTrackConstraint_lock_axis"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -36931,13 +29726,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "MaintainVolumeConstraint_free_axis"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -36947,31 +29737,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "MaintainVolumeConstraint_free_axis"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.MaintainVolumeConstraint_free_axis"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -37049,13 +29817,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "MaintainVolumeConstraint_mode"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -37065,31 +29828,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "MaintainVolumeConstraint_mode"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.MaintainVolumeConstraint_mode"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -37183,13 +29924,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "PivotConstraint_rotation_range"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -37199,31 +29935,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "PivotConstraint_rotation_range"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.PivotConstraint_rotation_range"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -37305,13 +30019,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ShrinkwrapConstraint_shrinkwrap_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -37322,31 +30031,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ShrinkwrapConstraint_shrinkwrap_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ShrinkwrapConstraint_shrinkwrap_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -37434,13 +30121,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ShrinkwrapConstraint_wrap_mode"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -37450,31 +30132,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ShrinkwrapConstraint_wrap_mode"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ShrinkwrapConstraint_wrap_mode"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -37566,13 +30226,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ShrinkwrapConstraint_project_axis"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -37582,31 +30237,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ShrinkwrapConstraint_project_axis"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ShrinkwrapConstraint_project_axis"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -37696,13 +30329,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ShrinkwrapConstraint_project_axis_space"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -37713,31 +30341,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ShrinkwrapConstraint_project_axis_space"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ShrinkwrapConstraint_project_axis_space"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -37815,13 +30421,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ShrinkwrapConstraint_cull_face"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -37831,31 +30432,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ShrinkwrapConstraint_cull_face"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ShrinkwrapConstraint_cull_face"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -37947,13 +30526,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ShrinkwrapConstraint_track_axis"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -37963,31 +30537,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ShrinkwrapConstraint_track_axis"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ShrinkwrapConstraint_track_axis"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -38071,13 +30623,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "SplineIKConstraint_xz_scale_mode"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -38087,31 +30634,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "SplineIKConstraint_xz_scale_mode"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.SplineIKConstraint_xz_scale_mode"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -38189,13 +30714,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "SplineIKConstraint_y_scale_mode"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -38205,31 +30725,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "SplineIKConstraint_y_scale_mode"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.SplineIKConstraint_y_scale_mode"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -38311,13 +30809,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "StretchToConstraint_volume"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -38327,31 +30820,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "StretchToConstraint_volume"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.StretchToConstraint_volume"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -38428,13 +30899,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "StretchToConstraint_keep_axis"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -38444,31 +30910,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "StretchToConstraint_keep_axis"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.StretchToConstraint_keep_axis"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -38560,13 +31004,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "TrackToConstraint_track_axis"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -38576,31 +31015,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "TrackToConstraint_track_axis"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.TrackToConstraint_track_axis"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -38677,13 +31094,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "TrackToConstraint_up_axis"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -38693,31 +31105,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "TrackToConstraint_up_axis"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.TrackToConstraint_up_axis"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -38794,13 +31184,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "TransformConstraint_map_from"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -38810,31 +31195,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "TransformConstraint_map_from"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.TransformConstraint_map_from"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -38911,13 +31274,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "TransformConstraint_map_to"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -38927,31 +31285,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "TransformConstraint_map_to"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.TransformConstraint_map_to"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -39025,13 +31361,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "TransformConstraint_map_to_x_from"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -39041,31 +31372,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "TransformConstraint_map_to_x_from"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.TransformConstraint_map_to_x_from"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -39140,13 +31449,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "TransformConstraint_map_to_y_from"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -39156,31 +31460,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "TransformConstraint_map_to_y_from"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.TransformConstraint_map_to_y_from"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -39255,13 +31537,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "TransformConstraint_map_to_z_from"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -39271,31 +31548,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "TransformConstraint_map_to_z_from"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.TransformConstraint_map_to_z_from"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -39413,13 +31668,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "TransformConstraint_from_rotation_mode"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -39430,31 +31680,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "TransformConstraint_from_rotation_mode"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.TransformConstraint_from_rotation_mode"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -39552,13 +31780,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "TransformConstraint_to_euler_order"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -39568,31 +31791,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "TransformConstraint_to_euler_order"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.TransformConstraint_to_euler_order"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -39665,13 +31866,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "TransformConstraint_mix_mode"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -39681,31 +31877,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "TransformConstraint_mix_mode"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.TransformConstraint_mix_mode"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -39787,13 +31961,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "TransformConstraint_mix_mode_rot"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -39803,31 +31972,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "TransformConstraint_mix_mode_rot"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.TransformConstraint_mix_mode_rot"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -39900,13 +32047,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "TransformConstraint_mix_mode_scale"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -39916,31 +32058,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "TransformConstraint_mix_mode_scale"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.TransformConstraint_mix_mode_scale"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -40013,13 +32133,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Armature_pose_position"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -40029,31 +32144,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Armature_pose_position"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Armature_pose_position"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -40140,13 +32233,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Armature_display_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -40156,31 +32244,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Armature_display_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Armature_display_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -40252,13 +32318,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Armature_relation_line_position"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -40268,31 +32329,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Armature_relation_line_position"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Armature_relation_line_position"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -40388,13 +32427,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Collection_lineart_usage"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -40404,31 +32438,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Collection_lineart_usage"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Collection_lineart_usage"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -40535,13 +32547,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Collection_color_tag"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -40551,31 +32558,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Collection_color_tag"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Collection_color_tag"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -40652,13 +32637,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Curve_bevel_mode"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -40668,31 +32648,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Curve_bevel_mode"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Curve_bevel_mode"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -40764,13 +32722,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Curve_dimensions"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -40780,31 +32733,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Curve_dimensions"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Curve_dimensions"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -40886,13 +32817,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Curve_fill_mode"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -40902,31 +32828,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Curve_fill_mode"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Curve_fill_mode"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -40998,13 +32902,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Curve_fill_solver"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -41014,31 +32913,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Curve_fill_solver"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Curve_fill_solver"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -41110,13 +32987,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Curve_fill_rule"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -41126,31 +32998,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Curve_fill_rule"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Curve_fill_rule"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -41227,13 +33077,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Curve_twist_mode"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -41243,31 +33088,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Curve_twist_mode"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Curve_twist_mode"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -41344,13 +33167,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Curve_taper_radius_mode"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -41360,31 +33178,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Curve_taper_radius_mode"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Curve_taper_radius_mode"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -41461,13 +33257,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Curve_bevel_factor_mapping_start"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -41477,31 +33268,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Curve_bevel_factor_mapping_start"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Curve_bevel_factor_mapping_start"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -41579,13 +33348,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Curve_bevel_factor_mapping_end"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -41595,31 +33359,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Curve_bevel_factor_mapping_end"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Curve_bevel_factor_mapping_end"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -41706,13 +33448,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "TextCurve_align_x"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -41722,31 +33459,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "TextCurve_align_x"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.TextCurve_align_x"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -41833,13 +33548,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "TextCurve_align_y"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -41849,31 +33559,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "TextCurve_align_y"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.TextCurve_align_y"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -41950,13 +33638,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "TextCurve_overflow"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -41966,31 +33649,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "TextCurve_overflow"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.TextCurve_overflow"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -42062,13 +33723,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Curves_selection_domain"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -42078,31 +33734,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Curves_selection_domain"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Curves_selection_domain"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -42194,13 +33828,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FreestyleLineStyle_panel"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -42210,31 +33839,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FreestyleLineStyle_panel"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.FreestyleLineStyle_panel"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -42316,13 +33923,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FreestyleLineStyle_thickness_position"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -42333,31 +33935,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FreestyleLineStyle_thickness_position"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.FreestyleLineStyle_thickness_position"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -42430,13 +34010,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FreestyleLineStyle_chaining"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -42446,31 +34021,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FreestyleLineStyle_chaining"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.FreestyleLineStyle_chaining"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -42554,13 +34107,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FreestyleLineStyle_sort_key"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -42570,31 +34118,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FreestyleLineStyle_sort_key"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.FreestyleLineStyle_sort_key"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -42666,13 +34192,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FreestyleLineStyle_sort_order"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -42682,31 +34203,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FreestyleLineStyle_sort_order"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.FreestyleLineStyle_sort_order"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -42793,13 +34292,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FreestyleLineStyle_integration_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -42809,31 +34303,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FreestyleLineStyle_integration_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.FreestyleLineStyle_integration_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -42911,13 +34383,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FreestyleLineStyle_caps"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -42927,31 +34394,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FreestyleLineStyle_caps"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.FreestyleLineStyle_caps"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -43023,13 +34468,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "GreasePencil_stroke_depth_order"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -43039,31 +34479,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "GreasePencil_stroke_depth_order"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.GreasePencil_stroke_depth_order"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -43140,13 +34558,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "GreasePencil_onion_mode"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -43156,31 +34569,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "GreasePencil_onion_mode"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.GreasePencil_onion_mode"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -43277,13 +34668,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "GreasePencil_onion_keyframe_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -43293,31 +34679,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "GreasePencil_onion_keyframe_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.GreasePencil_onion_keyframe_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -43462,13 +34826,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Image_file_format"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -43478,31 +34837,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Image_file_format"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Image_file_format"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -43594,13 +34931,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Image_source"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -43610,31 +34942,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Image_source"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Image_source"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -43721,13 +35031,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Image_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -43737,31 +35042,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Image_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Image_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -43838,13 +35121,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Image_generated_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -43854,31 +35132,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Image_generated_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Image_generated_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -43960,13 +35216,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Image_alpha_mode"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -43976,31 +35227,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Image_alpha_mode"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Image_alpha_mode"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -44072,13 +35301,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Image_views_format"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -44088,31 +35312,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Image_views_format"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Image_views_format"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -44194,13 +35396,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Lattice_interpolation_type_u"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -44210,31 +35407,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Lattice_interpolation_type_u"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Lattice_interpolation_type_u"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -44316,13 +35491,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Lattice_interpolation_type_v"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -44332,31 +35502,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Lattice_interpolation_type_v"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Lattice_interpolation_type_v"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -44438,13 +35586,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Lattice_interpolation_type_w"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -44454,31 +35597,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Lattice_interpolation_type_w"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Lattice_interpolation_type_w"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -44560,13 +35681,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Light_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -44576,31 +35692,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Light_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Light_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -44677,13 +35771,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "LightProbe_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -44693,31 +35782,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "LightProbe_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.LightProbe_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -44789,13 +35856,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Material_surface_render_method"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -44805,31 +35867,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Material_surface_render_method"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Material_surface_render_method"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -44906,13 +35946,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Material_displacement_method"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -44922,31 +35957,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Material_displacement_method"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Material_displacement_method"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -45028,13 +36041,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Material_blend_method"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -45044,31 +36052,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Material_blend_method"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Material_blend_method"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -45140,13 +36126,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Material_thickness_mode"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -45156,31 +36137,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Material_thickness_mode"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Material_thickness_mode"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -45252,13 +36211,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Material_volume_intersection_method"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -45268,31 +36222,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Material_volume_intersection_method"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Material_volume_intersection_method"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -45390,13 +36322,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Material_preview_render_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -45406,31 +36333,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Material_preview_render_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Material_preview_render_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -45507,13 +36412,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Mesh_normals_domain"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -45523,31 +36423,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Mesh_normals_domain"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Mesh_normals_domain"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -45619,13 +36497,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Mesh_remesh_mode"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -45635,31 +36508,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Mesh_remesh_mode"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Mesh_remesh_mode"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -45741,13 +36592,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "MetaBall_update_method"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -45757,31 +36603,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "MetaBall_update_method"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.MetaBall_update_method"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -45853,13 +36677,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "MovieClip_source"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -45869,31 +36688,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "MovieClip_source"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.MovieClip_source"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -46040,13 +36837,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NodeTree_color_tag"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -46056,31 +36848,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NodeTree_color_tag"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.NodeTree_color_tag"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -46172,13 +36942,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NodeTree_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -46188,31 +36953,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NodeTree_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.NodeTree_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -46284,13 +37027,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ParticleSettings_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -46300,31 +37038,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ParticleSettings_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ParticleSettings_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -46401,13 +37117,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ParticleSettings_emit_from"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -46417,31 +37128,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ParticleSettings_emit_from"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ParticleSettings_emit_from"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -46518,13 +37207,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ParticleSettings_distribution"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -46534,31 +37218,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ParticleSettings_distribution"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ParticleSettings_distribution"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -46645,13 +37307,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ParticleSettings_physics_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -46661,31 +37318,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ParticleSettings_physics_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ParticleSettings_physics_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -46797,13 +37432,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ParticleSettings_rotation_mode"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -46813,31 +37443,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ParticleSettings_rotation_mode"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ParticleSettings_rotation_mode"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -46939,13 +37547,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ParticleSettings_angular_velocity_mode"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -46956,31 +37559,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ParticleSettings_angular_velocity_mode"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ParticleSettings_angular_velocity_mode"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -47058,13 +37639,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ParticleSettings_react_event"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -47074,31 +37650,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ParticleSettings_react_event"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ParticleSettings_react_event"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -47190,13 +37744,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ParticleSettings_display_method"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -47206,31 +37755,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ParticleSettings_display_method"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ParticleSettings_display_method"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -47322,13 +37849,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ParticleSettings_render_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -47338,31 +37860,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ParticleSettings_render_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ParticleSettings_render_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -47444,13 +37944,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ParticleSettings_display_color"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -47460,31 +37955,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ParticleSettings_display_color"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ParticleSettings_display_color"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -47561,13 +38034,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ParticleSettings_child_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -47577,31 +38045,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ParticleSettings_child_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ParticleSettings_child_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -47668,13 +38114,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ParticleSettings_material_slot"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -47684,31 +38125,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ParticleSettings_material_slot"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ParticleSettings_material_slot"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -47790,13 +38209,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ParticleSettings_integrator"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -47806,31 +38220,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ParticleSettings_integrator"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ParticleSettings_integrator"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -47922,13 +38314,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ParticleSettings_kink"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -47938,31 +38325,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ParticleSettings_kink"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ParticleSettings_kink"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -48036,13 +38401,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ParticleSettings_kink_axis"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -48052,31 +38412,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ParticleSettings_kink_axis"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ParticleSettings_kink_axis"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -48148,13 +38486,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Text_indentation"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -48164,31 +38497,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Text_indentation"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Text_indentation"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -48310,13 +38621,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Texture_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -48326,31 +38632,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Texture_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Texture_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -48432,13 +38716,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Volume_sequence_mode"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -48448,31 +38727,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Volume_sequence_mode"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Volume_sequence_mode"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -48544,13 +38801,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Volume_velocity_unit"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -48560,31 +38812,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "Volume_velocity_unit"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.Volume_velocity_unit"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -48656,13 +38886,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "WindowManager_addon_support"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -48672,31 +38897,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "WindowManager_addon_support"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.WindowManager_addon_support"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -48773,13 +38976,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "WindowManager_extension_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -48789,31 +38987,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "WindowManager_extension_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.WindowManager_extension_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -48948,13 +39124,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "WorkSpace_object_mode"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -48964,31 +39135,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "WorkSpace_object_mode"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.WorkSpace_object_mode"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -49077,13 +39226,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "WorkSpace_asset_library_reference"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -49093,31 +39237,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "WorkSpace_asset_library_reference"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.WorkSpace_asset_library_reference"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -49200,13 +39322,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "AreaLight_shape"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -49216,31 +39333,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "AreaLight_shape"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.AreaLight_shape"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -49317,13 +39412,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ArrayModifier_fit_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -49333,31 +39423,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ArrayModifier_fit_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ArrayModifier_fit_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -49429,13 +39497,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "BevelModifier_affect"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -49445,31 +39508,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "BevelModifier_affect"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.BevelModifier_affect"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -49551,13 +39592,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "BevelModifier_limit_method"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -49567,31 +39603,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "BevelModifier_limit_method"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.BevelModifier_limit_method"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -49678,13 +39692,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "BevelModifier_offset_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -49694,31 +39703,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "BevelModifier_offset_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.BevelModifier_offset_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -49790,13 +39777,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "BevelModifier_profile_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -49806,31 +39788,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "BevelModifier_profile_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.BevelModifier_profile_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -49912,13 +39872,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "BevelModifier_face_strength_mode"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -49928,31 +39883,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "BevelModifier_face_strength_mode"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.BevelModifier_face_strength_mode"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -50030,13 +39963,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "BevelModifier_miter_outer"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -50046,31 +39974,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "BevelModifier_miter_outer"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.BevelModifier_miter_outer"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -50142,13 +40048,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "BevelModifier_miter_inner"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -50158,31 +40059,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "BevelModifier_miter_inner"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.BevelModifier_miter_inner"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -50254,13 +40133,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "BevelModifier_vmesh_method"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -50270,31 +40144,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "BevelModifier_vmesh_method"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.BevelModifier_vmesh_method"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -50371,13 +40223,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "BooleanModifier_operation"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -50387,31 +40234,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "BooleanModifier_operation"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.BooleanModifier_operation"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -50483,13 +40308,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "BooleanModifier_operand_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -50499,31 +40319,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "BooleanModifier_operand_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.BooleanModifier_operand_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -50600,13 +40398,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "BooleanModifier_solver"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -50616,31 +40409,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "BooleanModifier_solver"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.BooleanModifier_solver"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -50712,13 +40483,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "BooleanModifier_material_mode"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -50728,31 +40494,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "BooleanModifier_material_mode"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.BooleanModifier_material_mode"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -50831,13 +40575,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "BooleanModifier_debug_options"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -50847,31 +40586,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "BooleanModifier_debug_options"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.BooleanModifier_debug_options"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -50948,13 +40665,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "CastModifier_cast_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -50964,31 +40676,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "CastModifier_cast_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.CastModifier_cast_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -51065,13 +40755,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "DecimateModifier_decimate_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -51081,31 +40766,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "DecimateModifier_decimate_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.DecimateModifier_decimate_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -51179,13 +40842,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "DecimateModifier_symmetry_axis"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -51195,31 +40853,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "DecimateModifier_symmetry_axis"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.DecimateModifier_symmetry_axis"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -51306,13 +40942,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "DecimateModifier_delimit"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -51322,31 +40953,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "DecimateModifier_delimit"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.DecimateModifier_delimit"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -51435,13 +41044,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "DisplaceModifier_direction"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -51451,31 +41055,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "DisplaceModifier_direction"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.DisplaceModifier_direction"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -51547,13 +41129,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "DisplaceModifier_space"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -51563,31 +41140,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "DisplaceModifier_space"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.DisplaceModifier_space"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -51669,13 +41224,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "DisplaceModifier_texture_coords"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -51685,31 +41235,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "DisplaceModifier_texture_coords"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.DisplaceModifier_texture_coords"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -51781,13 +41309,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "DynamicPaintModifier_ui_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -51797,31 +41320,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "DynamicPaintModifier_ui_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.DynamicPaintModifier_ui_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -51903,13 +41404,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FluidModifier_fluid_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -51919,31 +41415,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "FluidModifier_fluid_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.FluidModifier_fluid_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -52015,13 +41489,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NodesModifier_bake_target"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -52031,31 +41500,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NodesModifier_bake_target"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.NodesModifier_bake_target"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -52137,13 +41584,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "RemeshModifier_mode"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -52153,31 +41595,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "RemeshModifier_mode"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.RemeshModifier_mode"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -52261,13 +41681,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ShrinkwrapModifier_wrap_method"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -52277,31 +41692,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ShrinkwrapModifier_wrap_method"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ShrinkwrapModifier_wrap_method"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -52388,13 +41781,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ShrinkwrapModifier_wrap_mode"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -52404,31 +41792,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ShrinkwrapModifier_wrap_mode"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ShrinkwrapModifier_wrap_mode"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -52505,13 +41871,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ShrinkwrapModifier_cull_face"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -52521,31 +41882,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ShrinkwrapModifier_cull_face"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ShrinkwrapModifier_cull_face"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -52627,13 +41966,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "SimpleDeformModifier_deform_method"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -52643,31 +41977,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "SimpleDeformModifier_deform_method"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.SimpleDeformModifier_deform_method"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -52742,13 +42054,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "SimpleDeformModifier_deform_axis"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -52758,31 +42065,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "SimpleDeformModifier_deform_axis"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.SimpleDeformModifier_deform_axis"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -52855,13 +42140,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "SolidifyModifier_solidify_mode"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -52871,31 +42151,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "SolidifyModifier_solidify_mode"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.SolidifyModifier_solidify_mode"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -52973,13 +42231,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "SolidifyModifier_nonmanifold_thickness_mode"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -52990,31 +42243,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "SolidifyModifier_nonmanifold_thickness_mode"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.SolidifyModifier_nonmanifold_thickness_mode"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -53093,13 +42324,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "SolidifyModifier_nonmanifold_boundary_mode"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -53110,31 +42336,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "SolidifyModifier_nonmanifold_boundary_mode"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.SolidifyModifier_nonmanifold_boundary_mode"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -53240,13 +42444,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "SubsurfModifier_uv_smooth"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -53256,31 +42455,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "SubsurfModifier_uv_smooth"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.SubsurfModifier_uv_smooth"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -53354,13 +42531,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "SubsurfModifier_boundary_smooth"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -53370,31 +42542,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "SubsurfModifier_boundary_smooth"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.SubsurfModifier_boundary_smooth"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -53466,13 +42616,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "SubsurfModifier_subdivision_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -53482,31 +42627,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "SubsurfModifier_subdivision_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.SubsurfModifier_subdivision_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -53579,13 +42702,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "SubsurfModifier_adaptive_space"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -53595,31 +42713,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "SubsurfModifier_adaptive_space"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.SubsurfModifier_adaptive_space"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -53701,13 +42797,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "WaveModifier_texture_coords"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -53717,31 +42808,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "WaveModifier_texture_coords"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.WaveModifier_texture_coords"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -53813,13 +42882,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "WeldModifier_mode"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -53829,31 +42893,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "WeldModifier_mode"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.WeldModifier_mode"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -53920,13 +42962,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "CompositorNodeRLayers_layer"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -53936,31 +42973,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "CompositorNodeRLayers_layer"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.CompositorNodeRLayers_layer"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -54037,13 +43052,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "GeometryNodeExtrudeMesh_mode"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -54053,31 +43063,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "GeometryNodeExtrudeMesh_mode"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.GeometryNodeExtrudeMesh_mode"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -54259,13 +43247,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NodeGetBundleItem_socket_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -54275,31 +43258,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NodeGetBundleItem_socket_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.NodeGetBundleItem_socket_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -54391,13 +43352,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NodeGetBundleItem_structure_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -54407,31 +43363,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NodeGetBundleItem_structure_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.NodeGetBundleItem_structure_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -54614,13 +43548,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NodeStoreBundleItem_socket_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -54630,31 +43559,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NodeStoreBundleItem_socket_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.NodeStoreBundleItem_socket_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -54746,13 +43653,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NodeStoreBundleItem_structure_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -54762,31 +43664,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NodeStoreBundleItem_structure_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.NodeStoreBundleItem_structure_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -54854,13 +43734,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NodeTreeInterfaceSocket_socket_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -54870,31 +43745,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NodeTreeInterfaceSocket_socket_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.NodeTreeInterfaceSocket_socket_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -54967,13 +43820,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NodeTreeInterfaceSocket_in_out"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -54983,31 +43831,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NodeTreeInterfaceSocket_in_out"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.NodeTreeInterfaceSocket_in_out"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -55104,13 +43930,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NodeTreeInterfaceSocket_attribute_domain"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -55121,31 +43942,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NodeTreeInterfaceSocket_attribute_domain"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.NodeTreeInterfaceSocket_attribute_domain"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -55239,13 +44038,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NodeTreeInterfaceSocket_structure_type"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -55256,31 +44050,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NodeTreeInterfaceSocket_structure_type"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.NodeTreeInterfaceSocket_structure_type"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -55402,13 +44174,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NodeTreeInterfaceSocket_default_input"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -55419,31 +44186,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "NodeTreeInterfaceSocket_default_input"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.NodeTreeInterfaceSocket_default_input"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -55516,13 +44261,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ShaderNodeBsdfPrincipled_distribution"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -55533,31 +44273,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ShaderNodeBsdfPrincipled_distribution"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ShaderNodeBsdfPrincipled_distribution"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -55642,13 +44360,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ShaderNodeBsdfPrincipled_subsurface_method"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -55659,31 +44372,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ShaderNodeBsdfPrincipled_subsurface_method"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ShaderNodeBsdfPrincipled_subsurface_method"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -55952,13 +44643,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ShaderNodeMath_operation"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -55968,31 +44654,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ShaderNodeMath_operation"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ShaderNodeMath_operation"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -56079,13 +44743,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ShaderNodeNormalMap_space"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -56095,31 +44754,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ShaderNodeNormalMap_space"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ShaderNodeNormalMap_space"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -56191,13 +44828,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ShaderNodeNormalMap_convention"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -56207,31 +44839,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ShaderNodeNormalMap_convention"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ShaderNodeNormalMap_convention"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -56303,13 +44913,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ShaderNodeNormalMap_base"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -56319,31 +44924,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ShaderNodeNormalMap_base"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ShaderNodeNormalMap_base"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -56415,13 +44998,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ShaderNodeTexEnvironment_projection"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -56431,31 +45009,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ShaderNodeTexEnvironment_projection"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ShaderNodeTexEnvironment_projection"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -56534,13 +45090,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ShaderNodeTexEnvironment_interpolation"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -56551,31 +45102,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ShaderNodeTexEnvironment_interpolation"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ShaderNodeTexEnvironment_interpolation"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -56658,13 +45187,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ShaderNodeTexImage_projection"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -56674,31 +45198,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ShaderNodeTexImage_projection"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ShaderNodeTexImage_projection"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -56776,13 +45278,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ShaderNodeTexImage_interpolation"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -56792,31 +45289,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ShaderNodeTexImage_interpolation"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ShaderNodeTexImage_interpolation"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }
@@ -56899,13 +45374,8 @@ pub mod bpy {
                 self,
                 py: ::pyo3::marker::Python<'py>,
             ) -> ::pyo3::PyResult<::pyo3::Bound<'py, ::pyo3::types::PyAny>> {
-                let enum_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ShaderNodeTexImage_extension"),
-                )?;
-                ::pyo3::types::PyAnyMethods::getattr(
-                    enum_type.as_any(),
-                    self.as_py_name(),
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyString::new(py, self.as_py_name()).into_any(),
                 )
             }
         }
@@ -56915,31 +45385,9 @@ pub mod bpy {
             fn extract(
                 obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
             ) -> ::std::result::Result<Self, ::pyo3::PyErr> {
-                let py = obj.py();
-                let expected_type = ::pyo3::types::PyAnyMethods::getattr(
-                    py.import(::pyo3::intern!(py, "bpy.types"))?.as_any(),
-                    ::pyo3::intern!(py, "ShaderNodeTexImage_extension"),
-                )?;
-                if !::pyo3::types::PyAnyMethods::is_instance(
-                    obj.as_any(),
-                    expected_type.as_any(),
-                )? {
-                    return ::std::result::Result::Err(
-                        ::pyo3::exceptions::PyTypeError::new_err(
-                            ::std::format!(
-                                "expected Python enum member of '{}'",
-                                "bpy.types.ShaderNodeTexImage_extension"
-                            ),
-                        ),
-                    );
-                }
-                let name_attr = ::pyo3::types::PyAnyMethods::getattr(
-                    obj.as_any(),
-                    ::pyo3::intern!(py, "name"),
-                )?;
                 let member_name = ::pyo3::types::PyAnyMethods::extract::<
                     ::std::string::String,
-                >(&name_attr)?;
+                >(obj.as_any())?;
                 Self::from_py_name(&member_name)
             }
         }

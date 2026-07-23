@@ -53,11 +53,15 @@ fn main() -> Result<(), Box<dyn Error>> {
         .arg("--report")
         .arg(&report)
         // blr's RNA-shaped IR needs lenient acceptance (required-after-defaulted params +
-        // is_flag/is_open enums) and suppresses the per-method inherent forwarders (blr reaches
-        // members through the `*Methods` traits). Both flags MUST also be set in the drift-test
-        // mirror (tests/generated_drift.rs) so `--check` regenerates byte-identical output.
+        // is_flag/is_open enums), suppresses the per-method inherent forwarders (blr reaches
+        // members through the `*Methods` traits), and treats mirror enums as string-backed (RNA
+        // enum properties are the member string, e.g. `obj.rotation_mode == 'XYZ'`, with no
+        // backing Python enum class to import). All three flags MUST also be set in the
+        // drift-test mirror (tests/generated_drift.rs) so `--check` regenerates byte-identical
+        // output.
         .arg("--lenient-ir")
-        .arg("--no-inherent-forwarders");
+        .arg("--no-inherent-forwarders")
+        .arg("--enum-string-backed");
     if check {
         cmd.arg("--check");
     }

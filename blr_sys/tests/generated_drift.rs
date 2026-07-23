@@ -52,10 +52,11 @@ fn committed_blr_rs_matches_pinned_schema() {
         .arg(&generated)
         .arg("--report")
         .arg(&report)
-        // Must mirror examples/generate.rs exactly (including these two flags), or `--check`
+        // Must mirror examples/generate.rs exactly (including these three flags), or `--check`
         // would regenerate a different surface and spuriously report drift.
         .arg("--lenient-ir")
         .arg("--no-inherent-forwarders")
+        .arg("--enum-string-backed")
         .arg("--check");
     let status = cmd.status().expect("failed to spawn pyo3_bindgen CLI");
     let _ = std::fs::remove_file(&ir_out);
