@@ -13,7 +13,7 @@ use blr_sys::bpy::types::Mesh;
 use pyo3::{
     intern,
     prelude::*,
-    types::{PyDict, PyList},
+    types::{PyDict, PyList, PyModule},
 };
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -22,6 +22,18 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// one bmesh is rejected by operators run on another. Starts at 1 so the `owner_id: 0` default of an
 /// unstamped [`BmGeom`] can never collide with a real bmesh identity.
 static NEXT_BMESH_ID: AtomicU64 = AtomicU64::new(1);
+
+/// Imports `bmesh`, bootstrapping `bpy` first.
+///
+/// In an embedded `bpy` build the auxiliary C modules (`bmesh`, `mathutils`, ...) are registered in
+/// `sys.modules` only as a side effect of importing `bpy`; an `import bmesh` issued before the first
+/// `import bpy` raises `ModuleNotFoundError`. Every `bmesh` entry point routes through here so the
+/// API is call-order independent — e.g. `BMesh::new` works even as the very first Blender
+/// interaction in a process, not only after some unrelated `bpy.data` access has imported `bpy`.
+fn import_bmesh(py: Python<'_>) -> Result<Bound<'_, PyModule>> {
+    py.import(intern!(py, "bpy"))?;
+    Ok(py.import(intern!(py, "bmesh"))?)
+}
 
 mod ops;
 pub use ops::{Affect, DeleteContext, NgonMethod, QuadMethod};
@@ -34,9 +46,7 @@ fn partition<'py>(
     py: Python<'py>,
     elems: impl IntoIterator<Item = Bound<'py, PyAny>>,
 ) -> Result<BmGeom> {
-    let types = py
-        .import(intern!(py, "bmesh"))?
-        .getattr(intern!(py, "types"))?;
+    let types = import_bmesh(py)?.getattr(intern!(py, "types"))?;
     let vert_ty = types.getattr(intern!(py, "BMVert"))?;
     let edge_ty = types.getattr(intern!(py, "BMEdge"))?;
     let face_ty = types.getattr(intern!(py, "BMFace"))?;
@@ -106,10 +116,7 @@ pub struct BMesh {
 impl BMesh {
     /// Creates a new, empty bmesh (`bmesh.new()`).
     pub fn new(py: Python) -> Result<BMesh> {
-        let obj = py
-            .import(intern!(py, "bmesh"))?
-            .call_method0(intern!(py, "new"))?
-            .unbind();
+        let obj = import_bmesh(py)?.call_method0(intern!(py, "new"))?.unbind();
         Ok(BMesh {
             obj,
             verts: Vec::new(),
@@ -207,9 +214,7 @@ impl BMesh {
     /// Geometry loaded this way is reached through the [`BmGeom`] selectors
     /// ([`BMesh::all_faces`] etc.), not through [`BmVert`] (which is only for `add_vert`).
     pub fn from_mesh(py: Python, mesh: &Mesh) -> Result<BMesh> {
-        let obj = py
-            .import(intern!(py, "bmesh"))?
-            .call_method0(intern!(py, "new"))?;
+        let obj = import_bmesh(py)?.call_method0(intern!(py, "new"))?;
         obj.call_method1(intern!(py, "from_mesh"), (mesh.bind(py),))?;
         Ok(BMesh {
             obj: obj.unbind(),
@@ -367,9 +372,7 @@ impl BMesh {
         // the operator exits. `stamp` below re-stamps the RESULT at the new generation, so the
         // returned geometry stays immediately usable.
         self.invalidate_geom();
-        let ops = py
-            .import(intern!(py, "bmesh"))?
-            .getattr(intern!(py, "ops"))?;
+        let ops = import_bmesh(py)?.getattr(intern!(py, "ops"))?;
         let result = ops.call_method(name, (self.obj.bind(py),), Some(kwargs))?;
         let dict = result.cast_into::<PyDict>().map_err(|e| {
             BlError::TypeError(format!("bmesh.ops.{name} did not return a dict: {e}"))
@@ -401,9 +404,7 @@ impl BMesh {
         // See `run_op_returning`: invalidate before the call so a free-then-raise op cannot leave a
         // snapshot captured before it looking current.
         self.invalidate_geom();
-        let ops = py
-            .import(intern!(py, "bmesh"))?
-            .getattr(intern!(py, "ops"))?;
+        let ops = import_bmesh(py)?.getattr(intern!(py, "ops"))?;
         ops.call_method(name, (self.obj.bind(py),), Some(kwargs))?;
         Ok(())
     }

@@ -10,14 +10,15 @@ hand-edited**.
 - Source schema: `../schema/rna_5_2.json` (Blender **5.2.0 LTS** final, tag `v5.2.0`,
   dumped via `_rna_info.BuildRNAInfo()` — see `../tools/`).
 - Generic IR: produced by `../tools/build_schema_ir.py` (RNA → Blender-free `SchemaIr`).
+  Nullable RNA pointer properties lower to `Optional[...]` → Rust `Option<T>` getters/setters;
+  pointers RNA marks `is_never_none` (e.g. `Scene.render`) stay bare `T`.
 - Emitter: `pyo3_bindgen` via its external schema-source seam (`--ir`).
-- Generator pin: `pyo3_bindgen` 0.6.0 @ `2f891ea9af2133927d00c96d25af9d1ef1cb680d`.
-  The machine-readable pin lives in `pyo3_bindgen.pin` (this directory); both
-  `../examples/generate.rs` and the CI drift gate assert the resolved checkout's `git HEAD`
-  equals it before regenerating, so an off-pin checkout can never silently overwrite `blr.rs`.
-  Bump `pyo3_bindgen.pin`, this line, and the CI drift job (`.github/workflows/rust.yml`) in
-  lockstep when the artifact is regenerated. Emitted with `--lenient-ir --no-inherent-forwarders`
-  (see `../examples/generate.rs`).
+- Generator: the **latest** sibling `pyo3_bindgen` checkout (`../../pyo3_bindgen`, branch
+  `dev`); `pyo3_bindgen` is considered stable and its commit is not pinned. Regenerate with
+  `cargo run -p blr_sys --example generate`; the CI drift gate compares the committed artifact
+  against a fresh emit from latest `pyo3_bindgen`, so an upstream change that alters emitted
+  bytes surfaces as drift and is resolved by a regen commit here. Emitted with
+  `--lenient-ir --no-inherent-forwarders` (see `../examples/generate.rs`).
 
 ## Status
 

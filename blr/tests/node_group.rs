@@ -23,7 +23,7 @@ mod tests {
 
             // Reusable sub-group: Geometry in/out + a Scale float input driving an extrude.
             let sub = GeometryNodeTree::new(py, "Sub")?;
-            let iface = sub.interface(py)?;
+            let iface = sub.interface(py)?.expect("node tree interface");
             iface.add_geometry_io(py)?;
             iface.add_input::<NodeSocketFloat>(py, "Scale")?;
             let sub_in = sub.add_node::<NodeGroupInput>(py)?;
@@ -35,7 +35,7 @@ mod tests {
 
             // Main tree instances the sub-group (type-safe: &GeometryNodeTree required).
             let main = GeometryNodeTree::new(py, "Main")?;
-            let main_iface = main.interface(py)?;
+            let main_iface = main.interface(py)?.expect("node tree interface");
             main_iface.add_geometry_io(py)?;
             let main_in = main.add_node::<NodeGroupInput>(py)?;
             let main_out = main.add_node::<NodeGroupOutput>(py)?;
@@ -59,7 +59,7 @@ mod tests {
 
             // Shader group instance: exposes its own interface too.
             let shader_sub = ShaderNodeTree::new(py, "ShaderSub")?;
-            let shader_iface = shader_sub.interface(py)?;
+            let shader_iface = shader_sub.interface(py)?.expect("node tree interface");
             shader_iface.add_input::<NodeSocketFloat>(py, "Fac")?;
             shader_iface.add_output::<blr::blr_sys::bpy::types::NodeSocketColor>(py, "Color")?;
             let shader_main = ShaderNodeTree::new(py, "ShaderMain")?;

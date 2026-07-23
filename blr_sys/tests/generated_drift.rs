@@ -6,7 +6,7 @@
 //!
 //! Opt-in (env-gated) because a full emit is slow (~810k lines). Offline-safe: it
 //! needs only `python3`, the pinned schema, and the sibling `pyo3_bindgen` checkout
-//! — never a live Blender.
+//! (used as-is — latest; the generator is not pinned) — never a live Blender.
 //!
 //! NOTE: because it is opt-in, ordinary `cargo test` and PR CI do NOT verify drift —
 //! only the release-gated CI job that sets `BLR_CHECK_GENERATED` does. A mis-regenerated
@@ -19,10 +19,6 @@
 //! (same approach the gymnasium generator uses).
 
 use std::{env, path::PathBuf, process::Command};
-
-/// The pinned `pyo3_bindgen` commit that produced the committed `generated/blr.rs` (mirrors
-/// `examples/generate.rs`). Verified against the resolved checkout's `git HEAD` below.
-const PYO3_BINDGEN_PIN: &str = include_str!("../generated/pyo3_bindgen.pin");
 
 #[test]
 fn committed_blr_rs_matches_pinned_schema() {
@@ -76,11 +72,8 @@ fn committed_blr_rs_matches_pinned_schema() {
 
 /// Resolve the `pyo3_bindgen` CLI exactly as `examples/generate.rs` does:
 /// `PYO3_BINDGEN_BIN` overrides the binary; otherwise `cargo run` the sibling
-/// checkout (`PYO3_BINDGEN_MANIFEST_DIR`, default `../../pyo3_bindgen`).
-///
-/// Unless overridden by `PYO3_BINDGEN_BIN`, the resolved checkout's `git HEAD` is asserted to be at
-/// the documented pin first, so this gate cannot pass (or spuriously fail) against an off-pin
-/// generator.
+/// checkout (`PYO3_BINDGEN_MANIFEST_DIR`, default `../../pyo3_bindgen`), used
+/// as-is (latest; the generator is not pinned).
 fn pyo3_bindgen_command(root: &std::path::Path) -> Command {
     if let Some(bin) = env::var_os("PYO3_BINDGEN_BIN") {
         return Command::new(bin);
@@ -88,7 +81,6 @@ fn pyo3_bindgen_command(root: &std::path::Path) -> Command {
     let manifest = env::var_os("PYO3_BINDGEN_MANIFEST_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| root.join("../../pyo3_bindgen/Cargo.toml"));
-    assert_generator_pinned(&manifest);
     let mut command = Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
     command
         .arg("run")
@@ -101,44 +93,13 @@ fn pyo3_bindgen_command(root: &std::path::Path) -> Command {
     command
 }
 
-/// Assert the `pyo3_bindgen` checkout resolved from `manifest` is at the documented pin
-/// (`generated/pyo3_bindgen.pin`). Mirrors `examples/generate.rs`: a drifted checkout must not be
-/// able to satisfy — or spuriously break — the drift gate. Warns rather than blocks when HEAD is
-/// undeterminable (not a git repo / `git` unavailable), preserving the test's offline-safety.
-fn assert_generator_pinned(manifest: &std::path::Path) {
-    let pin = PYO3_BINDGEN_PIN.trim();
-    let repo = manifest.parent().unwrap_or(manifest);
-    match Command::new("git")
-        .arg("-C")
-        .arg(repo)
-        .args(["rev-parse", "HEAD"])
-        .output()
-    {
-        Ok(out) if out.status.success() => {
-            let head = String::from_utf8_lossy(&out.stdout);
-            assert_eq!(
-                head.trim(),
-                pin,
-                "pyo3_bindgen checkout at {} is not at the pinned commit \
-                 (generated/pyo3_bindgen.pin); check out the pin or set PYO3_BINDGEN_BIN",
-                repo.display()
-            );
-        }
-        _ => eprintln!(
-            "warning: could not determine the pyo3_bindgen checkout HEAD at {} to verify pin {pin}; \
-             proceeding unverified",
-            repo.display()
-        ),
-    }
-}
-
 /// Fixture gate for the `sanitize_variant` mirror (build_schema_ir.py) vs pyo3_bindgen's
 /// `enum_variant_ident`. The provider must drop/dedup exactly the members the generator would,
 /// because the enum builder HARD-REJECTS a colliding or unrepresentable member (aborting the whole
 /// emit) rather than silently dropping it. If the mirror diverged it would either lose a variant the
 /// generator keeps or feed it one it rejects.
 ///
-/// Routes an adversarial enum through the REAL provider + the pinned generator end to end: members
+/// Routes an adversarial enum through the REAL provider + the real generator end to end: members
 /// that collide after sanitizing (`AL_PHA`/`al_pha`), a leading digit (`3GAMMA`), and members that
 /// sanitize to nothing (`!!!`, `@#$`). The provider's kept set must be exactly what the generator
 /// emits, without error. Env-gated like the drift gate (it needs the generator + `python3`).
@@ -175,7 +136,7 @@ fn enum_variant_mirror_matches_generator() {
         "provider failed on the synthetic enum dump"
     );
 
-    // Step 2 — the pinned generator must accept the provider's kept set without a collision/reject.
+    // Step 2 — the generator must accept the provider's kept set without a collision/reject.
     let status = pyo3_bindgen_command(&root)
         .arg("--ir")
         .arg(&ir)

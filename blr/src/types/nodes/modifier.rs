@@ -36,9 +36,20 @@ fn input_item<'py>(
     if let Ok(item) = inputs.getattr(key) {
         return Ok(item);
     }
-    let tree = modifier.node_group(py)?;
+    // Resolving a socket NAME requires the assigned group's interface; a modifier without a
+    // node group (or a tree without an interface) cannot resolve any name.
+    let tree = modifier.node_group(py)?.ok_or_else(|| {
+        BlError::ValueError(format!(
+            "geometry-nodes modifier has no node group assigned, cannot resolve input {key:?}"
+        ))
+    })?;
+    let interface = tree.interface(py)?.ok_or_else(|| {
+        BlError::ValueError(format!(
+            "geometry-nodes modifier's node group has no interface, cannot resolve input {key:?}"
+        ))
+    })?;
     let mut available = Vec::new();
-    for item in tree.interface(py)?.items_tree(py)?.iter(py)? {
+    for item in interface.items_tree(py)?.iter(py)? {
         let bound = item.bind(py);
         // Interface panels have no `in_out`; skip anything that is not an input socket.
         let Ok(in_out) = bound.getattr(intern!(py, "in_out")) else {

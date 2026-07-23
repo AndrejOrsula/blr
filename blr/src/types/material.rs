@@ -93,7 +93,14 @@ impl MaterialExt for Material {
     }
 
     fn shader_node_tree(&self, py: Python) -> Result<ShaderNodeTree> {
-        Ok(self.node_tree(py)?.downcast::<ShaderNodeTree>(py)?)
+        Ok(self
+            .node_tree(py)?
+            .ok_or_else(|| {
+                BlError::ValueError(
+                    "Material has no node tree (is `use_nodes` enabled?)".to_string(),
+                )
+            })?
+            .downcast::<ShaderNodeTree>(py)?)
     }
 
     fn set_base_color(&self, py: Python, rgba: [f64; 4]) -> Result<()> {

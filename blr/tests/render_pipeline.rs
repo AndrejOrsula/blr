@@ -23,7 +23,7 @@ mod tests {
         Python::attach(|py| -> BlResult<()> {
             // Start from a factory-empty scene (no world, no camera).
             let _blend = BlendProject::empty(py)?;
-            let scene = blr::bpy::context::scene(py)?;
+            let scene = blr::bpy::context::scene(py)?.expect("context scene");
 
             // 1. Geometry: a cube with real faces so the render is non-trivial.
             let cube = Object::new_mesh_primitive_cube(
@@ -59,10 +59,14 @@ mod tests {
             camera_data.set_clip(py, 0.1, 1000.0)?; // CameraExt combo
             camera_data.set_sensor(py, 36.0, 24.0)?; // CameraExt combo
             camera_data.set_lens(py, 50.0)?; // generated CameraMethods (via prelude)
-            scene.set_camera(py, &camera)?; // generated SceneMethods (via prelude)
+
+            // Generated SceneMethods setter (via prelude); a nullable pointer, hence `Some`.
+            scene.set_camera(py, Some(camera.clone_ref(py)))?;
 
             // 6. Render passes (slice: passes) — enable depth/normal/object-index observation channels.
-            blr::bpy::context::view_layer(py)?.set_observation_passes(py, true, true, true)?;
+            blr::bpy::context::view_layer(py)?
+                .expect("context view layer")
+                .set_observation_passes(py, true, true, true)?;
 
             // 7. Animation (slice: anim) — keyframe the cube moving up over a frame range.
             scene.set_frame_range(py, 1, 24)?;

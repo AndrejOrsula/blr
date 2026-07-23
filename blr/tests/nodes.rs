@@ -58,7 +58,7 @@ mod tests {
 
             // Typed group build: geometry-first interface + a float parameter.
             let tree = GeometryNodeTree::new(py, "Extrude")?;
-            let iface = tree.interface(py)?;
+            let iface = tree.interface(py)?.expect("node tree interface");
             iface.add_geometry_io(py)?;
             let scale = iface.add_input::<NodeSocketFloat>(py, "Scale")?;
             assert_eq!(
@@ -185,9 +185,13 @@ mod tests {
             let tree2 = GeometryNodeTree::new(py, "WrongOrder")?;
             tree2
                 .interface(py)?
+                .expect("node tree interface")
                 .add_input::<NodeSocketFloat>(py, "Scale")?;
             assert!(matches!(
-                tree2.interface(py)?.add_geometry_io(py),
+                tree2
+                    .interface(py)?
+                    .expect("node tree interface")
+                    .add_geometry_io(py),
                 Err(BlError::ValueError(_))
             ));
 
@@ -209,7 +213,10 @@ mod tests {
 
             // Unknown modifier input key is a ValueError with candidates.
             let gn_tree = GeometryNodeTree::new(py, "ForModifier")?;
-            gn_tree.interface(py)?.add_geometry_io(py)?;
+            gn_tree
+                .interface(py)?
+                .expect("node tree interface")
+                .add_geometry_io(py)?;
             let modifier = cube.add_geometry_nodes(py, &gn_tree)?;
             assert!(matches!(
                 modifier.set_input(py, "Nope", 1.0),
@@ -236,7 +243,7 @@ mod tests {
 
             // GN group: geometry-first + a Float "Density" input; add it as a NODES modifier.
             let tree = GeometryNodeTree::new(py, "Attr")?;
-            let iface = tree.interface(py)?;
+            let iface = tree.interface(py)?.expect("node tree interface");
             iface.add_geometry_io(py)?;
             iface.add_input::<NodeSocketFloat>(py, "Density")?;
             let modifier = cube.add_geometry_nodes(py, &tree)?;
@@ -315,7 +322,7 @@ mod tests {
             // Tree: group_in.Geometry -> Bake -> group_out.Geometry (index-based to avoid guessing
             // the bake node's socket names).
             let tree = GeometryNodeTree::new(py, "Baked")?;
-            let iface = tree.interface(py)?;
+            let iface = tree.interface(py)?.expect("node tree interface");
             iface.add_geometry_io(py)?;
             let group_in = tree.add_node::<NodeGroupInput>(py)?;
             let group_out = tree.add_node::<NodeGroupOutput>(py)?;
@@ -387,7 +394,7 @@ mod tests {
 
             // Tree with a Simulation Input/Output zone; geometry routed through it.
             let tree = GeometryNodeTree::new(py, "Sim")?;
-            let iface = tree.interface(py)?;
+            let iface = tree.interface(py)?.expect("node tree interface");
             iface.add_geometry_io(py)?;
             let group_in = tree.add_node::<NodeGroupInput>(py)?;
             let group_out = tree.add_node::<NodeGroupOutput>(py)?;
@@ -426,7 +433,10 @@ mod tests {
                 "bake_simulations wrote cache artifacts to the bake directory"
             );
             // ...and it must not corrupt the modifier state: the node group is still wired.
-            let tree_name = modifier.node_group(py)?.name(py)?;
+            let tree_name = modifier
+                .node_group(py)?
+                .expect("node group is still assigned")
+                .name(py)?;
             assert_eq!(tree_name, "Sim", "node group must survive bake_simulations");
             modifier.delete_simulations(py)?;
             Ok(())
@@ -440,7 +450,7 @@ mod tests {
         Python::attach(|py| -> BlResult<()> {
             let _blend = BlendProject::empty(py)?;
             let tree = GeometryNodeTree::new(py, "IfaceAttr")?;
-            let iface = tree.interface(py)?;
+            let iface = tree.interface(py)?.expect("node tree interface");
             iface.add_geometry_io(py)?;
 
             // Float input configured for attribute use via the convenience (domain + default name).

@@ -57,7 +57,7 @@ mod tests {
 
             // Per-view-layer exclusion toggles — assert the LayerCollection.exclude flag actually
             // changes (not just "no panic").
-            let view_layer = blr::bpy::context::view_layer(py)?;
+            let view_layer = blr::bpy::context::view_layer(py)?.expect("context view layer");
             // Walk to the Props LayerCollection so we can read back its `exclude` flag.
             let vl_root = view_layer
                 .bind(py)
@@ -124,7 +124,7 @@ mod tests {
             a.link_child(py, &shared)?;
             b.link_child(py, &shared)?;
 
-            let view_layer = blr::bpy::context::view_layer(py)?;
+            let view_layer = blr::bpy::context::view_layer(py)?.expect("context view layer");
             // Re-walk from the view layer on every read: setting `.exclude` resyncs the tree, so a
             // freshly fetched wrapper is the robust way to read a specific instance's flag back.
             let read_exclude = |parent: &str| -> BlResult<bool> {

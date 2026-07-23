@@ -248,7 +248,7 @@ pub mod bpy {
     #[doc(hidden)]
     pub const PYO3_BINDGEN_MODULE_NAME: &str = "bpy";
     #[doc(hidden)]
-    pub const PYO3_BINDGEN_INPUT_HASH: &str = "fnv1a64:366679c397eb2472";
+    pub const PYO3_BINDGEN_INPUT_HASH: &str = "fnv1a64:17cea4a3e8dc0576";
     pub fn data<'py>(
         py: ::pyo3::marker::Python<'py>,
     ) -> ::pyo3::PyResult<types::BlendData> {
@@ -279,7 +279,7 @@ pub mod bpy {
         #[doc(hidden)]
         pub const PYO3_BINDGEN_MODULE_NAME: &str = "bpy.types";
         #[doc(hidden)]
-        pub const PYO3_BINDGEN_INPUT_HASH: &str = "fnv1a64:e3db9104f1b3886c";
+        pub const PYO3_BINDGEN_INPUT_HASH: &str = "fnv1a64:ce8e3cc9c2625e58";
         /// Python enum mirror for `bpy.types.Area_type`.
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
         pub enum Area_type {
@@ -58042,7 +58042,7 @@ pub mod bpy {
             fn local_id<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<ID> {
+            ) -> ::pyo3::PyResult<::std::option::Option<ID>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -63016,7 +63016,7 @@ pub mod bpy {
             fn parent<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Bone> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Bone>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -63561,7 +63561,7 @@ pub mod bpy {
             fn bbone_custom_handle_start<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Bone> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Bone>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -63574,7 +63574,7 @@ pub mod bpy {
             fn set_bbone_custom_handle_start<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Bone,
+                p_value: ::std::option::Option<Bone>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -63657,7 +63657,7 @@ pub mod bpy {
             fn bbone_custom_handle_end<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Bone> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Bone>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -63670,7 +63670,7 @@ pub mod bpy {
             fn set_bbone_custom_handle_end<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Bone,
+                p_value: ::std::option::Option<Bone>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -68457,7 +68457,7 @@ pub mod bpy {
             fn texture<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Texture> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Texture>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -68470,7 +68470,7 @@ pub mod bpy {
             fn set_texture<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Texture,
+                p_value: ::std::option::Option<Texture>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -68494,7 +68494,7 @@ pub mod bpy {
             fn mask_texture<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Texture> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Texture>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -68507,7 +68507,7 @@ pub mod bpy {
             fn set_mask_texture<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Texture,
+                p_value: ::std::option::Option<Texture>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -70130,7 +70130,7 @@ pub mod bpy {
             fn custom_shader<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Text> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Text>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -70143,7 +70143,7 @@ pub mod bpy {
             fn set_custom_shader<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Text,
+                p_value: ::std::option::Option<Text>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -70628,7 +70628,7 @@ pub mod bpy {
             fn collection<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Collection>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -70641,7 +70641,7 @@ pub mod bpy {
             fn set_collection<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Collection,
+                p_value: ::std::option::Option<Collection>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -71741,7 +71741,7 @@ pub mod bpy {
             fn rest_shape_key<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<ShapeKey> {
+            ) -> ::pyo3::PyResult<::std::option::Option<ShapeKey>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -71754,7 +71754,7 @@ pub mod bpy {
             fn set_rest_shape_key<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &ShapeKey,
+                p_value: ::std::option::Option<ShapeKey>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -72886,7 +72886,7 @@ pub mod bpy {
             fn space_object<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Object> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Object>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -72899,7 +72899,7 @@ pub mod bpy {
             fn set_space_object<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Object,
+                p_value: ::std::option::Option<Object>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -73221,7 +73221,7 @@ pub mod bpy {
             fn window_manager<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<WindowManager> {
+            ) -> ::pyo3::PyResult<::std::option::Option<WindowManager>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -73234,7 +73234,7 @@ pub mod bpy {
             fn window<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Window> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Window>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -73247,7 +73247,7 @@ pub mod bpy {
             fn workspace<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<WorkSpace> {
+            ) -> ::pyo3::PyResult<::std::option::Option<WorkSpace>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -73260,7 +73260,7 @@ pub mod bpy {
             fn screen<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Screen> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Screen>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -73273,7 +73273,7 @@ pub mod bpy {
             fn area<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Area> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Area>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -73286,7 +73286,7 @@ pub mod bpy {
             fn space_data<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Space> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Space>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -73299,7 +73299,7 @@ pub mod bpy {
             fn region<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Region> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Region>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -73312,7 +73312,7 @@ pub mod bpy {
             fn region_popup<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Region> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Region>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -73325,7 +73325,7 @@ pub mod bpy {
             fn region_data<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<RegionView3D> {
+            ) -> ::pyo3::PyResult<::std::option::Option<RegionView3D>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -73338,7 +73338,7 @@ pub mod bpy {
             fn gizmo_group<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<GizmoGroup> {
+            ) -> ::pyo3::PyResult<::std::option::Option<GizmoGroup>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -73351,7 +73351,7 @@ pub mod bpy {
             fn asset<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<AssetRepresentation> {
+            ) -> ::pyo3::PyResult<::std::option::Option<AssetRepresentation>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -73364,7 +73364,7 @@ pub mod bpy {
             fn blend_data<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<BlendData> {
+            ) -> ::pyo3::PyResult<::std::option::Option<BlendData>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -73377,7 +73377,7 @@ pub mod bpy {
             fn scene<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Scene> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Scene>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -73390,7 +73390,7 @@ pub mod bpy {
             fn view_layer<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<ViewLayer> {
+            ) -> ::pyo3::PyResult<::std::option::Option<ViewLayer>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -73416,7 +73416,7 @@ pub mod bpy {
             fn collection<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Collection>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -73429,7 +73429,7 @@ pub mod bpy {
             fn layer_collection<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<LayerCollection> {
+            ) -> ::pyo3::PyResult<::std::option::Option<LayerCollection>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -73442,7 +73442,7 @@ pub mod bpy {
             fn tool_settings<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<ToolSettings> {
+            ) -> ::pyo3::PyResult<::std::option::Option<ToolSettings>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -73455,7 +73455,7 @@ pub mod bpy {
             fn preferences<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Preferences> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Preferences>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -73729,7 +73729,7 @@ pub mod bpy {
             fn scene<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Scene> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Scene>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -73742,7 +73742,7 @@ pub mod bpy {
             fn view_layer<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<ViewLayer> {
+            ) -> ::pyo3::PyResult<::std::option::Option<ViewLayer>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -73755,7 +73755,7 @@ pub mod bpy {
             fn scene_eval<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Scene> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Scene>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -73768,7 +73768,7 @@ pub mod bpy {
             fn view_layer_eval<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<ViewLayer> {
+            ) -> ::pyo3::PyResult<::std::option::Option<ViewLayer>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -73999,7 +73999,7 @@ pub mod bpy {
             fn parent<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<EditBone> {
+            ) -> ::pyo3::PyResult<::std::option::Option<EditBone>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -74012,7 +74012,7 @@ pub mod bpy {
             fn set_parent<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &EditBone,
+                p_value: ::std::option::Option<EditBone>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -74636,7 +74636,7 @@ pub mod bpy {
             fn bbone_custom_handle_start<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<EditBone> {
+            ) -> ::pyo3::PyResult<::std::option::Option<EditBone>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -74649,7 +74649,7 @@ pub mod bpy {
             fn set_bbone_custom_handle_start<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &EditBone,
+                p_value: ::std::option::Option<EditBone>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -74732,7 +74732,7 @@ pub mod bpy {
             fn bbone_custom_handle_end<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<EditBone> {
+            ) -> ::pyo3::PyResult<::std::option::Option<EditBone>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -74745,7 +74745,7 @@ pub mod bpy {
             fn set_bbone_custom_handle_end<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &EditBone,
+                p_value: ::std::option::Option<EditBone>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -76840,7 +76840,7 @@ pub mod bpy {
             fn texture<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Texture> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Texture>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -76853,7 +76853,7 @@ pub mod bpy {
             fn set_texture<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Texture,
+                p_value: ::std::option::Option<Texture>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -76864,7 +76864,7 @@ pub mod bpy {
             fn source_object<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Object> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Object>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -76877,7 +76877,7 @@ pub mod bpy {
             fn set_source_object<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Object,
+                p_value: ::std::option::Option<Object>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -77449,7 +77449,7 @@ pub mod bpy {
             fn effector_group<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Collection>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -77462,7 +77462,7 @@ pub mod bpy {
             fn set_effector_group<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Collection,
+                p_value: ::std::option::Option<Collection>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -77473,7 +77473,7 @@ pub mod bpy {
             fn fluid_group<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Collection>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -77486,7 +77486,7 @@ pub mod bpy {
             fn set_fluid_group<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Collection,
+                p_value: ::std::option::Option<Collection>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -77497,7 +77497,7 @@ pub mod bpy {
             fn force_collection<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Collection>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -77510,7 +77510,7 @@ pub mod bpy {
             fn set_force_collection<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Collection,
+                p_value: ::std::option::Option<Collection>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -79678,7 +79678,7 @@ pub mod bpy {
             fn guide_parent<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Object> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Object>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -79691,7 +79691,7 @@ pub mod bpy {
             fn set_guide_parent<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Object,
+                p_value: ::std::option::Option<Object>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -81675,7 +81675,7 @@ pub mod bpy {
             fn particle_system<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<ParticleSystem> {
+            ) -> ::pyo3::PyResult<::std::option::Option<ParticleSystem>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -81688,7 +81688,7 @@ pub mod bpy {
             fn set_particle_system<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &ParticleSystem,
+                p_value: ::std::option::Option<ParticleSystem>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -82179,7 +82179,7 @@ pub mod bpy {
             fn noise_texture<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Texture> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Texture>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -82192,7 +82192,7 @@ pub mod bpy {
             fn set_noise_texture<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Texture,
+                p_value: ::std::option::Option<Texture>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -82440,7 +82440,7 @@ pub mod bpy {
             fn material_override<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Material> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Material>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -82453,7 +82453,7 @@ pub mod bpy {
             fn set_material_override<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Material,
+                p_value: ::std::option::Option<Material>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -82464,7 +82464,7 @@ pub mod bpy {
             fn world_override<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<World> {
+            ) -> ::pyo3::PyResult<::std::option::Option<World>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -82477,7 +82477,7 @@ pub mod bpy {
             fn set_world_override<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &World,
+                p_value: ::std::option::Option<World>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -83685,7 +83685,7 @@ pub mod bpy {
             fn depsgraph<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Depsgraph> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Depsgraph>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -84833,7 +84833,7 @@ pub mod bpy {
             fn original<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<ID> {
+            ) -> ::pyo3::PyResult<::std::option::Option<ID>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -86012,7 +86012,7 @@ pub mod bpy {
             fn camera<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Object> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Object>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -86025,7 +86025,7 @@ pub mod bpy {
             fn set_camera<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Object,
+                p_value: ::std::option::Option<Object>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -86036,7 +86036,7 @@ pub mod bpy {
             fn background_set<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Scene> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Scene>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -86049,7 +86049,7 @@ pub mod bpy {
             fn set_background_set<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Scene,
+                p_value: ::std::option::Option<Scene>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -86060,7 +86060,7 @@ pub mod bpy {
             fn world<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<World> {
+            ) -> ::pyo3::PyResult<::std::option::Option<World>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -86073,7 +86073,7 @@ pub mod bpy {
             fn set_world<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &World,
+                p_value: ::std::option::Option<World>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -86640,7 +86640,7 @@ pub mod bpy {
             fn compositing_node_group<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<NodeTree> {
+            ) -> ::pyo3::PyResult<::std::option::Option<NodeTree>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -86653,7 +86653,7 @@ pub mod bpy {
             fn set_compositing_node_group<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &NodeTree,
+                p_value: ::std::option::Option<NodeTree>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -86727,7 +86727,7 @@ pub mod bpy {
             fn rigidbody_world<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<RigidBodyWorld> {
+            ) -> ::pyo3::PyResult<::std::option::Option<RigidBodyWorld>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -87047,7 +87047,7 @@ pub mod bpy {
             fn active_clip<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<MovieClip> {
+            ) -> ::pyo3::PyResult<::std::option::Option<MovieClip>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -87060,7 +87060,7 @@ pub mod bpy {
             fn set_active_clip<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &MovieClip,
+                p_value: ::std::option::Option<MovieClip>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -88159,7 +88159,7 @@ pub mod bpy {
             fn material<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Material> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Material>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -88172,7 +88172,7 @@ pub mod bpy {
             fn set_material<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Material,
+                p_value: ::std::option::Option<Material>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -90376,7 +90376,7 @@ pub mod bpy {
             fn action<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Action> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Action>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -90389,7 +90389,7 @@ pub mod bpy {
             fn set_action<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Action,
+                p_value: ::std::option::Option<Action>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -91721,7 +91721,7 @@ pub mod bpy {
             fn parent<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Node> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Node>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -91734,7 +91734,7 @@ pub mod bpy {
             fn set_parent<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Node,
+                p_value: ::std::option::Option<Node>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -93413,7 +93413,7 @@ pub mod bpy {
             fn from_node<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Node> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Node>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -93426,7 +93426,7 @@ pub mod bpy {
             fn to_node<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Node> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Node>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -93439,7 +93439,7 @@ pub mod bpy {
             fn from_socket<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<NodeSocket> {
+            ) -> ::pyo3::PyResult<::std::option::Option<NodeSocket>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -93452,7 +93452,7 @@ pub mod bpy {
             fn to_socket<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<NodeSocket> {
+            ) -> ::pyo3::PyResult<::std::option::Option<NodeSocket>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -94379,7 +94379,7 @@ pub mod bpy {
             fn node<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Node> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Node>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -94850,7 +94850,7 @@ pub mod bpy {
             fn active<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<NodeTreeInterfaceItem> {
+            ) -> ::pyo3::PyResult<::std::option::Option<NodeTreeInterfaceItem>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -94863,7 +94863,7 @@ pub mod bpy {
             fn set_active<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &NodeTreeInterfaceItem,
+                p_value: ::std::option::Option<NodeTreeInterfaceItem>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -95206,7 +95206,7 @@ pub mod bpy {
             fn active<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Node> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Node>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -95219,7 +95219,7 @@ pub mod bpy {
             fn set_active<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Node,
+                p_value: ::std::option::Option<Node>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -95527,7 +95527,7 @@ pub mod bpy {
             fn node<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Node> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Node>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -96363,7 +96363,7 @@ pub mod bpy {
             fn data<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<ID> {
+            ) -> ::pyo3::PyResult<::std::option::Option<ID>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -96376,7 +96376,7 @@ pub mod bpy {
             fn set_data<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &ID,
+                p_value: ::std::option::Option<ID>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -96426,7 +96426,7 @@ pub mod bpy {
             fn parent<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Object> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Object>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -96439,7 +96439,7 @@ pub mod bpy {
             fn set_parent<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Object,
+                p_value: ::std::option::Option<Object>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -96655,7 +96655,7 @@ pub mod bpy {
             fn active_material<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Material> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Material>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -96668,7 +96668,7 @@ pub mod bpy {
             fn set_active_material<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Material,
+                p_value: ::std::option::Option<Material>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -97536,7 +97536,7 @@ pub mod bpy {
             fn field<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<FieldSettings> {
+            ) -> ::pyo3::PyResult<::std::option::Option<FieldSettings>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -97549,7 +97549,7 @@ pub mod bpy {
             fn collision<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<CollisionSettings> {
+            ) -> ::pyo3::PyResult<::std::option::Option<CollisionSettings>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -97562,7 +97562,7 @@ pub mod bpy {
             fn soft_body<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<SoftBodySettings> {
+            ) -> ::pyo3::PyResult<::std::option::Option<SoftBodySettings>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -97588,7 +97588,7 @@ pub mod bpy {
             fn rigid_body<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<RigidBodyObject> {
+            ) -> ::pyo3::PyResult<::std::option::Option<RigidBodyObject>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -97601,7 +97601,7 @@ pub mod bpy {
             fn rigid_body_constraint<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<RigidBodyConstraint> {
+            ) -> ::pyo3::PyResult<::std::option::Option<RigidBodyConstraint>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -98166,7 +98166,7 @@ pub mod bpy {
             fn instance_collection<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Collection>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -98179,7 +98179,7 @@ pub mod bpy {
             fn set_instance_collection<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Collection,
+                p_value: ::std::option::Option<Collection>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -98467,7 +98467,7 @@ pub mod bpy {
             fn pose<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Pose> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Pose>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -98528,7 +98528,7 @@ pub mod bpy {
             fn active_shape_key<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<ShapeKey> {
+            ) -> ::pyo3::PyResult<::std::option::Option<ShapeKey>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -99853,7 +99853,7 @@ pub mod bpy {
             fn reactor_target_object<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Object> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Object>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -99866,7 +99866,7 @@ pub mod bpy {
             fn set_reactor_target_object<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Object,
+                p_value: ::std::option::Option<Object>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -100625,7 +100625,7 @@ pub mod bpy {
             fn parent<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Object> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Object>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -100638,7 +100638,7 @@ pub mod bpy {
             fn set_parent<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Object,
+                p_value: ::std::option::Option<Object>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -101333,7 +101333,7 @@ pub mod bpy {
             fn parent<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<PoseBone> {
+            ) -> ::pyo3::PyResult<::std::option::Option<PoseBone>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -101346,7 +101346,7 @@ pub mod bpy {
             fn child<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<PoseBone> {
+            ) -> ::pyo3::PyResult<::std::option::Option<PoseBone>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -101743,7 +101743,7 @@ pub mod bpy {
             fn bbone_custom_handle_start<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<PoseBone> {
+            ) -> ::pyo3::PyResult<::std::option::Option<PoseBone>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -101756,7 +101756,7 @@ pub mod bpy {
             fn bbone_custom_handle_end<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<PoseBone> {
+            ) -> ::pyo3::PyResult<::std::option::Option<PoseBone>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -102362,7 +102362,7 @@ pub mod bpy {
             fn custom_shape<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Object> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Object>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -102375,7 +102375,7 @@ pub mod bpy {
             fn set_custom_shape<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Object,
+                p_value: ::std::option::Option<Object>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -102578,7 +102578,7 @@ pub mod bpy {
             fn custom_shape_transform<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<PoseBone> {
+            ) -> ::pyo3::PyResult<::std::option::Option<PoseBone>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -102591,7 +102591,7 @@ pub mod bpy {
             fn set_custom_shape_transform<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &PoseBone,
+                p_value: ::std::option::Option<PoseBone>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -104898,7 +104898,7 @@ pub mod bpy {
             fn object1<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Object> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Object>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -104911,7 +104911,7 @@ pub mod bpy {
             fn set_object1<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Object,
+                p_value: ::std::option::Option<Object>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -104922,7 +104922,7 @@ pub mod bpy {
             fn object2<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Object> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Object>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -104935,7 +104935,7 @@ pub mod bpy {
             fn set_object2<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Object,
+                p_value: ::std::option::Option<Object>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -106738,7 +106738,7 @@ pub mod bpy {
             fn collection<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Collection>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -106751,7 +106751,7 @@ pub mod bpy {
             fn set_collection<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Collection,
+                p_value: ::std::option::Option<Collection>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -106762,7 +106762,7 @@ pub mod bpy {
             fn constraints<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Collection>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -106775,7 +106775,7 @@ pub mod bpy {
             fn set_constraints<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Collection,
+                p_value: ::std::option::Option<Collection>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -108690,7 +108690,7 @@ pub mod bpy {
             fn collision_collection<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Collection>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -108703,7 +108703,7 @@ pub mod bpy {
             fn set_collision_collection<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Collection,
+                p_value: ::std::option::Option<Collection>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -110133,7 +110133,7 @@ pub mod bpy {
             fn input_mask_strip<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Strip> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Strip>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -110146,7 +110146,7 @@ pub mod bpy {
             fn set_input_mask_strip<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Strip,
+                p_value: ::std::option::Option<Strip>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -110157,7 +110157,7 @@ pub mod bpy {
             fn input_mask_id<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Mask> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Mask>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -110170,7 +110170,7 @@ pub mod bpy {
             fn set_input_mask_id<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Mask,
+                p_value: ::std::option::Option<Mask>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -110320,7 +110320,7 @@ pub mod bpy {
             fn texture<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Texture> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Texture>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -110333,7 +110333,7 @@ pub mod bpy {
             fn set_texture<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Texture,
+                p_value: ::std::option::Option<Texture>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -113162,7 +113162,7 @@ pub mod bpy {
             fn anim_mirror_object<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Object> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Object>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -113175,7 +113175,7 @@ pub mod bpy {
             fn set_anim_mirror_object<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Object,
+                p_value: ::std::option::Option<Object>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -113210,7 +113210,7 @@ pub mod bpy {
             fn anim_relative_object<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Object> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Object>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -113223,7 +113223,7 @@ pub mod bpy {
             fn set_anim_relative_object<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Object,
+                p_value: ::std::option::Option<Object>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -114441,7 +114441,7 @@ pub mod bpy {
             fn active<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<VertexGroup> {
+            ) -> ::pyo3::PyResult<::std::option::Option<VertexGroup>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -114454,7 +114454,7 @@ pub mod bpy {
             fn set_active<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &VertexGroup,
+                p_value: ::std::option::Option<VertexGroup>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -114724,7 +114724,7 @@ pub mod bpy {
             fn camera<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Object> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Object>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -114737,7 +114737,7 @@ pub mod bpy {
             fn set_camera<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Object,
+                p_value: ::std::option::Option<Object>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -114868,7 +114868,7 @@ pub mod bpy {
             fn lock_object<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Object> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Object>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -114881,7 +114881,7 @@ pub mod bpy {
             fn set_lock_object<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Object,
+                p_value: ::std::option::Option<Object>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -114940,7 +114940,7 @@ pub mod bpy {
             fn local_view<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<SpaceView3D> {
+            ) -> ::pyo3::PyResult<::std::option::Option<SpaceView3D>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -115409,7 +115409,7 @@ pub mod bpy {
             fn region_3d<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<RegionView3D> {
+            ) -> ::pyo3::PyResult<::std::option::Option<RegionView3D>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -116851,7 +116851,7 @@ pub mod bpy {
             fn parent<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Window> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Window>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -117247,7 +117247,7 @@ pub mod bpy {
             fn node_tree<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<NodeTree> {
+            ) -> ::pyo3::PyResult<::std::option::Option<NodeTree>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -117660,7 +117660,7 @@ pub mod bpy {
             fn target<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Object> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Object>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -117673,7 +117673,7 @@ pub mod bpy {
             fn set_target<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Object,
+                p_value: ::std::option::Option<Object>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -117756,7 +117756,7 @@ pub mod bpy {
             fn action<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Action> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Action>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -117769,7 +117769,7 @@ pub mod bpy {
             fn set_action<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Action,
+                p_value: ::std::option::Option<Action>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -118386,7 +118386,7 @@ pub mod bpy {
             fn clip<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<MovieClip> {
+            ) -> ::pyo3::PyResult<::std::option::Option<MovieClip>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -118399,7 +118399,7 @@ pub mod bpy {
             fn set_clip<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &MovieClip,
+                p_value: ::std::option::Option<MovieClip>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -118570,7 +118570,7 @@ pub mod bpy {
             fn target<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Object> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Object>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -118583,7 +118583,7 @@ pub mod bpy {
             fn set_target<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Object,
+                p_value: ::std::option::Option<Object>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -119016,7 +119016,7 @@ pub mod bpy {
             fn target<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Object> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Object>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -119029,7 +119029,7 @@ pub mod bpy {
             fn set_target<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Object,
+                p_value: ::std::option::Option<Object>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -119270,7 +119270,7 @@ pub mod bpy {
             fn target<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Object> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Object>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -119283,7 +119283,7 @@ pub mod bpy {
             fn set_target<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Object,
+                p_value: ::std::option::Option<Object>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -119622,7 +119622,7 @@ pub mod bpy {
             fn target<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Object> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Object>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -119635,7 +119635,7 @@ pub mod bpy {
             fn set_target<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Object,
+                p_value: ::std::option::Option<Object>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -120022,7 +120022,7 @@ pub mod bpy {
             fn target<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Object> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Object>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -120035,7 +120035,7 @@ pub mod bpy {
             fn set_target<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Object,
+                p_value: ::std::option::Option<Object>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -120422,7 +120422,7 @@ pub mod bpy {
             fn target<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Object> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Object>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -120435,7 +120435,7 @@ pub mod bpy {
             fn set_target<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Object,
+                p_value: ::std::option::Option<Object>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -120702,7 +120702,7 @@ pub mod bpy {
             fn target<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Object> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Object>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -120715,7 +120715,7 @@ pub mod bpy {
             fn set_target<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Object,
+                p_value: ::std::option::Option<Object>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -120910,7 +120910,7 @@ pub mod bpy {
             fn target<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Object> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Object>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -120923,7 +120923,7 @@ pub mod bpy {
             fn set_target<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Object,
+                p_value: ::std::option::Option<Object>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -121164,7 +121164,7 @@ pub mod bpy {
             fn target<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Object> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Object>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -121177,7 +121177,7 @@ pub mod bpy {
             fn set_target<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Object,
+                p_value: ::std::option::Option<Object>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -121492,7 +121492,7 @@ pub mod bpy {
             fn clip<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<MovieClip> {
+            ) -> ::pyo3::PyResult<::std::option::Option<MovieClip>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -121505,7 +121505,7 @@ pub mod bpy {
             fn set_clip<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &MovieClip,
+                p_value: ::std::option::Option<MovieClip>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -121612,7 +121612,7 @@ pub mod bpy {
             fn camera<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Object> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Object>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -121625,7 +121625,7 @@ pub mod bpy {
             fn set_camera<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Object,
+                p_value: ::std::option::Option<Object>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -121636,7 +121636,7 @@ pub mod bpy {
             fn depth_object<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Object> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Object>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -121649,7 +121649,7 @@ pub mod bpy {
             fn set_depth_object<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Object,
+                p_value: ::std::option::Option<Object>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -121844,7 +121844,7 @@ pub mod bpy {
             fn target<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Object> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Object>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -121857,7 +121857,7 @@ pub mod bpy {
             fn set_target<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Object,
+                p_value: ::std::option::Option<Object>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -122220,7 +122220,7 @@ pub mod bpy {
             fn target<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Object> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Object>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -122233,7 +122233,7 @@ pub mod bpy {
             fn set_target<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Object,
+                p_value: ::std::option::Option<Object>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -122292,7 +122292,7 @@ pub mod bpy {
             fn pole_target<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Object> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Object>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -122305,7 +122305,7 @@ pub mod bpy {
             fn set_pole_target<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Object,
+                p_value: ::std::option::Option<Object>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -122956,7 +122956,7 @@ pub mod bpy {
             fn target<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Object> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Object>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -122969,7 +122969,7 @@ pub mod bpy {
             fn set_target<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Object,
+                p_value: ::std::option::Option<Object>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -124580,7 +124580,7 @@ pub mod bpy {
             fn target<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Object> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Object>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -124593,7 +124593,7 @@ pub mod bpy {
             fn set_target<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Object,
+                p_value: ::std::option::Option<Object>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -125020,7 +125020,7 @@ pub mod bpy {
             fn clip<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<MovieClip> {
+            ) -> ::pyo3::PyResult<::std::option::Option<MovieClip>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -125033,7 +125033,7 @@ pub mod bpy {
             fn set_clip<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &MovieClip,
+                p_value: ::std::option::Option<MovieClip>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -125116,7 +125116,7 @@ pub mod bpy {
             fn camera<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Object> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Object>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -125129,7 +125129,7 @@ pub mod bpy {
             fn set_camera<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Object,
+                p_value: ::std::option::Option<Object>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -125324,7 +125324,7 @@ pub mod bpy {
             fn target<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Object> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Object>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -125337,7 +125337,7 @@ pub mod bpy {
             fn set_target<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Object,
+                p_value: ::std::option::Option<Object>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -125578,7 +125578,7 @@ pub mod bpy {
             fn target<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Object> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Object>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -125591,7 +125591,7 @@ pub mod bpy {
             fn set_target<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Object,
+                p_value: ::std::option::Option<Object>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -126002,7 +126002,7 @@ pub mod bpy {
             fn target<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Object> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Object>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -126015,7 +126015,7 @@ pub mod bpy {
             fn set_target<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Object,
+                p_value: ::std::option::Option<Object>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -126544,7 +126544,7 @@ pub mod bpy {
             fn target<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Object> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Object>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -126557,7 +126557,7 @@ pub mod bpy {
             fn set_target<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Object,
+                p_value: ::std::option::Option<Object>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -126992,7 +126992,7 @@ pub mod bpy {
             fn target<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Object> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Object>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -127005,7 +127005,7 @@ pub mod bpy {
             fn set_target<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Object,
+                p_value: ::std::option::Option<Object>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -127430,7 +127430,7 @@ pub mod bpy {
             fn target<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Object> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Object>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -127443,7 +127443,7 @@ pub mod bpy {
             fn set_target<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Object,
+                p_value: ::std::option::Option<Object>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -130133,7 +130133,7 @@ pub mod bpy {
             fn shape_keys<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Key> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Key>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -130580,7 +130580,7 @@ pub mod bpy {
             fn bevel_object<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Object> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Object>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -130593,7 +130593,7 @@ pub mod bpy {
             fn set_bevel_object<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Object,
+                p_value: ::std::option::Option<Object>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -130604,7 +130604,7 @@ pub mod bpy {
             fn taper_object<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Object> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Object>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -130617,7 +130617,7 @@ pub mod bpy {
             fn set_taper_object<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Object,
+                p_value: ::std::option::Option<Object>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -131607,7 +131607,7 @@ pub mod bpy {
             fn follow_curve<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Object> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Object>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -131620,7 +131620,7 @@ pub mod bpy {
             fn set_follow_curve<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Object,
+                p_value: ::std::option::Option<Object>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -132183,7 +132183,7 @@ pub mod bpy {
             fn surface<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Object> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Object>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -132196,7 +132196,7 @@ pub mod bpy {
             fn set_surface<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Object,
+                p_value: ::std::option::Option<Object>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -132561,7 +132561,7 @@ pub mod bpy {
             fn active_texture<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Texture> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Texture>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -132574,7 +132574,7 @@ pub mod bpy {
             fn set_active_texture<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Texture,
+                p_value: ::std::option::Option<Texture>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -133730,7 +133730,7 @@ pub mod bpy {
             fn node_tree<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<NodeTree> {
+            ) -> ::pyo3::PyResult<::std::option::Option<NodeTree>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -135971,7 +135971,7 @@ pub mod bpy {
             fn shape_keys<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Key> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Key>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -136504,7 +136504,7 @@ pub mod bpy {
             fn node_tree<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<NodeTree> {
+            ) -> ::pyo3::PyResult<::std::option::Option<NodeTree>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -136881,7 +136881,7 @@ pub mod bpy {
             fn visibility_collection<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Collection>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -136894,7 +136894,7 @@ pub mod bpy {
             fn set_visibility_collection<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Collection,
+                p_value: ::std::option::Option<Collection>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -137882,7 +137882,7 @@ pub mod bpy {
             fn node_tree<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<NodeTree> {
+            ) -> ::pyo3::PyResult<::std::option::Option<NodeTree>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -138795,7 +138795,7 @@ pub mod bpy {
             fn texture_mesh<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Mesh> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Mesh>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -138808,7 +138808,7 @@ pub mod bpy {
             fn set_texture_mesh<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Mesh,
+                p_value: ::std::option::Option<Mesh>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -139257,7 +139257,7 @@ pub mod bpy {
             fn texco_mesh<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Mesh> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Mesh>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -139270,7 +139270,7 @@ pub mod bpy {
             fn set_texco_mesh<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Mesh,
+                p_value: ::std::option::Option<Mesh>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -139281,7 +139281,7 @@ pub mod bpy {
             fn shape_keys<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Key> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Key>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -140814,7 +140814,7 @@ pub mod bpy {
             fn interface<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<NodeTreeInterface> {
+            ) -> ::pyo3::PyResult<::std::option::Option<NodeTreeInterface>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -141094,7 +141094,7 @@ pub mod bpy {
             fn active_texture<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Texture> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Texture>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -141107,7 +141107,7 @@ pub mod bpy {
             fn set_active_texture<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Texture,
+                p_value: ::std::option::Option<Texture>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -143459,7 +143459,7 @@ pub mod bpy {
             fn collision_collection<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Collection>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -143472,7 +143472,7 @@ pub mod bpy {
             fn set_collision_collection<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Collection,
+                p_value: ::std::option::Option<Collection>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -144589,7 +144589,7 @@ pub mod bpy {
             fn instance_collection<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Collection>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -144602,7 +144602,7 @@ pub mod bpy {
             fn set_instance_collection<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Collection,
+                p_value: ::std::option::Option<Collection>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -144663,7 +144663,7 @@ pub mod bpy {
             fn instance_object<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Object> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Object>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -144676,7 +144676,7 @@ pub mod bpy {
             fn set_instance_object<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Object,
+                p_value: ::std::option::Option<Object>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -144739,7 +144739,7 @@ pub mod bpy {
             fn force_field_1<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<FieldSettings> {
+            ) -> ::pyo3::PyResult<::std::option::Option<FieldSettings>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -144752,7 +144752,7 @@ pub mod bpy {
             fn force_field_2<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<FieldSettings> {
+            ) -> ::pyo3::PyResult<::std::option::Option<FieldSettings>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -147012,7 +147012,7 @@ pub mod bpy {
             fn node_tree<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<NodeTree> {
+            ) -> ::pyo3::PyResult<::std::option::Option<NodeTree>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -148795,7 +148795,7 @@ pub mod bpy {
             fn poselib_previous_action<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Action> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Action>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -148808,7 +148808,7 @@ pub mod bpy {
             fn set_poselib_previous_action<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Action,
+                p_value: ::std::option::Option<Action>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -149279,7 +149279,7 @@ pub mod bpy {
             fn sequencer_scene<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Scene> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Scene>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -149292,7 +149292,7 @@ pub mod bpy {
             fn set_sequencer_scene<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Scene,
+                p_value: ::std::option::Option<Scene>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -151265,7 +151265,7 @@ pub mod bpy {
             fn curve<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Object> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Object>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -151278,7 +151278,7 @@ pub mod bpy {
             fn set_curve<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Object,
+                p_value: ::std::option::Option<Object>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -151481,7 +151481,7 @@ pub mod bpy {
             fn offset_object<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Object> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Object>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -151494,7 +151494,7 @@ pub mod bpy {
             fn set_offset_object<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Object,
+                p_value: ::std::option::Option<Object>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -151505,7 +151505,7 @@ pub mod bpy {
             fn start_cap<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Object> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Object>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -151518,7 +151518,7 @@ pub mod bpy {
             fn set_start_cap<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Object,
+                p_value: ::std::option::Option<Object>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -151529,7 +151529,7 @@ pub mod bpy {
             fn end_cap<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Object> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Object>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -151542,7 +151542,7 @@ pub mod bpy {
             fn set_end_cap<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Object,
+                p_value: ::std::option::Option<Object>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -152458,7 +152458,7 @@ pub mod bpy {
             fn object<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Object> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Object>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -152471,7 +152471,7 @@ pub mod bpy {
             fn set_object<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Object,
+                p_value: ::std::option::Option<Object>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -152482,7 +152482,7 @@ pub mod bpy {
             fn collection<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Collection>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -152495,7 +152495,7 @@ pub mod bpy {
             fn set_collection<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Collection,
+                p_value: ::std::option::Option<Collection>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -152857,7 +152857,7 @@ pub mod bpy {
             fn object<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Object> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Object>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -152870,7 +152870,7 @@ pub mod bpy {
             fn set_object<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Object,
+                p_value: ::std::option::Option<Object>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -154208,7 +154208,7 @@ pub mod bpy {
             fn texture<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Texture> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Texture>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -154221,7 +154221,7 @@ pub mod bpy {
             fn set_texture<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Texture,
+                p_value: ::std::option::Option<Texture>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -154280,7 +154280,7 @@ pub mod bpy {
             fn texture_coords_object<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Object> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Object>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -154293,7 +154293,7 @@ pub mod bpy {
             fn set_texture_coords_object<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Object,
+                p_value: ::std::option::Option<Object>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -154648,7 +154648,7 @@ pub mod bpy {
             fn domain_settings<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<FluidDomainSettings> {
+            ) -> ::pyo3::PyResult<::std::option::Option<FluidDomainSettings>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -154661,7 +154661,7 @@ pub mod bpy {
             fn flow_settings<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<FluidFlowSettings> {
+            ) -> ::pyo3::PyResult<::std::option::Option<FluidFlowSettings>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -154674,7 +154674,7 @@ pub mod bpy {
             fn effector_settings<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<FluidEffectorSettings> {
+            ) -> ::pyo3::PyResult<::std::option::Option<FluidEffectorSettings>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -155205,7 +155205,7 @@ pub mod bpy {
             fn mirror_object<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Object> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Object>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -155218,7 +155218,7 @@ pub mod bpy {
             fn set_mirror_object<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Object,
+                p_value: ::std::option::Option<Object>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -155409,7 +155409,7 @@ pub mod bpy {
             fn node_group<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<NodeTree> {
+            ) -> ::pyo3::PyResult<::std::option::Option<NodeTree>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -155422,7 +155422,7 @@ pub mod bpy {
             fn set_node_group<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &NodeTree,
+                p_value: ::std::option::Option<NodeTree>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -156281,7 +156281,7 @@ pub mod bpy {
             fn target<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Object> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Object>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -156294,7 +156294,7 @@ pub mod bpy {
             fn set_target<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Object,
+                p_value: ::std::option::Option<Object>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -156305,7 +156305,7 @@ pub mod bpy {
             fn auxiliary_target<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Object> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Object>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -156318,7 +156318,7 @@ pub mod bpy {
             fn set_auxiliary_target<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Object,
+                p_value: ::std::option::Option<Object>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -156799,7 +156799,7 @@ pub mod bpy {
             fn origin<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Object> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Object>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -156812,7 +156812,7 @@ pub mod bpy {
             fn set_origin<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Object,
+                p_value: ::std::option::Option<Object>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -158850,7 +158850,7 @@ pub mod bpy {
             fn start_position_object<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Object> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Object>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -158863,7 +158863,7 @@ pub mod bpy {
             fn set_start_position_object<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Object,
+                p_value: ::std::option::Option<Object>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -159018,7 +159018,7 @@ pub mod bpy {
             fn texture<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Texture> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Texture>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -159031,7 +159031,7 @@ pub mod bpy {
             fn set_texture<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Texture,
+                p_value: ::std::option::Option<Texture>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -159090,7 +159090,7 @@ pub mod bpy {
             fn texture_coords_object<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Object> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Object>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -159103,7 +159103,7 @@ pub mod bpy {
             fn set_texture_coords_object<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Object,
+                p_value: ::std::option::Option<Object>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -160491,7 +160491,7 @@ pub mod bpy {
             fn scene<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Scene> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Scene>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -160504,7 +160504,7 @@ pub mod bpy {
             fn set_scene<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Scene,
+                p_value: ::std::option::Option<Scene>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -160758,7 +160758,7 @@ pub mod bpy {
             fn node_tree<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<NodeTree> {
+            ) -> ::pyo3::PyResult<::std::option::Option<NodeTree>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -160771,7 +160771,7 @@ pub mod bpy {
             fn set_node_tree<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &NodeTree,
+                p_value: ::std::option::Option<NodeTree>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -161400,7 +161400,7 @@ pub mod bpy {
             fn active_item<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<SimulationStateItem> {
+            ) -> ::pyo3::PyResult<::std::option::Option<SimulationStateItem>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -161413,7 +161413,7 @@ pub mod bpy {
             fn set_active_item<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &SimulationStateItem,
+                p_value: ::std::option::Option<SimulationStateItem>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -161666,7 +161666,7 @@ pub mod bpy {
             fn paired_output<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Node> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Node>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -162371,7 +162371,7 @@ pub mod bpy {
             fn active_item<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<RepeatItem> {
+            ) -> ::pyo3::PyResult<::std::option::Option<RepeatItem>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -162384,7 +162384,7 @@ pub mod bpy {
             fn set_active_item<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &RepeatItem,
+                p_value: ::std::option::Option<RepeatItem>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -162661,7 +162661,7 @@ pub mod bpy {
             fn paired_output<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Node> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Node>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -162893,7 +162893,7 @@ pub mod bpy {
             fn node_tree<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<NodeTree> {
+            ) -> ::pyo3::PyResult<::std::option::Option<NodeTree>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -162906,7 +162906,7 @@ pub mod bpy {
             fn set_node_tree<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &NodeTree,
+                p_value: ::std::option::Option<NodeTree>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -163630,7 +163630,7 @@ pub mod bpy {
             fn active_item<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<RepeatItem> {
+            ) -> ::pyo3::PyResult<::std::option::Option<RepeatItem>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -163643,7 +163643,7 @@ pub mod bpy {
             fn set_active_item<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &RepeatItem,
+                p_value: ::std::option::Option<RepeatItem>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -163910,7 +163910,7 @@ pub mod bpy {
             fn active_item<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<RepeatItem> {
+            ) -> ::pyo3::PyResult<::std::option::Option<RepeatItem>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -163923,7 +163923,7 @@ pub mod bpy {
             fn set_active_item<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &RepeatItem,
+                p_value: ::std::option::Option<RepeatItem>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -164170,7 +164170,7 @@ pub mod bpy {
             fn paired_output<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Node> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Node>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -170879,7 +170879,7 @@ pub mod bpy {
             fn node_tree<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<NodeTree> {
+            ) -> ::pyo3::PyResult<::std::option::Option<NodeTree>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -170892,7 +170892,7 @@ pub mod bpy {
             fn set_node_tree<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &NodeTree,
+                p_value: ::std::option::Option<NodeTree>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -171692,7 +171692,7 @@ pub mod bpy {
             fn image<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Image> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Image>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -171705,7 +171705,7 @@ pub mod bpy {
             fn set_image<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Image,
+                p_value: ::std::option::Option<Image>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
@@ -172022,7 +172022,7 @@ pub mod bpy {
             fn image<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Image> {
+            ) -> ::pyo3::PyResult<::std::option::Option<Image>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -172035,7 +172035,7 @@ pub mod bpy {
             fn set_image<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-                p_value: &Image,
+                p_value: ::std::option::Option<Image>,
             ) -> ::pyo3::PyResult<()> {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),

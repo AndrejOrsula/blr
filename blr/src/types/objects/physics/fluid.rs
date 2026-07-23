@@ -10,6 +10,7 @@ use blr_sys::bpy::types::{
 };
 use pyo3::prelude::*;
 
+use crate::error::BlError;
 use crate::result::Result;
 use crate::types::objects::modifier::ModifierExt;
 use crate::types::objects::object::ObjectExt;
@@ -214,7 +215,11 @@ pub(crate) fn enable_fluid_domain(
 ) -> Result<FluidDomainSettings> {
     let fluid = fluid_modifier_or_add(object, py)?;
     fluid.set_fluid_type(py, &FluidModifier_fluid_type::Domain)?;
-    let settings = fluid.domain_settings(py)?;
+    let settings = fluid.domain_settings(py)?.ok_or_else(|| {
+        BlError::ValueError(
+            "Fluid modifier has no domain settings after switching to DOMAIN".to_string(),
+        )
+    })?;
     settings.set_domain_type(py, &spec.domain_type)?;
     settings.set_resolution_max(py, spec.resolution_max)?;
     settings.set_use_adaptive_domain(py, spec.use_adaptive_domain)?;
@@ -231,7 +236,11 @@ pub(crate) fn enable_fluid_flow(
 ) -> Result<FluidFlowSettings> {
     let fluid = fluid_modifier_or_add(object, py)?;
     fluid.set_fluid_type(py, &FluidModifier_fluid_type::Flow)?;
-    let settings = fluid.flow_settings(py)?;
+    let settings = fluid.flow_settings(py)?.ok_or_else(|| {
+        BlError::ValueError(
+            "Fluid modifier has no flow settings after switching to FLOW".to_string(),
+        )
+    })?;
     settings.set_flow_type(py, &spec.flow_type)?;
     settings.set_flow_behavior(py, &spec.flow_behavior)?;
     settings.set_use_inflow(py, spec.use_inflow)?;
@@ -247,7 +256,11 @@ pub(crate) fn enable_fluid_effector(
 ) -> Result<FluidEffectorSettings> {
     let fluid = fluid_modifier_or_add(object, py)?;
     fluid.set_fluid_type(py, &FluidModifier_fluid_type::Effector)?;
-    let settings = fluid.effector_settings(py)?;
+    let settings = fluid.effector_settings(py)?.ok_or_else(|| {
+        BlError::ValueError(
+            "Fluid modifier has no effector settings after switching to EFFECTOR".to_string(),
+        )
+    })?;
     settings.set_effector_type(py, &spec.effector_type)?;
     settings.set_surface_distance(py, spec.surface_distance)?;
     settings.set_use_effector(py, spec.use_effector)?;
@@ -259,8 +272,10 @@ pub(crate) fn fluid_domain_settings(
     object: &Object,
     py: Python,
 ) -> Result<Option<FluidDomainSettings>> {
+    // A DOMAIN-typed fluid modifier carries its settings; propagate the (theoretical) `None`
+    // rather than erroring — absence is already this accessor's "not set up" outcome.
     match as_fluid_of_type(object, py, FluidModifier_fluid_type::Domain)? {
-        Some(fluid) => Ok(Some(fluid.domain_settings(py)?)),
+        Some(fluid) => Ok(fluid.domain_settings(py)?),
         None => Ok(None),
     }
 }
@@ -270,7 +285,7 @@ pub(crate) fn fluid_flow_settings(
     py: Python,
 ) -> Result<Option<FluidFlowSettings>> {
     match as_fluid_of_type(object, py, FluidModifier_fluid_type::Flow)? {
-        Some(fluid) => Ok(Some(fluid.flow_settings(py)?)),
+        Some(fluid) => Ok(fluid.flow_settings(py)?),
         None => Ok(None),
     }
 }
@@ -280,7 +295,7 @@ pub(crate) fn fluid_effector_settings(
     py: Python,
 ) -> Result<Option<FluidEffectorSettings>> {
     match as_fluid_of_type(object, py, FluidModifier_fluid_type::Effector)? {
-        Some(fluid) => Ok(Some(fluid.effector_settings(py)?)),
+        Some(fluid) => Ok(fluid.effector_settings(py)?),
         None => Ok(None),
     }
 }

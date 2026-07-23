@@ -92,7 +92,7 @@ pub trait GeometryNodeSimulationInputExt {
     /// The paired output node, downcast to the concrete [`GeometryNodeSimulationOutput`] (the
     /// generated
     /// [`paired_output`](GeometryNodeSimulationInputMethods::paired_output) returns the bare
-    /// `Node`).
+    /// `Option<Node>`). Errors with [`BlError::ValueError`] if the node is unpaired.
     fn paired_output_node(&self, py: Python<'_>) -> Result<GeometryNodeSimulationOutput>;
 }
 
@@ -100,6 +100,12 @@ impl<T: GeometryNodeSimulationInputMethods> GeometryNodeSimulationInputExt for T
     fn paired_output_node(&self, py: Python<'_>) -> Result<GeometryNodeSimulationOutput> {
         Ok(self
             .paired_output(py)?
+            .ok_or_else(|| {
+                BlError::ValueError(
+                    "GeometryNodeSimulationInput is not paired with a GeometryNodeSimulationOutput"
+                        .to_string(),
+                )
+            })?
             .downcast::<GeometryNodeSimulationOutput>(py)?)
     }
 }

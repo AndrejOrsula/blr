@@ -7,8 +7,8 @@ use crate::types::nodes::{CompositorNodeTree, NodeTreeNewExt};
 use crate::types::TempOverride;
 use crate::{bpy, error::BlError, result::Result};
 use blr_sys::bpy::types::{
-    ImageFormatSettingsMethods, RenderSettingsMethods, RigidBodyWorld, Scene, SceneMethods, World,
-    WorldMethods,
+    ImageFormatSettingsMethods, NodeTree, RenderSettingsMethods, RigidBodyWorld, Scene,
+    SceneMethods, World, WorldMethods,
 };
 use pyo3::{intern, prelude::*, types::PyDict};
 use std::path::Path;
@@ -162,12 +162,13 @@ impl SceneExt for Scene {
             .call_method1(intern!(py, "new"), ("World",))?
             .extract()?;
         world.set_use_nodes(py, true)?;
-        self.set_world(py, &world)?;
+        self.set_world(py, Some(world.clone_ref(py)))?;
         Ok(world)
     }
 
     fn set_compositor(&self, py: Python, tree: &CompositorNodeTree) -> Result<()> {
-        Ok(self.set_compositing_node_group(py, tree.as_ref())?)
+        let tree: &NodeTree = tree.as_ref();
+        Ok(self.set_compositing_node_group(py, Some(tree.clone_ref(py)))?)
     }
 
     fn compositor(&self, py: Python) -> Result<Option<CompositorNodeTree>> {

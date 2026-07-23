@@ -85,13 +85,21 @@ impl<T: NodeTreeMethods> NodeTreeClosureExt for T {
 /// Typed pairing read-back for [`NodeClosureInput`].
 pub trait NodeClosureInputExt {
     /// The paired output node, downcast to the concrete [`NodeClosureOutput`] (the generated
-    /// [`paired_output`](NodeClosureInputMethods::paired_output) returns the bare `Node`).
+    /// [`paired_output`](NodeClosureInputMethods::paired_output) returns the bare
+    /// `Option<Node>`). Errors with [`BlError::ValueError`] if the node is unpaired.
     fn paired_output_node(&self, py: Python<'_>) -> Result<NodeClosureOutput>;
 }
 
 impl<T: NodeClosureInputMethods> NodeClosureInputExt for T {
     fn paired_output_node(&self, py: Python<'_>) -> Result<NodeClosureOutput> {
-        Ok(self.paired_output(py)?.downcast::<NodeClosureOutput>(py)?)
+        Ok(self
+            .paired_output(py)?
+            .ok_or_else(|| {
+                BlError::ValueError(
+                    "NodeClosureInput is not paired with a NodeClosureOutput".to_string(),
+                )
+            })?
+            .downcast::<NodeClosureOutput>(py)?)
     }
 }
 

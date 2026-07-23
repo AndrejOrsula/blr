@@ -74,7 +74,7 @@ mod tests {
             // instance exposes the sub-group's interface sockets — the third NodeGroupInstance family
             // (geometry + shader are covered in node_group.rs).
             let comp_sub = CompositorNodeTree::new(py, "CompSub")?;
-            let comp_iface = comp_sub.interface(py)?;
+            let comp_iface = comp_sub.interface(py)?.expect("node tree interface");
             comp_iface.add_input::<NodeSocketColor>(py, "Image")?;
             comp_iface.add_output::<NodeSocketColor>(py, "Image")?;
             let comp_main = CompositorNodeTree::new(py, "CompMain")?;

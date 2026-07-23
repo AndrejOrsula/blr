@@ -268,6 +268,19 @@ def prop_ir(class_name, p):
             py_type = "str"
     else:
         py_type = type_anno(p)
+        # Nullable pointer PROPERTIES lower to `Optional[bpy.types.X]` -> Rust
+        # `Option<X>` getter / `Option<&X>`-style setter param, so a Python `None`
+        # round-trips as `None` instead of a PyResult extraction error. RNA's
+        # `is_never_none` marks the pointers that cannot be None (e.g.
+        # `Scene.render`); those stay bare `T`. The wrap is property-only
+        # (function args/returns keep `type_anno` as-is) and never applies to the
+        # untyped `Any` fallback for omitted classes.
+        if (
+            p.get("type") == "pointer"
+            and py_type.startswith("bpy.types.")
+            and not p.get("is_never_none")
+        ):
+            py_type = "Optional[" + py_type + "]"
     # Fully-qualified name, mirroring the live path (`Module`/`Class`-rooted).
     return {
         "name": "bpy.types." + class_name + "." + p["identifier"],

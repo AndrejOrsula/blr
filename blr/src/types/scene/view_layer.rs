@@ -1,5 +1,5 @@
 //! Ergonomics for the generated [`ViewLayer`] newtype.
-use crate::{bpy, result::Result};
+use crate::{bpy, error::BlError, result::Result};
 use blr_sys::bpy::types::ViewLayer;
 use pyo3::{intern, prelude::*, types::PyDict};
 
@@ -30,7 +30,11 @@ fn add_view_layer(py: Python, kind: &str) -> Result<ViewLayer> {
     let kwargs = PyDict::new(py);
     kwargs.set_item(intern!(py, "type"), kind)?;
     bpy::ops_call(py, "scene", "view_layer_add", &kwargs)?;
-    bpy::context::view_layer(py)
+    // `view_layer_add` makes the new layer active, so an absent context view layer here means
+    // the operator did not deliver.
+    bpy::context::view_layer(py)?.ok_or_else(|| {
+        BlError::ValueError("view_layer_add did not leave a view layer in the context".to_string())
+    })
 }
 
 impl ViewLayerExt for ViewLayer {

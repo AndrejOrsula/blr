@@ -191,8 +191,8 @@ fn apply_constraint(
     c.set_type(py, &spec.kind)?;
     c.set_enabled(py, spec.enabled)?;
     c.set_disable_collisions(py, spec.disable_collisions)?;
-    c.set_object1(py, object1)?;
-    c.set_object2(py, object2)?;
+    c.set_object1(py, Some(object1.clone_ref(py)))?;
+    c.set_object2(py, Some(object2.clone_ref(py)))?;
     c.set_use_breaking(py, spec.use_breaking)?;
     c.set_breaking_threshold(py, spec.breaking_threshold)?;
     Ok(())
@@ -203,7 +203,9 @@ pub(crate) fn enable_rigid_body(
     py: Python,
     spec: &RigidBodySpec,
 ) -> Result<RigidBodyObject> {
-    bpy::context::scene(py)?.ensure_rigidbody_world(py)?;
+    bpy::context::scene(py)?
+        .ok_or_else(|| BlError::ValueError("There is no scene in the current context".to_string()))?
+        .ensure_rigidbody_world(py)?;
     object.set_active(py)?;
     let bound = object.bind(py);
     {
@@ -242,7 +244,9 @@ pub(crate) fn enable_rigid_body_constraint(
     object1: &Object,
     object2: &Object,
 ) -> Result<RigidBodyConstraint> {
-    bpy::context::scene(py)?.ensure_rigidbody_world(py)?;
+    bpy::context::scene(py)?
+        .ok_or_else(|| BlError::ValueError("There is no scene in the current context".to_string()))?
+        .ensure_rigidbody_world(py)?;
     object.set_active(py)?;
     let bound = object.bind(py);
     {

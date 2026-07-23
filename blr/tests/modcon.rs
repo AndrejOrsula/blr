@@ -56,7 +56,7 @@ mod tests {
             // Constraint: add -> downcast -> generated setters (incl. an Object pointer + enums).
             let constraint = cube.add_constraint(py, Constraint_type::TrackTo)?;
             let track_to = constraint.as_track_to(py)?;
-            track_to.set_target(py, &target)?;
+            track_to.set_target(py, Some(target.clone_ref(py)))?;
             track_to.set_track_axis(py, &TrackToConstraint_track_axis::TrackNegativeZ)?;
             track_to.set_up_axis(py, &TrackToConstraint_up_axis::UpY)?;
             let tgt_name: String = track_to

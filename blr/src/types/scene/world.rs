@@ -29,7 +29,12 @@ pub trait WorldExt: Sized {
 
 impl WorldExt for World {
     fn shader_node_tree(&self, py: Python) -> Result<ShaderNodeTree> {
-        Ok(self.node_tree(py)?.downcast::<ShaderNodeTree>(py)?)
+        Ok(self
+            .node_tree(py)?
+            .ok_or_else(|| {
+                BlError::ValueError("World has no node tree (is `use_nodes` enabled?)".to_string())
+            })?
+            .downcast::<ShaderNodeTree>(py)?)
     }
 
     fn set_background(&self, py: Python, color: [f64; 4], strength: f64) -> Result<()> {

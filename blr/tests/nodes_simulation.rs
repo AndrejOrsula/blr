@@ -123,7 +123,7 @@ mod tests {
                 })?;
 
             let tree = GeometryNodeTree::new(py, "SimZoneE2E")?;
-            let iface = tree.interface(py)?;
+            let iface = tree.interface(py)?.expect("node tree interface");
             iface.add_geometry_io(py)?;
             let group_in = tree.add_node::<NodeGroupInput>(py)?;
             let group_out = tree.add_node::<NodeGroupOutput>(py)?;
@@ -144,7 +144,7 @@ mod tests {
             // Step the scene frame-by-frame (simulation zones accumulate state sequentially, so
             // every intermediate frame must be evaluated — jumping straight to frame 5 would skip
             // the steps in between). Capture the evaluated max-Z at frame 1 and frame 5.
-            let scene = blr::bpy::context::scene(py)?;
+            let scene = blr::bpy::context::scene(py)?.expect("context scene");
             let mut max_z_frame1 = None;
             let mut max_z_frame5 = None;
             for frame in 1..=5 {

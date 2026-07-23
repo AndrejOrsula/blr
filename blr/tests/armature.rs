@@ -44,7 +44,10 @@ mod tests {
                 .bone(py, "child")
                 .expect("child lookup")
                 .expect("child exists");
-            let parent = child.parent(py).expect("child parent");
+            let parent = child
+                .parent(py)
+                .expect("child parent")
+                .expect("child bone is parented");
             assert_eq!(parent.name(py).expect("parent name"), "root");
 
             // None-safe parent walk: child -> root -> None.
@@ -60,6 +63,12 @@ mod tests {
             assert!(armature
                 .bone_parent(py, &root)
                 .expect("root parent")
+                .is_none());
+            // The generated nullable-pointer getter itself: an unparented ROOT bone reads back
+            // as Ok(None) (previously an extraction Err on Python None).
+            assert!(root
+                .parent(py)
+                .expect("root parent (generated getter)")
                 .is_none());
 
             let head = child.head_local(py).expect("head_local");

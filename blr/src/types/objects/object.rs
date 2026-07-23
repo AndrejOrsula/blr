@@ -351,7 +351,9 @@ impl ObjectExt for Object {
     }
 
     fn set_active(&self, py: Python) -> Result<()> {
-        let view_layer = bpy::context::view_layer(py)?;
+        let view_layer = bpy::context::view_layer(py)?.ok_or_else(|| {
+            BlError::ValueError("There is no view layer in the current context".to_string())
+        })?;
         view_layer
             .objects(py)?
             .bind(py)
@@ -454,7 +456,8 @@ impl ObjectExt for Object {
 
     fn add_geometry_nodes(&self, py: Python, tree: &GeometryNodeTree) -> Result<NodesModifier> {
         let modifier = self.add_modifier(py, Modifier_type::Nodes)?.as_nodes(py)?;
-        modifier.set_node_group(py, tree.as_ref())?;
+        let tree: &blr_sys::bpy::types::NodeTree = tree.as_ref();
+        modifier.set_node_group(py, Some(tree.clone_ref(py)))?;
         Ok(modifier)
     }
 
@@ -673,15 +676,26 @@ impl ObjectExt for Object {
     }
 
     fn camera_data(&self, py: Python) -> Result<Camera> {
-        // `object.data` is the base `ID`; the checked downcast errors (TypeError) if this object
-        // is not a camera, rather than silently wrapping a non-camera data-block.
-        Ok(self.data(py)?.downcast::<Camera>(py)?)
+        // `object.data` is the base `Option<ID>` (`None` for an Empty); the checked downcast
+        // errors (TypeError) if this object is not a camera, rather than silently wrapping a
+        // non-camera data-block.
+        Ok(self
+            .data(py)?
+            .ok_or_else(|| {
+                BlError::ValueError("Object has no data block, so it is not a camera".to_string())
+            })?
+            .downcast::<Camera>(py)?)
     }
 
     fn light_data(&self, py: Python) -> Result<Light> {
         // Downcasts to the `Light` base, which every light subtype (point/sun/spot/area)
         // satisfies; subtype-specific properties need a further downcast to that subtype.
-        Ok(self.data(py)?.downcast::<Light>(py)?)
+        Ok(self
+            .data(py)?
+            .ok_or_else(|| {
+                BlError::ValueError("Object has no data block, so it is not a light".to_string())
+            })?
+            .downcast::<Light>(py)?)
     }
 
     fn new_collection_instance(

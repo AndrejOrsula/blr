@@ -120,7 +120,7 @@ mod tests {
                 })?;
 
             let tree = GeometryNodeTree::new(py, "RepeatZoneE2E")?;
-            let iface = tree.interface(py)?;
+            let iface = tree.interface(py)?.expect("node tree interface");
             iface.add_geometry_io(py)?;
             let group_in = tree.add_node::<NodeGroupInput>(py)?;
             let group_out = tree.add_node::<NodeGroupOutput>(py)?;

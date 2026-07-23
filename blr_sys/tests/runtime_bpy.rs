@@ -136,7 +136,9 @@ fn run(py: Python<'_>) -> PyResult<()> {
     // generic `try_downcast::<Mesh>` (isinstance-checked) narrows it to the concrete
     // `Mesh`, on which more typed accessors (name + two sub-collections) read real
     // geometry counts.
-    let id: ID = cube.data(py)?;
+    let id: ID = cube
+        .data(py)?
+        .expect("the Cube object must carry a data block");
     let mesh: Mesh = id
         .try_downcast::<Mesh>(py)?
         .expect("the Cube's data block must downcast to Mesh");

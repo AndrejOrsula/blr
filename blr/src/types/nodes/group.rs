@@ -30,20 +30,25 @@ pub trait NodeGroupInstance: PyTypeMarker {
 impl NodeGroupInstance for GeometryNodeGroup {
     type Tree = blr_sys::bpy::types::GeometryNodeTree;
     fn assign_node_tree(&self, py: Python, tree: &Self::Tree) -> Result<()> {
-        Ok(self.set_node_tree(py, tree.as_ref())?)
+        // `node_tree` is a nullable pointer, so the generated setter takes `Option` (None
+        // unassigns); this always assigns, hence `Some` of a cheap refcount clone.
+        let tree: &NodeTree = tree.as_ref();
+        Ok(self.set_node_tree(py, Some(tree.clone_ref(py)))?)
     }
 }
 
 impl NodeGroupInstance for ShaderNodeGroup {
     type Tree = blr_sys::bpy::types::ShaderNodeTree;
     fn assign_node_tree(&self, py: Python, tree: &Self::Tree) -> Result<()> {
-        Ok(self.set_node_tree(py, tree.as_ref())?)
+        let tree: &NodeTree = tree.as_ref();
+        Ok(self.set_node_tree(py, Some(tree.clone_ref(py)))?)
     }
 }
 
 impl NodeGroupInstance for CompositorNodeGroup {
     type Tree = blr_sys::bpy::types::CompositorNodeTree;
     fn assign_node_tree(&self, py: Python, tree: &Self::Tree) -> Result<()> {
-        Ok(self.set_node_tree(py, tree.as_ref())?)
+        let tree: &NodeTree = tree.as_ref();
+        Ok(self.set_node_tree(py, Some(tree.clone_ref(py)))?)
     }
 }

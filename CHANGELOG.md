@@ -17,6 +17,12 @@ All notable changes to this project are documented here. The format is based on
 - Pinned RNA schema re-dumped from the **final Blender 5.2.0 LTS release** (tag `v5.2.0`;
   was 5.2.0 LTS Beta); `blr_sys` bindings regenerated. Live suite validated against a
   from-source final `bpy`.
+- **Breaking:** nullable RNA pointer properties now lower to `Option<T>` in the generated
+  bindings — getters return `Ok(None)` where Python holds `None` (previously an extraction
+  error), and writable ones take `Option<T>` setter arguments (`None` unassigns). Pointers
+  RNA marks `is_never_none` (e.g. `Scene.render`) keep the bare `T`. Correspondingly, the
+  tier-1 `bpy::context` accessors (`scene`, `view_layer`, `window`, `screen`, ...) now
+  return `Result<Option<T>>`, matching the tier-2 `context_manifest` accessors.
 
 ### Added
 

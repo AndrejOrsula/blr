@@ -95,7 +95,7 @@ impl<T: NodeTreeMethods> NodeTreeRepeatExt for T {
 pub trait GeometryNodeRepeatInputExt {
     /// The paired output node, downcast to the concrete [`GeometryNodeRepeatOutput`] (the
     /// generated [`paired_output`](GeometryNodeRepeatInputMethods::paired_output) returns the bare
-    /// `Node`).
+    /// `Option<Node>`). Errors with [`BlError::ValueError`] if the node is unpaired.
     fn paired_output_node(&self, py: Python<'_>) -> Result<GeometryNodeRepeatOutput>;
 }
 
@@ -103,6 +103,12 @@ impl<T: GeometryNodeRepeatInputMethods> GeometryNodeRepeatInputExt for T {
     fn paired_output_node(&self, py: Python<'_>) -> Result<GeometryNodeRepeatOutput> {
         Ok(self
             .paired_output(py)?
+            .ok_or_else(|| {
+                BlError::ValueError(
+                    "GeometryNodeRepeatInput is not paired with a GeometryNodeRepeatOutput"
+                        .to_string(),
+                )
+            })?
             .downcast::<GeometryNodeRepeatOutput>(py)?)
     }
 }

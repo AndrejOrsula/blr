@@ -2,8 +2,10 @@
 //!
 //! Tier 1: the RNA-backed members present on the generated `blr_sys` `Context` type are exposed
 //! as thin wrappers delegating to [`blr_sys::bpy::types::ContextMethods`] (also re-exported here
-//! so callers may use it directly). Tier 2: the ~98 members populated dynamically per editor
-//! area / mode that are absent from the RNA `Context` live in [`super::context_manifest`].
+//! so callers may use it directly). The nullable pointer members return `Result<Option<T>>` —
+//! `Ok(None)` when the member is unset (e.g. `window`/`screen` under `--background`), matching
+//! the tier-2 accessors. Tier 2: the ~98 members populated dynamically per editor area / mode
+//! that are absent from the RNA `Context` live in [`super::context_manifest`].
 use crate::result::Result;
 use blr_sys::bpy::types::{
     Area, AssetRepresentation, BlendData, Collection, Context, Context_mode, Depsgraph, GizmoGroup,
@@ -21,6 +23,15 @@ pub fn context(py: Python<'_>) -> Result<Context> {
 }
 
 macro_rules! tier1 {
+    // Nullable RNA pointer accessor: the generated getter lowers the pointer as `Option<T>`, so
+    // absence (e.g. `window`/`screen` in `--background`) is a legitimate `Ok(None)` — mirroring
+    // the tier-2 `ctx_opt!` accessors in [`super::context_manifest`].
+    ($fn:ident, Option<$ty:ty>) => {
+        #[doc = concat!("`bpy.context.", stringify!($fn), "` (RNA-backed; unset -> `None`).")]
+        pub fn $fn(py: Python) -> Result<Option<$ty>> {
+            Ok(blr_sys::bpy::context(py)?.$fn(py)?)
+        }
+    };
     ($fn:ident, $ty:ty) => {
         #[doc = concat!("`bpy.context.", stringify!($fn), "` (RNA-backed).")]
         pub fn $fn(py: Python) -> Result<$ty> {
@@ -29,25 +40,25 @@ macro_rules! tier1 {
     };
 }
 
-tier1!(window_manager, WindowManager);
-tier1!(window, Window);
-tier1!(workspace, WorkSpace);
-tier1!(screen, Screen);
-tier1!(area, Area);
-tier1!(space_data, Space);
-tier1!(region, Region);
-tier1!(region_popup, Region);
-tier1!(region_data, RegionView3D);
-tier1!(gizmo_group, GizmoGroup);
-tier1!(asset, AssetRepresentation);
-tier1!(blend_data, BlendData);
-tier1!(scene, Scene);
-tier1!(view_layer, ViewLayer);
+tier1!(window_manager, Option<WindowManager>);
+tier1!(window, Option<Window>);
+tier1!(workspace, Option<WorkSpace>);
+tier1!(screen, Option<Screen>);
+tier1!(area, Option<Area>);
+tier1!(space_data, Option<Space>);
+tier1!(region, Option<Region>);
+tier1!(region_popup, Option<Region>);
+tier1!(region_data, Option<RegionView3D>);
+tier1!(gizmo_group, Option<GizmoGroup>);
+tier1!(asset, Option<AssetRepresentation>);
+tier1!(blend_data, Option<BlendData>);
+tier1!(scene, Option<Scene>);
+tier1!(view_layer, Option<ViewLayer>);
 tier1!(engine, String);
-tier1!(collection, Collection);
-tier1!(layer_collection, LayerCollection);
-tier1!(tool_settings, ToolSettings);
-tier1!(preferences, Preferences);
+tier1!(collection, Option<Collection>);
+tier1!(layer_collection, Option<LayerCollection>);
+tier1!(tool_settings, Option<ToolSettings>);
+tier1!(preferences, Option<Preferences>);
 tier1!(mode, Context_mode);
 
 /// Evaluates and returns the current dependency graph.

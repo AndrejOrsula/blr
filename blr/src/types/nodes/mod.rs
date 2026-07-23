@@ -31,7 +31,7 @@
 //!     )?;
 //!
 //!     let tree = GeometryNodeTree::new(py, "Extrude")?;
-//!     let iface = tree.interface(py)?;
+//!     let iface = tree.interface(py)?.expect("a new node tree has an interface");
 //!     iface.add_geometry_io(py)?;
 //!     iface.add_input::<NodeSocketFloat>(py, "Scale")?;
 //!
