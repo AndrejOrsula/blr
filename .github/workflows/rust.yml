@@ -72,7 +72,7 @@ jobs:
       # live `bpy` are marked `#[ignore]` and run separately inside the Blender 5.2
       # container (`cargo test -- --ignored`). Everything below only compiles the
       # generated/hand code and runs the runtime-independent tests.
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ env.PYTHON_VERSION }}
 
@@ -173,7 +173,7 @@ jobs:
           workspaces: |
             blr
             pyo3_bindgen
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         if: ${{ env.PYO3_BINDGEN_PAT != '' }}
         with:
           python-version: ${{ env.PYTHON_VERSION }}
