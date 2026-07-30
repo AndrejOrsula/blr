@@ -131,7 +131,7 @@ jobs:
 
   # Verify the committed generated bindings still match the pinned RNA schema by
   # regenerating them through pyo3_bindgen and diffing (the `BLR_CHECK_GENERATED`
-  # gate in blr_sys/tests/generated_drift.rs). pyo3_bindgen is a separate private
+  # gate in crates/blr_sys/tests/generated_drift.rs). pyo3_bindgen is a separate private
   # repository, so this job only runs when a read token is provided via the
   # `PYO3_BINDGEN_PAT` secret; without it every step is skipped and the job is a
   # green no-op (e.g. on forks). The generator is NOT pinned: drift verifies the

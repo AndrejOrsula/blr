@@ -15,7 +15,8 @@
 //! ```
 //! The generator is the sibling `pyo3_bindgen` checkout, resolved as-is (latest; `pyo3_bindgen`
 //! is considered stable). Override the generator binary with `PYO3_BINDGEN_BIN`, or its
-//! Cargo.toml path with `PYO3_BINDGEN_MANIFEST_DIR` (defaults to `../../pyo3_bindgen/Cargo.toml`).
+//! Cargo.toml path with `PYO3_BINDGEN_MANIFEST_DIR` (defaults to
+//! `../../../pyo3_bindgen/Cargo.toml`).
 
 use std::{env, error::Error, path::PathBuf, process::Command};
 
@@ -99,7 +100,7 @@ fn pyo3_bindgen_command() -> Command {
     let manifest = env::var_os("PYO3_BINDGEN_MANIFEST_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../pyo3_bindgen/Cargo.toml")
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../pyo3_bindgen/Cargo.toml")
         });
     let mut command =
         Command::new(env::var_os("CARGO").unwrap_or_else(|| std::ffi::OsString::from("cargo")));

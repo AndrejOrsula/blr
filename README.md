@@ -15,8 +15,8 @@ Rust interface for the Python API of [Blender](https://www.blender.org), facilit
 
 `blr` is a two-crate workspace:
 
-- **[`blr_sys`](blr_sys)** — the raw, generated binding layer. `pyo3_bindgen` emits it from the pinned RNA schema (`blr_sys/schema/rna_5_2.json`), producing 1865 newtypes that mirror `bpy.types` with a trait-based inheritance hierarchy (`ObjectMethods: IDMethods: …`), checked up/downcasts, typed collections (`PyCollection<T>`), enums (including flag-sets), fixed-size vectors/matrices (`[f64; N]` / `[[f64; N]; M]`), and operators. It is generated, never hand-edited, and drift-checked against the schema.
-- **[`blr`](blr)** — the hand-written idiomatic layer on top: a [`BlendProject`](blr/src/project.rs) workflow facade, ergonomic extension traits over the generated newtypes (`ObjectExt`, `MeshExt`, `ViewLayerExt`, primitive constructors), a typed math layer, the dynamic `bpy.context` member manifest, and file export/import.
+- **[`blr_sys`](crates/blr_sys)** — the raw, generated binding layer. `pyo3_bindgen` emits it from the pinned RNA schema (`crates/blr_sys/schema/rna_5_2.json`), producing 1865 newtypes that mirror `bpy.types` with a trait-based inheritance hierarchy (`ObjectMethods: IDMethods: …`), checked up/downcasts, typed collections (`PyCollection<T>`), enums (including flag-sets), fixed-size vectors/matrices (`[f64; N]` / `[[f64; N]; M]`), and operators. It is generated, never hand-edited, and drift-checked against the schema.
+- **[`blr`](crates/blr)** — the hand-written idiomatic layer on top: a [`BlendProject`](crates/blr/src/project.rs) workflow facade, ergonomic extension traits over the generated newtypes (`ObjectExt`, `MeshExt`, `ViewLayerExt`, primitive constructors), a typed math layer, the dynamic `bpy.context` member manifest, and file export/import.
 
 This mirrors the `gymnasium_sys` / `gymnasium` split of the sibling [`gymnasium_rs`](https://github.com/AndrejOrsula/gymnasium_rs) project.
 
@@ -37,7 +37,7 @@ blr = { version = "0.2" }
 
 #### Runtime
 
-`blr` calls into a live `bpy` at runtime, so a Blender 5.2 Python environment must be importable. No PyPI [`bpy`](https://pypi.org/project/bpy) wheel is published for Blender 5.2, so the `bpy` module is **built from source** against Blender's bundled CPython. The [`Dockerfile`](Dockerfile) does exactly this — a multi-stage build compiles the `bpy` module (reusing the [`blr_sys/tools/Dockerfile.blr`](blr_sys/tools/Dockerfile.blr) gcc-14 toolchain), then runs the suite against it; see the [Docker](#-docker) workflow below for the reproducible setup.
+`blr` calls into a live `bpy` at runtime, so a Blender 5.2 Python environment must be importable. No PyPI [`bpy`](https://pypi.org/project/bpy) wheel is published for Blender 5.2, so the `bpy` module is **built from source** against Blender's bundled CPython. The [`Dockerfile`](Dockerfile) does exactly this — a multi-stage build compiles the `bpy` module (reusing the [`crates/blr_sys/tools/Dockerfile.blr`](crates/blr_sys/tools/Dockerfile.blr) gcc-14 toolchain), then runs the suite against it; see the [Docker](#-docker) workflow below for the reproducible setup.
 
 Because pyo3 is built **without** `auto-initialize` (Blender ships a static-only libpython), callers must start the embedded interpreter explicitly with `Python::initialize()` before the first `Python::attach`.
 

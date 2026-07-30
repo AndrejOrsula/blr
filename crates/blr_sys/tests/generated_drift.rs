@@ -73,7 +73,7 @@ fn committed_blr_rs_matches_pinned_schema() {
 
 /// Resolve the `pyo3_bindgen` CLI exactly as `examples/generate.rs` does:
 /// `PYO3_BINDGEN_BIN` overrides the binary; otherwise `cargo run` the sibling
-/// checkout (`PYO3_BINDGEN_MANIFEST_DIR`, default `../../pyo3_bindgen`), used
+/// checkout (`PYO3_BINDGEN_MANIFEST_DIR`, default `../../../pyo3_bindgen`), used
 /// as-is (latest; the generator is not pinned).
 fn pyo3_bindgen_command(root: &std::path::Path) -> Command {
     if let Some(bin) = env::var_os("PYO3_BINDGEN_BIN") {
@@ -81,7 +81,7 @@ fn pyo3_bindgen_command(root: &std::path::Path) -> Command {
     }
     let manifest = env::var_os("PYO3_BINDGEN_MANIFEST_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("../../pyo3_bindgen/Cargo.toml"));
+        .unwrap_or_else(|| root.join("../../../pyo3_bindgen/Cargo.toml"));
     let mut command = Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
     command
         .arg("run")

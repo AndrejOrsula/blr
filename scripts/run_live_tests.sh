@@ -9,7 +9,7 @@
 # So every ignored test is invoked in its own `cargo test` process (a binary that
 # holds a single ignored test simply runs one process).
 #
-# Test binaries are DISCOVERED from `blr/tests/*.rs` — there is deliberately no
+# Test binaries are DISCOVERED from `crates/blr/tests/*.rs` — there is deliberately no
 # hardcoded allow-list, so a newly added test file is covered automatically. A
 # binary with no ignored tests (pure unit/smoke files) is skipped with a visible
 # note. To make "no ignored tests" unambiguous (vs. a binary that failed to
@@ -60,7 +60,7 @@ cargo test -p blr_sys --features python --no-run
 # blr crate: discover and run every integration-test binary.
 shopt -s nullglob
 found_any=false
-for path in blr/tests/*.rs; do
+for path in crates/blr/tests/*.rs; do
   found_any=true
   bin="$(basename "${path}" .rs)"
   # physics_fluid is DISABLED on Blender 5.2: evaluating a Fluid Domain modifier triggers
@@ -75,23 +75,23 @@ for path in blr/tests/*.rs; do
   run_bin blr "${bin}"
 done
 if [[ "${found_any}" != true ]]; then
-  echo "ERROR: no test files found under blr/tests/*.rs (wrong CWD or moved dir?)" >&2
+  echo "ERROR: no test files found under crates/blr/tests/*.rs (wrong CWD or moved dir?)" >&2
   exit 1
 fi
 
 # blr_sys crate: discover and run every integration-test binary the same way as `blr`
 # (the `runtime_bpy` generated-bindings-vs-real-`bpy` proof lives here, not in `blr`).
-# The embed-nopie knob in `blr_sys/build.rs` covers the whole package build, so any
+# The embed-nopie knob in `crates/blr_sys/build.rs` covers the whole package build, so any
 # blr_sys live test links the same way; a host-only file (e.g. the drift test)
 # enumerates no ignored tests and is skipped with a visible note.
 found_any_sys=false
-for path in blr_sys/tests/*.rs; do
+for path in crates/blr_sys/tests/*.rs; do
   found_any_sys=true
   bin="$(basename "${path}" .rs)"
   run_bin blr_sys "${bin}"
 done
 if [[ "${found_any_sys}" != true ]]; then
-  echo "ERROR: no test files found under blr_sys/tests/*.rs (wrong CWD or moved dir?)" >&2
+  echo "ERROR: no test files found under crates/blr_sys/tests/*.rs (wrong CWD or moved dir?)" >&2
   exit 1
 fi
 

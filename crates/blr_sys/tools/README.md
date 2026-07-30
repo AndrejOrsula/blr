@@ -35,18 +35,18 @@ git clone --branch v5.2.0 --depth 1 \
 ( cd "$WS/external/blender-v5.2" && python3 build_files/utils/make_update.py --no-blender )
 
 # 2. build bpy in the gcc-14 container (mount $WS as /work), then run the dumper.
-( cd "$WS/blr/blr_sys" && docker build -t blr-bpy-builder -f tools/Dockerfile.blr . )
+( cd "$WS/blr/crates/blr_sys" && docker build -t blr-bpy-builder -f tools/Dockerfile.blr . )
 docker run --rm -v "$WS:/work" -w /work/external/blender-v5.2 blr-bpy-builder bash -c '
   CC=gcc-14 CXX=g++-14 make bpy'
 docker run --rm -v "$WS:/work" -w /work blr-bpy-builder bash -c '
   BIN=/work/external/build_linux_bpy/bin
   PYBIN=/work/external/blender-v5.2/lib/linux_x64/python/bin/python3.13
   LD_LIBRARY_PATH="$BIN/lib:$BIN" PYTHONPATH="$BIN" "$PYBIN" \
-    blr/blr_sys/tools/dump_rna.py blr/blr_sys/schema/rna_5_2.json'
+    blr/crates/blr_sys/tools/dump_rna.py blr/crates/blr_sys/schema/rna_5_2.json'
 
 # 3. (optional) regenerate + self-check the generic IR.
-python3 "$WS/blr/blr_sys/tools/build_schema_ir.py" \
-  "$WS/blr/blr_sys/schema/rna_5_2.json" /tmp/schema_ir.json
+python3 "$WS/blr/crates/blr_sys/tools/build_schema_ir.py" \
+  "$WS/blr/crates/blr_sys/schema/rna_5_2.json" /tmp/schema_ir.json
 ```
 
 > Pinned to the **final 5.2.0 LTS release** (tag `v5.2.0`). Re-run this pipeline and the

@@ -13,12 +13,13 @@ hand-edited**.
   Nullable RNA pointer properties lower to `Optional[...]` → Rust `Option<T>` getters/setters;
   pointers RNA marks `is_never_none` (e.g. `Scene.render`) stay bare `T`.
 - Emitter: `pyo3_bindgen` via its external schema-source seam (`--ir`).
-- Generator: the **latest** sibling `pyo3_bindgen` checkout (`../../pyo3_bindgen`, branch
+- Generator: the **latest** sibling `pyo3_bindgen` checkout (`../../../pyo3_bindgen`, branch
   `dev`); `pyo3_bindgen` is considered stable and its commit is not pinned. Regenerate with
   `cargo run -p blr_sys --example generate`; the CI drift gate compares the committed artifact
   against a fresh emit from latest `pyo3_bindgen`, so an upstream change that alters emitted
   bytes surfaces as drift and is resolved by a regen commit here. Emitted with
-  `--lenient-ir --no-inherent-forwarders` (see `../examples/generate.rs`).
+  `--lenient-ir --no-inherent-forwarders --enum-string-backed` (see
+  `../examples/generate.rs`).
 
 ## Status
 

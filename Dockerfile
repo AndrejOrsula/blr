@@ -3,7 +3,7 @@
 ### Stage 1: build the Blender 5.2 `bpy` Python module from source.
 # No PyPI `bpy` wheel is published for Blender 5.2, so the module is compiled from the
 # pinned tag. The toolchain (Ubuntu 24.04 + gcc-14 + Blender's authoritative Debian
-# build-dep list) mirrors the proven `blr_sys/tools/Dockerfile.blr` recipe.
+# build-dep list) mirrors the proven `crates/blr_sys/tools/Dockerfile.blr` recipe.
 FROM ubuntu:24.04 AS bpy-build
 ENV DEBIAN_FRONTEND=noninteractive
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
@@ -18,7 +18,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 ENV CC=gcc-14 CXX=g++-14
 
 # Pin the Blender source to the tag matching the RNA schema `blr_sys` is generated from
-# (`blr_sys/schema/rna_5_2.json`).
+# (`crates/blr_sys/schema/rna_5_2.json`).
 ARG BLENDER_TAG="v5.2.0"
 WORKDIR /src
 RUN git clone --depth 1 --branch "${BLENDER_TAG}" https://projects.blender.org/blender/blender.git
@@ -55,15 +55,15 @@ ENV PATH="/root/.cargo/bin:${PATH}"
 COPY --from=bpy-build /src/build_linux_bpy/bin /opt/bpy
 COPY --from=bpy-build /src/blender/lib/linux_x64/python /opt/python
 
-# Embedding contract (see blr_sys/build.rs and blr/build.rs): `blr` builds pyo3 as
+# Embedding contract (see crates/blr_sys/build.rs and crates/blr/build.rs): `blr` builds pyo3 as
 # `abi3-py310` without `auto-initialize`, so it can host Blender's bundled CPython 3.13
 # (3.13 >= 3.10). Blender ships a *static*, relocated `libpython3.13.a` whose baked-in
 # `sysconfig` paths are stale, so the build scripts point the linker at the real archive
 # directory (`BLR_SYS_PYLIB_DIR`). `BLR_SYS_EMBED_NOPIE=1` emits `-no-pie`/`--export-dynamic`
 # via `cargo:rustc-link-arg` (the All form — covering each crate's `--lib` unit-test harness
 # AND its integration tests), which Cargo does NOT propagate to dependents — so BOTH crates
-# carry a build script: `blr_sys/build.rs` for its own tests (e.g. `runtime_bpy`) and
-# `blr/build.rs` for `blr`'s test binaries, so every test executable links non-PIE against
+# carry a build script: `crates/blr_sys/build.rs` for its own tests (e.g. `runtime_bpy`) and
+# `crates/blr/build.rs` for `blr`'s test binaries, so every test executable links non-PIE against
 # the non-PIC static `libpython3.13.a` (R_X86_64_32 relocations). NOTE: the full from-source
 # Blender build and the embedded live suite are first exercised by this CI image; if pyo3
 # cannot auto-configure from the relocated interpreter, supply a hand-written

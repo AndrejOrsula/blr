@@ -83,155 +83,6 @@ pub fn __pyo3_bindgen_resolve_py_type<'py>(
         }
     }
 }
-///Generic, typed wrapper over a homogeneous Python collection.
-///
-///Models any Python container implementing the collection protocol
-///(`__len__` + `__iter__` + `__getitem__`) whose elements are all of
-///the newtype `T`. Provides length, integer indexing, string-keyed
-///lookup, and iteration. Emitted once per generation; a collection
-///property binds to `PyCollection<Element>`.
-#[derive(Debug)]
-#[repr(transparent)]
-pub struct PyCollection<T> {
-    obj: ::pyo3::Py<::pyo3::types::PyAny>,
-    _marker: ::core::marker::PhantomData<T>,
-}
-impl<T> PyCollection<T> {
-    ///Wrap a Python collection handle as this typed collection.
-    pub fn __from_obj(obj: ::pyo3::Py<::pyo3::types::PyAny>) -> Self {
-        Self {
-            obj,
-            _marker: ::core::marker::PhantomData,
-        }
-    }
-    ///Borrow the wrapped Python collection handle.
-    pub fn bind<'py>(
-        &self,
-        py: ::pyo3::marker::Python<'py>,
-    ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-        self.obj.bind(py)
-    }
-    ///Number of elements in the collection (`len(obj)`).
-    pub fn len(&self, py: ::pyo3::marker::Python<'_>) -> ::pyo3::PyResult<usize> {
-        ::pyo3::types::PyAnyMethods::len(self.obj.bind(py))
-    }
-    ///Whether the collection is empty.
-    pub fn is_empty(&self, py: ::pyo3::marker::Python<'_>) -> ::pyo3::PyResult<bool> {
-        ::std::result::Result::Ok(self.len(py)? == 0)
-    }
-    ///Clone the typed collection, sharing the underlying handle.
-    pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-        Self {
-            obj: self.obj.clone_ref(py),
-            _marker: ::core::marker::PhantomData,
-        }
-    }
-}
-impl<T: PyTypeMarker> PyCollection<T> {
-    ///Element at integer `index`, or `None` if out of range.
-    ///
-    ///Swallows Python `IndexError`/`KeyError` into `None`; any other
-    ///Python error propagates.
-    pub fn get(
-        &self,
-        py: ::pyo3::marker::Python<'_>,
-        index: usize,
-    ) -> ::pyo3::PyResult<::std::option::Option<T>> {
-        match ::pyo3::types::PyAnyMethods::get_item(self.obj.bind(py), index) {
-            ::std::result::Result::Ok(item) => {
-                ::std::result::Result::Ok(
-                    ::std::option::Option::Some(
-                        <T as PyTypeMarker>::__from_obj(item.unbind()),
-                    ),
-                )
-            }
-            ::std::result::Result::Err(
-                err,
-            ) if err.is_instance_of::<::pyo3::exceptions::PyIndexError>(py)
-                || err.is_instance_of::<::pyo3::exceptions::PyKeyError>(py) => {
-                ::std::result::Result::Ok(::std::option::Option::None)
-            }
-            ::std::result::Result::Err(err) => ::std::result::Result::Err(err),
-        }
-    }
-    ///Element keyed by `key` (`obj[key]`), or `None` if absent.
-    ///
-    ///Works for keyed (mapping-like) collections; swallows Python
-    ///`KeyError`/`IndexError`/`TypeError` into `None`, so calling it on a
-    ///non-keyed collection simply yields `None`. Any other Python error
-    ///propagates.
-    pub fn get_by_key(
-        &self,
-        py: ::pyo3::marker::Python<'_>,
-        key: &str,
-    ) -> ::pyo3::PyResult<::std::option::Option<T>> {
-        match ::pyo3::types::PyAnyMethods::get_item(self.obj.bind(py), key) {
-            ::std::result::Result::Ok(item) => {
-                ::std::result::Result::Ok(
-                    ::std::option::Option::Some(
-                        <T as PyTypeMarker>::__from_obj(item.unbind()),
-                    ),
-                )
-            }
-            ::std::result::Result::Err(
-                err,
-            ) if err.is_instance_of::<::pyo3::exceptions::PyKeyError>(py)
-                || err.is_instance_of::<::pyo3::exceptions::PyIndexError>(py)
-                || err.is_instance_of::<::pyo3::exceptions::PyTypeError>(py) => {
-                ::std::result::Result::Ok(::std::option::Option::None)
-            }
-            ::std::result::Result::Err(err) => ::std::result::Result::Err(err),
-        }
-    }
-    ///Collect every element into a `Vec`, each wrapped as `T`.
-    pub fn iter(
-        &self,
-        py: ::pyo3::marker::Python<'_>,
-    ) -> ::pyo3::PyResult<::std::vec::Vec<T>> {
-        let bound = self.obj.bind(py);
-        let mut items = ::std::vec::Vec::new();
-        for item in ::pyo3::types::PyAnyMethods::try_iter(bound)? {
-            items.push(<T as PyTypeMarker>::__from_obj(item?.unbind()));
-        }
-        ::std::result::Result::Ok(items)
-    }
-}
-#[automatically_derived]
-impl<'py, T> ::pyo3::FromPyObject<'_, 'py> for PyCollection<T> {
-    type Error = ::pyo3::PyErr;
-    fn extract(
-        obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
-    ) -> ::std::result::Result<Self, Self::Error> {
-        ::std::result::Result::Ok(Self {
-            obj: obj.to_owned().unbind(),
-            _marker: ::core::marker::PhantomData,
-        })
-    }
-}
-#[automatically_derived]
-impl<'py, T> ::pyo3::IntoPyObject<'py> for PyCollection<T> {
-    type Target = ::pyo3::types::PyAny;
-    type Output = ::pyo3::Bound<'py, Self::Target>;
-    type Error = ::std::convert::Infallible;
-    fn into_pyobject(
-        self,
-        py: ::pyo3::marker::Python<'py>,
-    ) -> ::std::result::Result<Self::Output, Self::Error> {
-        ::std::result::Result::Ok(self.obj.into_bound(py))
-    }
-}
-#[automatically_derived]
-impl<'a, 'py, T> ::pyo3::IntoPyObject<'py> for &'a PyCollection<T> {
-    type Target = ::pyo3::types::PyAny;
-    type Output = ::pyo3::Borrowed<'a, 'py, Self::Target>;
-    type Error = ::std::convert::Infallible;
-    fn into_pyobject(
-        self,
-        py: ::pyo3::marker::Python<'py>,
-    ) -> ::std::result::Result<Self::Output, Self::Error> {
-        ::std::result::Result::Ok(self.obj.bind_borrowed(py))
-    }
-}
 #[allow(
     clippy::all,
     clippy::nursery,
@@ -46063,7 +45914,7 @@ pub mod bpy {
             fn spaces<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<Space>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -46076,7 +45927,7 @@ pub mod bpy {
             fn regions<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<Region>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -50690,7 +50541,7 @@ pub mod bpy {
             fn cameras<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<Camera>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -50703,7 +50554,7 @@ pub mod bpy {
             fn scenes<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<Scene>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -50716,7 +50567,7 @@ pub mod bpy {
             fn objects<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<Object>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -50729,7 +50580,7 @@ pub mod bpy {
             fn materials<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<Material>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -50742,7 +50593,7 @@ pub mod bpy {
             fn node_groups<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<NodeTree>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -50755,7 +50606,7 @@ pub mod bpy {
             fn meshes<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<Mesh>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -50768,7 +50619,7 @@ pub mod bpy {
             fn lights<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<Light>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -50794,7 +50645,7 @@ pub mod bpy {
             fn screens<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<Screen>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -50807,7 +50658,7 @@ pub mod bpy {
             fn window_managers<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<WindowManager>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -50820,7 +50671,7 @@ pub mod bpy {
             fn images<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<Image>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -50833,7 +50684,7 @@ pub mod bpy {
             fn lattices<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<Lattice>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -50846,7 +50697,7 @@ pub mod bpy {
             fn curves<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<Curve>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -50859,7 +50710,7 @@ pub mod bpy {
             fn metaballs<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<MetaBall>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -50885,7 +50736,7 @@ pub mod bpy {
             fn textures<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<Texture>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -50898,7 +50749,7 @@ pub mod bpy {
             fn brushes<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<Brush>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -50911,7 +50762,7 @@ pub mod bpy {
             fn worlds<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<World>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -50924,7 +50775,7 @@ pub mod bpy {
             fn collections<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<Collection>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -50937,7 +50788,7 @@ pub mod bpy {
             fn shape_keys<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<Key>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -50950,7 +50801,7 @@ pub mod bpy {
             fn texts<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<Text>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -50963,7 +50814,7 @@ pub mod bpy {
             fn speakers<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<Speaker>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -50989,7 +50840,7 @@ pub mod bpy {
             fn armatures<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<Armature>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -51002,7 +50853,7 @@ pub mod bpy {
             fn actions<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<Action>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -51015,7 +50866,7 @@ pub mod bpy {
             fn particles<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<ParticleSettings>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -51054,7 +50905,7 @@ pub mod bpy {
             fn grease_pencils<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<GreasePencil>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -51067,7 +50918,7 @@ pub mod bpy {
             fn movieclips<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<MovieClip>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -51080,7 +50931,7 @@ pub mod bpy {
             fn masks<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<Mask>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -51093,7 +50944,7 @@ pub mod bpy {
             fn linestyles<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<FreestyleLineStyle>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -51132,7 +50983,7 @@ pub mod bpy {
             fn workspaces<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<WorkSpace>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -51145,7 +50996,7 @@ pub mod bpy {
             fn lightprobes<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<LightProbe>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -51158,7 +51009,7 @@ pub mod bpy {
             fn hair_curves<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<Curves>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -51171,7 +51022,7 @@ pub mod bpy {
             fn pointclouds<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<PointCloud>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -51184,7 +51035,7 @@ pub mod bpy {
             fn volumes<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<Volume>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -51210,7 +51061,7 @@ pub mod bpy {
             fn all_ids<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<ID>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -51477,7 +51328,7 @@ pub mod bpy {
             fn children<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<Bone>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -62229,7 +62080,7 @@ pub mod bpy {
             fn ids<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<ID>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -62242,7 +62093,7 @@ pub mod bpy {
             fn objects<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<Object>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -64258,7 +64109,7 @@ pub mod bpy {
             fn keyframe_points<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<Keyframe>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -72022,7 +71873,7 @@ pub mod bpy {
             fn objects<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<Object>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -74532,7 +74383,7 @@ pub mod bpy {
             fn objects<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<Object>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -75558,7 +75409,7 @@ pub mod bpy {
             fn view_layers<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<ViewLayer>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -76346,7 +76197,7 @@ pub mod bpy {
             fn children<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<LayerCollection>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -79029,7 +78880,7 @@ pub mod bpy {
             fn fcurves<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<FCurve>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -79055,7 +78906,7 @@ pub mod bpy {
             fn strips<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<NlaStrip>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -79412,7 +79263,7 @@ pub mod bpy {
             fn strips<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<NlaStrip>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -80117,7 +79968,7 @@ pub mod bpy {
             fn inputs<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<NodeSocket>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -80130,7 +79981,7 @@ pub mod bpy {
             fn outputs<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<NodeSocket>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -80156,7 +80007,7 @@ pub mod bpy {
             fn internal_links<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<NodeLink>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -83261,7 +83112,7 @@ pub mod bpy {
             fn items_tree<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<NodeTreeInterfaceItem>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -84675,7 +84526,7 @@ pub mod bpy {
             fn shape_keys_selected<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<ShapeKey>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::call_method0(
@@ -85090,7 +84941,7 @@ pub mod bpy {
             fn material_slots<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<MaterialSlot>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -85631,7 +85482,7 @@ pub mod bpy {
             fn modifiers<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<Modifier>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -85657,7 +85508,7 @@ pub mod bpy {
             fn constraints<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<Constraint>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -85670,7 +85521,7 @@ pub mod bpy {
             fn vertex_groups<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<VertexGroup>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -86023,7 +85874,7 @@ pub mod bpy {
             fn particle_systems<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<ParticleSystem>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -89366,7 +89217,7 @@ pub mod bpy {
             fn bones<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<PoseBone>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -89718,7 +89569,7 @@ pub mod bpy {
             fn constraints<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<Constraint>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -98234,7 +98085,7 @@ pub mod bpy {
             fn modifiers<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<StripModifier>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -98271,7 +98122,7 @@ pub mod bpy {
             fn connections<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<Strip>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -103870,7 +103721,7 @@ pub mod bpy {
             fn region_quadviews<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<RegionView3D>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -105480,7 +105331,7 @@ pub mod bpy {
             fn modal_operators<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<Operator>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -117630,7 +117481,7 @@ pub mod bpy {
             fn bones<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<Bone>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -117643,7 +117494,7 @@ pub mod bpy {
             fn edit_bones<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<EditBone>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -118079,7 +117930,7 @@ pub mod bpy {
             fn objects<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<Object>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -118092,7 +117943,7 @@ pub mod bpy {
             fn all_objects<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<Object>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -118105,7 +117956,7 @@ pub mod bpy {
             fn children<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<Collection>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -119412,7 +119263,7 @@ pub mod bpy {
             fn materials<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<Material>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -119641,7 +119492,7 @@ pub mod bpy {
         /// These methods are defined on the owning Python object wrapper.
         #[doc(alias = "TextCurve")]
         #[automatically_derived]
-        pub trait TextCurveMethods: CurveMethods + IDMethods {
+        pub trait TextCurveMethods: CurveMethods {
             fn align_x<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
@@ -120618,7 +120469,7 @@ pub mod bpy {
             fn materials<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<Material>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -120823,7 +120674,7 @@ pub mod bpy {
             fn attributes<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<Attribute>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -120836,7 +120687,7 @@ pub mod bpy {
             fn color_attributes<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<Attribute>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -122373,7 +122224,7 @@ pub mod bpy {
             fn attributes<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<Attribute>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -122386,7 +122237,7 @@ pub mod bpy {
             fn color_attributes<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<Attribute>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -122412,7 +122263,7 @@ pub mod bpy {
             fn materials<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<Material>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -123947,7 +123798,7 @@ pub mod bpy {
             fn key_blocks<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<ShapeKey>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -126380,7 +126231,7 @@ pub mod bpy {
             fn texture_paint_images<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<Image>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -127113,7 +126964,7 @@ pub mod bpy {
             fn vertices<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<MeshVertex>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -127152,7 +127003,7 @@ pub mod bpy {
             fn polygons<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<MeshPolygon>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -127402,7 +127253,7 @@ pub mod bpy {
             fn attributes<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<Attribute>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -127415,7 +127266,7 @@ pub mod bpy {
             fn color_attributes<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<Attribute>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -127999,7 +127850,7 @@ pub mod bpy {
             fn materials<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<Material>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -128370,7 +128221,7 @@ pub mod bpy {
             fn materials<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<Material>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -129199,7 +129050,7 @@ pub mod bpy {
             fn nodes<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<Node>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -129212,7 +129063,7 @@ pub mod bpy {
             fn links<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<NodeLink>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -133558,7 +133409,7 @@ pub mod bpy {
             fn materials<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<Material>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -133571,7 +133422,7 @@ pub mod bpy {
             fn attributes<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<Attribute>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -133584,7 +133435,7 @@ pub mod bpy {
             fn color_attributes<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<Attribute>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -133756,7 +133607,7 @@ pub mod bpy {
             fn areas<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<Area>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -135789,7 +135640,7 @@ pub mod bpy {
             fn materials<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<Material>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -136980,7 +136831,7 @@ pub mod bpy {
             fn operators<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<Operator>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -137006,7 +136857,7 @@ pub mod bpy {
             fn windows<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<Window>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -137592,7 +137443,7 @@ pub mod bpy {
             fn screens<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<Screen>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -137928,7 +137779,7 @@ pub mod bpy {
         /// These methods are defined on the owning Python object wrapper.
         #[doc(alias = "AreaLight")]
         #[automatically_derived]
-        pub trait AreaLightMethods: LightMethods + IDMethods {
+        pub trait AreaLightMethods: LightMethods {
             fn energy<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
@@ -138367,7 +138218,7 @@ pub mod bpy {
         /// These methods are defined on the owning Python object wrapper.
         #[doc(alias = "PointLight")]
         #[automatically_derived]
-        pub trait PointLightMethods: LightMethods + IDMethods {
+        pub trait PointLightMethods: LightMethods {
             fn use_soft_falloff<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
@@ -138734,7 +138585,7 @@ pub mod bpy {
         /// These methods are defined on the owning Python object wrapper.
         #[doc(alias = "SpotLight")]
         #[automatically_derived]
-        pub trait SpotLightMethods: LightMethods + IDMethods {
+        pub trait SpotLightMethods: LightMethods {
             fn energy<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
@@ -139197,7 +139048,7 @@ pub mod bpy {
         /// These methods are defined on the owning Python object wrapper.
         #[doc(alias = "SunLight")]
         #[automatically_derived]
-        pub trait SunLightMethods: LightMethods + IDMethods {
+        pub trait SunLightMethods: LightMethods {
             fn angle<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
@@ -143929,7 +143780,7 @@ pub mod bpy {
             fn bakes<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<NodesModifierBake>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -148523,7 +148374,7 @@ pub mod bpy {
         /// These methods are defined on the owning Python object wrapper.
         #[doc(alias = "CompositorNode")]
         #[automatically_derived]
-        pub trait CompositorNodeMethods: NodeInternalMethods + NodeMethods {}
+        pub trait CompositorNodeMethods: NodeInternalMethods {}
         #[automatically_derived]
         impl super::super::PyObjectBase for CompositorNode {
             #[inline]
@@ -148717,7 +148568,7 @@ pub mod bpy {
         /// These methods are defined on the owning Python object wrapper.
         #[doc(alias = "CompositorNodeZcombine")]
         #[automatically_derived]
-        pub trait CompositorNodeZcombineMethods: CompositorNodeMethods + NodeInternalMethods + NodeMethods {}
+        pub trait CompositorNodeZcombineMethods: CompositorNodeMethods {}
         #[automatically_derived]
         impl super::super::PyObjectBase for CompositorNodeZcombine {
             #[inline]
@@ -148935,7 +148786,7 @@ pub mod bpy {
         /// These methods are defined on the owning Python object wrapper.
         #[doc(alias = "CompositorNodeRLayers")]
         #[automatically_derived]
-        pub trait CompositorNodeRLayersMethods: CompositorNodeMethods + NodeInternalMethods + NodeMethods {
+        pub trait CompositorNodeRLayersMethods: CompositorNodeMethods {
             fn scene<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
@@ -149202,7 +149053,7 @@ pub mod bpy {
         /// These methods are defined on the owning Python object wrapper.
         #[doc(alias = "CompositorNodeGroup")]
         #[automatically_derived]
-        pub trait CompositorNodeGroupMethods: CompositorNodeMethods + NodeInternalMethods + NodeMethods {
+        pub trait CompositorNodeGroupMethods: CompositorNodeMethods {
             fn node_tree<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
@@ -149445,7 +149296,7 @@ pub mod bpy {
         /// These methods are defined on the owning Python object wrapper.
         #[doc(alias = "CompositorNodeBlur")]
         #[automatically_derived]
-        pub trait CompositorNodeBlurMethods: CompositorNodeMethods + NodeInternalMethods + NodeMethods {}
+        pub trait CompositorNodeBlurMethods: CompositorNodeMethods {}
         #[automatically_derived]
         impl super::super::PyObjectBase for CompositorNodeBlur {
             #[inline]
@@ -149613,7 +149464,7 @@ pub mod bpy {
         /// These methods are defined on the owning Python object wrapper.
         #[doc(alias = "GeometryNode")]
         #[automatically_derived]
-        pub trait GeometryNodeMethods: NodeInternalMethods + NodeMethods {}
+        pub trait GeometryNodeMethods: NodeInternalMethods {}
         #[automatically_derived]
         impl super::super::PyObjectBase for GeometryNode {
             #[inline]
@@ -149807,11 +149658,11 @@ pub mod bpy {
         /// These methods are defined on the owning Python object wrapper.
         #[doc(alias = "GeometryNodeSimulationOutput")]
         #[automatically_derived]
-        pub trait GeometryNodeSimulationOutputMethods: GeometryNodeMethods + NodeInternalMethods + NodeMethods {
+        pub trait GeometryNodeSimulationOutputMethods: GeometryNodeMethods {
             fn state_items<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<SimulationStateItem>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -150087,7 +149938,7 @@ pub mod bpy {
         /// These methods are defined on the owning Python object wrapper.
         #[doc(alias = "GeometryNodeSimulationInput")]
         #[automatically_derived]
-        pub trait GeometryNodeSimulationInputMethods: GeometryNodeMethods + NodeInternalMethods + NodeMethods {
+        pub trait GeometryNodeSimulationInputMethods: GeometryNodeMethods {
             fn pair_with_output<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
@@ -150342,7 +150193,7 @@ pub mod bpy {
         /// These methods are defined on the owning Python object wrapper.
         #[doc(alias = "GeometryNodeSetPosition")]
         #[automatically_derived]
-        pub trait GeometryNodeSetPositionMethods: GeometryNodeMethods + NodeInternalMethods + NodeMethods {}
+        pub trait GeometryNodeSetPositionMethods: GeometryNodeMethods {}
         #[automatically_derived]
         impl super::super::PyObjectBase for GeometryNodeSetPosition {
             #[inline]
@@ -150560,7 +150411,7 @@ pub mod bpy {
         /// These methods are defined on the owning Python object wrapper.
         #[doc(alias = "GeometryNodeSetGeometryBundle")]
         #[automatically_derived]
-        pub trait GeometryNodeSetGeometryBundleMethods: GeometryNodeMethods + NodeInternalMethods + NodeMethods {}
+        pub trait GeometryNodeSetGeometryBundleMethods: GeometryNodeMethods {}
         #[automatically_derived]
         impl super::super::PyObjectBase for GeometryNodeSetGeometryBundle {
             #[inline]
@@ -150778,11 +150629,11 @@ pub mod bpy {
         /// These methods are defined on the owning Python object wrapper.
         #[doc(alias = "GeometryNodeRepeatOutput")]
         #[automatically_derived]
-        pub trait GeometryNodeRepeatOutputMethods: GeometryNodeMethods + NodeInternalMethods + NodeMethods {
+        pub trait GeometryNodeRepeatOutputMethods: GeometryNodeMethods {
             fn repeat_items<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<RepeatItem>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -151082,7 +150933,7 @@ pub mod bpy {
         /// These methods are defined on the owning Python object wrapper.
         #[doc(alias = "GeometryNodeRepeatInput")]
         #[automatically_derived]
-        pub trait GeometryNodeRepeatInputMethods: GeometryNodeMethods + NodeInternalMethods + NodeMethods {
+        pub trait GeometryNodeRepeatInputMethods: GeometryNodeMethods {
             fn pair_with_output<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
@@ -151337,7 +151188,7 @@ pub mod bpy {
         /// These methods are defined on the owning Python object wrapper.
         #[doc(alias = "GeometryNodeGroup")]
         #[automatically_derived]
-        pub trait GeometryNodeGroupMethods: GeometryNodeMethods + NodeInternalMethods + NodeMethods {
+        pub trait GeometryNodeGroupMethods: GeometryNodeMethods {
             fn node_tree<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
@@ -151574,7 +151425,7 @@ pub mod bpy {
         /// These methods are defined on the owning Python object wrapper.
         #[doc(alias = "GeometryNodeGetGeometryBundle")]
         #[automatically_derived]
-        pub trait GeometryNodeGetGeometryBundleMethods: GeometryNodeMethods + NodeInternalMethods + NodeMethods {}
+        pub trait GeometryNodeGetGeometryBundleMethods: GeometryNodeMethods {}
         #[automatically_derived]
         impl super::super::PyObjectBase for GeometryNodeGetGeometryBundle {
             #[inline]
@@ -151792,7 +151643,7 @@ pub mod bpy {
         /// These methods are defined on the owning Python object wrapper.
         #[doc(alias = "GeometryNodeExtrudeMesh")]
         #[automatically_derived]
-        pub trait GeometryNodeExtrudeMeshMethods: GeometryNodeMethods + NodeInternalMethods + NodeMethods {
+        pub trait GeometryNodeExtrudeMeshMethods: GeometryNodeMethods {
             fn mode<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
@@ -152035,13 +151886,11 @@ pub mod bpy {
         /// These methods are defined on the owning Python object wrapper.
         #[doc(alias = "GeometryNodeClosureToList")]
         #[automatically_derived]
-        pub trait GeometryNodeClosureToListMethods: GeometryNodeMethods + NodeInternalMethods + NodeMethods {
+        pub trait GeometryNodeClosureToListMethods: GeometryNodeMethods {
             fn list_items<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<
-                super::super::PyCollection<GeometryNodeClosureToListItem>,
-            > {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -152317,7 +152166,7 @@ pub mod bpy {
         /// These methods are defined on the owning Python object wrapper.
         #[doc(alias = "GeometryNodeBake")]
         #[automatically_derived]
-        pub trait GeometryNodeBakeMethods: GeometryNodeMethods + NodeInternalMethods + NodeMethods {
+        pub trait GeometryNodeBakeMethods: GeometryNodeMethods {
             fn bake_items<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
@@ -152591,7 +152440,7 @@ pub mod bpy {
         /// These methods are defined on the owning Python object wrapper.
         #[doc(alias = "NodeClosureInput")]
         #[automatically_derived]
-        pub trait NodeClosureInputMethods: NodeInternalMethods + NodeMethods {
+        pub trait NodeClosureInputMethods: NodeInternalMethods {
             fn pair_with_output<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
@@ -152822,11 +152671,11 @@ pub mod bpy {
         /// These methods are defined on the owning Python object wrapper.
         #[doc(alias = "NodeClosureOutput")]
         #[automatically_derived]
-        pub trait NodeClosureOutputMethods: NodeInternalMethods + NodeMethods {
+        pub trait NodeClosureOutputMethods: NodeInternalMethods {
             fn input_items<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<NodeClosureInputItem>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -152839,7 +152688,7 @@ pub mod bpy {
             fn output_items<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<NodeClosureOutputItem>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -153115,11 +152964,11 @@ pub mod bpy {
         /// These methods are defined on the owning Python object wrapper.
         #[doc(alias = "NodeCombineBundle")]
         #[automatically_derived]
-        pub trait NodeCombineBundleMethods: NodeInternalMethods + NodeMethods {
+        pub trait NodeCombineBundleMethods: NodeInternalMethods {
             fn bundle_items<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<NodeCombineBundleItem>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -153371,13 +153220,11 @@ pub mod bpy {
         /// These methods are defined on the owning Python object wrapper.
         #[doc(alias = "NodeEvaluateClosure")]
         #[automatically_derived]
-        pub trait NodeEvaluateClosureMethods: NodeInternalMethods + NodeMethods {
+        pub trait NodeEvaluateClosureMethods: NodeInternalMethods {
             fn input_items<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<
-                super::super::PyCollection<NodeEvaluateClosureInputItem>,
-            > {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -153390,9 +153237,7 @@ pub mod bpy {
             fn output_items<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<
-                super::super::PyCollection<NodeEvaluateClosureOutputItem>,
-            > {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -153672,7 +153517,7 @@ pub mod bpy {
         /// These methods are defined on the owning Python object wrapper.
         #[doc(alias = "NodeGetBundleItem")]
         #[automatically_derived]
-        pub trait NodeGetBundleItemMethods: NodeInternalMethods + NodeMethods {
+        pub trait NodeGetBundleItemMethods: NodeInternalMethods {
             fn socket_type<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
@@ -153915,7 +153760,7 @@ pub mod bpy {
         /// These methods are defined on the owning Python object wrapper.
         #[doc(alias = "NodeGetNestedBundlePaths")]
         #[automatically_derived]
-        pub trait NodeGetNestedBundlePathsMethods: NodeInternalMethods + NodeMethods {}
+        pub trait NodeGetNestedBundlePathsMethods: NodeInternalMethods {}
         #[automatically_derived]
         impl super::super::PyObjectBase for NodeGetNestedBundlePaths {
             #[inline]
@@ -154113,7 +153958,7 @@ pub mod bpy {
         /// These methods are defined on the owning Python object wrapper.
         #[doc(alias = "NodeGroupInput")]
         #[automatically_derived]
-        pub trait NodeGroupInputMethods: NodeInternalMethods + NodeMethods {}
+        pub trait NodeGroupInputMethods: NodeInternalMethods {}
         #[automatically_derived]
         impl super::super::PyObjectBase for NodeGroupInput {
             #[inline]
@@ -154307,7 +154152,7 @@ pub mod bpy {
         /// These methods are defined on the owning Python object wrapper.
         #[doc(alias = "NodeGroupOutput")]
         #[automatically_derived]
-        pub trait NodeGroupOutputMethods: NodeInternalMethods + NodeMethods {
+        pub trait NodeGroupOutputMethods: NodeInternalMethods {
             fn is_active_output<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
@@ -154526,7 +154371,7 @@ pub mod bpy {
         /// These methods are defined on the owning Python object wrapper.
         #[doc(alias = "NodeJoinBundle")]
         #[automatically_derived]
-        pub trait NodeJoinBundleMethods: NodeInternalMethods + NodeMethods {}
+        pub trait NodeJoinBundleMethods: NodeInternalMethods {}
         #[automatically_derived]
         impl super::super::PyObjectBase for NodeJoinBundle {
             #[inline]
@@ -154720,11 +154565,11 @@ pub mod bpy {
         /// These methods are defined on the owning Python object wrapper.
         #[doc(alias = "NodeSeparateBundle")]
         #[automatically_derived]
-        pub trait NodeSeparateBundleMethods: NodeInternalMethods + NodeMethods {
+        pub trait NodeSeparateBundleMethods: NodeInternalMethods {
             fn bundle_items<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<super::super::PyCollection<NodeSeparateBundleItem>> {
+            ) -> ::pyo3::PyResult<Collection> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -154976,7 +154821,7 @@ pub mod bpy {
         /// These methods are defined on the owning Python object wrapper.
         #[doc(alias = "NodeStoreBundleItem")]
         #[automatically_derived]
-        pub trait NodeStoreBundleItemMethods: NodeInternalMethods + NodeMethods {
+        pub trait NodeStoreBundleItemMethods: NodeInternalMethods {
             fn socket_type<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
@@ -155179,7 +155024,7 @@ pub mod bpy {
         /// These methods are defined on the owning Python object wrapper.
         #[doc(alias = "ShaderNode")]
         #[automatically_derived]
-        pub trait ShaderNodeMethods: NodeInternalMethods + NodeMethods {}
+        pub trait ShaderNodeMethods: NodeInternalMethods {}
         #[automatically_derived]
         impl super::super::PyObjectBase for ShaderNode {
             #[inline]
@@ -155463,7 +155308,7 @@ pub mod bpy {
         /// These methods are defined on the owning Python object wrapper.
         #[doc(alias = "NodeSocketBool")]
         #[automatically_derived]
-        pub trait NodeSocketBoolMethods: NodeSocketStandardMethods + NodeSocketMethods {
+        pub trait NodeSocketBoolMethods: NodeSocketStandardMethods {
             fn default_value<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
@@ -155639,7 +155484,7 @@ pub mod bpy {
         /// These methods are defined on the owning Python object wrapper.
         #[doc(alias = "NodeSocketBundle")]
         #[automatically_derived]
-        pub trait NodeSocketBundleMethods: NodeSocketStandardMethods + NodeSocketMethods {}
+        pub trait NodeSocketBundleMethods: NodeSocketStandardMethods {}
         #[automatically_derived]
         impl super::super::PyObjectBase for NodeSocketBundle {
             #[inline]
@@ -155790,7 +155635,7 @@ pub mod bpy {
         /// These methods are defined on the owning Python object wrapper.
         #[doc(alias = "NodeSocketClosure")]
         #[automatically_derived]
-        pub trait NodeSocketClosureMethods: NodeSocketStandardMethods + NodeSocketMethods {}
+        pub trait NodeSocketClosureMethods: NodeSocketStandardMethods {}
         #[automatically_derived]
         impl super::super::PyObjectBase for NodeSocketClosure {
             #[inline]
@@ -155941,7 +155786,7 @@ pub mod bpy {
         /// These methods are defined on the owning Python object wrapper.
         #[doc(alias = "NodeSocketColor")]
         #[automatically_derived]
-        pub trait NodeSocketColorMethods: NodeSocketStandardMethods + NodeSocketMethods {
+        pub trait NodeSocketColorMethods: NodeSocketStandardMethods {
             fn default_value<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
@@ -156117,7 +155962,7 @@ pub mod bpy {
         /// These methods are defined on the owning Python object wrapper.
         #[doc(alias = "NodeSocketFloat")]
         #[automatically_derived]
-        pub trait NodeSocketFloatMethods: NodeSocketStandardMethods + NodeSocketMethods {
+        pub trait NodeSocketFloatMethods: NodeSocketStandardMethods {
             fn default_value<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
@@ -156293,7 +156138,7 @@ pub mod bpy {
         /// These methods are defined on the owning Python object wrapper.
         #[doc(alias = "NodeSocketFloatFactor")]
         #[automatically_derived]
-        pub trait NodeSocketFloatFactorMethods: NodeSocketStandardMethods + NodeSocketMethods {
+        pub trait NodeSocketFloatFactorMethods: NodeSocketStandardMethods {
             fn default_value<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
@@ -156473,7 +156318,7 @@ pub mod bpy {
         /// These methods are defined on the owning Python object wrapper.
         #[doc(alias = "NodeSocketGeometry")]
         #[automatically_derived]
-        pub trait NodeSocketGeometryMethods: NodeSocketStandardMethods + NodeSocketMethods {}
+        pub trait NodeSocketGeometryMethods: NodeSocketStandardMethods {}
         #[automatically_derived]
         impl super::super::PyObjectBase for NodeSocketGeometry {
             #[inline]
@@ -156624,7 +156469,7 @@ pub mod bpy {
         /// These methods are defined on the owning Python object wrapper.
         #[doc(alias = "NodeSocketInt")]
         #[automatically_derived]
-        pub trait NodeSocketIntMethods: NodeSocketStandardMethods + NodeSocketMethods {
+        pub trait NodeSocketIntMethods: NodeSocketStandardMethods {
             fn default_value<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
@@ -156800,7 +156645,7 @@ pub mod bpy {
         /// These methods are defined on the owning Python object wrapper.
         #[doc(alias = "NodeSocketString")]
         #[automatically_derived]
-        pub trait NodeSocketStringMethods: NodeSocketStandardMethods + NodeSocketMethods {
+        pub trait NodeSocketStringMethods: NodeSocketStandardMethods {
             fn default_value<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
@@ -156976,7 +156821,7 @@ pub mod bpy {
         /// These methods are defined on the owning Python object wrapper.
         #[doc(alias = "NodeSocketVector")]
         #[automatically_derived]
-        pub trait NodeSocketVectorMethods: NodeSocketStandardMethods + NodeSocketMethods {
+        pub trait NodeSocketVectorMethods: NodeSocketStandardMethods {
             fn default_value<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
@@ -157152,7 +156997,7 @@ pub mod bpy {
         /// These methods are defined on the owning Python object wrapper.
         #[doc(alias = "CompositorNodeTree")]
         #[automatically_derived]
-        pub trait CompositorNodeTreeMethods: NodeTreeMethods + IDMethods {
+        pub trait CompositorNodeTreeMethods: NodeTreeMethods {
             fn use_viewer_border<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
@@ -157352,7 +157197,7 @@ pub mod bpy {
         /// These methods are defined on the owning Python object wrapper.
         #[doc(alias = "GeometryNodeTree")]
         #[automatically_derived]
-        pub trait GeometryNodeTreeMethods: NodeTreeMethods + IDMethods {
+        pub trait GeometryNodeTreeMethods: NodeTreeMethods {
             fn is_tool<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
@@ -157816,7 +157661,7 @@ pub mod bpy {
         /// These methods are defined on the owning Python object wrapper.
         #[doc(alias = "ShaderNodeTree")]
         #[automatically_derived]
-        pub trait ShaderNodeTreeMethods: NodeTreeMethods + IDMethods {
+        pub trait ShaderNodeTreeMethods: NodeTreeMethods {
             fn get_output_node<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
@@ -157986,7 +157831,7 @@ pub mod bpy {
         /// These methods are defined on the owning Python object wrapper.
         #[doc(alias = "TextureNodeTree")]
         #[automatically_derived]
-        pub trait TextureNodeTreeMethods: NodeTreeMethods + IDMethods {}
+        pub trait TextureNodeTreeMethods: NodeTreeMethods {}
         #[automatically_derived]
         impl super::super::PyObjectBase for TextureNodeTree {
             #[inline]
@@ -158838,7 +158683,7 @@ pub mod bpy {
         /// These methods are defined on the owning Python object wrapper.
         #[doc(alias = "ShaderNodeBackground")]
         #[automatically_derived]
-        pub trait ShaderNodeBackgroundMethods: ShaderNodeMethods + NodeInternalMethods + NodeMethods {}
+        pub trait ShaderNodeBackgroundMethods: ShaderNodeMethods {}
         #[automatically_derived]
         impl super::super::PyObjectBase for ShaderNodeBackground {
             #[inline]
@@ -159056,7 +158901,7 @@ pub mod bpy {
         /// These methods are defined on the owning Python object wrapper.
         #[doc(alias = "ShaderNodeBsdfPrincipled")]
         #[automatically_derived]
-        pub trait ShaderNodeBsdfPrincipledMethods: ShaderNodeMethods + NodeInternalMethods + NodeMethods {
+        pub trait ShaderNodeBsdfPrincipledMethods: ShaderNodeMethods {
             fn distribution<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
@@ -159323,7 +159168,7 @@ pub mod bpy {
         /// These methods are defined on the owning Python object wrapper.
         #[doc(alias = "ShaderNodeGroup")]
         #[automatically_derived]
-        pub trait ShaderNodeGroupMethods: ShaderNodeMethods + NodeInternalMethods + NodeMethods {
+        pub trait ShaderNodeGroupMethods: ShaderNodeMethods {
             fn node_tree<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
@@ -159560,7 +159405,7 @@ pub mod bpy {
         /// These methods are defined on the owning Python object wrapper.
         #[doc(alias = "ShaderNodeMath")]
         #[automatically_derived]
-        pub trait ShaderNodeMathMethods: ShaderNodeMethods + NodeInternalMethods + NodeMethods {
+        pub trait ShaderNodeMathMethods: ShaderNodeMethods {
             fn operation<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
@@ -159821,7 +159666,7 @@ pub mod bpy {
         /// These methods are defined on the owning Python object wrapper.
         #[doc(alias = "ShaderNodeNormalMap")]
         #[automatically_derived]
-        pub trait ShaderNodeNormalMapMethods: ShaderNodeMethods + NodeInternalMethods + NodeMethods {
+        pub trait ShaderNodeNormalMapMethods: ShaderNodeMethods {
             fn space<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
@@ -160136,7 +159981,7 @@ pub mod bpy {
         /// These methods are defined on the owning Python object wrapper.
         #[doc(alias = "ShaderNodeTexEnvironment")]
         #[automatically_derived]
-        pub trait ShaderNodeTexEnvironmentMethods: ShaderNodeMethods + NodeInternalMethods + NodeMethods {
+        pub trait ShaderNodeTexEnvironmentMethods: ShaderNodeMethods {
             fn image<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
@@ -160466,7 +160311,7 @@ pub mod bpy {
         /// These methods are defined on the owning Python object wrapper.
         #[doc(alias = "ShaderNodeTexImage")]
         #[automatically_derived]
-        pub trait ShaderNodeTexImageMethods: ShaderNodeMethods + NodeInternalMethods + NodeMethods {
+        pub trait ShaderNodeTexImageMethods: ShaderNodeMethods {
             fn image<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
