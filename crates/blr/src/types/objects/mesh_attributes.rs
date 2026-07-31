@@ -4,7 +4,7 @@
 //! integers, booleans, vectors, colors, UVs) that geometry-nodes and shaders read by name.
 //! [`MeshAttributeExt`] lets callers create those attributes and bulk-write their values from
 //! Rust slices, the authoring counterpart to the read access the generated
-//! [`MeshMethods`](blr_sys::bpy::types::MeshMethods) accessors already provide.
+//! [`MeshMethods`] accessors already provide.
 //!
 //! Creation goes through `mesh.attributes.new` / `mesh.color_attributes.new` / `mesh.uv_layers.new`
 //! and values are written with `foreach_set` — a non-RNA Python method — so the whole module uses

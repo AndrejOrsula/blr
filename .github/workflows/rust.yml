@@ -133,9 +133,11 @@ jobs:
   # regenerating them through pyo3_bindgen and diffing (the `BLR_CHECK_GENERATED`
   # gate in crates/blr_sys/tests/generated_drift.rs). pyo3_bindgen is a separate private
   # repository, so this job only runs when a read token is provided via the
-  # `PYO3_BINDGEN_PAT` secret; without it every step is skipped and the job is a
-  # green no-op (e.g. on forks). The generator is NOT pinned: drift verifies the
-  # committed artifact against the LATEST pyo3_bindgen `dev`, so an upstream
+  # `PYO3_BINDGEN_PAT` secret; without it every step is skipped and the job is NOT a
+  # silent no-op — the skip is annotated with a workflow warning + step summary (see
+  # "Warn when drift is skipped" below), except at release time, where a missing
+  # secret fails the job closed instead. The generator is NOT pinned: drift verifies
+  # the committed artifact against the LATEST pyo3_bindgen `dev`, so an upstream
   # change that alters the emitted bytes surfaces here as drift and requires a
   # regen commit in blr — intended behavior.
   drift:
@@ -152,6 +154,11 @@ jobs:
         run: |
           echo "Release requires PYO3_BINDGEN_PAT to verify generated bindings against the pinned schema." >&2
           exit 1
+      - name: Warn when drift is skipped (no PYO3_BINDGEN_PAT)
+        if: ${{ env.PYO3_BINDGEN_PAT == '' && github.event_name != 'release' }}
+        run: |
+          echo "::warning title=drift skipped::PYO3_BINDGEN_PAT unavailable (fork or dependabot run); generated bindings were NOT verified against the schema in this run."
+          echo "**drift skipped** — no \`PYO3_BINDGEN_PAT\`; generated bindings not verified." >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/checkout@v7
         with:
           path: blr
@@ -206,25 +213,62 @@ jobs:
       CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
     steps:
       - uses: actions/checkout@v7
+
+      ## The live bpy suite runs inside the Docker image build (test stage), which lives
+      ## in a separate workflow — and cross-workflow `needs` does not exist. Fail closed:
+      ## no crate uploads unless THIS commit's docker.yml run succeeded. Any successful
+      ## run for this commit counts (a superseded/cancelled rerun does not shadow an
+      ## earlier green one).
+      - name: Require green Docker (live suite) run for this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in $(seq 1 90); do
+            concls=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow docker.yml \
+              --commit "$GITHUB_SHA" --json conclusion --jq '[.[].conclusion] | @csv' | tr -d '"')
+            if printf '%s' ",$concls," | grep -q ',success,'; then
+              echo "docker.yml green for $GITHUB_SHA"; exit 0
+            fi
+            if [ -n "$concls" ] && ! printf '%s' ",$concls," | grep -q ',,'; then
+              # every run has a conclusion (no empty/in-progress slots) and none succeeded
+              echo "docker.yml concluded [$concls] for $GITHUB_SHA with no success — live suite not proven green" >&2
+              exit 1
+            fi
+            echo "waiting for docker.yml on $GITHUB_SHA ($i/90)..."; sleep 60
+          done
+          echo "docker.yml did not complete for $GITHUB_SHA within 90 min" >&2; exit 1
+
       - uses: dtolnay/rust-toolchain@stable
 
-      ## Preflight: verify packaging before any upload.
-      - name: Package preflight (dry run)
-        if: ${{ env.CARGO_REGISTRY_TOKEN != '' }}
+      ## A re-release with only one crate bumped must not die on the other's
+      ## "version already exists": probe the sparse index and skip published versions.
+      - name: Determine unpublished crate versions
+        id: pending
         run: |
-          cargo publish --dry-run --no-verify --package blr_sys
-          # `blr`'s packaging cannot be verified until `blr_sys` is on the index
-          # (the path dep is stripped on publish), so only list its contents here.
-          cargo package --list --package ${{ env.LIB_PACKAGE_NAME }} >/dev/null
+          need() { ! curl -fsSL "https://index.crates.io/$1" | grep -q "\"vers\":\"$2\""; }
+          SYS_V=$(cargo pkgid --package blr_sys | sed 's/.*[@#]//')
+          LIB_V=$(cargo pkgid --package "${{ env.LIB_PACKAGE_NAME }}" | sed 's/.*[@#]//')
+          echo "sys=$(need bl/r_/blr_sys "$SYS_V" && echo yes || echo no)" >> "$GITHUB_OUTPUT"
+          echo "lib=$(need 3/b/blr "$LIB_V" && echo yes || echo no)" >> "$GITHUB_OUTPUT"
+          echo "blr_sys $SYS_V pending: $(need bl/r_/blr_sys "$SYS_V" && echo yes || echo no); ${{ env.LIB_PACKAGE_NAME }} $LIB_V pending: $(need 3/b/blr "$LIB_V" && echo yes || echo no)"
+
+      ## Preflight: verify packaging before any upload.
+      - name: "Package preflight: blr_sys (dry run)"
+        if: ${{ env.CARGO_REGISTRY_TOKEN != '' && steps.pending.outputs.sys == 'yes' }}
+        run: cargo publish --dry-run --no-verify --package blr_sys
+
+      - name: "Package preflight: library (package list)"
+        if: ${{ env.CARGO_REGISTRY_TOKEN != '' && steps.pending.outputs.lib == 'yes' }}
+        run: cargo package --list --package ${{ env.LIB_PACKAGE_NAME }} >/dev/null
 
       ## Publish the generated bindings first; `blr` depends on them by version.
       - name: Publish crate (blr_sys)
-        if: ${{ env.CARGO_REGISTRY_TOKEN != '' }}
+        if: ${{ env.CARGO_REGISTRY_TOKEN != '' && steps.pending.outputs.sys == 'yes' }}
         run: cargo publish --no-verify --package blr_sys --token ${{ secrets.CARGO_REGISTRY_TOKEN }}
 
       ## Wait for the index to expose blr_sys so `blr` can resolve it.
       - name: Wait for blr_sys to index
-        if: ${{ env.CARGO_REGISTRY_TOKEN != '' }}
+        if: ${{ env.CARGO_REGISTRY_TOKEN != '' && steps.pending.outputs.sys == 'yes' }}
         run: |
           for i in $(seq 1 30); do
             if cargo search blr_sys | grep -q '^blr_sys '; then echo "indexed"; exit 0; fi
@@ -234,5 +278,5 @@ jobs:
 
       ## Publish the hand layer.
       - name: Publish crate (library)
-        if: ${{ env.CARGO_REGISTRY_TOKEN != '' }}
+        if: ${{ env.CARGO_REGISTRY_TOKEN != '' && steps.pending.outputs.lib == 'yes' }}
         run: cargo publish --no-verify --package ${{ env.LIB_PACKAGE_NAME }} --token ${{ secrets.CARGO_REGISTRY_TOKEN }}

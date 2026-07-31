@@ -23,6 +23,18 @@ All notable changes to this project are documented here. The format is based on
   RNA marks `is_never_none` (e.g. `Scene.render`) keep the bare `T`. Correspondingly, the
   tier-1 `bpy::context` accessors (`scene`, `view_layer`, `window`, `screen`, ...) now
   return `Result<Option<T>>`, matching the tier-2 `context_manifest` accessors.
+- Generated bindings track the post-0.6 `pyo3_bindgen` generator: shared wrapper
+  boilerplate moved from per-class inherent methods to `#[inline]` default methods —
+  `bind`/`as_any` on the generated `PyObjectBase` root trait, `clone_ref` on its
+  `PyTypeMarker` subtrait (both re-exported by `blr::prelude`; code importing the prelude
+  is unaffected) — and blr's RNA IR now declares
+  enum lowering per enum (`string_backed`, `plain_mirror` fields) instead of the
+  document-wide `--enum-string-backed`/`--lenient-ir` flags.
+- Element-typed RNA collection properties bind as the typed read surface
+  `PyCollection<Element>` (`len`/`get`/`iter`), re-exported by the prelude; hand-layer
+  internals adopted it (public signatures unchanged).
+- Release workflow: crate uploads now skip versions already on crates.io, require the release
+  commit's Docker (live-suite) workflow to be green, and annotate drift-check skips.
 
 ### Added
 

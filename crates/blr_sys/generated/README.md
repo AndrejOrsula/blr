@@ -17,13 +17,14 @@ hand-edited**.
   `dev`); `pyo3_bindgen` is considered stable and its commit is not pinned. Regenerate with
   `cargo run -p blr_sys --example generate`; the CI drift gate compares the committed artifact
   against a fresh emit from latest `pyo3_bindgen`, so an upstream change that alters emitted
-  bytes surfaces as drift and is resolved by a regen commit here. Emitted with
-  `--lenient-ir --no-inherent-forwarders --enum-string-backed` (see
-  `../examples/generate.rs`).
+  bytes surfaces as drift and is resolved by a regen commit here. blr's RNA IR declares enum
+  lowering per enum (`string_backed`, `plain_mirror` fields stamped by `build_schema_ir.py`),
+  superseding the old document-wide `--enum-string-backed`/`--lenient-ir` flags. Emitted with
+  `--no-inherent-forwarders` (see `../examples/generate.rs`).
 
 ## Status
 
-`blr.rs` is the real generated artifact (~7 MB): a **reduced** `bpy` surface emitted from
+`blr.rs` is the real generated artifact (~6.5 MB): a **reduced** `bpy` surface emitted from
 the pinned schema through `pyo3_bindgen`'s external schema-source seam (`--ir`).
 `../tools/build_schema_ir.py` blocklists the parts of `bpy` the `blr` hand-layer never
 reaches, shrinking the artifact ~79 % (from ~34 MB / ~818k lines) with no loss of surface
