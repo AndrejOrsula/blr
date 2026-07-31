@@ -10,6 +10,7 @@
 //! token), then write it into an existing [`Mesh`] data-block with [`BMesh::to_mesh`].
 use crate::{error::BlError, result::Result};
 use blr_sys::bpy::types::Mesh;
+use blr_sys::PyObjectBase;
 use pyo3::{
     intern,
     prelude::*,

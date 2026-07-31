@@ -6,6 +6,7 @@ use blr_sys::bpy::types::{
     CollisionSettingsMethods, ModifierMethods, Modifier_type, Object, ObjectMethods,
     SoftBodySettings, SoftBodySettingsMethods,
 };
+use blr_sys::PyObjectBase;
 use pyo3::{intern, prelude::*};
 
 use crate::types::objects::modifier::ModifierExt;

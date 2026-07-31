@@ -83,7 +83,8 @@ pub mod prelude {
     // Generated per-type method traits (the getters/setters) for the newtypes the ergonomics
     // above hand back, so `use blr::prelude::*` makes the full generated API usable on an obtained
     // newtype without importing from `blr_sys`. `IDMethods`/`PyObjectBase` are the shared
-    // supertraits (inherited `name`, the checked `downcast`, ...).
+    // supertraits (inherited `name`, the checked `downcast`, ...). `PyCollection` is the typed
+    // read surface of RNA collection properties (`len`/`is_empty`/`get`/`get_by_key`/`iter`).
     pub use crate::utils::{
         requirements::verify_bpy_requirements,
         thread_safety::{bpy_thread_id, is_current_thread_bpy_safe},
@@ -106,12 +107,13 @@ pub mod prelude {
         GeometryNodeGroupMethods, GeometryNodeRepeatInputMethods, GeometryNodeRepeatOutputMethods,
         GeometryNodeSimulationInputMethods, GeometryNodeSimulationOutputMethods,
         GeometryNodeTreeMethods, IDMethods, ImageMethods, KeyMethods, KinematicConstraintMethods,
-        LightMethods, LimitDistanceConstraintMethods, LimitLocationConstraintMethods,
-        LimitRotationConstraintMethods, LimitScaleConstraintMethods, LockedTrackConstraintMethods,
-        MaintainVolumeConstraintMethods, MaterialMethods, MeshMethods, MirrorModifierMethods,
-        ModifierMethods, NodeClosureInputItemMethods, NodeClosureInputMethods,
-        NodeClosureOutputItemMethods, NodeClosureOutputMethods, NodeCombineBundleItemMethods,
-        NodeCombineBundleMethods, NodeEvaluateClosureInputItemMethods, NodeEvaluateClosureMethods,
+        LayerCollectionMethods, LightMethods, LimitDistanceConstraintMethods,
+        LimitLocationConstraintMethods, LimitRotationConstraintMethods,
+        LimitScaleConstraintMethods, LockedTrackConstraintMethods, MaintainVolumeConstraintMethods,
+        MaterialMethods, MeshMethods, MirrorModifierMethods, ModifierMethods,
+        NodeClosureInputItemMethods, NodeClosureInputMethods, NodeClosureOutputItemMethods,
+        NodeClosureOutputMethods, NodeCombineBundleItemMethods, NodeCombineBundleMethods,
+        NodeEvaluateClosureInputItemMethods, NodeEvaluateClosureMethods,
         NodeEvaluateClosureOutputItemMethods, NodeGetBundleItemMethods, NodeLinkMethods,
         NodeLinksMethods, NodeMethods, NodeSeparateBundleItemMethods, NodeSeparateBundleMethods,
         NodeSocketBoolMethods, NodeSocketColorMethods, NodeSocketFloatFactorMethods,
@@ -131,8 +133,8 @@ pub mod prelude {
         VertexGroupMethods, VertexGroupsMethods, ViewLayerMethods, WaveModifierMethods,
         WeldModifierMethods, WireframeModifierMethods, WorldMethods,
     };
-    pub use blr_sys::PyObjectBase;
     pub use blr_sys::PyTypeMarker;
+    pub use blr_sys::{PyCollection, PyObjectBase};
     pub use pyo3;
 }
 

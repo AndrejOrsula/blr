@@ -7,6 +7,7 @@ use crate::{bpy, error::BlError, result::Result, types::objects::object::ObjectE
 use blr_sys::bpy::types::{
     BlendDataMethods, IDMethods, Mesh, Object, ObjectMethods, Object_mode, Object_type,
 };
+use blr_sys::PyObjectBase;
 use pyo3::{intern, prelude::*};
 
 // Re-exported so callers get the generated RNA accessors (vertices, polygons, ...) in scope.

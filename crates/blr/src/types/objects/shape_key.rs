@@ -31,6 +31,7 @@
 //! .unwrap();
 //! ```
 use blr_sys::bpy::types::ShapeKey;
+use blr_sys::PyObjectBase;
 use pyo3::{intern, prelude::*};
 
 use crate::utils::pyx::{flatten, foreach_get_f32};

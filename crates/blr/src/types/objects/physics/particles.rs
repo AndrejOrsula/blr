@@ -5,6 +5,7 @@ use blr_sys::bpy::types::{
     ParticleSettings_physics_type, ParticleSettings_render_type, ParticleSettings_type,
     ParticleSystem, ParticleSystemMethods,
 };
+use blr_sys::PyObjectBase;
 use pyo3::{intern, prelude::*, types::PyDict};
 
 use crate::types::objects::object::ObjectExt;

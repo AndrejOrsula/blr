@@ -9,6 +9,7 @@ use blr_sys::bpy::types::{
     NodeTreeInterface, NodeTreeInterfaceMethods, NodeTreeInterfaceSocket,
     NodeTreeInterfaceSocketMethods,
 };
+use blr_sys::PyObjectBase;
 use blr_sys::PyTypeMarker;
 
 // Re-exported (publicly) so callers can name the interface-socket config enums without reaching

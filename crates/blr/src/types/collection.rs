@@ -27,7 +27,10 @@
 //! })
 //! .unwrap();
 //! ```
-use blr_sys::bpy::types::{Collection, Object, ViewLayer};
+use blr_sys::bpy::types::{
+    Collection, LayerCollection, LayerCollectionMethods, Object, ViewLayer, ViewLayerMethods,
+};
+use blr_sys::{PyObjectBase, PyTypeMarker};
 use pyo3::{intern, prelude::*};
 
 use crate::utils::pyx::{get_opt, scene_master_collection};
@@ -41,17 +44,17 @@ use crate::{error::BlError, result::Result};
 /// be a child of more than one parent), and each position is a distinct `LayerCollection` with its
 /// own `.exclude`. Stopping at the first match — as this once did — would leave the collection
 /// still included through the other branches, so the whole tree is walked.
-fn collect_layer_nodes<'py>(
-    py: Python<'py>,
-    node: &Bound<'py, PyAny>,
-    target: &Bound<'py, PyAny>,
-    out: &mut Vec<Bound<'py, PyAny>>,
+fn collect_layer_nodes(
+    py: Python,
+    node: &LayerCollection,
+    target: &Collection,
+    out: &mut Vec<LayerCollection>,
 ) -> Result<()> {
-    if node.getattr(intern!(py, "collection"))?.eq(target)? {
-        out.push(node.clone());
+    if node.collection(py)?.bind(py).eq(target.bind(py))? {
+        out.push(node.clone_ref(py));
     }
-    for child in node.getattr(intern!(py, "children"))?.try_iter()? {
-        collect_layer_nodes(py, &child?, target, out)?;
+    for child in node.children(py)?.iter(py)? {
+        collect_layer_nodes(py, &child, target, out)?;
     }
     Ok(())
 }
@@ -137,15 +140,12 @@ impl CollectionExt for Collection {
     }
 
     fn set_excluded(&self, py: Python, view_layer: &ViewLayer, excluded: bool) -> Result<()> {
-        let root = view_layer
-            .bind(py)
-            .getattr(intern!(py, "layer_collection"))?;
-        let target = self.bind(py);
+        let root = view_layer.layer_collection(py)?;
         // Two-phase: collect every matching node read-only first, then write. Writing `.exclude`
         // triggers a Blender view-layer resync, so mutating mid-traversal could invalidate the
         // `.children` iterator; a clean collect pass avoids that.
         let mut nodes = Vec::new();
-        collect_layer_nodes(py, &root, target, &mut nodes)?;
+        collect_layer_nodes(py, &root, self, &mut nodes)?;
         if nodes.is_empty() {
             let name: String = view_layer
                 .bind(py)
@@ -156,7 +156,7 @@ impl CollectionExt for Collection {
             )));
         }
         for node in &nodes {
-            node.setattr(intern!(py, "exclude"), excluded)?;
+            node.bind(py).setattr(intern!(py, "exclude"), excluded)?;
         }
         Ok(())
     }

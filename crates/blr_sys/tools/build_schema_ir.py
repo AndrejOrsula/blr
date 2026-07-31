@@ -362,10 +362,13 @@ def type_anno(p):
     if t == "collection":
         # CR5: a homogeneous RNA collection (implements __len__/__iter__/__getitem__)
         # binds to the generic `PyCollection<Element>` ergonomic wrapper via the
-        # `Collection[...]` annotation. Only emitted when the element type is known;
-        # otherwise fall back to the plain `list[Any]` (array/untyped fallback).
+        # `typing.Collection[...]` annotation. Keep the standard spelling qualified:
+        # this module also defines Blender's `bpy.types.Collection`, whose local name
+        # otherwise correctly shadows the generic collection-protocol annotation.
+        # Only emitted when the element type is known; otherwise fall back to the
+        # plain `list[Any]` (array/untyped fallback).
         if ft and ft in known:
-            return "Collection[bpy.types." + ft + "]"
+            return "typing.Collection[bpy.types." + ft + "]"
         return "list[Any]"
     if t == "enum":
         # Enum-typed *parameters/returns* fall back to plain strings; only class
@@ -416,6 +419,15 @@ def register_enum(class_name, prop):
             "aliases": [],
             "is_flag": bool(prop.get("is_enum_flag")),
             "is_open": False,
+            # RNA enum properties hold the member STRING (`obj.rotation_mode == 'XYZ'`);
+            # no importable Python enum class exists behind them, so every enum mirrors
+            # string-backed. Flag enums additionally sign off `plain_mirror`: the typed
+            # `HashSet<Enum>` set-property lowering already carries the set semantics, so
+            # a plain mirror enum is the correct ELEMENT type under strict validation.
+            # Both fields are the per-enum successors of the retired document-wide
+            # `--enum-string-backed` / `--lenient-ir` flags (EXTERNAL_IR_SCHEMA_ADDITIONS.md).
+            "string_backed": True,
+            **({"plain_mirror": True} if prop.get("is_enum_flag") else {}),
         },
     )
     return enum_name

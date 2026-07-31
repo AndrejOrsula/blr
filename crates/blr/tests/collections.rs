@@ -163,4 +163,47 @@ mod tests {
             Ok(())
         })
     }
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
+    fn typed_layer_collection_children_iteration() -> BlResult<()> {
+        // Typed read surface: LayerCollection.children as PyCollection<LayerCollection> — len,
+        // indexed get, and iteration must agree. Backs `CollectionExt::set_excluded`'s tree walk.
+        Python::initialize();
+        Python::attach(|py| -> BlResult<()> {
+            let _blend = BlendProject::empty(py)?;
+            let props = Collection::new(py, "TypedProps")?;
+            props.link_to_scene(py)?;
+
+            let view_layer = blr::bpy::context::view_layer(py)?.expect("context view layer");
+            let root = view_layer.layer_collection(py)?;
+            let children = root.children(py)?;
+            let n = children.len(py)?;
+            assert!(n > 0, "scene root layer collection has at least Props");
+            assert!(!children.is_empty(py)?);
+            let mut seen = 0usize;
+            for child in children.iter(py)? {
+                let _name = child.name(py)?; // element is a live typed LayerCollection
+                seen += 1;
+            }
+            assert_eq!(seen, n, "iteration visits exactly len() elements");
+            assert!(
+                children.get(py, n)?.is_none(),
+                "out-of-range indexing is Ok(None)"
+            );
+
+            // The converted helper (`set_excluded`, driven by the typed tree walk) still finds
+            // and flips exactly the right node.
+            props.set_excluded(py, &view_layer, true)?;
+            let is_excluded: bool = view_layer
+                .bind(py)
+                .getattr(intern!(py, "layer_collection"))?
+                .getattr(intern!(py, "children"))?
+                .get_item("TypedProps")?
+                .getattr(intern!(py, "exclude"))?
+                .extract()?;
+            assert!(is_excluded, "set_excluded(true) must set exclude");
+            Ok(())
+        })
+    }
 }

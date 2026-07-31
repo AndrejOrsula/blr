@@ -2,6 +2,7 @@
 use blr_sys::bpy::types::{
     FieldSettings, FieldSettingsMethods, FieldSettings_shape, FieldSettings_type, Object,
 };
+use blr_sys::PyObjectBase;
 use pyo3::{intern, prelude::*, types::PyDict};
 
 use crate::types::objects::object::ObjectExt;

@@ -5,6 +5,7 @@
 //! traits, so bring those into scope (e.g. via the prelude) to set `bevel_depth`, `body`, etc.
 use crate::{error::BlError, result::Result};
 use blr_sys::bpy::types::Object;
+use blr_sys::PyObjectBase;
 use pyo3::{intern, prelude::*};
 
 // Re-exported so callers can name the types via `blr::Curve` etc.; the `pub use` also brings them

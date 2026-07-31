@@ -37,6 +37,7 @@ use super::items::{
 };
 use crate::result::Result;
 use blr_sys::bpy::types::{NodeCombineBundleMethods, NodeSeparateBundleMethods};
+use blr_sys::PyObjectBase;
 use pyo3::prelude::*;
 
 // Re-exported (publicly) so callers can name the node/item types via `blr::types::...`.

@@ -23,6 +23,7 @@ use blr_sys::bpy::types::{
     PoseBone, ShapeKey, VertexGroup, ViewLayerMethods,
 };
 use blr_sys::PyObjectBase;
+use blr_sys::PyTypeMarker;
 use nalgebra::UnitQuaternion;
 use pyo3::{intern, prelude::*, types::PyDict};
 

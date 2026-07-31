@@ -11,7 +11,7 @@ mod tests {
         ShaderNodeGroup,
     };
     use blr::prelude::*;
-    use blr::{GeometryNodeTree, NodeSocketFloat, ShaderNodeTree};
+    use blr::{BlError, GeometryNodeTree, NodeSocketFloat, ShaderNodeTree};
     use pyo3::prelude::*;
 
     #[test]
@@ -66,6 +66,85 @@ mod tests {
             let shader_group = shader_main.add_group::<ShaderNodeGroup>(py, &shader_sub)?;
             shader_group.input(py, "Fac")?;
             shader_group.output(py, "Color")?;
+            Ok(())
+        })
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
+    fn typed_collection_iteration_matches_len() -> BlResult<()> {
+        // Typed read surface: NodeTree.nodes as PyCollection<Node> — len, indexed get, and
+        // iteration must agree, and elements must be usable as real Nodes. Backs
+        // `NodeTreeExt::find_node`.
+        Python::initialize();
+        Python::attach(|py| -> BlResult<()> {
+            let _blend = BlendProject::empty(py)?;
+            let tree = GeometryNodeTree::new(py, "Typed")?;
+            let group_in = tree.add_node::<NodeGroupInput>(py)?;
+            let group_out = tree.add_node::<NodeGroupOutput>(py)?;
+
+            let nodes = tree.nodes(py)?;
+            let n = nodes.len(py)?;
+            assert_eq!(n, 2, "tree has exactly the two added nodes");
+            assert!(!nodes.is_empty(py)?);
+            let mut seen = 0usize;
+            for node in nodes.iter(py)? {
+                let _name = node.name(py)?; // element is a live typed Node
+                seen += 1;
+            }
+            assert_eq!(seen, n, "iteration visits exactly len() elements");
+            assert!(
+                nodes.get(py, n)?.is_none(),
+                "out-of-range indexing is Ok(None)"
+            );
+
+            // The converted helper still finds nodes by name and reports the same failure shape.
+            let found = tree.find_node(py, group_in.name(py)?.as_str())?;
+            assert!(found.bind(py).eq(group_in.bind(py))?, "find_node by name");
+            assert!(
+                matches!(tree.find_node(py, "Nope"), Err(BlError::ValueError(_))),
+                "find_node on a missing name is a ValueError"
+            );
+            let _ = group_out; // kept alive for the node count above
+            Ok(())
+        })
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
+    fn typed_socket_lookup_matches_input_output() -> BlResult<()> {
+        // Typed read surface: Node.inputs/outputs as PyCollection<NodeSocket> — backs
+        // `NodeExt::{input,input_at,output,output_at}`.
+        Python::initialize();
+        Python::attach(|py| -> BlResult<()> {
+            let _blend = BlendProject::empty(py)?;
+            let sub = GeometryNodeTree::new(py, "SocketTyped")?;
+            let iface = sub.interface(py)?.expect("node tree interface");
+            iface.add_geometry_io(py)?;
+            iface.add_input::<NodeSocketFloat>(py, "Scale")?;
+            let main = GeometryNodeTree::new(py, "SocketTypedMain")?;
+            let group = main.add_group::<GeometryNodeGroup>(py, &sub)?;
+
+            let inputs = group.inputs(py)?;
+            assert!(!inputs.is_empty(py)?);
+            let first = inputs.get(py, 0)?.expect("first input socket");
+            assert!(
+                group.input_at(py, 0)?.bind(py).eq(first.bind(py))?,
+                "input_at(0) matches PyCollection::get(0)"
+            );
+
+            // The converted helper still finds sockets by name and reports the same failure
+            // shape as before the conversion.
+            group.input(py, "Geometry")?;
+            group.output(py, "Geometry")?;
+            assert!(
+                matches!(group.input(py, "Nope"), Err(BlError::ValueError(_))),
+                "input() on a missing name is a ValueError"
+            );
+            assert!(
+                matches!(group.output(py, "Nope"), Err(BlError::ValueError(_))),
+                "output() on a missing name is a ValueError"
+            );
             Ok(())
         })
     }

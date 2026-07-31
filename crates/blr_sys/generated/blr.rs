@@ -6,6 +6,22 @@
 pub trait PyObjectBase {
     ///Borrow the wrapped Python object handle.
     fn __pyo3_obj(&self) -> &::pyo3::Py<::pyo3::types::PyAny>;
+    ///Borrow the wrapped Python object, bound to `py`.
+    #[inline]
+    fn bind<'py>(
+        &self,
+        py: ::pyo3::marker::Python<'py>,
+    ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
+        self.__pyo3_obj().bind(py)
+    }
+    ///Borrow the wrapped Python object as an untyped `PyAny`.
+    #[inline]
+    fn as_any<'py>(
+        &self,
+        py: ::pyo3::marker::Python<'py>,
+    ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
+        self.bind(py)
+    }
     ///Checked downcast to a concrete newtype `U` via `isinstance`.
     ///
     ///Returns `Ok(Some(U))` when the wrapped object is an instance of
@@ -54,13 +70,18 @@ pub trait PyObjectBase {
 ///Records the registered Python class name and the unchecked
 ///wrap/unwrap of the underlying handle, powering the zero-cost upcast
 ///impls and the checked downcasts. Emitted once per generation.
-pub trait PyTypeMarker: ::core::marker::Sized {
+pub trait PyTypeMarker: ::core::marker::Sized + PyObjectBase {
     ///Fully-qualified, dotted Python class name of this newtype.
     const PY_CLASS: &'static str;
     ///Wrap a Python handle as this newtype without any type check.
     fn __from_obj(obj: ::pyo3::Py<::pyo3::types::PyAny>) -> Self;
     ///Unwrap this newtype back into its underlying Python handle.
     fn __into_obj(self) -> ::pyo3::Py<::pyo3::types::PyAny>;
+    ///Clone this newtype, sharing the underlying Python object.
+    #[inline]
+    fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
+        Self::__from_obj(self.__pyo3_obj().clone_ref(py))
+    }
 }
 ///Resolve a dotted Python class path to its runtime type object.
 ///
@@ -83,6 +104,170 @@ pub fn __pyo3_bindgen_resolve_py_type<'py>(
         }
     }
 }
+///Generic, typed wrapper over a homogeneous Python collection.
+///
+///Models any Python container implementing the collection protocol
+///(`__len__` + `__iter__` + `__getitem__`) whose elements can be
+///extracted as `T`. Provides length, integer indexing, string-keyed
+///lookup, and iteration. Emitted once per generation; a collection
+///property binds to `PyCollection<Element>`.
+#[derive(Debug)]
+#[repr(transparent)]
+pub struct PyCollection<T> {
+    obj: ::pyo3::Py<::pyo3::types::PyAny>,
+    _marker: ::core::marker::PhantomData<T>,
+}
+impl<T> PyCollection<T> {
+    ///Wrap a Python collection handle as this typed collection.
+    pub fn __from_obj(obj: ::pyo3::Py<::pyo3::types::PyAny>) -> Self {
+        Self {
+            obj,
+            _marker: ::core::marker::PhantomData,
+        }
+    }
+    ///Borrow the wrapped Python collection handle.
+    pub fn bind<'py>(
+        &self,
+        py: ::pyo3::marker::Python<'py>,
+    ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
+        self.obj.bind(py)
+    }
+    ///Number of elements in the collection (`len(obj)`).
+    pub fn len(&self, py: ::pyo3::marker::Python<'_>) -> ::pyo3::PyResult<usize> {
+        ::pyo3::types::PyAnyMethods::len(self.obj.bind(py))
+    }
+    ///Whether the collection is empty.
+    pub fn is_empty(&self, py: ::pyo3::marker::Python<'_>) -> ::pyo3::PyResult<bool> {
+        ::std::result::Result::Ok(self.len(py)? == 0)
+    }
+    ///Clone the typed collection, sharing the underlying handle.
+    pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
+        Self {
+            obj: self.obj.clone_ref(py),
+            _marker: ::core::marker::PhantomData,
+        }
+    }
+}
+impl<T> PyCollection<T> {
+    ///Element at integer `index`, or `None` if out of range.
+    ///
+    ///Swallows Python `IndexError`/`KeyError` into `None`; any other
+    ///Python error propagates.
+    pub fn get<'py>(
+        &self,
+        py: ::pyo3::marker::Python<'py>,
+        index: usize,
+    ) -> ::pyo3::PyResult<::std::option::Option<T>>
+    where
+        T: ::pyo3::prelude::FromPyObjectOwned<'py>,
+    {
+        match ::pyo3::types::PyAnyMethods::get_item(self.obj.bind(py), index) {
+            ::std::result::Result::Ok(item) => {
+                ::std::result::Result::Ok(
+                    ::std::option::Option::Some(
+                        ::pyo3::types::PyAnyMethods::extract::<T>(&item)
+                            .map_err(::std::convert::Into::<::pyo3::PyErr>::into)?,
+                    ),
+                )
+            }
+            ::std::result::Result::Err(
+                err,
+            ) if err.is_instance_of::<::pyo3::exceptions::PyIndexError>(py)
+                || err.is_instance_of::<::pyo3::exceptions::PyKeyError>(py) => {
+                ::std::result::Result::Ok(::std::option::Option::None)
+            }
+            ::std::result::Result::Err(err) => ::std::result::Result::Err(err),
+        }
+    }
+    ///Element keyed by `key` (`obj[key]`), or `None` if absent.
+    ///
+    ///Works for keyed (mapping-like) collections; swallows Python
+    ///`KeyError`/`IndexError`/`TypeError` into `None`, so calling it on a
+    ///non-keyed collection simply yields `None`. Any other Python error
+    ///propagates.
+    pub fn get_by_key<'py>(
+        &self,
+        py: ::pyo3::marker::Python<'py>,
+        key: &str,
+    ) -> ::pyo3::PyResult<::std::option::Option<T>>
+    where
+        T: ::pyo3::prelude::FromPyObjectOwned<'py>,
+    {
+        match ::pyo3::types::PyAnyMethods::get_item(self.obj.bind(py), key) {
+            ::std::result::Result::Ok(item) => {
+                ::std::result::Result::Ok(
+                    ::std::option::Option::Some(
+                        ::pyo3::types::PyAnyMethods::extract::<T>(&item)
+                            .map_err(::std::convert::Into::<::pyo3::PyErr>::into)?,
+                    ),
+                )
+            }
+            ::std::result::Result::Err(
+                err,
+            ) if err.is_instance_of::<::pyo3::exceptions::PyKeyError>(py)
+                || err.is_instance_of::<::pyo3::exceptions::PyIndexError>(py)
+                || err.is_instance_of::<::pyo3::exceptions::PyTypeError>(py) => {
+                ::std::result::Result::Ok(::std::option::Option::None)
+            }
+            ::std::result::Result::Err(err) => ::std::result::Result::Err(err),
+        }
+    }
+    ///Collect every element into a `Vec`, each wrapped as `T`.
+    pub fn iter<'py>(
+        &self,
+        py: ::pyo3::marker::Python<'py>,
+    ) -> ::pyo3::PyResult<::std::vec::Vec<T>>
+    where
+        T: ::pyo3::prelude::FromPyObjectOwned<'py>,
+    {
+        let bound = self.obj.bind(py);
+        let mut items = ::std::vec::Vec::new();
+        for item in ::pyo3::types::PyAnyMethods::try_iter(bound)? {
+            items
+                .push(
+                    ::pyo3::types::PyAnyMethods::extract::<T>(&item?)
+                        .map_err(::std::convert::Into::<::pyo3::PyErr>::into)?,
+                );
+        }
+        ::std::result::Result::Ok(items)
+    }
+}
+#[automatically_derived]
+impl<'py, T> ::pyo3::FromPyObject<'_, 'py> for PyCollection<T> {
+    type Error = ::pyo3::PyErr;
+    fn extract(
+        obj: ::pyo3::Borrowed<'_, 'py, ::pyo3::types::PyAny>,
+    ) -> ::std::result::Result<Self, Self::Error> {
+        ::std::result::Result::Ok(Self {
+            obj: obj.to_owned().unbind(),
+            _marker: ::core::marker::PhantomData,
+        })
+    }
+}
+#[automatically_derived]
+impl<'py, T> ::pyo3::IntoPyObject<'py> for PyCollection<T> {
+    type Target = ::pyo3::types::PyAny;
+    type Output = ::pyo3::Bound<'py, Self::Target>;
+    type Error = ::std::convert::Infallible;
+    fn into_pyobject(
+        self,
+        py: ::pyo3::marker::Python<'py>,
+    ) -> ::std::result::Result<Self::Output, Self::Error> {
+        ::std::result::Result::Ok(self.obj.into_bound(py))
+    }
+}
+#[automatically_derived]
+impl<'a, 'py, T> ::pyo3::IntoPyObject<'py> for &'a PyCollection<T> {
+    type Target = ::pyo3::types::PyAny;
+    type Output = ::pyo3::Borrowed<'a, 'py, Self::Target>;
+    type Error = ::std::convert::Infallible;
+    fn into_pyobject(
+        self,
+        py: ::pyo3::marker::Python<'py>,
+    ) -> ::std::result::Result<Self::Output, Self::Error> {
+        ::std::result::Result::Ok(self.obj.bind_borrowed(py))
+    }
+}
 #[allow(
     clippy::all,
     clippy::nursery,
@@ -99,7 +284,7 @@ pub mod bpy {
     #[doc(hidden)]
     pub const PYO3_BINDGEN_MODULE_NAME: &str = "bpy";
     #[doc(hidden)]
-    pub const PYO3_BINDGEN_INPUT_HASH: &str = "fnv1a64:17cea4a3e8dc0576";
+    pub const PYO3_BINDGEN_INPUT_HASH: &str = "fnv1a64:f0ef1dda192d5a8e";
     pub fn data<'py>(
         py: ::pyo3::marker::Python<'py>,
     ) -> ::pyo3::PyResult<types::BlendData> {
@@ -130,7 +315,7 @@ pub mod bpy {
         #[doc(hidden)]
         pub const PYO3_BINDGEN_MODULE_NAME: &str = "bpy.types";
         #[doc(hidden)]
-        pub const PYO3_BINDGEN_INPUT_HASH: &str = "fnv1a64:ce8e3cc9c2625e58";
+        pub const PYO3_BINDGEN_INPUT_HASH: &str = "fnv1a64:b8862fc7afee08a0";
         /// Python enum mirror for `bpy.types.Area_type`.
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
         pub enum Area_type {
@@ -45303,26 +45488,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -45817,26 +45982,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -45914,7 +46059,7 @@ pub mod bpy {
             fn spaces<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<Space>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -45927,7 +46072,7 @@ pub mod bpy {
             fn regions<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<Region>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -46108,26 +46253,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -46221,26 +46346,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -46440,26 +46545,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -47723,26 +47808,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -47926,26 +47991,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -50381,26 +50426,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -50541,7 +50566,7 @@ pub mod bpy {
             fn cameras<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<Camera>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -50554,7 +50579,7 @@ pub mod bpy {
             fn scenes<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<Scene>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -50567,7 +50592,7 @@ pub mod bpy {
             fn objects<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<Object>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -50580,7 +50605,7 @@ pub mod bpy {
             fn materials<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<Material>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -50593,7 +50618,7 @@ pub mod bpy {
             fn node_groups<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<NodeTree>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -50606,7 +50631,7 @@ pub mod bpy {
             fn meshes<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<Mesh>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -50619,7 +50644,7 @@ pub mod bpy {
             fn lights<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<Light>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -50645,7 +50670,7 @@ pub mod bpy {
             fn screens<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<Screen>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -50658,7 +50683,7 @@ pub mod bpy {
             fn window_managers<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<WindowManager>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -50671,7 +50696,7 @@ pub mod bpy {
             fn images<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<Image>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -50684,7 +50709,7 @@ pub mod bpy {
             fn lattices<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<Lattice>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -50697,7 +50722,7 @@ pub mod bpy {
             fn curves<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<Curve>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -50710,7 +50735,7 @@ pub mod bpy {
             fn metaballs<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<MetaBall>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -50736,7 +50761,7 @@ pub mod bpy {
             fn textures<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<Texture>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -50749,7 +50774,7 @@ pub mod bpy {
             fn brushes<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<Brush>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -50762,7 +50787,7 @@ pub mod bpy {
             fn worlds<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<World>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -50775,7 +50800,7 @@ pub mod bpy {
             fn collections<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<Collection>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -50788,7 +50813,7 @@ pub mod bpy {
             fn shape_keys<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<Key>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -50801,7 +50826,7 @@ pub mod bpy {
             fn texts<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<Text>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -50814,7 +50839,7 @@ pub mod bpy {
             fn speakers<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<Speaker>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -50840,7 +50865,7 @@ pub mod bpy {
             fn armatures<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<Armature>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -50853,7 +50878,7 @@ pub mod bpy {
             fn actions<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<Action>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -50866,7 +50891,7 @@ pub mod bpy {
             fn particles<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<ParticleSettings>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -50905,7 +50930,7 @@ pub mod bpy {
             fn grease_pencils<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<GreasePencil>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -50918,7 +50943,7 @@ pub mod bpy {
             fn movieclips<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<MovieClip>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -50931,7 +50956,7 @@ pub mod bpy {
             fn masks<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<Mask>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -50944,7 +50969,7 @@ pub mod bpy {
             fn linestyles<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<FreestyleLineStyle>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -50983,7 +51008,7 @@ pub mod bpy {
             fn workspaces<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<WorkSpace>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -50996,7 +51021,7 @@ pub mod bpy {
             fn lightprobes<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<LightProbe>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -51009,7 +51034,7 @@ pub mod bpy {
             fn hair_curves<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<Curves>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -51022,7 +51047,7 @@ pub mod bpy {
             fn pointclouds<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<PointCloud>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -51035,7 +51060,7 @@ pub mod bpy {
             fn volumes<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<Volume>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -51061,7 +51086,7 @@ pub mod bpy {
             fn all_ids<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<ID>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -51121,26 +51146,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -51328,7 +51333,7 @@ pub mod bpy {
             fn children<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<Bone>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -52478,26 +52483,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -57108,26 +57093,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -58645,26 +58610,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -59071,26 +59016,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -60546,26 +60471,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -61021,26 +60926,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -61441,26 +61326,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -61829,26 +61694,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -62080,7 +61925,7 @@ pub mod bpy {
             fn ids<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<ID>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -62093,7 +61938,7 @@ pub mod bpy {
             fn objects<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<Object>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -62179,26 +62024,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -63584,26 +63409,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -64109,7 +63914,7 @@ pub mod bpy {
             fn keyframe_points<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<Keyframe>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -64183,26 +63988,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -65501,26 +65286,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -65667,26 +65432,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -69528,26 +69273,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -69810,26 +69535,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -70597,26 +70302,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -71873,7 +71558,7 @@ pub mod bpy {
             fn objects<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<Object>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -72058,26 +71743,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -72271,26 +71936,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -72677,26 +72322,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -73445,26 +73070,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -74105,26 +73710,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -74383,7 +73968,7 @@ pub mod bpy {
             fn objects<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<Object>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -75409,7 +74994,7 @@ pub mod bpy {
             fn view_layers<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<ViewLayer>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -75578,26 +75163,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -76056,26 +75621,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -76197,7 +75742,7 @@ pub mod bpy {
             fn children<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<LayerCollection>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -76368,26 +75913,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -76555,26 +76080,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -76894,26 +76399,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -77131,26 +76616,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -77515,26 +76980,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -78308,26 +77753,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -78880,7 +78305,7 @@ pub mod bpy {
             fn fcurves<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<FCurve>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -78906,7 +78331,7 @@ pub mod bpy {
             fn strips<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<NlaStrip>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -79197,26 +78622,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -79263,7 +78668,7 @@ pub mod bpy {
             fn strips<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<NlaStrip>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -79469,26 +78874,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -79968,7 +79353,7 @@ pub mod bpy {
             fn inputs<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<NodeSocket>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -79981,7 +79366,7 @@ pub mod bpy {
             fn outputs<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<NodeSocket>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -80007,7 +79392,7 @@ pub mod bpy {
             fn internal_links<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<NodeLink>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -80576,26 +79961,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -80775,26 +80140,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -80978,26 +80323,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -81177,26 +80502,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -81380,26 +80685,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -81578,26 +80863,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -81839,26 +81104,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -82016,26 +81261,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -82216,26 +81441,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -82874,26 +82079,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -83112,7 +82297,7 @@ pub mod bpy {
             fn items_tree<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<NodeTreeInterfaceItem>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -83221,26 +82406,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -83388,26 +82553,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -83577,26 +82722,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -83899,26 +83024,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -84526,7 +83631,7 @@ pub mod bpy {
             fn shape_keys_selected<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<ShapeKey>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::call_method0(
@@ -84941,7 +84046,7 @@ pub mod bpy {
             fn material_slots<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<MaterialSlot>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -85482,7 +84587,7 @@ pub mod bpy {
             fn modifiers<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<Modifier>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -85508,7 +84613,7 @@ pub mod bpy {
             fn constraints<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<Constraint>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -85521,7 +84626,7 @@ pub mod bpy {
             fn vertex_groups<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<VertexGroup>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -85874,7 +84979,7 @@ pub mod bpy {
             fn particle_systems<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<ParticleSystem>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -87266,26 +86371,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -87827,26 +86912,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -89036,26 +88101,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -89217,7 +88262,7 @@ pub mod bpy {
             fn bones<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<PoseBone>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -89401,26 +88446,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -89569,7 +88594,7 @@ pub mod bpy {
             fn constraints<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<Constraint>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -91107,26 +90132,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -91572,26 +90577,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -92105,26 +91090,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -92366,26 +91331,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -92858,26 +91803,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -93033,26 +91958,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -94399,26 +93304,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -94947,26 +93832,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -95278,26 +94143,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -95714,26 +94559,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -95913,26 +94738,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -97075,26 +95880,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -97249,26 +96034,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -98085,7 +96850,7 @@ pub mod bpy {
             fn modifiers<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<StripModifier>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -98122,7 +96887,7 @@ pub mod bpy {
             fn connections<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<Strip>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -98183,26 +96948,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -98553,26 +97298,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -98847,26 +97572,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -101946,26 +100651,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -102389,26 +101074,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -102625,26 +101290,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -102835,26 +101480,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -103721,7 +102346,7 @@ pub mod bpy {
             fn region_quadviews<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<RegionView3D>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -104957,26 +103582,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -105331,7 +103936,7 @@ pub mod bpy {
             fn modal_operators<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<Operator>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -105391,26 +103996,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -105891,26 +104476,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -106400,26 +104965,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -106619,26 +105164,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -106801,26 +105326,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -107249,26 +105754,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -107453,26 +105938,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -107855,26 +106320,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -108255,26 +106700,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -108607,26 +107032,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -108887,26 +107292,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -109143,26 +107528,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -109395,26 +107760,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -109723,26 +108068,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -110075,26 +108400,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -110451,26 +108756,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -111141,26 +109426,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -111443,26 +109708,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -111893,26 +110138,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -112315,26 +110540,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -112765,26 +110970,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -113045,26 +111230,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -113251,26 +111416,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -113507,26 +111652,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -113809,26 +111934,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -114233,26 +112338,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -114729,26 +112814,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -115177,26 +113242,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -115479,26 +113524,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -115661,26 +113686,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -116974,26 +114979,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -117384,26 +115369,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -117481,7 +115446,7 @@ pub mod bpy {
             fn bones<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<Bone>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -117494,7 +115459,7 @@ pub mod bpy {
             fn edit_bones<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<EditBone>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -117840,26 +115805,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -117930,7 +115875,7 @@ pub mod bpy {
             fn objects<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<Object>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -117943,7 +115888,7 @@ pub mod bpy {
             fn all_objects<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<Object>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -117956,7 +115901,7 @@ pub mod bpy {
             fn children<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<Collection>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -118313,26 +116258,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -119263,7 +117188,7 @@ pub mod bpy {
             fn materials<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<Material>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -119428,26 +117353,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -120213,26 +118118,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -120469,7 +118354,7 @@ pub mod bpy {
             fn materials<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<Material>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -120674,7 +118559,7 @@ pub mod bpy {
             fn attributes<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<Attribute>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -120687,7 +118572,7 @@ pub mod bpy {
             fn color_attributes<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<Attribute>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -120779,26 +118664,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -122133,26 +119998,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -122224,7 +120069,7 @@ pub mod bpy {
             fn attributes<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<Attribute>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -122237,7 +120082,7 @@ pub mod bpy {
             fn color_attributes<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<Attribute>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -122263,7 +120108,7 @@ pub mod bpy {
             fn materials<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<Material>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -122668,26 +120513,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -123719,26 +121544,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -123798,7 +121603,7 @@ pub mod bpy {
             fn key_blocks<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<ShapeKey>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -123950,26 +121755,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -124387,26 +122172,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -124933,26 +122698,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -125380,26 +123125,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -125609,26 +123334,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -126231,7 +123936,7 @@ pub mod bpy {
             fn texture_paint_images<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<Image>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -126592,26 +124297,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -126964,7 +124649,7 @@ pub mod bpy {
             fn vertices<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<MeshVertex>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -127003,7 +124688,7 @@ pub mod bpy {
             fn polygons<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<MeshPolygon>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -127253,7 +124938,7 @@ pub mod bpy {
             fn attributes<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<Attribute>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -127266,7 +124951,7 @@ pub mod bpy {
             fn color_attributes<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<Attribute>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -127850,7 +125535,7 @@ pub mod bpy {
             fn materials<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<Material>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -127941,26 +125626,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -128221,7 +125886,7 @@ pub mod bpy {
             fn materials<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<Material>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -128338,26 +126003,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -128758,26 +126403,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -129050,7 +126675,7 @@ pub mod bpy {
             fn nodes<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<Node>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -129063,7 +126688,7 @@ pub mod bpy {
             fn links<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<NodeLink>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -129312,26 +126937,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -133312,26 +130917,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -133409,7 +130994,7 @@ pub mod bpy {
             fn materials<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<Material>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -133422,7 +131007,7 @@ pub mod bpy {
             fn attributes<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<Attribute>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -133435,7 +131020,7 @@ pub mod bpy {
             fn color_attributes<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<Attribute>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -133528,26 +131113,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -133607,7 +131172,7 @@ pub mod bpy {
             fn areas<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<Area>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -134001,26 +131566,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -134435,26 +131980,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -134950,26 +132475,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -135404,26 +132909,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -135640,7 +133125,7 @@ pub mod bpy {
             fn materials<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<Material>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -135869,26 +133354,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -136831,7 +134296,7 @@ pub mod bpy {
             fn operators<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<Operator>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -136857,7 +134322,7 @@ pub mod bpy {
             fn windows<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<Window>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -137355,26 +134820,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -137443,7 +134888,7 @@ pub mod bpy {
             fn screens<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<Screen>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -137715,26 +135160,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -138156,26 +135581,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -138521,26 +135926,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -138986,26 +136371,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -139424,26 +136789,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -139966,26 +137311,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -140691,26 +138016,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -141064,26 +138369,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -141488,26 +138773,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -141713,26 +138978,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -141858,26 +139103,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -142297,26 +139522,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -142695,26 +139900,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -142879,26 +140064,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -143076,26 +140241,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -143596,26 +140741,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -143780,7 +140905,7 @@ pub mod bpy {
             fn bakes<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<NodesModifierBake>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -144090,26 +141215,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -144440,26 +141545,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -144960,26 +142045,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -145360,26 +142425,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -145518,26 +142563,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -146254,26 +143279,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -146769,26 +143774,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -147504,26 +144489,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -147756,26 +144721,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -148179,26 +145124,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -148310,26 +145235,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -148461,26 +145366,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -148679,26 +145564,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -148948,26 +145813,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -149191,26 +146036,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -149402,26 +146227,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -149553,26 +146358,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -149662,7 +146447,7 @@ pub mod bpy {
             fn state_items<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<SimulationStateItem>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -149831,26 +146616,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -150088,26 +146853,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -150304,26 +147049,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -150524,26 +147249,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -150633,7 +147338,7 @@ pub mod bpy {
             fn repeat_items<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<RepeatItem>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -150826,26 +147531,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -151083,26 +147768,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -151320,26 +147985,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -151536,26 +148181,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -151781,26 +148406,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -151890,7 +148495,9 @@ pub mod bpy {
             fn list_items<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<
+                super::super::PyCollection<GeometryNodeClosureToListItem>,
+            > {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -152059,26 +148666,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -152335,26 +148922,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -152566,26 +149133,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -152675,7 +149222,7 @@ pub mod bpy {
             fn input_items<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<NodeClosureInputItem>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -152688,7 +149235,7 @@ pub mod bpy {
             fn output_items<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<NodeClosureOutputItem>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -152859,26 +149406,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -152968,7 +149495,7 @@ pub mod bpy {
             fn bundle_items<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<NodeCombineBundleItem>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -153115,26 +149642,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -153224,7 +149731,9 @@ pub mod bpy {
             fn input_items<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<
+                super::super::PyCollection<NodeEvaluateClosureInputItem>,
+            > {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -153237,7 +149746,9 @@ pub mod bpy {
             fn output_items<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<
+                super::super::PyCollection<NodeEvaluateClosureOutputItem>,
+            > {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -153410,26 +149921,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -153655,26 +150146,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -153853,26 +150324,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -154045,26 +150496,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -154266,26 +150697,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -154460,26 +150871,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -154569,7 +150960,7 @@ pub mod bpy {
             fn bundle_items<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<Collection> {
+            ) -> ::pyo3::PyResult<super::super::PyCollection<NodeSeparateBundleItem>> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
                         &::pyo3::types::PyAnyMethods::getattr(
@@ -154714,26 +151105,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -154962,26 +151333,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -155113,26 +151464,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -155244,26 +151575,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -155422,26 +151733,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -155573,26 +151864,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -155722,26 +151993,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -155900,26 +152151,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -156074,26 +152305,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -156256,26 +152467,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -156405,26 +152596,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -156583,26 +152754,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -156759,26 +152910,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -156933,26 +153064,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -157133,26 +153244,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -157599,26 +153690,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -157769,26 +153840,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -157918,26 +153969,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -158578,26 +154609,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -158794,26 +154805,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -159063,26 +155054,6 @@ pub mod bpy {
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
             }
             #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
-            }
-            #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
                 self.obj
             }
@@ -159298,26 +155269,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -159559,26 +155510,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -159874,26 +155805,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {
@@ -160204,26 +156115,6 @@ pub mod bpy {
                     );
                 }
                 ::std::result::Result::Ok(Self { obj: obj.unbind() })
-            }
-            #[inline]
-            pub fn bind<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.obj.bind(py)
-            }
-            #[inline]
-            pub fn as_any<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> &::pyo3::Bound<'py, ::pyo3::types::PyAny> {
-                self.bind(py)
-            }
-            #[inline]
-            pub fn clone_ref(&self, py: ::pyo3::marker::Python<'_>) -> Self {
-                Self {
-                    obj: self.obj.clone_ref(py),
-                }
             }
             #[inline]
             pub fn into_py_any(self) -> ::pyo3::Py<::pyo3::types::PyAny> {

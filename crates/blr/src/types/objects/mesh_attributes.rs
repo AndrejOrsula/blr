@@ -31,7 +31,8 @@
 //! })
 //! .unwrap();
 //! ```
-use blr_sys::bpy::types::{Attribute, Attribute_data_type, Attribute_domain, Mesh};
+use blr_sys::bpy::types::{Attribute, Attribute_data_type, Attribute_domain, Mesh, MeshMethods};
+use blr_sys::PyObjectBase;
 use pyo3::{intern, prelude::*, types::PyDict};
 
 use crate::utils::pyx::flatten;
@@ -223,13 +224,15 @@ impl MeshAttributeExt for Mesh {
     }
 
     fn remove_attribute(&self, py: Python, name: &str) -> Result<bool> {
-        let group = self.bind(py).getattr(intern!(py, "attributes"))?;
-        let existing = group.call_method1(intern!(py, "get"), (name,))?;
-        if existing.is_none() {
-            Ok(false)
-        } else {
-            group.call_method1(intern!(py, "remove"), (&existing,))?;
-            Ok(true)
+        let group = self.attributes(py)?;
+        match group.get_by_key(py, name)? {
+            None => Ok(false),
+            Some(existing) => {
+                group
+                    .bind(py)
+                    .call_method1(intern!(py, "remove"), (existing.bind(py),))?;
+                Ok(true)
+            }
         }
     }
 

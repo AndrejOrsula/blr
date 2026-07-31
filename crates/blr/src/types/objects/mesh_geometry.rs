@@ -32,6 +32,7 @@
 //! .unwrap();
 //! ```
 use blr_sys::bpy::types::Mesh;
+use blr_sys::PyObjectBase;
 use pyo3::prelude::*;
 use pyo3::{intern, Bound};
 

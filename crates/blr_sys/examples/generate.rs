@@ -53,16 +53,18 @@ fn main() -> Result<(), Box<dyn Error>> {
         .arg(&generated)
         .arg("--report")
         .arg(&report)
-        // blr's RNA-shaped IR needs lenient acceptance (required-after-defaulted params +
-        // is_flag/is_open enums), suppresses the per-method inherent forwarders (blr reaches
-        // members through the `*Methods` traits), and treats mirror enums as string-backed (RNA
-        // enum properties are the member string, e.g. `obj.rotation_mode == 'XYZ'`, with no
-        // backing Python enum class to import). All three flags MUST also be set in the
-        // drift-test mirror (tests/generated_drift.rs) so `--check` regenerates byte-identical
+        // blr's RNA-shaped IR declares its enum lowering per enum in the IR document
+        // itself (`string_backed`: RNA enum properties are the member string with no
+        // backing Python enum class; `plain_mirror`: flag enums sign off the plain
+        // mirror — the typed `HashSet<Enum>` set-property lowering carries the set
+        // semantics), and strict validation accepts required-after-defaulted
+        // parameters unconditionally since the post-0.6 generator — so neither
+        // `--lenient-ir` nor `--enum-string-backed` is needed anymore. The remaining
+        // flag suppresses the per-method inherent forwarders (blr reaches members
+        // through the `*Methods` traits). It MUST also be set in the drift-test
+        // mirror (tests/generated_drift.rs) so `--check` regenerates byte-identical
         // output.
-        .arg("--lenient-ir")
-        .arg("--no-inherent-forwarders")
-        .arg("--enum-string-backed");
+        .arg("--no-inherent-forwarders");
     if check {
         cmd.arg("--check");
     }

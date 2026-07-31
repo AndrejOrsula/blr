@@ -10,6 +10,7 @@ use blr_sys::bpy::types::{
     ImageFormatSettingsMethods, NodeTree, RenderSettingsMethods, RigidBodyWorld, Scene,
     SceneMethods, World, WorldMethods,
 };
+use blr_sys::{PyObjectBase, PyTypeMarker};
 use pyo3::{intern, prelude::*, types::PyDict};
 use std::path::Path;
 

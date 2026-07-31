@@ -28,6 +28,7 @@
 //! ```
 use crate::utils::pyx::get_opt;
 use crate::{error::BlError, result::Result};
+use blr_sys::PyObjectBase;
 use pyo3::{intern, prelude::*, types::PyDict};
 use std::path::Path;
 

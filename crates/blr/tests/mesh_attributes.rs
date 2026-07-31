@@ -181,4 +181,67 @@ mod tests {
             assert!(no_dup, "upsert must not create a duplicate .001 attribute");
         });
     }
+
+    #[test]
+    #[ignore = "requires a live bpy interpreter; run in the bpy container"]
+    fn typed_attribute_collection_get_by_key_matches_remove() {
+        // Typed read surface: Mesh.attributes as PyCollection<Attribute> — len, indexed get, and
+        // string-keyed lookup must agree. Backs `MeshAttributeExt::remove_attribute`.
+        Python::initialize();
+        Python::attach(|py| {
+            let _blend = BlendProject::empty(py).expect("factory reset");
+            let _cube =
+                Object::new_mesh_primitive_cube(py, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])
+                    .expect("cube");
+            let mesh = Mesh::from_active(py).expect("active mesh");
+
+            mesh.add_attribute(
+                py,
+                "fid",
+                blr::Attribute_data_type::Int,
+                Attribute_domain::Face,
+            )
+            .expect("create");
+
+            let attributes = mesh.attributes(py).expect("attributes collection");
+            let n = attributes.len(py).expect("len");
+            assert!(!attributes.is_empty(py).expect("is_empty"));
+            let found = attributes
+                .get_by_key(py, "fid")
+                .expect("get_by_key")
+                .expect("fid attribute present");
+            assert_eq!(
+                found
+                    .bind(py)
+                    .getattr(intern!(py, "name"))
+                    .unwrap()
+                    .extract::<String>()
+                    .unwrap(),
+                "fid"
+            );
+            assert!(
+                attributes
+                    .get_by_key(py, "nope")
+                    .expect("get_by_key miss")
+                    .is_none(),
+                "missing key -> None"
+            );
+            assert!(
+                attributes.get(py, n).unwrap().is_none(),
+                "out-of-range indexing is Ok(None)"
+            );
+
+            // The converted helper still removes exactly the matching attribute.
+            assert!(mesh.remove_attribute(py, "fid").expect("remove"));
+            assert!(
+                mesh.attributes(py)
+                    .expect("attributes collection")
+                    .get_by_key(py, "fid")
+                    .expect("get_by_key after remove")
+                    .is_none(),
+                "fid must be gone after remove_attribute"
+            );
+            assert!(!mesh.remove_attribute(py, "fid").expect("remove again"));
+        });
+    }
 }

@@ -6,6 +6,7 @@ use blr_sys::bpy::types::{
     Object, RigidBodyConstraint, RigidBodyConstraintMethods, RigidBodyConstraint_type,
     RigidBodyObject, RigidBodyObjectMethods, RigidBodyObject_collision_shape, RigidBodyObject_type,
 };
+use blr_sys::{PyObjectBase, PyTypeMarker};
 use pyo3::{intern, prelude::*, types::PyDict};
 
 use crate::types::objects::object::ObjectExt;

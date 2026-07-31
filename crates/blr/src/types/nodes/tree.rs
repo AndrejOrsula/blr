@@ -110,13 +110,12 @@ pub trait NodeTreeExt: NodeTreeMethods {
     /// Returns the node named `name`, or a `ValueError` listing the tree's node names.
     fn find_node(&self, py: Python, name: &str) -> Result<Node> {
         let nodes = self.nodes(py)?;
-        let bound = nodes.bind(py);
-        if let Ok(node) = bound.get_item(name) {
-            return Ok(node.extract()?);
+        if let Some(node) = nodes.get_by_key(py, name)? {
+            return Ok(node);
         }
         let mut available = Vec::new();
-        for node in bound.try_iter()? {
-            available.push(node?.getattr(intern!(py, "name"))?.extract::<String>()?);
+        for node in nodes.iter(py)? {
+            available.push(node.name(py)?);
         }
         Err(BlError::ValueError(format!(
             "node tree has no node named {name:?} (available: {available:?})"

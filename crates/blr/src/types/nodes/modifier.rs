@@ -8,6 +8,7 @@ use blr_sys::bpy::types::{
     NodeTreeInterfaceMethods, NodeTreeMethods, NodesModifier, NodesModifierBakeMethods,
     NodesModifierMethods,
 };
+use blr_sys::PyObjectBase;
 use pyo3::exceptions::PyAttributeError;
 use pyo3::types::{PyDict, PyList};
 use pyo3::{intern, prelude::*};
