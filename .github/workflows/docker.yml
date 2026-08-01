@@ -45,7 +45,7 @@ jobs:
       ## Extract metadata (tags, labels) from Git reference and GitHub events for the Docker image
       - name: Extract metadata
         id: metadata
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@v6
         with:
           images: |
             name=ghcr.io/${{ github.repository }},enable=true
@@ -53,7 +53,7 @@ jobs:
 
       ## Build and push if the workflow was triggered by a release
       - name: Build (and push on release)
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           push: ${{ github.event_name == 'release' }}
