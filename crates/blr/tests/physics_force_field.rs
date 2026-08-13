@@ -27,6 +27,20 @@ fn force_field_round_trip() {
         assert_eq!(field.strength(py).unwrap(), 5.0);
         assert!(obj.force_field(access).unwrap().is_some());
 
+        let updated = obj
+            .set_force_field(
+                access,
+                &ForceFieldSpec::default()
+                    .kind(FieldSettings_type::Force)
+                    .strength(7.0),
+            )
+            .unwrap();
+        assert!(matches!(
+            updated.r#type(py).unwrap(),
+            FieldSettings_type::Force
+        ));
+        assert_eq!(updated.strength(py).unwrap(), 7.0);
+
         obj.clear_force_field(access).unwrap();
         assert!(matches!(
             obj.force_field(access)

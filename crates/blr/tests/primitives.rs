@@ -33,6 +33,11 @@ mod tests {
             let access = session.access(py)?;
             let z = [0.0, 0.0, 0.0];
             let one = [1.0, 1.0, 1.0];
+            let data = py.import("bpy")?.getattr("data")?;
+            let objects = data.getattr("objects")?;
+            let meshes = data.getattr("meshes")?;
+            let object_count = objects.len()?;
+            let mesh_count = meshes.len()?;
 
             // Every constructor must produce a mesh object with vertices.
             let circle =
@@ -83,6 +88,8 @@ mod tests {
 
             let uv = Object::new_mesh_primitive_uv_sphere(access, 16, 8, 1.0, true, z, z, one)?;
             assert!(object_vertex_count(py, &uv)? > 0, "uv_sphere has vertices");
+            assert_eq!(objects.len()?, object_count + 9);
+            assert_eq!(meshes.len()?, mesh_count + 9);
             Ok(())
         })
     }

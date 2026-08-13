@@ -26,7 +26,11 @@ mod tests {
             let tree = GeometryNodeTree::new(access, "SimZone")?;
 
             // Zone pairing + typed round-trip back to the output node.
+            let node_count = tree.nodes(py)?.len(py)?;
+            let link_count = tree.links(py)?.len(py)?;
             let (sim_in, sim_out) = tree.add_simulation_zone(access)?;
+            assert_eq!(tree.nodes(py)?.len(py)?, node_count + 2);
+            assert_eq!(tree.links(py)?.len(py)?, link_count);
             let paired = sim_in.paired_output_node(access)?;
             assert_eq!(paired.name(py)?, sim_out.name(py)?);
 

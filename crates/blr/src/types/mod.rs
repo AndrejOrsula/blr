@@ -12,6 +12,7 @@ pub mod material;
 pub mod nodes;
 pub mod objects;
 pub mod scene;
+pub(crate) mod shading_transaction;
 pub mod temp_override;
 
 pub use armature::{Armature, Bone, BoneMethods, BoneSpec, EditBone};

@@ -14,6 +14,7 @@ use pyo3::{
 use crate::runtime::SessionAccess;
 use crate::types::temp_override::TempOverride;
 use crate::utils::pyx::{finish_with_cleanup, rna_pointer, single_object_override};
+use crate::utils::transaction::{self, RollbackRunner};
 use crate::{bpy, error::BlError, result::Result};
 
 /// Common particle-settings values bundled for [`crate::ObjectPhysicsExt::add_particle_system`].
@@ -112,21 +113,54 @@ impl ParticleSpec {
 }
 
 fn apply_particle_settings(
+    runner: &mut RollbackRunner<'_>,
     settings: &ParticleSettings,
     access: SessionAccess<'_, '_>,
     spec: &ParticleSpec,
 ) -> Result<()> {
     let py = access.raw_python();
-    settings.set_type(py, &spec.kind)?;
-    settings.set_count(py, spec.count)?;
-    settings.set_frame_start(py, spec.frame_start)?;
-    settings.set_frame_end(py, spec.frame_end)?;
-    settings.set_lifetime(py, spec.lifetime)?;
-    settings.set_emit_from(py, &spec.emit_from)?;
-    settings.set_physics_type(py, &spec.physics_type)?;
-    settings.set_hair_length(py, spec.hair_length)?;
-    settings.set_render_type(py, &spec.render_type)?;
+    runner.non_restorable_step(|| settings.set_type(py, &spec.kind).map_err(Into::into))?;
+    runner.non_restorable_step(|| settings.set_count(py, spec.count).map_err(Into::into))?;
+    runner.non_restorable_step(|| {
+        settings
+            .set_frame_start(py, spec.frame_start)
+            .map_err(Into::into)
+    })?;
+    runner.non_restorable_step(|| {
+        settings
+            .set_frame_end(py, spec.frame_end)
+            .map_err(Into::into)
+    })?;
+    runner.non_restorable_step(|| settings.set_lifetime(py, spec.lifetime).map_err(Into::into))?;
+    runner.non_restorable_step(|| {
+        settings
+            .set_emit_from(py, &spec.emit_from)
+            .map_err(Into::into)
+    })?;
+    runner.non_restorable_step(|| {
+        settings
+            .set_physics_type(py, &spec.physics_type)
+            .map_err(Into::into)
+    })?;
+    runner.non_restorable_step(|| {
+        settings
+            .set_hair_length(py, spec.hair_length)
+            .map_err(Into::into)
+    })?;
+    runner.non_restorable_step(|| {
+        settings
+            .set_render_type(py, &spec.render_type)
+            .map_err(Into::into)
+    })?;
     Ok(())
+}
+
+fn particle_operator(object: &Object, access: SessionAccess<'_, '_>, operator: &str) -> Result<()> {
+    let py = access.raw_python();
+    let overrides = single_object_override(py, object.bind(py).as_any())?;
+    let mut guard = TempOverride::new(access, &overrides)?;
+    let primary = bpy::ops_call(py, "object", operator, &PyDict::new(py)).map(|_| ());
+    finish_with_cleanup(primary, guard.close(access))
 }
 
 pub(crate) fn add_particle_system(
@@ -136,27 +170,26 @@ pub(crate) fn add_particle_system(
     spec: &ParticleSpec,
 ) -> Result<ParticleSystem> {
     let py = access.raw_python();
-    let bound = object.bind(py);
-    {
-        let overrides = single_object_override(py, bound.as_any())?;
-        let mut guard = TempOverride::new(access, &overrides)?;
-        let primary =
-            bpy::ops_call(py, "object", "particle_system_add", &PyDict::new(py)).map(|_| ());
-        finish_with_cleanup(primary, guard.close(access))?;
-    }
-    // Retrieve the newly-added system from the active slot (Blender sets it immediately).
-    let active = bound
-        .getattr(intern!(py, "particle_systems"))?
-        .getattr(intern!(py, "active"))?;
-    if active.is_none() {
-        return Err(BlError::ValueError(
-            "particle_system_add did not add a particle system".to_string(),
-        ));
-    }
-    let system: ParticleSystem = active.extract()?;
-    system.set_name(py, name)?;
-    apply_particle_settings(&system.settings(py)?, access, spec)?;
-    Ok(system)
+    transaction::run("add particle system", |runner| {
+        runner.non_restorable_step(|| particle_operator(object, access, "particle_system_add"))?;
+        // The add operator always selects the new active system. Register its inverse before
+        // resolving the typed handle so a malformed handoff is still cleaned up.
+        runner
+            .register_rollback(move || particle_operator(object, access, "particle_system_remove"));
+        let active = object
+            .bind(py)
+            .getattr(intern!(py, "particle_systems"))?
+            .getattr(intern!(py, "active"))?;
+        if active.is_none() {
+            return Err(BlError::ValueError(
+                "particle_system_add did not add a particle system".to_owned(),
+            ));
+        }
+        let system: ParticleSystem = active.extract()?;
+        runner.non_restorable_step(|| system.set_name(py, name).map_err(Into::into))?;
+        apply_particle_settings(runner, &system.settings(py)?, access, spec)?;
+        Ok(system)
+    })
 }
 
 pub(crate) fn particle_system(

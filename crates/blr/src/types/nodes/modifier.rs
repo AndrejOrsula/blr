@@ -14,7 +14,7 @@ use pyo3::types::{PyDict, PyList};
 use pyo3::{intern, prelude::*};
 
 use crate::types::TempOverride;
-use crate::utils::pyx::finish_with_cleanup;
+use crate::utils::{pyx::finish_with_cleanup, transaction};
 use crate::{bpy, error::BlError, result::Result, runtime::SessionAccess};
 
 // Re-exported (publicly) so callers can name the bake config enums without reaching into `blr_sys`,
@@ -80,6 +80,82 @@ fn tag_owner(modifier: &NodesModifier, py: Python) -> Result<()> {
         .getattr(intern!(py, "id_data"))?
         .call_method0(intern!(py, "update_tag"))?;
     Ok(())
+}
+
+/// Snapshot of every modifier-input field the setters below can change.
+struct InputSnapshot {
+    value: Py<PyAny>,
+    input_type: Option<Py<PyAny>>,
+    attribute_name: Option<Py<PyAny>>,
+}
+
+fn optional_input_attr(
+    item: &Bound<'_, PyAny>,
+    py: Python<'_>,
+    name: &str,
+) -> Result<Option<Py<PyAny>>> {
+    match item.getattr(name) {
+        Ok(value) => Ok(Some(value.unbind())),
+        Err(error) if error.is_instance_of::<PyAttributeError>(py) => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn snapshot_input(item: &Bound<'_, PyAny>, py: Python<'_>) -> Result<InputSnapshot> {
+    Ok(InputSnapshot {
+        value: item.getattr(intern!(py, "value"))?.unbind(),
+        input_type: optional_input_attr(item, py, "type")?,
+        attribute_name: optional_input_attr(item, py, "attribute_name")?,
+    })
+}
+
+/// Restores all snapshotted fields, attempting every write even if an earlier one fails.
+fn restore_input(item: &Bound<'_, PyAny>, py: Python<'_>, snapshot: InputSnapshot) -> Result<()> {
+    let mut restored = item
+        .setattr(intern!(py, "value"), snapshot.value.bind(py))
+        .map_err(Into::into);
+    if let Some(attribute_name) = snapshot.attribute_name {
+        restored = finish_with_cleanup(
+            restored,
+            item.setattr(intern!(py, "attribute_name"), attribute_name.bind(py))
+                .map_err(Into::into),
+        );
+    }
+    if let Some(input_type) = snapshot.input_type {
+        restored = finish_with_cleanup(
+            restored,
+            item.setattr(intern!(py, "type"), input_type.bind(py))
+                .map_err(Into::into),
+        );
+    }
+    restored
+}
+
+/// Runs the shared VALUE/ATTRIBUTE mutation shape. The full-state restore is registered before
+/// the first setter because a Python descriptor may mutate Blender and still return an error.
+fn run_input_mutation<'a, Prepare, Mutate, Tag, Restore>(
+    operation: &'static str,
+    has_prepare: bool,
+    prepare: Prepare,
+    mutate: Mutate,
+    tag: Tag,
+    restore: Restore,
+) -> Result<()>
+where
+    Prepare: FnOnce() -> Result<()>,
+    Mutate: FnOnce() -> Result<()>,
+    Tag: FnOnce() -> Result<()>,
+    Restore: FnOnce() -> Result<()> + 'a,
+{
+    transaction::run(operation, |runner| {
+        runner.register_rollback(restore);
+        if has_prepare {
+            runner.non_restorable_step(prepare)?;
+        }
+        runner.non_restorable_step(mutate)?;
+        runner.step(tag)?;
+        Ok(())
+    })
 }
 
 /// Runs `bpy.context.view_layer.update()` so the modifier's `bakes` collection is populated/synced
@@ -222,25 +298,23 @@ impl NodesModifierExt for NodesModifier {
         // (Object/Material/Collection/Image/String/Menu) have no attribute mode and therefore no
         // `type` attribute. Only force VALUE mode when the toggle exists — reading it
         // unconditionally would spuriously fail for a reference input.
-        let previous_type = match item.getattr(intern!(py, "type")) {
-            Ok(previous_type) => Some(previous_type),
-            Err(err) if err.is_instance_of::<PyAttributeError>(py) => None,
-            Err(err) => return Err(err.into()),
-        };
-        let previous_attribute = item.getattr(intern!(py, "attribute_name")).ok();
-        if previous_type.is_some() {
-            item.setattr(intern!(py, "type"), "VALUE")?;
-        }
-        if let Err(err) = item.setattr(intern!(py, "value"), value) {
-            if let Some(previous_type) = &previous_type {
-                let _ = item.setattr(intern!(py, "type"), previous_type);
-            }
-            if let Some(previous_attribute) = previous_attribute {
-                let _ = item.setattr(intern!(py, "attribute_name"), &previous_attribute);
-            }
-            return Err(err.into());
-        }
-        tag_owner(self, py)
+        let snapshot = snapshot_input(&item, py)?;
+        let has_type = snapshot.input_type.is_some();
+        let rollback_item = item.clone();
+        run_input_mutation(
+            "set geometry-nodes modifier input value",
+            has_type,
+            || {
+                item.setattr(intern!(py, "type"), "VALUE")
+                    .map_err(Into::into)
+            },
+            || {
+                item.setattr(intern!(py, "value"), value)
+                    .map_err(Into::into)
+            },
+            || tag_owner(self, py),
+            move || restore_input(&rollback_item, py, snapshot),
+        )
     }
 
     fn input_value<'py, V: for<'a> FromPyObject<'a, 'py>>(
@@ -265,9 +339,27 @@ impl NodesModifierExt for NodesModifier {
     ) -> Result<()> {
         let py = access.raw_python();
         let item = input_item(self, py, key)?;
-        item.setattr(intern!(py, "type"), "ATTRIBUTE")?;
-        item.setattr(intern!(py, "attribute_name"), attribute_name)?;
-        tag_owner(self, py)
+        let snapshot = snapshot_input(&item, py)?;
+        if snapshot.input_type.is_none() || snapshot.attribute_name.is_none() {
+            return Err(BlError::ValueError(format!(
+                "geometry-nodes modifier input {key:?} does not support attribute mode"
+            )));
+        }
+        let rollback_item = item.clone();
+        run_input_mutation(
+            "set geometry-nodes modifier input attribute",
+            true,
+            || {
+                item.setattr(intern!(py, "type"), "ATTRIBUTE")
+                    .map_err(Into::into)
+            },
+            || {
+                item.setattr(intern!(py, "attribute_name"), attribute_name)
+                    .map_err(Into::into)
+            },
+            || tag_owner(self, py),
+            move || restore_input(&rollback_item, py, snapshot),
+        )
     }
 
     fn input_uses_attribute(&self, access: SessionAccess<'_, '_>, key: &str) -> Result<bool> {
@@ -356,5 +448,171 @@ impl NodesModifierExt for NodesModifier {
         let mut guard = TempOverride::new(access, &overrides)?;
         let primary = sim_op(py, "simulation_nodes_cache_delete");
         finish_with_cleanup(primary, guard.close(access))
+    }
+}
+
+#[cfg(test)]
+mod transaction_tests {
+    use super::*;
+    use std::{cell::RefCell, rc::Rc};
+
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    struct RecordingInput {
+        input_type: Option<&'static str>,
+        value: i32,
+        attribute_name: Option<&'static str>,
+    }
+
+    #[derive(Default)]
+    struct FailureControl {
+        attempt: usize,
+        fail_at: Option<usize>,
+        rollback_order: Vec<&'static str>,
+    }
+
+    fn attempted_step(control: &Rc<RefCell<FailureControl>>, apply: impl FnOnce()) -> Result<()> {
+        let attempt = control.borrow().attempt;
+        control.borrow_mut().attempt += 1;
+        apply();
+        if control.borrow().fail_at == Some(attempt) {
+            Err(BlError::ValueError(format!("step {attempt} failed")))
+        } else {
+            Ok(())
+        }
+    }
+
+    fn messages(error: &BlError, output: &mut Vec<String>) {
+        match error {
+            BlError::PrimaryAndCleanup { primary, cleanup } => {
+                messages(primary, output);
+                messages(cleanup, output);
+            }
+            other => output.push(other.to_string()),
+        }
+    }
+
+    #[test]
+    fn value_plan_restores_field_and_reference_inputs_at_every_failure() {
+        for (has_type, steps) in [(true, 3), (false, 2)] {
+            for fail_at in 0..steps {
+                let before = RecordingInput {
+                    input_type: has_type.then_some("ATTRIBUTE"),
+                    value: 7,
+                    attribute_name: has_type.then_some("old"),
+                };
+                let state = Rc::new(RefCell::new(before.clone()));
+                let control = Rc::new(RefCell::new(FailureControl {
+                    fail_at: Some(fail_at),
+                    ..FailureControl::default()
+                }));
+
+                let prepare_state = Rc::clone(&state);
+                let prepare_control = Rc::clone(&control);
+                let value_state = Rc::clone(&state);
+                let value_control = Rc::clone(&control);
+                let tag_control = Rc::clone(&control);
+                let rollback_state = Rc::clone(&state);
+                let rollback_control = Rc::clone(&control);
+                let rollback_snapshot = before.clone();
+                let result = run_input_mutation(
+                    "record value input",
+                    has_type,
+                    move || {
+                        attempted_step(&prepare_control, || {
+                            prepare_state.borrow_mut().input_type = Some("VALUE");
+                        })
+                    },
+                    move || {
+                        attempted_step(&value_control, || {
+                            value_state.borrow_mut().value = 99;
+                        })
+                    },
+                    move || attempted_step(&tag_control, || {}),
+                    move || {
+                        rollback_control.borrow_mut().rollback_order.push("restore");
+                        *rollback_state.borrow_mut() = rollback_snapshot;
+                        Ok(())
+                    },
+                );
+
+                assert!(result.is_err(), "failure {fail_at} must fail");
+                assert_eq!(*state.borrow(), before, "failure {fail_at}");
+                assert_eq!(control.borrow().rollback_order, ["restore"]);
+            }
+        }
+    }
+
+    #[test]
+    fn attribute_plan_restores_exact_state_at_every_failure() {
+        for fail_at in 0..3 {
+            let before = RecordingInput {
+                input_type: Some("VALUE"),
+                value: 7,
+                attribute_name: Some("old"),
+            };
+            let state = Rc::new(RefCell::new(before.clone()));
+            let control = Rc::new(RefCell::new(FailureControl {
+                fail_at: Some(fail_at),
+                ..FailureControl::default()
+            }));
+            let prepare_state = Rc::clone(&state);
+            let prepare_control = Rc::clone(&control);
+            let attribute_state = Rc::clone(&state);
+            let attribute_control = Rc::clone(&control);
+            let tag_control = Rc::clone(&control);
+            let rollback_state = Rc::clone(&state);
+            let rollback_control = Rc::clone(&control);
+            let rollback_snapshot = before.clone();
+
+            let result = run_input_mutation(
+                "record attribute input",
+                true,
+                move || {
+                    attempted_step(&prepare_control, || {
+                        prepare_state.borrow_mut().input_type = Some("ATTRIBUTE");
+                    })
+                },
+                move || {
+                    attempted_step(&attribute_control, || {
+                        attribute_state.borrow_mut().attribute_name = Some("new");
+                    })
+                },
+                move || attempted_step(&tag_control, || {}),
+                move || {
+                    rollback_control.borrow_mut().rollback_order.push("restore");
+                    *rollback_state.borrow_mut() = rollback_snapshot;
+                    Ok(())
+                },
+            );
+
+            assert!(result.is_err(), "failure {fail_at} must fail");
+            assert_eq!(*state.borrow(), before, "failure {fail_at}");
+            assert_eq!(control.borrow().rollback_order, ["restore"]);
+        }
+    }
+
+    #[test]
+    fn input_plan_preserves_every_restore_error() {
+        let error = run_input_mutation(
+            "record input",
+            true,
+            || Ok(()),
+            || Err(BlError::ValueError("value failed".to_owned())),
+            || Ok(()),
+            || {
+                finish_with_cleanup(
+                    Err(BlError::ValueError("restore value failed".to_owned())),
+                    Err(BlError::ValueError("restore type failed".to_owned())),
+                )
+            },
+        )
+        .expect_err("mutation must fail");
+
+        let mut diagnostics = Vec::new();
+        messages(&error, &mut diagnostics);
+        assert_eq!(diagnostics.len(), 3);
+        assert!(diagnostics[0].contains("value failed"));
+        assert!(diagnostics[1].contains("restore value failed"));
+        assert!(diagnostics[2].contains("restore type failed"));
     }
 }

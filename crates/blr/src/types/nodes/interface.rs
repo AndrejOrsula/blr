@@ -21,6 +21,7 @@ use pyo3::types::PyDict;
 use pyo3::{intern, prelude::*};
 
 use crate::types::nodes::bl_idname;
+use crate::utils::transaction;
 use crate::{error::BlError, result::Result, runtime::SessionAccess};
 
 /// Calls bpy's `interface.new_socket` via kwargs — the generated binding requires the optional
@@ -96,9 +97,27 @@ impl NodeTreeInterfaceExt for NodeTreeInterface {
                     .to_string(),
             ));
         }
-        let input = new_socket(self, py, "Geometry", "INPUT", "NodeSocketGeometry")?;
-        let output = new_socket(self, py, "Geometry", "OUTPUT", "NodeSocketGeometry")?;
-        Ok((input, output))
+        transaction::run("add geometry node interface I/O", |runner| {
+            let input = runner.non_restorable_step(|| {
+                new_socket(self, py, "Geometry", "INPUT", "NodeSocketGeometry")
+            })?;
+            let rollback_input = input.clone_ref(py);
+            runner.register_rollback(move || {
+                self.remove(py, rollback_input.as_ref(), false)?;
+                Ok(())
+            });
+
+            let output = runner.non_restorable_step(|| {
+                new_socket(self, py, "Geometry", "OUTPUT", "NodeSocketGeometry")
+            })?;
+            let rollback_output = output.clone_ref(py);
+            runner.register_rollback(move || {
+                self.remove(py, rollback_output.as_ref(), false)?;
+                Ok(())
+            });
+
+            Ok((input, output))
+        })
     }
 }
 
@@ -132,8 +151,25 @@ impl NodeTreeInterfaceSocketExt for NodeTreeInterfaceSocket {
         default_name: &str,
     ) -> Result<()> {
         let py = access.raw_python();
-        self.set_attribute_domain(py, domain)?;
-        self.set_default_attribute_name(py, default_name)?;
-        Ok(())
+        let previous_domain = self.attribute_domain(py)?;
+        let previous_default_name = self.default_attribute_name(py)?;
+
+        transaction::run("configure node interface attribute", |runner| {
+            runner.step(|| self.set_attribute_domain(py, domain).map_err(Into::into))?;
+            runner.register_rollback(move || {
+                self.set_attribute_domain(py, &previous_domain)?;
+                Ok(())
+            });
+
+            runner.step(|| {
+                self.set_default_attribute_name(py, default_name)
+                    .map_err(Into::into)
+            })?;
+            runner.register_rollback(move || {
+                self.set_default_attribute_name(py, &previous_default_name)?;
+                Ok(())
+            });
+            Ok(())
+        })
     }
 }

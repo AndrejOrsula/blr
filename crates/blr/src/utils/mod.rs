@@ -8,4 +8,5 @@ pub(crate) mod pyx;
 pub mod requirements;
 pub mod result;
 pub mod thread_safety;
+pub(crate) mod transaction;
 pub mod version;

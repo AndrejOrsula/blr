@@ -68,7 +68,18 @@ mod tests {
             let png = std::env::temp_dir().join("blr_shader_seed.png");
             let png = png.to_str().expect("temp path is UTF-8");
             seed_png(py, png)?;
+            let images = py
+                .import(intern!(py, "bpy"))?
+                .getattr(intern!(py, "data"))?
+                .getattr(intern!(py, "images"))?;
+            let material_tree = material.shader_node_tree(access)?;
+            let image_count = images.len()?;
+            let node_count = material_tree.nodes(py)?.len(py)?;
+            let link_count = material_tree.links(py)?.len(py)?;
             material.set_base_color_texture(access, &PathBuf::from(png))?;
+            assert_eq!(images.len()?, image_count + 1);
+            assert_eq!(material_tree.nodes(py)?.len(py)?, node_count + 1);
+            assert_eq!(material_tree.links(py)?.len(py)?, link_count + 1);
             assert!(
                 bsdf.input(access, "Base Color")?.is_linked(py)?,
                 "Base Color input linked after texture"
@@ -79,7 +90,13 @@ mod tests {
                 .find_node_of::<ShaderNodeTexImage>(access)?;
 
             // Normal map: adds TexImage + NormalMap and links to the Normal input.
+            let image_count = images.len()?;
+            let node_count = material_tree.nodes(py)?.len(py)?;
+            let link_count = material_tree.links(py)?.len(py)?;
             material.set_normal_map(access, &PathBuf::from(png))?;
+            assert_eq!(images.len()?, image_count + 1);
+            assert_eq!(material_tree.nodes(py)?.len(py)?, node_count + 2);
+            assert_eq!(material_tree.links(py)?.len(py)?, link_count + 2);
             assert!(
                 bsdf.input(access, "Normal")?.is_linked(py)?,
                 "Normal input linked after normal map"
@@ -105,7 +122,14 @@ mod tests {
                 (strength - 2.0).abs() < 1e-6,
                 "world background strength round-trip (got {strength})"
             );
+            let world_tree = world.shader_node_tree(access)?;
+            let image_count = images.len()?;
+            let node_count = world_tree.nodes(py)?.len(py)?;
+            let link_count = world_tree.links(py)?.len(py)?;
             world.set_environment_texture(access, &PathBuf::from(png))?;
+            assert_eq!(images.len()?, image_count + 1);
+            assert_eq!(world_tree.nodes(py)?.len(py)?, node_count + 1);
+            assert_eq!(world_tree.links(py)?.len(py)?, link_count + 1);
             assert!(
                 background.input(access, "Color")?.is_linked(py)?,
                 "world Background Color linked after environment texture"
@@ -159,7 +183,13 @@ mod tests {
 
             // Roughness texture: image loaded as Non-Color data, linked to the Roughness input.
             let rough_mat = Material::new(access, "Rough")?;
+            let images = py
+                .import(intern!(py, "bpy"))?
+                .getattr(intern!(py, "data"))?
+                .getattr(intern!(py, "images"))?;
+            let image_count = images.len()?;
             rough_mat.set_roughness_texture(access, &PathBuf::from(rough_png))?;
+            assert_eq!(images.len()?, image_count + 1);
             let rough_tree = rough_mat.shader_node_tree(access)?;
             assert!(
                 rough_tree

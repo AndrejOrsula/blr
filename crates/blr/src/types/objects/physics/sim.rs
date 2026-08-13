@@ -3,16 +3,18 @@
 //! (`ObjectMethods::collision` / `soft_body`, `None` until the modifier is added).
 use blr_sys::bpy::types::{
     ClothModifierMethods, ClothSettings, ClothSettingsMethods, CollisionSettings,
-    CollisionSettingsMethods, ModifierMethods, Modifier_type, Object, ObjectMethods,
+    CollisionSettingsMethods, Modifier, ModifierMethods, Modifier_type, Object, ObjectMethods,
     SoftBodySettings, SoftBodySettingsMethods,
 };
-use blr_sys::PyObjectBase;
+use blr_sys::{PyObjectBase, PyTypeMarker};
 use pyo3::{intern, types::PyAnyMethods};
 
 use crate::runtime::SessionAccess;
 use crate::types::objects::modifier::ModifierExt;
 use crate::types::objects::object::ObjectExt;
 use crate::{error::BlError, result::Result};
+
+use super::transactional::configure_created;
 
 /// Common cloth settings.
 #[derive(Clone, Debug)]
@@ -273,17 +275,55 @@ pub(crate) fn enable_cloth(
     spec: &ClothSpec,
 ) -> Result<ClothSettings> {
     let py = access.raw_python();
-    let modifier = object.add_modifier(access, Modifier_type::Cloth)?;
-    let settings = modifier.as_cloth(access)?.settings(py)?;
-    settings.set_quality(py, spec.quality)?;
-    settings.set_mass(py, spec.mass)?;
-    settings.set_air_damping(py, spec.air_damping)?;
-    settings.set_tension_stiffness(py, spec.tension_stiffness)?;
-    settings.set_compression_stiffness(py, spec.compression_stiffness)?;
-    settings.set_shear_stiffness(py, spec.shear_stiffness)?;
-    settings.set_bending_stiffness(py, spec.bending_stiffness)?;
-    settings.set_use_pressure(py, spec.use_pressure)?;
-    settings.set_pin_stiffness(py, spec.pin_stiffness)?;
+    let (_, settings) = configure_created(
+        "enable cloth physics",
+        |runner| runner.non_restorable_step(|| object.add_modifier(access, Modifier_type::Cloth)),
+        |modifier: &Modifier| modifier.clone_ref(py),
+        |modifier| object.remove_modifier(access, &modifier),
+        |runner, modifier| {
+            let settings = modifier.as_cloth(access)?.settings(py)?;
+            runner.non_restorable_step(|| {
+                settings.set_quality(py, spec.quality).map_err(Into::into)
+            })?;
+            runner.non_restorable_step(|| settings.set_mass(py, spec.mass).map_err(Into::into))?;
+            runner.non_restorable_step(|| {
+                settings
+                    .set_air_damping(py, spec.air_damping)
+                    .map_err(Into::into)
+            })?;
+            runner.non_restorable_step(|| {
+                settings
+                    .set_tension_stiffness(py, spec.tension_stiffness)
+                    .map_err(Into::into)
+            })?;
+            runner.non_restorable_step(|| {
+                settings
+                    .set_compression_stiffness(py, spec.compression_stiffness)
+                    .map_err(Into::into)
+            })?;
+            runner.non_restorable_step(|| {
+                settings
+                    .set_shear_stiffness(py, spec.shear_stiffness)
+                    .map_err(Into::into)
+            })?;
+            runner.non_restorable_step(|| {
+                settings
+                    .set_bending_stiffness(py, spec.bending_stiffness)
+                    .map_err(Into::into)
+            })?;
+            runner.non_restorable_step(|| {
+                settings
+                    .set_use_pressure(py, spec.use_pressure)
+                    .map_err(Into::into)
+            })?;
+            runner.non_restorable_step(|| {
+                settings
+                    .set_pin_stiffness(py, spec.pin_stiffness)
+                    .map_err(Into::into)
+            })?;
+            Ok(settings)
+        },
+    )?;
     Ok(settings)
 }
 
@@ -306,17 +346,50 @@ pub(crate) fn enable_collision(
     spec: &CollisionSpec,
 ) -> Result<CollisionSettings> {
     let py = access.raw_python();
-    object.add_modifier(access, Modifier_type::Collision)?;
-    let settings = collision_settings(object, access)?.ok_or_else(|| {
-        BlError::ValueError("collision modifier did not create settings".to_string())
-    })?;
-    settings.set_use(py, spec.enabled)?;
-    settings.set_damping(py, spec.damping)?;
-    settings.set_thickness_outer(py, spec.thickness_outer)?;
-    settings.set_thickness_inner(py, spec.thickness_inner)?;
-    settings.set_cloth_friction(py, spec.cloth_friction)?;
-    settings.set_stickiness(py, spec.stickiness)?;
-    settings.set_permeability(py, spec.permeability)?;
+    let (_, settings) = configure_created(
+        "enable collision physics",
+        |runner| {
+            runner.non_restorable_step(|| object.add_modifier(access, Modifier_type::Collision))
+        },
+        |modifier: &Modifier| modifier.clone_ref(py),
+        |modifier| object.remove_modifier(access, &modifier),
+        |runner, _| {
+            let settings = collision_settings(object, access)?.ok_or_else(|| {
+                BlError::ValueError("collision modifier did not create settings".to_owned())
+            })?;
+            runner
+                .non_restorable_step(|| settings.set_use(py, spec.enabled).map_err(Into::into))?;
+            runner.non_restorable_step(|| {
+                settings.set_damping(py, spec.damping).map_err(Into::into)
+            })?;
+            runner.non_restorable_step(|| {
+                settings
+                    .set_thickness_outer(py, spec.thickness_outer)
+                    .map_err(Into::into)
+            })?;
+            runner.non_restorable_step(|| {
+                settings
+                    .set_thickness_inner(py, spec.thickness_inner)
+                    .map_err(Into::into)
+            })?;
+            runner.non_restorable_step(|| {
+                settings
+                    .set_cloth_friction(py, spec.cloth_friction)
+                    .map_err(Into::into)
+            })?;
+            runner.non_restorable_step(|| {
+                settings
+                    .set_stickiness(py, spec.stickiness)
+                    .map_err(Into::into)
+            })?;
+            runner.non_restorable_step(|| {
+                settings
+                    .set_permeability(py, spec.permeability)
+                    .map_err(Into::into)
+            })?;
+            Ok(settings)
+        },
+    )?;
     Ok(settings)
 }
 
@@ -338,20 +411,47 @@ pub(crate) fn enable_soft_body(
     spec: &SoftBodySpec,
 ) -> Result<SoftBodySettings> {
     let py = access.raw_python();
-    object.add_modifier(access, Modifier_type::SoftBody)?;
-    let settings = soft_body_settings(object, access)?.ok_or_else(|| {
-        BlError::ValueError("soft-body modifier did not create settings".to_string())
-    })?;
-    settings.set_friction(py, spec.friction)?;
-    settings.set_mass(py, spec.mass)?;
-    settings.set_speed(py, spec.speed)?;
-    settings.set_goal_default(py, spec.goal_default)?;
-    settings.set_goal_spring(py, spec.goal_spring)?;
-    settings.set_pull(py, spec.pull)?;
-    settings.set_push(py, spec.push)?;
-    settings.set_bend(py, spec.bend)?;
-    settings.set_use_goal(py, spec.use_goal)?;
-    settings.set_use_edges(py, spec.use_edges)?;
+    let (_, settings) = configure_created(
+        "enable soft-body physics",
+        |runner| {
+            runner.non_restorable_step(|| object.add_modifier(access, Modifier_type::SoftBody))
+        },
+        |modifier: &Modifier| modifier.clone_ref(py),
+        |modifier| object.remove_modifier(access, &modifier),
+        |runner, _| {
+            let settings = soft_body_settings(object, access)?.ok_or_else(|| {
+                BlError::ValueError("soft-body modifier did not create settings".to_owned())
+            })?;
+            runner.non_restorable_step(|| {
+                settings.set_friction(py, spec.friction).map_err(Into::into)
+            })?;
+            runner.non_restorable_step(|| settings.set_mass(py, spec.mass).map_err(Into::into))?;
+            runner
+                .non_restorable_step(|| settings.set_speed(py, spec.speed).map_err(Into::into))?;
+            runner.non_restorable_step(|| {
+                settings
+                    .set_goal_default(py, spec.goal_default)
+                    .map_err(Into::into)
+            })?;
+            runner.non_restorable_step(|| {
+                settings
+                    .set_goal_spring(py, spec.goal_spring)
+                    .map_err(Into::into)
+            })?;
+            runner.non_restorable_step(|| settings.set_pull(py, spec.pull).map_err(Into::into))?;
+            runner.non_restorable_step(|| settings.set_push(py, spec.push).map_err(Into::into))?;
+            runner.non_restorable_step(|| settings.set_bend(py, spec.bend).map_err(Into::into))?;
+            runner.non_restorable_step(|| {
+                settings.set_use_goal(py, spec.use_goal).map_err(Into::into)
+            })?;
+            runner.non_restorable_step(|| {
+                settings
+                    .set_use_edges(py, spec.use_edges)
+                    .map_err(Into::into)
+            })?;
+            Ok(settings)
+        },
+    )?;
     Ok(settings)
 }
 

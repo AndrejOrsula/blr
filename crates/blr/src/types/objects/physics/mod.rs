@@ -10,6 +10,7 @@ mod force_field;
 mod particles;
 mod rigid_body;
 mod sim;
+mod transactional;
 
 pub use fluid::{FluidDomainSpec, FluidEffectorSpec, FluidFlowSpec};
 pub use force_field::ForceFieldSpec;

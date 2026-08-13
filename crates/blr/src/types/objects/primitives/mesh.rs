@@ -1,6 +1,7 @@
 //! Mesh primitive constructors (ergonomics over `bpy.ops.mesh.primitive_*_add`).
 #![allow(clippy::too_many_arguments)]
 use crate::runtime::SessionAccess;
+use crate::types::objects::creation::operator_created_object;
 use crate::{
     bpy,
     enums::Alignment,
@@ -19,11 +20,6 @@ macro_rules! kw {
         $( dict.set_item(intern!($py, $key), $value)?; )*
         dict
     }};
-}
-
-fn active_object_required(access: SessionAccess<'_, '_>) -> Result<Object> {
-    <Object as ObjectExt>::try_from_active(access)?
-        .ok_or_else(|| BlError::ValueError("There is no active object".to_string()))
 }
 
 /// Constructs new objects from mesh primitives (each leaves the new object active).
@@ -157,8 +153,7 @@ impl ObjectPrimitivesExt for Object {
             "calc_uvs": calc_uvs, "enter_editmode": false, "align": Alignment::World,
             "location": location, "rotation": rotation, "scale": scale,
         });
-        bpy::ops_call(py, "mesh", "primitive_circle_add", &kwargs)?;
-        active_object_required(access)
+        operator_created_object(access, "mesh", "primitive_circle_add", &kwargs)
     }
 
     fn new_mesh_primitive_cone(
@@ -180,8 +175,7 @@ impl ObjectPrimitivesExt for Object {
             "end_fill_type": end_fill_type, "calc_uvs": calc_uvs, "enter_editmode": false,
             "align": Alignment::World, "location": location, "rotation": rotation, "scale": scale,
         });
-        bpy::ops_call(py, "mesh", "primitive_cone_add", &kwargs)?;
-        active_object_required(access)
+        operator_created_object(access, "mesh", "primitive_cone_add", &kwargs)
     }
 
     fn new_mesh_primitive_cube(
@@ -198,8 +192,7 @@ impl ObjectPrimitivesExt for Object {
             "size": size, "calc_uvs": calc_uvs, "enter_editmode": false,
             "align": Alignment::World, "location": location, "rotation": rotation, "scale": scale,
         });
-        bpy::ops_call(py, "mesh", "primitive_cube_add", &kwargs)?;
-        active_object_required(access)
+        operator_created_object(access, "mesh", "primitive_cube_add", &kwargs)
     }
 
     fn new_mesh_primitive_cylinder(
@@ -220,8 +213,7 @@ impl ObjectPrimitivesExt for Object {
             "calc_uvs": calc_uvs, "enter_editmode": false, "align": Alignment::World,
             "location": location, "rotation": rotation, "scale": scale,
         });
-        bpy::ops_call(py, "mesh", "primitive_cylinder_add", &kwargs)?;
-        active_object_required(access)
+        operator_created_object(access, "mesh", "primitive_cylinder_add", &kwargs)
     }
 
     fn new_mesh_primitive_grid(
@@ -241,8 +233,7 @@ impl ObjectPrimitivesExt for Object {
             "calc_uvs": calc_uvs, "enter_editmode": false, "align": Alignment::World,
             "location": location, "rotation": rotation, "scale": scale,
         });
-        bpy::ops_call(py, "mesh", "primitive_grid_add", &kwargs)?;
-        active_object_required(access)
+        operator_created_object(access, "mesh", "primitive_grid_add", &kwargs)
     }
 
     fn new_mesh_primitive_ico_sphere(
@@ -261,8 +252,7 @@ impl ObjectPrimitivesExt for Object {
             "enter_editmode": false, "align": Alignment::World,
             "location": location, "rotation": rotation, "scale": scale,
         });
-        bpy::ops_call(py, "mesh", "primitive_ico_sphere_add", &kwargs)?;
-        active_object_required(access)
+        operator_created_object(access, "mesh", "primitive_ico_sphere_add", &kwargs)
     }
 
     fn new_mesh_primitive_monkey(
@@ -279,8 +269,7 @@ impl ObjectPrimitivesExt for Object {
             "size": size, "calc_uvs": calc_uvs, "enter_editmode": false,
             "align": Alignment::World, "location": location, "rotation": rotation, "scale": scale,
         });
-        bpy::ops_call(py, "mesh", "primitive_monkey_add", &kwargs)?;
-        active_object_required(access)
+        operator_created_object(access, "mesh", "primitive_monkey_add", &kwargs)
     }
 
     fn new_mesh_primitive_plane(
@@ -297,8 +286,7 @@ impl ObjectPrimitivesExt for Object {
             "size": size, "calc_uvs": calc_uvs, "enter_editmode": false,
             "align": Alignment::World, "location": location, "rotation": rotation, "scale": scale,
         });
-        bpy::ops_call(py, "mesh", "primitive_plane_add", &kwargs)?;
-        active_object_required(access)
+        operator_created_object(access, "mesh", "primitive_plane_add", &kwargs)
     }
 
     fn new_mesh_primitive_torus(
@@ -323,8 +311,7 @@ impl ObjectPrimitivesExt for Object {
             "abso_major_rad": abso_major_rad, "abso_minor_rad": abso_minor_rad,
             "generate_uvs": generate_uvs,
         });
-        bpy::ops_call(py, "mesh", "primitive_torus_add", &kwargs)?;
-        active_object_required(access)
+        operator_created_object(access, "mesh", "primitive_torus_add", &kwargs)
     }
 
     fn new_mesh_primitive_uv_sphere(
@@ -344,8 +331,7 @@ impl ObjectPrimitivesExt for Object {
             "enter_editmode": false, "align": Alignment::World,
             "location": location, "rotation": rotation, "scale": scale,
         });
-        bpy::ops_call(py, "mesh", "primitive_uv_sphere_add", &kwargs)?;
-        active_object_required(access)
+        operator_created_object(access, "mesh", "primitive_uv_sphere_add", &kwargs)
     }
 }
 

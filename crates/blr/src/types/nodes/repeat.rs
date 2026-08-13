@@ -47,11 +47,12 @@ use super::items::{
     NodeItemCollection, NodeItemKey, SocketItemType,
 };
 use super::tree::NodeTreeExt;
+use crate::utils::transaction;
 use crate::{error::BlError, result::Result, runtime::SessionAccess};
 use blr_sys::bpy::types::{
     GeometryNodeRepeatInputMethods, GeometryNodeRepeatOutputMethods, NodeTreeMethods,
 };
-use blr_sys::PyObjectBase;
+use blr_sys::{PyObjectBase, PyTypeMarker};
 
 // Re-exported (publicly) so callers can name the node/item types via `blr::types::...`.
 pub use blr_sys::bpy::types::{GeometryNodeRepeatInput, GeometryNodeRepeatOutput};
@@ -77,19 +78,30 @@ impl<T: NodeTreeMethods> NodeTreeRepeatExt for T {
         access: SessionAccess<'_, '_>,
     ) -> Result<(GeometryNodeRepeatInput, GeometryNodeRepeatOutput)> {
         let py = access.raw_python();
-        let input: GeometryNodeRepeatInput = self.add_node(access)?;
-        let output: GeometryNodeRepeatOutput = self.add_node(access)?;
-        if !input.pair_with_output(py, output.as_ref())? {
-            // Pairing declined: remove both freshly added nodes so the failure leaves the tree
-            // unchanged (best-effort; the pairing decline is the meaningful error).
-            let _ = self.remove_node(access, output.as_ref());
-            let _ = self.remove_node(access, input.as_ref());
-            return Err(BlError::ValueError(
-                "pairing GeometryNodeRepeatInput with GeometryNodeRepeatOutput was declined"
-                    .to_string(),
-            ));
-        }
-        Ok((input, output))
+        transaction::run("add repeat zone", |runner| {
+            let input: GeometryNodeRepeatInput =
+                runner.non_restorable_step(|| self.add_node(access))?;
+            let rollback_input = input.clone_ref(py);
+            runner.register_rollback(move || self.remove_node(access, rollback_input.as_ref()));
+
+            let output: GeometryNodeRepeatOutput =
+                runner.non_restorable_step(|| self.add_node(access))?;
+            let rollback_output = output.clone_ref(py);
+            runner.register_rollback(move || self.remove_node(access, rollback_output.as_ref()));
+
+            let paired = runner.non_restorable_step(|| {
+                input
+                    .pair_with_output(py, output.as_ref())
+                    .map_err(Into::into)
+            })?;
+            if !paired {
+                return Err(BlError::ValueError(
+                    "pairing GeometryNodeRepeatInput with GeometryNodeRepeatOutput was declined"
+                        .to_string(),
+                ));
+            }
+            Ok((input, output))
+        })
     }
 }
 

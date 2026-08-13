@@ -5,13 +5,14 @@
 //! [`SceneExt::ensure_world`](super::scene_ext::SceneExt::ensure_world). The Background node is
 //! located by kind (`ShaderNodeBackground`) via
 //! [`find_node_of`](crate::types::nodes::NodeTreeExt::find_node_of).
-use crate::types::nodes::{NodeExt, NodeTreeExt};
-use crate::{error::BlError, result::Result, runtime::SessionAccess};
-use blr_sys::bpy::types::{
-    ShaderNodeBackground, ShaderNodeTexEnvironment, ShaderNodeTree, World, WorldMethods,
+use crate::types::{
+    nodes::{NodeExt, NodeTreeExt},
+    shading_transaction::{install_texture, TexturePlan},
 };
+use crate::{error::BlError, result::Result, runtime::SessionAccess};
+use blr_sys::bpy::types::{Node, ShaderNodeBackground, ShaderNodeTree, World, WorldMethods};
 use blr_sys::PyObjectBase;
-use pyo3::{intern, prelude::*};
+use pyo3::prelude::*;
 use std::path::Path;
 
 /// Ergonomic extension methods for the generated [`World`] newtype.
@@ -67,27 +68,14 @@ impl WorldExt for World {
         image_path: &Path,
     ) -> Result<()> {
         let py = access.raw_python();
-        let path = image_path.to_str().ok_or_else(|| {
-            BlError::ValueError(format!(
-                "Environment texture path is not valid UTF-8: {}",
-                image_path.display()
-            ))
-        })?;
         let tree = self.shader_node_tree(access)?;
         // Intentionally NOT `check_existing=true`: image colorspace is assigned per role (see
         // `material.rs`'s `load_image`), so reusing one datablock for a path already loaded in a
         // different role would let a later "Non-Color" assignment corrupt an earlier sRGB texture
         // that shares the path. Distinct datablocks are required for correctness; safe role-aware
         // reuse is a tracked future enhancement.
-        let image = py
-            .import(intern!(py, "bpy"))?
-            .getattr(intern!(py, "data"))?
-            .getattr(intern!(py, "images"))?
-            .call_method1(intern!(py, "load"), (path,))?;
-        let environment = tree.add_node::<ShaderNodeTexEnvironment>(access)?;
-        environment.bind(py).setattr(intern!(py, "image"), &image)?;
         let background = tree.find_node_of::<ShaderNodeBackground>(access)?;
-        tree.link(access, &environment, "Color", &background, "Color")?;
-        Ok(())
+        let target: Node = background.bind(py).extract()?;
+        install_texture(access, &tree, target, image_path, TexturePlan::Environment)
     }
 }

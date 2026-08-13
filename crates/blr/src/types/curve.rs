@@ -3,10 +3,10 @@
 //! Thin extension traits for the multi-step operations (create a data-block, build splines, make a
 //! scene object); scalar properties come from the generated `CurveMethods`/`TextCurveMethods`
 //! traits, so bring those into scope (e.g. via the prelude) to set `bevel_depth`, `body`, etc.
-use crate::{error::BlError, result::Result, runtime::SessionAccess};
+use crate::{error::BlError, result::Result, runtime::SessionAccess, utils::transaction};
 use blr_sys::bpy::types::Object;
-use blr_sys::PyObjectBase;
-use pyo3::{intern, prelude::*};
+use blr_sys::{PyObjectBase, PyTypeMarker};
+use pyo3::{intern, prelude::*, types::PyDict};
 
 // Re-exported so callers can name the types via `blr::Curve` etc.; the `pub use` also brings them
 // into scope for the `impl` targets below.
@@ -32,17 +32,351 @@ fn object_from_data<'py>(
 ) -> Result<Object> {
     let py = access.raw_python();
     let bpy = py.import(intern!(py, "bpy"))?;
-    let object: Object = bpy
+    let objects = bpy
         .getattr(intern!(py, "data"))?
-        .getattr(intern!(py, "objects"))?
-        .call_method1(intern!(py, "new"), (name, data))?
-        .extract()?;
-    bpy.getattr(intern!(py, "context"))?
+        .getattr(intern!(py, "objects"))?;
+    let scene_objects = bpy
+        .getattr(intern!(py, "context"))?
         .getattr(intern!(py, "scene"))?
         .getattr(intern!(py, "collection"))?
-        .getattr(intern!(py, "objects"))?
-        .call_method1(intern!(py, "link"), (object.bind(py),))?;
-    Ok(object)
+        .getattr(intern!(py, "objects"))?;
+    transaction::run("create linked curve object", |runner| {
+        let object: Object = runner.non_restorable_step(|| {
+            Ok(objects
+                .call_method1(intern!(py, "new"), (name, data))?
+                .extract()?)
+        })?;
+        let rollback_object = object.clone_ref(py);
+        runner.register_rollback(move || {
+            let kwargs = PyDict::new(py);
+            kwargs.set_item(intern!(py, "do_unlink"), true)?;
+            objects.call_method(
+                intern!(py, "remove"),
+                (rollback_object.bind(py),),
+                Some(&kwargs),
+            )?;
+            Ok(())
+        });
+        runner.non_restorable_step(|| {
+            scene_objects.call_method1(intern!(py, "link"), (object.bind(py),))?;
+            Ok(())
+        })?;
+        Ok(object)
+    })
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum SplineStep {
+    AddPoints(usize),
+    PointString {
+        index: usize,
+        field: &'static str,
+        value: &'static str,
+    },
+    PointVec3 {
+        index: usize,
+        field: &'static str,
+        value: [f64; 3],
+    },
+    PointVec4 {
+        index: usize,
+        field: &'static str,
+        value: [f64; 4],
+    },
+    SplineBool {
+        field: &'static str,
+        value: bool,
+    },
+    SplineI32 {
+        field: &'static str,
+        value: i32,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct SplinePlan {
+    kind: &'static str,
+    points_collection: &'static str,
+    steps: Vec<SplineStep>,
+}
+
+fn validate_finite(values: impl IntoIterator<Item = f64>) -> Result<()> {
+    if values.into_iter().all(f64::is_finite) {
+        Ok(())
+    } else {
+        Err(BlError::ValueError(
+            "spline coordinates and weights must be finite".to_owned(),
+        ))
+    }
+}
+
+fn poly_plan(points: &[[f64; 3]], cyclic: bool) -> Result<SplinePlan> {
+    if points.is_empty() {
+        return Err(BlError::ValueError(
+            "cannot add a spline with no points".to_owned(),
+        ));
+    }
+    validate_finite(points.iter().flatten().copied())?;
+    let mut steps = vec![SplineStep::AddPoints(points.len() - 1)];
+    steps.extend(
+        points
+            .iter()
+            .enumerate()
+            .map(|(index, point)| SplineStep::PointVec4 {
+                index,
+                field: "co",
+                value: [point[0], point[1], point[2], 1.0],
+            }),
+    );
+    steps.push(SplineStep::SplineBool {
+        field: "use_cyclic_u",
+        value: cyclic,
+    });
+    Ok(SplinePlan {
+        kind: "POLY",
+        points_collection: "points",
+        steps,
+    })
+}
+
+fn bezier_plan(points: &[[f64; 3]], cyclic: bool) -> Result<SplinePlan> {
+    if points.is_empty() {
+        return Err(BlError::ValueError(
+            "cannot add a spline with no points".to_owned(),
+        ));
+    }
+    validate_finite(points.iter().flatten().copied())?;
+    let mut steps = vec![SplineStep::AddPoints(points.len() - 1)];
+    for (index, point) in points.iter().enumerate() {
+        steps.push(SplineStep::PointString {
+            index,
+            field: "handle_left_type",
+            value: "AUTO",
+        });
+        steps.push(SplineStep::PointString {
+            index,
+            field: "handle_right_type",
+            value: "AUTO",
+        });
+        steps.push(SplineStep::PointVec3 {
+            index,
+            field: "co",
+            value: *point,
+        });
+    }
+    steps.push(SplineStep::SplineBool {
+        field: "use_cyclic_u",
+        value: cyclic,
+    });
+    Ok(SplinePlan {
+        kind: "BEZIER",
+        points_collection: "bezier_points",
+        steps,
+    })
+}
+
+fn bezier_handles_plan(points: &[BezierPoint], cyclic: bool) -> Result<SplinePlan> {
+    if points.is_empty() {
+        return Err(BlError::ValueError(
+            "cannot add a spline with no points".to_owned(),
+        ));
+    }
+    validate_finite(points.iter().flat_map(|point| {
+        point
+            .co
+            .into_iter()
+            .chain(point.handle_left)
+            .chain(point.handle_right)
+    }))?;
+    let mut steps = vec![SplineStep::AddPoints(points.len() - 1)];
+    for (index, point) in points.iter().enumerate() {
+        for (field, value) in [("handle_left_type", "FREE"), ("handle_right_type", "FREE")] {
+            steps.push(SplineStep::PointString {
+                index,
+                field,
+                value,
+            });
+        }
+        for (field, value) in [
+            ("co", point.co),
+            ("handle_left", point.handle_left),
+            ("handle_right", point.handle_right),
+        ] {
+            steps.push(SplineStep::PointVec3 {
+                index,
+                field,
+                value,
+            });
+        }
+    }
+    steps.push(SplineStep::SplineBool {
+        field: "use_cyclic_u",
+        value: cyclic,
+    });
+    Ok(SplinePlan {
+        kind: "BEZIER",
+        points_collection: "bezier_points",
+        steps,
+    })
+}
+
+fn nurbs_plan(
+    points: impl IntoIterator<Item = [f64; 4]>,
+    point_count: usize,
+    order: i32,
+    cyclic: bool,
+    endpoint: bool,
+) -> Result<SplinePlan> {
+    if point_count == 0 {
+        return Err(BlError::ValueError(
+            "cannot add a spline with no points".to_owned(),
+        ));
+    }
+    let points = points.into_iter().collect::<Vec<_>>();
+    validate_finite(points.iter().flatten().copied())?;
+    let mut steps = vec![SplineStep::AddPoints(point_count - 1)];
+    steps.extend(
+        points
+            .into_iter()
+            .enumerate()
+            .map(|(index, value)| SplineStep::PointVec4 {
+                index,
+                field: "co",
+                value,
+            }),
+    );
+    steps.extend([
+        SplineStep::SplineI32 {
+            field: "order_u",
+            value: order,
+        },
+        SplineStep::SplineBool {
+            field: "use_endpoint_u",
+            value: endpoint,
+        },
+        SplineStep::SplineBool {
+            field: "use_cyclic_u",
+            value: cyclic,
+        },
+    ]);
+    Ok(SplinePlan {
+        kind: "NURBS",
+        points_collection: "points",
+        steps,
+    })
+}
+
+trait SplineMutationBackend {
+    type Spline;
+
+    fn create(&self, kind: &str) -> Result<Self::Spline>;
+    fn clone_spline(&self, spline: &Self::Spline) -> Self::Spline;
+    fn remove(&self, spline: &Self::Spline) -> Result<()>;
+    fn apply(
+        &self,
+        spline: &Self::Spline,
+        points_collection: &str,
+        step: &SplineStep,
+    ) -> Result<()>;
+}
+
+fn execute_spline_plan<'a, B>(backend: &'a B, plan: &SplinePlan) -> Result<()>
+where
+    B: SplineMutationBackend,
+    B::Spline: 'a,
+{
+    transaction::run("add curve spline", |runner| {
+        let spline = runner.non_restorable_step(|| backend.create(plan.kind))?;
+        let rollback_spline = backend.clone_spline(&spline);
+        runner.register_rollback(move || backend.remove(&rollback_spline));
+        for step in &plan.steps {
+            runner.non_restorable_step(|| backend.apply(&spline, plan.points_collection, step))?;
+        }
+        Ok(())
+    })
+}
+
+struct BlenderSplineBackend<'curve, 'py> {
+    py: Python<'py>,
+    curve: &'curve Curve,
+}
+
+impl SplineMutationBackend for BlenderSplineBackend<'_, '_> {
+    type Spline = Py<PyAny>;
+
+    fn create(&self, kind: &str) -> Result<Self::Spline> {
+        Ok(self
+            .curve
+            .bind(self.py)
+            .getattr(intern!(self.py, "splines"))?
+            .call_method1(intern!(self.py, "new"), (kind,))?
+            .unbind())
+    }
+
+    fn clone_spline(&self, spline: &Self::Spline) -> Self::Spline {
+        spline.clone_ref(self.py)
+    }
+
+    fn remove(&self, spline: &Self::Spline) -> Result<()> {
+        self.curve
+            .bind(self.py)
+            .getattr(intern!(self.py, "splines"))?
+            .call_method1(intern!(self.py, "remove"), (spline.bind(self.py),))?;
+        Ok(())
+    }
+
+    fn apply(
+        &self,
+        spline: &Self::Spline,
+        points_collection: &str,
+        step: &SplineStep,
+    ) -> Result<()> {
+        let spline = spline.bind(self.py);
+        match step {
+            SplineStep::AddPoints(count) => {
+                spline
+                    .getattr(points_collection)?
+                    .call_method1(intern!(self.py, "add"), (*count,))?;
+            }
+            SplineStep::PointString {
+                index,
+                field,
+                value,
+            } => spline
+                .getattr(points_collection)?
+                .get_item(*index)?
+                .setattr(*field, *value)?,
+            SplineStep::PointVec3 {
+                index,
+                field,
+                value,
+            } => spline
+                .getattr(points_collection)?
+                .get_item(*index)?
+                .setattr(*field, *value)?,
+            SplineStep::PointVec4 {
+                index,
+                field,
+                value,
+            } => spline
+                .getattr(points_collection)?
+                .get_item(*index)?
+                .setattr(*field, *value)?,
+            SplineStep::SplineBool { field, value } => spline.setattr(*field, *value)?,
+            SplineStep::SplineI32 { field, value } => spline.setattr(*field, *value)?,
+        }
+        Ok(())
+    }
+}
+
+fn add_spline(curve: &Curve, access: SessionAccess<'_, '_>, plan: &SplinePlan) -> Result<()> {
+    execute_spline_plan(
+        &BlenderSplineBackend {
+            py: access.raw_python(),
+            curve,
+        },
+        plan,
+    )
 }
 
 /// Ergonomic extension methods for the generated [`Curve`] newtype.
@@ -104,12 +438,16 @@ pub trait CurveExt: Sized {
 impl CurveExt for Curve {
     fn new(access: SessionAccess<'_, '_>, name: &str) -> Result<Curve> {
         let py = access.raw_python();
-        Ok(py
-            .import(intern!(py, "bpy"))?
-            .getattr(intern!(py, "data"))?
-            .getattr(intern!(py, "curves"))?
-            .call_method1(intern!(py, "new"), (name, "CURVE"))?
-            .extract()?)
+        transaction::run("create curve datablock", |runner| {
+            runner.non_restorable_step(|| {
+                Ok(py
+                    .import(intern!(py, "bpy"))?
+                    .getattr(intern!(py, "data"))?
+                    .getattr(intern!(py, "curves"))?
+                    .call_method1(intern!(py, "new"), (name, "CURVE"))?
+                    .extract()?)
+            })
+        })
     }
 
     fn add_poly_spline(
@@ -118,24 +456,7 @@ impl CurveExt for Curve {
         points: &[[f64; 3]],
         cyclic: bool,
     ) -> Result<()> {
-        let py = access.raw_python();
-        if points.is_empty() {
-            return Err(BlError::ValueError(
-                "cannot add a spline with no points".to_string(),
-            ));
-        }
-        let spline = self
-            .bind(py)
-            .getattr(intern!(py, "splines"))?
-            .call_method1(intern!(py, "new"), ("POLY",))?;
-        let pts = spline.getattr(intern!(py, "points"))?;
-        pts.call_method1(intern!(py, "add"), (points.len() - 1,))?;
-        for (i, p) in points.iter().enumerate() {
-            pts.get_item(i)?
-                .setattr(intern!(py, "co"), [p[0], p[1], p[2], 1.0])?;
-        }
-        spline.setattr(intern!(py, "use_cyclic_u"), cyclic)?;
-        Ok(())
+        add_spline(self, access, &poly_plan(points, cyclic)?)
     }
 
     fn add_bezier_spline(
@@ -144,26 +465,7 @@ impl CurveExt for Curve {
         points: &[[f64; 3]],
         cyclic: bool,
     ) -> Result<()> {
-        let py = access.raw_python();
-        if points.is_empty() {
-            return Err(BlError::ValueError(
-                "cannot add a spline with no points".to_string(),
-            ));
-        }
-        let spline = self
-            .bind(py)
-            .getattr(intern!(py, "splines"))?
-            .call_method1(intern!(py, "new"), ("BEZIER",))?;
-        let pts = spline.getattr(intern!(py, "bezier_points"))?;
-        pts.call_method1(intern!(py, "add"), (points.len() - 1,))?;
-        for (i, co) in points.iter().enumerate() {
-            let p = pts.get_item(i)?;
-            p.setattr(intern!(py, "handle_left_type"), "AUTO")?;
-            p.setattr(intern!(py, "handle_right_type"), "AUTO")?;
-            p.setattr(intern!(py, "co"), *co)?;
-        }
-        spline.setattr(intern!(py, "use_cyclic_u"), cyclic)?;
-        Ok(())
+        add_spline(self, access, &bezier_plan(points, cyclic)?)
     }
 
     fn add_bezier_spline_with_handles(
@@ -172,28 +474,7 @@ impl CurveExt for Curve {
         points: &[BezierPoint],
         cyclic: bool,
     ) -> Result<()> {
-        let py = access.raw_python();
-        if points.is_empty() {
-            return Err(BlError::ValueError(
-                "cannot add a spline with no points".to_string(),
-            ));
-        }
-        let spline = self
-            .bind(py)
-            .getattr(intern!(py, "splines"))?
-            .call_method1(intern!(py, "new"), ("BEZIER",))?;
-        let pts = spline.getattr(intern!(py, "bezier_points"))?;
-        pts.call_method1(intern!(py, "add"), (points.len() - 1,))?;
-        for (i, bp) in points.iter().enumerate() {
-            let p = pts.get_item(i)?;
-            p.setattr(intern!(py, "handle_left_type"), "FREE")?;
-            p.setattr(intern!(py, "handle_right_type"), "FREE")?;
-            p.setattr(intern!(py, "co"), bp.co)?;
-            p.setattr(intern!(py, "handle_left"), bp.handle_left)?;
-            p.setattr(intern!(py, "handle_right"), bp.handle_right)?;
-        }
-        spline.setattr(intern!(py, "use_cyclic_u"), cyclic)?;
-        Ok(())
+        add_spline(self, access, &bezier_handles_plan(points, cyclic)?)
     }
 
     fn add_nurbs_spline(
@@ -204,27 +485,19 @@ impl CurveExt for Curve {
         cyclic: bool,
         endpoint: bool,
     ) -> Result<()> {
-        let py = access.raw_python();
-        if points.is_empty() {
-            return Err(BlError::ValueError(
-                "cannot add a spline with no points".to_string(),
-            ));
-        }
-        let spline = self
-            .bind(py)
-            .getattr(intern!(py, "splines"))?
-            .call_method1(intern!(py, "new"), ("NURBS",))?;
-        let pts = spline.getattr(intern!(py, "points"))?;
-        pts.call_method1(intern!(py, "add"), (points.len() - 1,))?;
-        for (i, p) in points.iter().enumerate() {
-            pts.get_item(i)?
-                .setattr(intern!(py, "co"), [p[0], p[1], p[2], 1.0])?;
-        }
-        // Set order_u after the points exist so Blender clamps it against the real count.
-        spline.setattr(intern!(py, "order_u"), order)?;
-        spline.setattr(intern!(py, "use_endpoint_u"), endpoint)?;
-        spline.setattr(intern!(py, "use_cyclic_u"), cyclic)?;
-        Ok(())
+        add_spline(
+            self,
+            access,
+            &nurbs_plan(
+                points
+                    .iter()
+                    .map(|point| [point[0], point[1], point[2], 1.0]),
+                points.len(),
+                order,
+                cyclic,
+                endpoint,
+            )?,
+        )
     }
 
     fn add_nurbs_spline_with_weights(
@@ -235,25 +508,17 @@ impl CurveExt for Curve {
         cyclic: bool,
         endpoint: bool,
     ) -> Result<()> {
-        let py = access.raw_python();
-        if points.is_empty() {
-            return Err(BlError::ValueError(
-                "cannot add a spline with no points".to_string(),
-            ));
-        }
-        let spline = self
-            .bind(py)
-            .getattr(intern!(py, "splines"))?
-            .call_method1(intern!(py, "new"), ("NURBS",))?;
-        let pts = spline.getattr(intern!(py, "points"))?;
-        pts.call_method1(intern!(py, "add"), (points.len() - 1,))?;
-        for (i, p) in points.iter().enumerate() {
-            pts.get_item(i)?.setattr(intern!(py, "co"), *p)?;
-        }
-        spline.setattr(intern!(py, "order_u"), order)?;
-        spline.setattr(intern!(py, "use_endpoint_u"), endpoint)?;
-        spline.setattr(intern!(py, "use_cyclic_u"), cyclic)?;
-        Ok(())
+        add_spline(
+            self,
+            access,
+            &nurbs_plan(
+                points.iter().copied(),
+                points.len(),
+                order,
+                cyclic,
+                endpoint,
+            )?,
+        )
     }
 
     fn to_object(&self, access: SessionAccess<'_, '_>, name: &str) -> Result<Object> {
@@ -276,16 +541,154 @@ pub trait TextCurveExt: Sized {
 impl TextCurveExt for TextCurve {
     fn new(access: SessionAccess<'_, '_>, name: &str) -> Result<TextCurve> {
         let py = access.raw_python();
-        Ok(py
-            .import(intern!(py, "bpy"))?
-            .getattr(intern!(py, "data"))?
-            .getattr(intern!(py, "curves"))?
-            .call_method1(intern!(py, "new"), (name, "FONT"))?
-            .extract()?)
+        transaction::run("create text datablock", |runner| {
+            runner.non_restorable_step(|| {
+                Ok(py
+                    .import(intern!(py, "bpy"))?
+                    .getattr(intern!(py, "data"))?
+                    .getattr(intern!(py, "curves"))?
+                    .call_method1(intern!(py, "new"), (name, "FONT"))?
+                    .extract()?)
+            })
+        })
     }
 
     fn to_object(&self, access: SessionAccess<'_, '_>, name: &str) -> Result<Object> {
         let py = access.raw_python();
         object_from_data(access, self.bind(py), name)
+    }
+}
+
+#[cfg(test)]
+mod transaction_tests {
+    use std::{cell::RefCell, collections::BTreeMap};
+
+    use super::*;
+
+    #[derive(Default)]
+    struct RecordingState {
+        splines: BTreeMap<String, Vec<SplineStep>>,
+        attempt: usize,
+        fail_at: Option<usize>,
+        fail_remove: bool,
+        rollback_order: Vec<&'static str>,
+    }
+
+    #[derive(Default)]
+    struct RecordingBackend {
+        state: RefCell<RecordingState>,
+    }
+
+    impl SplineMutationBackend for RecordingBackend {
+        type Spline = String;
+
+        fn create(&self, kind: &str) -> Result<Self::Spline> {
+            let mut state = self.state.borrow_mut();
+            let attempt = state.attempt;
+            state.attempt += 1;
+            if state.fail_at == Some(attempt) {
+                return Err(BlError::ValueError(format!("step {attempt} failed")));
+            }
+            state.splines.insert(kind.to_owned(), Vec::new());
+            Ok(kind.to_owned())
+        }
+
+        fn clone_spline(&self, spline: &Self::Spline) -> Self::Spline {
+            spline.clone()
+        }
+
+        fn remove(&self, spline: &Self::Spline) -> Result<()> {
+            let mut state = self.state.borrow_mut();
+            state.rollback_order.push("spline");
+            if state.fail_remove {
+                return Err(BlError::ValueError("removing spline failed".to_owned()));
+            }
+            state.splines.remove(spline);
+            Ok(())
+        }
+
+        fn apply(
+            &self,
+            spline: &Self::Spline,
+            _points_collection: &str,
+            step: &SplineStep,
+        ) -> Result<()> {
+            let mut state = self.state.borrow_mut();
+            let attempt = state.attempt;
+            state.attempt += 1;
+            state.splines.get_mut(spline).unwrap().push(step.clone());
+            if state.fail_at == Some(attempt) {
+                Err(BlError::ValueError(format!("step {attempt} failed")))
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    fn plans() -> Vec<SplinePlan> {
+        vec![
+            poly_plan(&[[1.0, 2.0, 3.0]], false).unwrap(),
+            bezier_plan(&[[1.0, 2.0, 3.0]], true).unwrap(),
+            bezier_handles_plan(
+                &[BezierPoint {
+                    co: [1.0, 2.0, 3.0],
+                    handle_left: [0.0, 2.0, 3.0],
+                    handle_right: [2.0, 2.0, 3.0],
+                }],
+                false,
+            )
+            .unwrap(),
+            nurbs_plan([[1.0, 2.0, 3.0, 1.0]], 1, 3, false, true).unwrap(),
+        ]
+    }
+
+    #[test]
+    fn every_spline_plan_failure_removes_the_created_spline() {
+        for plan in plans() {
+            for fail_at in 0..=plan.steps.len() {
+                let backend = RecordingBackend {
+                    state: RefCell::new(RecordingState {
+                        fail_at: Some(fail_at),
+                        ..RecordingState::default()
+                    }),
+                };
+                let result = execute_spline_plan(&backend, &plan);
+                assert!(result.is_err(), "failure {fail_at} must fail");
+                let state = backend.state.borrow();
+                assert!(state.splines.is_empty(), "failure {fail_at} leaked spline");
+                let expected: &[&str] = if fail_at == 0 { &[] } else { &["spline"] };
+                assert_eq!(state.rollback_order, expected, "failure {fail_at}");
+            }
+        }
+    }
+
+    #[test]
+    fn spline_plan_preserves_primary_and_remove_failure() {
+        let plan = bezier_plan(&[[1.0, 2.0, 3.0]], false).unwrap();
+        let backend = RecordingBackend {
+            state: RefCell::new(RecordingState {
+                fail_at: Some(plan.steps.len()),
+                fail_remove: true,
+                ..RecordingState::default()
+            }),
+        };
+        let error = execute_spline_plan(&backend, &plan).expect_err("last step must fail");
+        assert!(matches!(error, BlError::PrimaryAndCleanup { .. }));
+        assert_eq!(backend.state.borrow().rollback_order, ["spline"]);
+        assert!(error.to_string().contains("step"));
+        assert!(error.to_string().contains("removing spline failed"));
+    }
+
+    #[test]
+    fn spline_plans_prevalidate_empty_and_non_finite_points() {
+        assert!(matches!(poly_plan(&[], false), Err(BlError::ValueError(_))));
+        assert!(matches!(
+            bezier_plan(&[[f64::NAN, 0.0, 0.0]], false),
+            Err(BlError::ValueError(_))
+        ));
+        assert!(matches!(
+            nurbs_plan([[0.0, 0.0, 0.0, f64::INFINITY]], 1, 2, false, false),
+            Err(BlError::ValueError(_))
+        ));
     }
 }

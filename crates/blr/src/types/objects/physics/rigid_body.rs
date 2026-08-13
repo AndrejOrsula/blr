@@ -16,8 +16,13 @@ use crate::runtime::SessionAccess;
 use crate::types::objects::object::ObjectExt;
 use crate::types::scene::scene_ext::SceneExt;
 use crate::types::temp_override::TempOverride;
-use crate::utils::pyx::{finish_with_cleanup, single_object_override};
+use crate::utils::{
+    pyx::{finish_with_cleanup, single_object_override},
+    transaction::{self, RollbackRunner},
+};
 use crate::{bpy, error::BlError, result::Result};
+
+use super::transactional::configure_existing;
 
 /// Common rigid-body settings, applied by [`crate::ObjectPhysicsExt::enable_rigid_body`].
 #[derive(Clone, Debug)]
@@ -172,26 +177,43 @@ impl RigidBodyConstraintSpec {
 }
 
 fn apply_rigid_body(
+    runner: &mut RollbackRunner<'_>,
     rb: &RigidBodyObject,
     access: SessionAccess<'_, '_>,
     spec: &RigidBodySpec,
 ) -> Result<()> {
     let py = access.raw_python();
-    rb.set_type(py, &spec.kind)?;
-    rb.set_collision_shape(py, &spec.collision_shape)?;
-    rb.set_mass(py, spec.mass)?;
-    rb.set_friction(py, spec.friction)?;
-    rb.set_restitution(py, spec.restitution)?;
-    rb.set_kinematic(py, spec.kinematic)?;
-    rb.set_use_margin(py, spec.use_margin)?;
-    rb.set_collision_margin(py, spec.collision_margin)?;
-    rb.set_linear_damping(py, spec.linear_damping)?;
-    rb.set_angular_damping(py, spec.angular_damping)?;
-    rb.set_use_deactivation(py, spec.use_deactivation)?;
+    runner.non_restorable_step(|| rb.set_type(py, &spec.kind).map_err(Into::into))?;
+    runner.non_restorable_step(|| {
+        rb.set_collision_shape(py, &spec.collision_shape)
+            .map_err(Into::into)
+    })?;
+    runner.non_restorable_step(|| rb.set_mass(py, spec.mass).map_err(Into::into))?;
+    runner.non_restorable_step(|| rb.set_friction(py, spec.friction).map_err(Into::into))?;
+    runner.non_restorable_step(|| rb.set_restitution(py, spec.restitution).map_err(Into::into))?;
+    runner.non_restorable_step(|| rb.set_kinematic(py, spec.kinematic).map_err(Into::into))?;
+    runner.non_restorable_step(|| rb.set_use_margin(py, spec.use_margin).map_err(Into::into))?;
+    runner.non_restorable_step(|| {
+        rb.set_collision_margin(py, spec.collision_margin)
+            .map_err(Into::into)
+    })?;
+    runner.non_restorable_step(|| {
+        rb.set_linear_damping(py, spec.linear_damping)
+            .map_err(Into::into)
+    })?;
+    runner.non_restorable_step(|| {
+        rb.set_angular_damping(py, spec.angular_damping)
+            .map_err(Into::into)
+    })?;
+    runner.non_restorable_step(|| {
+        rb.set_use_deactivation(py, spec.use_deactivation)
+            .map_err(Into::into)
+    })?;
     Ok(())
 }
 
 fn apply_constraint(
+    runner: &mut RollbackRunner<'_>,
     c: &RigidBodyConstraint,
     access: SessionAccess<'_, '_>,
     spec: &RigidBodyConstraintSpec,
@@ -199,14 +221,158 @@ fn apply_constraint(
     object2: &Object,
 ) -> Result<()> {
     let py = access.raw_python();
-    c.set_type(py, &spec.kind)?;
-    c.set_enabled(py, spec.enabled)?;
-    c.set_disable_collisions(py, spec.disable_collisions)?;
-    c.set_object1(py, Some(object1.clone_ref(py)))?;
-    c.set_object2(py, Some(object2.clone_ref(py)))?;
-    c.set_use_breaking(py, spec.use_breaking)?;
-    c.set_breaking_threshold(py, spec.breaking_threshold)?;
+    runner.non_restorable_step(|| c.set_type(py, &spec.kind).map_err(Into::into))?;
+    runner.non_restorable_step(|| c.set_enabled(py, spec.enabled).map_err(Into::into))?;
+    runner.non_restorable_step(|| {
+        c.set_disable_collisions(py, spec.disable_collisions)
+            .map_err(Into::into)
+    })?;
+    runner.non_restorable_step(|| {
+        c.set_object1(py, Some(object1.clone_ref(py)))
+            .map_err(Into::into)
+    })?;
+    runner.non_restorable_step(|| {
+        c.set_object2(py, Some(object2.clone_ref(py)))
+            .map_err(Into::into)
+    })?;
+    runner.non_restorable_step(|| {
+        c.set_use_breaking(py, spec.use_breaking)
+            .map_err(Into::into)
+    })?;
+    runner.non_restorable_step(|| {
+        c.set_breaking_threshold(py, spec.breaking_threshold)
+            .map_err(Into::into)
+    })?;
     Ok(())
+}
+
+struct RigidBodySnapshot {
+    kind: RigidBodyObject_type,
+    collision_shape: RigidBodyObject_collision_shape,
+    mass: f64,
+    friction: f64,
+    restitution: f64,
+    kinematic: bool,
+    use_margin: bool,
+    collision_margin: f64,
+    linear_damping: f64,
+    angular_damping: f64,
+    use_deactivation: bool,
+}
+
+fn snapshot_rigid_body(rb: &RigidBodyObject, py: pyo3::Python<'_>) -> Result<RigidBodySnapshot> {
+    Ok(RigidBodySnapshot {
+        kind: rb.r#type(py)?,
+        collision_shape: rb.collision_shape(py)?,
+        mass: rb.mass(py)?,
+        friction: rb.friction(py)?,
+        restitution: rb.restitution(py)?,
+        kinematic: rb.kinematic(py)?,
+        use_margin: rb.use_margin(py)?,
+        collision_margin: rb.collision_margin(py)?,
+        linear_damping: rb.linear_damping(py)?,
+        angular_damping: rb.angular_damping(py)?,
+        use_deactivation: rb.use_deactivation(py)?,
+    })
+}
+
+fn restore_rigid_body(
+    rb: &RigidBodyObject,
+    py: pyo3::Python<'_>,
+    snapshot: RigidBodySnapshot,
+) -> Result<()> {
+    let mut result = rb.set_mass(py, snapshot.mass).map_err(Into::into);
+    for step in [
+        rb.set_friction(py, snapshot.friction).map_err(Into::into),
+        rb.set_restitution(py, snapshot.restitution)
+            .map_err(Into::into),
+        rb.set_kinematic(py, snapshot.kinematic).map_err(Into::into),
+        rb.set_use_margin(py, snapshot.use_margin)
+            .map_err(Into::into),
+        rb.set_collision_margin(py, snapshot.collision_margin)
+            .map_err(Into::into),
+        rb.set_linear_damping(py, snapshot.linear_damping)
+            .map_err(Into::into),
+        rb.set_angular_damping(py, snapshot.angular_damping)
+            .map_err(Into::into),
+        rb.set_use_deactivation(py, snapshot.use_deactivation)
+            .map_err(Into::into),
+        rb.set_collision_shape(py, &snapshot.collision_shape)
+            .map_err(Into::into),
+        rb.set_type(py, &snapshot.kind).map_err(Into::into),
+    ] {
+        result = finish_with_cleanup(result, step);
+    }
+    result
+}
+
+struct ConstraintSnapshot {
+    kind: RigidBodyConstraint_type,
+    enabled: bool,
+    disable_collisions: bool,
+    object1: Option<Object>,
+    object2: Option<Object>,
+    use_breaking: bool,
+    breaking_threshold: f64,
+}
+
+fn snapshot_constraint(
+    constraint: &RigidBodyConstraint,
+    py: pyo3::Python<'_>,
+) -> Result<ConstraintSnapshot> {
+    Ok(ConstraintSnapshot {
+        kind: constraint.r#type(py)?,
+        enabled: constraint.enabled(py)?,
+        disable_collisions: constraint.disable_collisions(py)?,
+        object1: constraint.object1(py)?,
+        object2: constraint.object2(py)?,
+        use_breaking: constraint.use_breaking(py)?,
+        breaking_threshold: constraint.breaking_threshold(py)?,
+    })
+}
+
+fn restore_constraint(
+    constraint: &RigidBodyConstraint,
+    py: pyo3::Python<'_>,
+    snapshot: ConstraintSnapshot,
+) -> Result<()> {
+    let mut result = constraint
+        .set_enabled(py, snapshot.enabled)
+        .map_err(Into::into);
+    for step in [
+        constraint
+            .set_disable_collisions(py, snapshot.disable_collisions)
+            .map_err(Into::into),
+        constraint
+            .set_object1(py, snapshot.object1)
+            .map_err(Into::into),
+        constraint
+            .set_object2(py, snapshot.object2)
+            .map_err(Into::into),
+        constraint
+            .set_use_breaking(py, snapshot.use_breaking)
+            .map_err(Into::into),
+        constraint
+            .set_breaking_threshold(py, snapshot.breaking_threshold)
+            .map_err(Into::into),
+        constraint.set_type(py, &snapshot.kind).map_err(Into::into),
+    ] {
+        result = finish_with_cleanup(result, step);
+    }
+    result
+}
+
+fn rigidbody_operator(
+    object: &Object,
+    access: SessionAccess<'_, '_>,
+    operator: &'static str,
+) -> Result<()> {
+    let py = access.raw_python();
+    object.set_active(access)?;
+    let overrides = single_object_override(py, object.bind(py).as_any())?;
+    let mut guard = TempOverride::new(access, &overrides)?;
+    let primary = bpy::ops_call(py, "rigidbody", operator, &PyDict::new(py)).map(|_| ());
+    finish_with_cleanup(primary, guard.close(access))
 }
 
 pub(crate) fn enable_rigid_body(
@@ -215,22 +381,38 @@ pub(crate) fn enable_rigid_body(
     spec: &RigidBodySpec,
 ) -> Result<RigidBodyObject> {
     let py = access.raw_python();
-    bpy::context::scene(py)?
-        .ok_or_else(|| BlError::ValueError("There is no scene in the current context".to_string()))?
-        .ensure_rigidbody_world(access)?;
-    object.set_active(access)?;
-    let bound = object.bind(py);
-    {
-        let overrides = single_object_override(py, bound.as_any())?;
-        let mut guard = TempOverride::new(access, &overrides)?;
-        let primary = bpy::ops_call(py, "rigidbody", "object_add", &PyDict::new(py)).map(|_| ());
-        finish_with_cleanup(primary, guard.close(access))?;
+    if let Some(existing) = rigid_body_object(object, access)? {
+        let snapshot = snapshot_rigid_body(&existing, py)?;
+        let rollback = existing.clone_ref(py);
+        return configure_existing(
+            "configure existing rigid body",
+            move || restore_rigid_body(&rollback, py, snapshot),
+            |runner| {
+                apply_rigid_body(runner, &existing, access, spec)?;
+                Ok(existing)
+            },
+        );
     }
-    let rb = rigid_body_object(object, access)?.ok_or_else(|| {
-        BlError::ValueError("rigidbody.object_add did not add a rigid body".to_string())
+
+    let scene = bpy::context::scene(py)?.ok_or_else(|| {
+        BlError::ValueError("There is no scene in the current context".to_owned())
     })?;
-    apply_rigid_body(&rb, access, spec)?;
-    Ok(rb)
+    let world_missing = scene
+        .bind(py)
+        .getattr(intern!(py, "rigidbody_world"))?
+        .is_none();
+    transaction::run("enable rigid body", |runner| {
+        if world_missing {
+            runner.irreversible_step(|| scene.ensure_rigidbody_world(access))?;
+        }
+        runner.non_restorable_step(|| rigidbody_operator(object, access, "object_add"))?;
+        runner.register_rollback(move || remove_rigid_body(object, access));
+        let rb = rigid_body_object(object, access)?.ok_or_else(|| {
+            BlError::ValueError("rigidbody.object_add did not add a rigid body".to_owned())
+        })?;
+        apply_rigid_body(runner, &rb, access, spec)?;
+        Ok(rb)
+    })
 }
 
 pub(crate) fn rigid_body_object(
@@ -246,13 +428,7 @@ pub(crate) fn rigid_body_object(
 }
 
 pub(crate) fn remove_rigid_body(object: &Object, access: SessionAccess<'_, '_>) -> Result<()> {
-    let py = access.raw_python();
-    object.set_active(access)?;
-    let bound = object.bind(py);
-    let overrides = single_object_override(py, bound.as_any())?;
-    let mut guard = TempOverride::new(access, &overrides)?;
-    let primary = bpy::ops_call(py, "rigidbody", "object_remove", &PyDict::new(py)).map(|_| ());
-    finish_with_cleanup(primary, guard.close(access))
+    rigidbody_operator(object, access, "object_remove")
 }
 
 pub(crate) fn enable_rigid_body_constraint(
@@ -263,23 +439,38 @@ pub(crate) fn enable_rigid_body_constraint(
     object2: &Object,
 ) -> Result<RigidBodyConstraint> {
     let py = access.raw_python();
-    bpy::context::scene(py)?
-        .ok_or_else(|| BlError::ValueError("There is no scene in the current context".to_string()))?
-        .ensure_rigidbody_world(access)?;
-    object.set_active(access)?;
-    let bound = object.bind(py);
-    {
-        let overrides = single_object_override(py, bound.as_any())?;
-        let mut guard = TempOverride::new(access, &overrides)?;
-        let primary =
-            bpy::ops_call(py, "rigidbody", "constraint_add", &PyDict::new(py)).map(|_| ());
-        finish_with_cleanup(primary, guard.close(access))?;
+    if let Some(existing) = rigid_body_constraint_object(object, access)? {
+        let snapshot = snapshot_constraint(&existing, py)?;
+        let rollback = existing.clone_ref(py);
+        return configure_existing(
+            "configure existing rigid-body constraint",
+            move || restore_constraint(&rollback, py, snapshot),
+            |runner| {
+                apply_constraint(runner, &existing, access, spec, object1, object2)?;
+                Ok(existing)
+            },
+        );
     }
-    let con = rigid_body_constraint_object(object, access)?.ok_or_else(|| {
-        BlError::ValueError("rigidbody.constraint_add did not add a constraint".to_string())
+
+    let scene = bpy::context::scene(py)?.ok_or_else(|| {
+        BlError::ValueError("There is no scene in the current context".to_owned())
     })?;
-    apply_constraint(&con, access, spec, object1, object2)?;
-    Ok(con)
+    let world_missing = scene
+        .bind(py)
+        .getattr(intern!(py, "rigidbody_world"))?
+        .is_none();
+    transaction::run("enable rigid-body constraint", |runner| {
+        if world_missing {
+            runner.irreversible_step(|| scene.ensure_rigidbody_world(access))?;
+        }
+        runner.non_restorable_step(|| rigidbody_operator(object, access, "constraint_add"))?;
+        runner.register_rollback(move || remove_rigid_body_constraint(object, access));
+        let constraint = rigid_body_constraint_object(object, access)?.ok_or_else(|| {
+            BlError::ValueError("rigidbody.constraint_add did not add a constraint".to_owned())
+        })?;
+        apply_constraint(runner, &constraint, access, spec, object1, object2)?;
+        Ok(constraint)
+    })
 }
 
 pub(crate) fn rigid_body_constraint_object(
@@ -300,11 +491,5 @@ pub(crate) fn remove_rigid_body_constraint(
     object: &Object,
     access: SessionAccess<'_, '_>,
 ) -> Result<()> {
-    let py = access.raw_python();
-    object.set_active(access)?;
-    let bound = object.bind(py);
-    let overrides = single_object_override(py, bound.as_any())?;
-    let mut guard = TempOverride::new(access, &overrides)?;
-    let primary = bpy::ops_call(py, "rigidbody", "constraint_remove", &PyDict::new(py)).map(|_| ());
-    finish_with_cleanup(primary, guard.close(access))
+    rigidbody_operator(object, access, "constraint_remove")
 }

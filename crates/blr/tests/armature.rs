@@ -15,7 +15,27 @@ mod tests {
             let session = BlenderSession::from_attached(py).expect("session");
             let _blend = BlendProject::empty(&session).expect("factory reset");
             let access = session.access(py).expect("access");
+            let data = py
+                .import(pyo3::intern!(py, "bpy"))
+                .expect("bpy")
+                .getattr(pyo3::intern!(py, "data"))
+                .expect("data");
+            let objects = data.getattr(pyo3::intern!(py, "objects")).expect("objects");
+            let armatures = data
+                .getattr(pyo3::intern!(py, "armatures"))
+                .expect("armatures");
+            let object_count = objects.len().expect("object count");
+            let armature_count = armatures.len().expect("armature count");
             let armature = Object::new_armature(access, [0.0; 3], [0.0; 3]).expect("armature");
+            assert_eq!(
+                objects.len().expect("objects after create"),
+                object_count + 1
+            );
+            assert_eq!(
+                armatures.len().expect("armatures after create"),
+                armature_count + 1
+            );
+            assert!(armature.bones(access).expect("initial bones").is_empty());
 
             // A two-bone skeleton: child parented to root.
             armature

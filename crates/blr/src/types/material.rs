@@ -5,12 +5,12 @@
 //! `metallic`/`roughness` properties (which only affect the viewport when nodes are enabled). The
 //! node is located by kind (`ShaderNodeBsdfPrincipled`) via the node core's
 //! [`find_node_of`](crate::types::nodes::NodeTreeExt::find_node_of), so it survives node renames.
-use crate::types::nodes::{NodeExt, NodeTreeExt};
-use crate::{error::BlError, result::Result};
-use blr_sys::bpy::types::{
-    MaterialMethods, ShaderNodeBsdfPrincipled, ShaderNodeNormalMap, ShaderNodeTexImage,
-    ShaderNodeTree,
+use crate::types::{
+    nodes::{NodeExt, NodeTreeExt},
+    shading_transaction::{install_texture, TexturePlan},
 };
+use crate::{error::BlError, result::Result};
+use blr_sys::bpy::types::{MaterialMethods, Node, ShaderNodeBsdfPrincipled, ShaderNodeTree};
 use blr_sys::PyObjectBase;
 use pyo3::{intern, prelude::*};
 use std::path::Path;
@@ -20,41 +20,6 @@ use crate::runtime::SessionAccess;
 // Re-exported (publicly) so callers can name the type via `blr::types::Material`; the `pub use`
 // also brings `Material` into scope for use within this module.
 pub use blr_sys::bpy::types::Material;
-
-/// Returns the filepath as `&str`, erroring on non-UTF-8.
-fn texture_path(image_path: &Path) -> Result<&str> {
-    image_path.to_str().ok_or_else(|| {
-        BlError::ValueError(format!(
-            "Texture path is not valid UTF-8: {}",
-            image_path.display()
-        ))
-    })
-}
-
-/// Loads an image from `path` into `bpy.data.images`. `data` marks a non-color data map
-/// (roughness/normal/etc.), which must be read linearly, so its colorspace is set to "Non-Color".
-fn load_image<'py>(
-    access: SessionAccess<'_, 'py>,
-    path: &str,
-    data: bool,
-) -> Result<Bound<'py, PyAny>> {
-    let py = access.raw_python();
-    // Intentionally NOT `check_existing=true`: this loader assigns colorspace per role (the `data`
-    // flag flips it to "Non-Color"), so reusing one datablock for the same path across different
-    // roles would cross-contaminate colorspace. Distinct datablocks are required for correctness
-    // here; safe role-aware reuse is a tracked future enhancement.
-    let image = py
-        .import(intern!(py, "bpy"))?
-        .getattr(intern!(py, "data"))?
-        .getattr(intern!(py, "images"))?
-        .call_method1(intern!(py, "load"), (path,))?;
-    if data {
-        image
-            .getattr(intern!(py, "colorspace_settings"))?
-            .setattr(intern!(py, "name"), "Non-Color")?;
-    }
-    Ok(image)
-}
 
 /// Ergonomic extension methods for the generated [`Material`] newtype.
 ///
@@ -144,14 +109,11 @@ impl MaterialExt for Material {
         access: SessionAccess<'_, '_>,
         image_path: &Path,
     ) -> Result<()> {
-        let tree = self.shader_node_tree(access)?;
-        let image = load_image(access, texture_path(image_path)?, false)?;
         let py = access.raw_python();
-        let texture = tree.add_node::<ShaderNodeTexImage>(access)?;
-        texture.bind(py).setattr(intern!(py, "image"), &image)?;
+        let tree = self.shader_node_tree(access)?;
         let bsdf = tree.find_node_of::<ShaderNodeBsdfPrincipled>(access)?;
-        tree.link(access, &texture, "Color", &bsdf, "Base Color")?;
-        Ok(())
+        let target: Node = bsdf.bind(py).extract()?;
+        install_texture(access, &tree, target, image_path, TexturePlan::BaseColor)
     }
 
     fn set_roughness_texture(
@@ -159,26 +121,18 @@ impl MaterialExt for Material {
         access: SessionAccess<'_, '_>,
         image_path: &Path,
     ) -> Result<()> {
-        let tree = self.shader_node_tree(access)?;
-        let image = load_image(access, texture_path(image_path)?, true)?;
         let py = access.raw_python();
-        let texture = tree.add_node::<ShaderNodeTexImage>(access)?;
-        texture.bind(py).setattr(intern!(py, "image"), &image)?;
+        let tree = self.shader_node_tree(access)?;
         let bsdf = tree.find_node_of::<ShaderNodeBsdfPrincipled>(access)?;
-        tree.link(access, &texture, "Color", &bsdf, "Roughness")?;
-        Ok(())
+        let target: Node = bsdf.bind(py).extract()?;
+        install_texture(access, &tree, target, image_path, TexturePlan::Roughness)
     }
 
     fn set_normal_map(&self, access: SessionAccess<'_, '_>, image_path: &Path) -> Result<()> {
-        let tree = self.shader_node_tree(access)?;
-        let image = load_image(access, texture_path(image_path)?, true)?;
         let py = access.raw_python();
-        let texture = tree.add_node::<ShaderNodeTexImage>(access)?;
-        texture.bind(py).setattr(intern!(py, "image"), &image)?;
-        let normal_map = tree.add_node::<ShaderNodeNormalMap>(access)?;
-        tree.link(access, &texture, "Color", &normal_map, "Color")?;
+        let tree = self.shader_node_tree(access)?;
         let bsdf = tree.find_node_of::<ShaderNodeBsdfPrincipled>(access)?;
-        tree.link(access, &normal_map, "Normal", &bsdf, "Normal")?;
-        Ok(())
+        let target: Node = bsdf.bind(py).extract()?;
+        install_texture(access, &tree, target, image_path, TexturePlan::Normal)
     }
 }

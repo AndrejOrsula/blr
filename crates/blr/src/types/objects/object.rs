@@ -6,14 +6,15 @@
 //! standardized on `f64`. Operators are omitted from the reduced generated surface, so calls go
 //! through `bpy::ops_call` with keyword dictionaries.
 use crate::runtime::SessionAccess;
-use crate::types::armature::{validate_bone_plan, BoneSpec};
+use crate::types::armature::{build_bones, validate_bone_plan, BoneSpec};
 use crate::types::nodes::{GeometryNodeTree, NodesModifier};
+use crate::types::objects::creation::{
+    armature_object, collection_instance, operator_created_object,
+};
 use crate::types::objects::mesh_geometry::EvaluatedMesh;
 use crate::types::objects::modifier::ModifierExt;
 use crate::types::temp_override::TempOverride;
-use crate::utils::pyx::{
-    finish_with_cleanup, get_opt, rna_pointer, scene_master_collection, single_object_override,
-};
+use crate::utils::pyx::{finish_with_cleanup, get_opt, rna_pointer, single_object_override};
 use crate::{
     bpy,
     enums::{Alignment, OriginCenter, OriginType},
@@ -61,12 +62,6 @@ thread_local! {
     /// deferred until that receiver returns to Object mode.
     static MODE_CONTEXT_SNAPSHOTS: RefCell<HashMap<usize, ObjectContextSnapshot>> =
         RefCell::new(HashMap::new());
-}
-
-/// Returns the active object, erroring if there is none.
-fn active_object_required(py: Python) -> Result<Object> {
-    bpy::context_manifest::active_object(py)?
-        .ok_or_else(|| BlError::ValueError("There is no active object".to_string()))
 }
 
 /// Proves that `modifier` is the exact Python object in `object`'s modifier collection.
@@ -271,74 +266,6 @@ fn clear_mode_context(receiver_id: usize) {
     MODE_CONTEXT_SNAPSHOTS.with(|snapshots| {
         snapshots.borrow_mut().remove(&receiver_id);
     });
-}
-
-fn partial_bone_mutation(completed_steps: usize, source: BlError) -> BlError {
-    BlError::PartialMutation {
-        operation: "add_bones",
-        completed_steps,
-        source: Box::new(source),
-    }
-}
-
-/// Builds a prevalidated bone plan while reporting the exact number of completed Blender writes.
-fn build_bones(object: &Object, py: Python, bones: &[BoneSpec]) -> Result<()> {
-    let edit_bones = object
-        .bind(py)
-        .getattr(intern!(py, "data"))?
-        .getattr(intern!(py, "edit_bones"))?;
-    let mut completed_steps = 0;
-    for spec in bones {
-        let edit_bone = edit_bones
-            .call_method1(intern!(py, "new"), (spec.name.as_str(),))
-            .map_err(|error| partial_bone_mutation(completed_steps, error.into()))?;
-        completed_steps += 1;
-        edit_bone
-            .setattr(intern!(py, "head"), spec.head)
-            .map_err(|error| partial_bone_mutation(completed_steps, error.into()))?;
-        completed_steps += 1;
-        edit_bone
-            .setattr(intern!(py, "tail"), spec.tail)
-            .map_err(|error| partial_bone_mutation(completed_steps, error.into()))?;
-        completed_steps += 1;
-        edit_bone
-            .setattr(intern!(py, "roll"), spec.roll)
-            .map_err(|error| partial_bone_mutation(completed_steps, error.into()))?;
-        completed_steps += 1;
-    }
-    for spec in bones {
-        if let Some(parent_name) = &spec.parent {
-            let parent_bone = edit_bones
-                .call_method1(intern!(py, "get"), (parent_name.as_str(),))
-                .map_err(|error| partial_bone_mutation(completed_steps, error.into()))?;
-            if parent_bone.is_none() {
-                return Err(partial_bone_mutation(
-                    completed_steps,
-                    BlError::ValueError(format!(
-                        "prevalidated parent {:?} disappeared while creating bone {:?}",
-                        parent_name, spec.name
-                    )),
-                ));
-            }
-            let child_bone = edit_bones
-                .call_method1(intern!(py, "get"), (spec.name.as_str(),))
-                .map_err(|error| partial_bone_mutation(completed_steps, error.into()))?;
-            if child_bone.is_none() {
-                return Err(partial_bone_mutation(
-                    completed_steps,
-                    BlError::ValueError(format!(
-                        "newly-created bone {:?} disappeared before parenting",
-                        spec.name
-                    )),
-                ));
-            }
-            child_bone
-                .setattr(intern!(py, "parent"), &parent_bone)
-                .map_err(|error| partial_bone_mutation(completed_steps, error.into()))?;
-            completed_steps += 1;
-        }
-    }
-    Ok(())
 }
 
 /// Per-channel result of [`ObjectExt::keyframe_transform`].
@@ -717,8 +644,7 @@ impl ObjectExt for Object {
         Self::force_object_mode(access)?;
         let kwargs = transform_kwargs(py, location, rotation)?;
         kwargs.set_item(intern!(py, "enter_editmode"), false)?;
-        bpy::ops_call(py, "object", "camera_add", &kwargs)?;
-        active_object_required(py)
+        operator_created_object(access, "object", "camera_add", &kwargs)
     }
 
     fn new_empty(
@@ -731,8 +657,7 @@ impl ObjectExt for Object {
         let kwargs = transform_kwargs(py, location, rotation)?;
         kwargs.set_item(intern!(py, "type"), "PLAIN_AXES")?;
         kwargs.set_item(intern!(py, "radius"), 1.0_f64)?;
-        bpy::ops_call(py, "object", "empty_add", &kwargs)?;
-        active_object_required(py)
+        operator_created_object(access, "object", "empty_add", &kwargs)
     }
 
     fn new_light(
@@ -746,8 +671,7 @@ impl ObjectExt for Object {
         let kwargs = transform_kwargs(py, location, rotation)?;
         kwargs.set_item(intern!(py, "type"), r#type.as_py_name())?;
         kwargs.set_item(intern!(py, "radius"), 1.0_f64)?;
-        bpy::ops_call(py, "object", "light_add", &kwargs)?;
-        active_object_required(py)
+        operator_created_object(access, "object", "light_add", &kwargs)
     }
 
     fn new_mesh(
@@ -761,8 +685,7 @@ impl ObjectExt for Object {
         kwargs.set_item(intern!(py, "type"), Object_type::Mesh.as_py_name())?;
         kwargs.set_item(intern!(py, "radius"), 1.0_f64)?;
         kwargs.set_item(intern!(py, "enter_editmode"), false)?;
-        bpy::ops_call(py, "object", "add", &kwargs)?;
-        active_object_required(py)
+        operator_created_object(access, "object", "add", &kwargs)
     }
 
     fn new_pointcloud(
@@ -776,8 +699,7 @@ impl ObjectExt for Object {
         // `object.pointcloud_add` only registers when the experimental point-cloud preference is
         // enabled; `object.pointcloud_random_add` is the always-available operator in Blender 5.2
         // and takes the same align/location/rotation/scale arguments.
-        bpy::ops_call(py, "object", "pointcloud_random_add", &kwargs)?;
-        active_object_required(py)
+        operator_created_object(access, "object", "pointcloud_random_add", &kwargs)
     }
 
     fn new_text(
@@ -790,8 +712,7 @@ impl ObjectExt for Object {
         let kwargs = transform_kwargs(py, location, rotation)?;
         kwargs.set_item(intern!(py, "radius"), 1.0_f64)?;
         kwargs.set_item(intern!(py, "enter_editmode"), false)?;
-        bpy::ops_call(py, "object", "text_add", &kwargs)?;
-        active_object_required(py)
+        operator_created_object(access, "object", "text_add", &kwargs)
     }
 
     fn new_volume(
@@ -802,8 +723,7 @@ impl ObjectExt for Object {
         let py = access.raw_python();
         Self::force_object_mode(access)?;
         let kwargs = transform_kwargs(py, location, rotation)?;
-        bpy::ops_call(py, "object", "volume_add", &kwargs)?;
-        active_object_required(py)
+        operator_created_object(access, "object", "volume_add", &kwargs)
     }
 
     fn from_name(access: SessionAccess<'_, '_>, name: &str) -> Result<Object> {
@@ -1313,22 +1233,7 @@ impl ObjectExt for Object {
         collection: &Collection,
         location: [f64; 3],
     ) -> Result<Object> {
-        let py = access.raw_python();
-        // `data.objects.new(name, None)` creates an Empty (no object-data).
-        let object: Object = py
-            .import(intern!(py, "bpy"))?
-            .getattr(intern!(py, "data"))?
-            .getattr(intern!(py, "objects"))?
-            .call_method1(intern!(py, "new"), ("Collection Instance", py.None()))?
-            .extract()?;
-        let bound = object.bind(py);
-        bound.setattr(intern!(py, "instance_type"), "COLLECTION")?;
-        bound.setattr(intern!(py, "instance_collection"), collection.bind(py))?;
-        bound.setattr(intern!(py, "location"), location)?;
-        scene_master_collection(py)?
-            .getattr(intern!(py, "objects"))?
-            .call_method1(intern!(py, "link"), (bound,))?;
-        Ok(object)
+        collection_instance(access, collection, location)
     }
 
     fn new_armature(
@@ -1336,24 +1241,7 @@ impl ObjectExt for Object {
         location: [f64; 3],
         rotation: [f64; 3],
     ) -> Result<Object> {
-        let py = access.raw_python();
-        let bpy_data = py
-            .import(intern!(py, "bpy"))?
-            .getattr(intern!(py, "data"))?;
-        let armature = bpy_data
-            .getattr(intern!(py, "armatures"))?
-            .call_method1(intern!(py, "new"), ("Armature",))?;
-        let object: Object = bpy_data
-            .getattr(intern!(py, "objects"))?
-            .call_method1(intern!(py, "new"), ("Armature", &armature))?
-            .extract()?;
-        let bound = object.bind(py);
-        bound.setattr(intern!(py, "location"), location)?;
-        bound.setattr(intern!(py, "rotation_euler"), rotation)?;
-        scene_master_collection(py)?
-            .getattr(intern!(py, "objects"))?
-            .call_method1(intern!(py, "link"), (bound,))?;
-        Ok(object)
+        armature_object(access, location, rotation)
     }
 
     fn add_bones(&self, access: SessionAccess<'_, '_>, bones: &[BoneSpec]) -> Result<()> {

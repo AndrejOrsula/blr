@@ -42,9 +42,11 @@
 // Re-exported (publicly) so callers can name the generated armature types and read bone data;
 // the armature methods themselves are on `ObjectExt`.
 pub use blr_sys::bpy::types::{Armature, Bone, BoneMethods, EditBone};
+use blr_sys::{bpy::types::Object, PyObjectBase};
+use pyo3::{intern, prelude::*};
 use std::collections::{HashMap, HashSet};
 
-use crate::{error::BlError, result::Result};
+use crate::{error::BlError, result::Result, utils::transaction};
 
 /// A rest-pose bone to create via [`crate::ObjectExt::add_bones`]. `head`/`tail` are in
 /// armature-local space; `parent` is another bone's name, resolved within the armature.
@@ -177,9 +179,133 @@ pub(crate) fn validate_bone_plan(
     Ok(())
 }
 
+/// Private adapter used to run the identical mutation plan against Blender and recording tests.
+trait BoneMutationBackend {
+    type Bone;
+
+    fn create(&self, name: &str) -> Result<Self::Bone>;
+    fn clone_bone(&self, bone: &Self::Bone) -> Self::Bone;
+    fn remove(&self, bone: &Self::Bone) -> Result<()>;
+    fn set_head(&self, bone: &Self::Bone, value: [f64; 3]) -> Result<()>;
+    fn set_tail(&self, bone: &Self::Bone, value: [f64; 3]) -> Result<()>;
+    fn set_roll(&self, bone: &Self::Bone, value: f64) -> Result<()>;
+    fn find(&self, name: &str) -> Result<Option<Self::Bone>>;
+    fn set_parent(&self, child: &Self::Bone, parent: &Self::Bone) -> Result<()>;
+}
+
+/// Executes one prevalidated plan and removes every successfully-created bone on failure.
+fn execute_bone_plan<'a, B>(backend: &'a B, bones: &[BoneSpec]) -> Result<()>
+where
+    B: BoneMutationBackend,
+    B::Bone: 'a,
+{
+    transaction::run("add_bones", |runner| {
+        for spec in bones {
+            let bone = runner.non_restorable_step(|| backend.create(&spec.name))?;
+            let rollback_bone = backend.clone_bone(&bone);
+            runner.register_rollback(move || backend.remove(&rollback_bone));
+            runner.non_restorable_step(|| backend.set_head(&bone, spec.head))?;
+            runner.non_restorable_step(|| backend.set_tail(&bone, spec.tail))?;
+            runner.non_restorable_step(|| backend.set_roll(&bone, spec.roll))?;
+        }
+
+        for spec in bones {
+            let Some(parent_name) = spec.parent.as_deref() else {
+                continue;
+            };
+            let parent = backend.find(parent_name)?.ok_or_else(|| {
+                BlError::ValueError(format!(
+                    "prevalidated parent {parent_name:?} disappeared while creating bone {:?}",
+                    spec.name
+                ))
+            })?;
+            let child = backend.find(&spec.name)?.ok_or_else(|| {
+                BlError::ValueError(format!(
+                    "newly-created bone {:?} disappeared before parenting",
+                    spec.name
+                ))
+            })?;
+            runner.non_restorable_step(|| backend.set_parent(&child, &parent))?;
+        }
+        Ok(())
+    })
+}
+
+struct BlenderBoneBackend<'py> {
+    py: Python<'py>,
+    edit_bones: Bound<'py, PyAny>,
+}
+
+impl BoneMutationBackend for BlenderBoneBackend<'_> {
+    type Bone = Py<PyAny>;
+
+    fn create(&self, name: &str) -> Result<Self::Bone> {
+        Ok(self
+            .edit_bones
+            .call_method1(intern!(self.py, "new"), (name,))?
+            .unbind())
+    }
+
+    fn clone_bone(&self, bone: &Self::Bone) -> Self::Bone {
+        bone.clone_ref(self.py)
+    }
+
+    fn remove(&self, bone: &Self::Bone) -> Result<()> {
+        self.edit_bones
+            .call_method1(intern!(self.py, "remove"), (bone.bind(self.py),))?;
+        Ok(())
+    }
+
+    fn set_head(&self, bone: &Self::Bone, value: [f64; 3]) -> Result<()> {
+        bone.bind(self.py)
+            .setattr(intern!(self.py, "head"), value)?;
+        Ok(())
+    }
+
+    fn set_tail(&self, bone: &Self::Bone, value: [f64; 3]) -> Result<()> {
+        bone.bind(self.py)
+            .setattr(intern!(self.py, "tail"), value)?;
+        Ok(())
+    }
+
+    fn set_roll(&self, bone: &Self::Bone, value: f64) -> Result<()> {
+        bone.bind(self.py)
+            .setattr(intern!(self.py, "roll"), value)?;
+        Ok(())
+    }
+
+    fn find(&self, name: &str) -> Result<Option<Self::Bone>> {
+        let bone = self
+            .edit_bones
+            .call_method1(intern!(self.py, "get"), (name,))?;
+        if bone.is_none() {
+            Ok(None)
+        } else {
+            Ok(Some(bone.unbind()))
+        }
+    }
+
+    fn set_parent(&self, child: &Self::Bone, parent: &Self::Bone) -> Result<()> {
+        child
+            .bind(self.py)
+            .setattr(intern!(self.py, "parent"), parent.bind(self.py))?;
+        Ok(())
+    }
+}
+
+/// Builds a prevalidated bone plan while retaining exact rollback diagnostics.
+pub(crate) fn build_bones(object: &Object, py: Python<'_>, bones: &[BoneSpec]) -> Result<()> {
+    let edit_bones = object
+        .bind(py)
+        .getattr(intern!(py, "data"))?
+        .getattr(intern!(py, "edit_bones"))?;
+    execute_bone_plan(&BlenderBoneBackend { py, edit_bones }, bones)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{cell::RefCell, collections::BTreeMap};
 
     #[test]
     fn default_bone_spec_is_not_zero_length() {
@@ -229,5 +355,172 @@ mod tests {
         let mut zero = spec("zero", None);
         zero.tail = zero.head;
         assert!(validate_bone_plan(&[zero], &existing).is_err());
+    }
+
+    #[derive(Clone, Debug, Default, PartialEq)]
+    struct RecordedBone {
+        head: [f64; 3],
+        tail: [f64; 3],
+        roll: f64,
+        parent: Option<String>,
+    }
+
+    #[derive(Default)]
+    struct RecordingState {
+        bones: BTreeMap<String, RecordedBone>,
+        attempt: usize,
+        fail_at: Option<usize>,
+        fail_removals: HashSet<String>,
+        rollback_order: Vec<String>,
+    }
+
+    #[derive(Default)]
+    struct RecordingBackend {
+        state: RefCell<RecordingState>,
+    }
+
+    impl RecordingBackend {
+        fn mutate(&self, apply: impl FnOnce(&mut RecordingState)) -> Result<()> {
+            let mut state = self.state.borrow_mut();
+            let attempt = state.attempt;
+            state.attempt += 1;
+            apply(&mut state);
+            if state.fail_at == Some(attempt) {
+                Err(BlError::ValueError(format!("step {attempt} failed")))
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    impl BoneMutationBackend for RecordingBackend {
+        type Bone = String;
+
+        fn create(&self, name: &str) -> Result<Self::Bone> {
+            let mut state = self.state.borrow_mut();
+            let attempt = state.attempt;
+            state.attempt += 1;
+            // Creation failures happen before a handle is returned. Once a handle exists, every
+            // later failure can remove it through the registered inverse.
+            if state.fail_at == Some(attempt) {
+                return Err(BlError::ValueError(format!("step {attempt} failed")));
+            }
+            state.bones.insert(name.to_owned(), RecordedBone::default());
+            Ok(name.to_owned())
+        }
+
+        fn clone_bone(&self, bone: &Self::Bone) -> Self::Bone {
+            bone.clone()
+        }
+
+        fn remove(&self, bone: &Self::Bone) -> Result<()> {
+            let mut state = self.state.borrow_mut();
+            state.rollback_order.push(bone.clone());
+            if state.fail_removals.contains(bone) {
+                return Err(BlError::ValueError(format!(
+                    "removing bone {bone:?} failed"
+                )));
+            }
+            state.bones.remove(bone);
+            for recorded in state.bones.values_mut() {
+                if recorded.parent.as_ref() == Some(bone) {
+                    recorded.parent = None;
+                }
+            }
+            Ok(())
+        }
+
+        fn set_head(&self, bone: &Self::Bone, value: [f64; 3]) -> Result<()> {
+            self.mutate(|state| state.bones.get_mut(bone).unwrap().head = value)
+        }
+
+        fn set_tail(&self, bone: &Self::Bone, value: [f64; 3]) -> Result<()> {
+            self.mutate(|state| state.bones.get_mut(bone).unwrap().tail = value)
+        }
+
+        fn set_roll(&self, bone: &Self::Bone, value: f64) -> Result<()> {
+            self.mutate(|state| state.bones.get_mut(bone).unwrap().roll = value)
+        }
+
+        fn find(&self, name: &str) -> Result<Option<Self::Bone>> {
+            Ok(self
+                .state
+                .borrow()
+                .bones
+                .contains_key(name)
+                .then(|| name.to_owned()))
+        }
+
+        fn set_parent(&self, child: &Self::Bone, parent: &Self::Bone) -> Result<()> {
+            self.mutate(|state| {
+                state.bones.get_mut(child).unwrap().parent = Some(parent.clone());
+            })
+        }
+    }
+
+    fn two_bone_plan() -> Vec<BoneSpec> {
+        vec![spec("root", None), spec("child", Some("root"))]
+    }
+
+    fn diagnostic_messages(error: &BlError, output: &mut Vec<String>) {
+        match error {
+            BlError::PrimaryAndCleanup { primary, cleanup } => {
+                diagnostic_messages(primary, output);
+                diagnostic_messages(cleanup, output);
+            }
+            other => output.push(other.to_string()),
+        }
+    }
+
+    #[test]
+    fn bone_plan_rolls_back_every_failure_position_in_reverse_creation_order() {
+        for fail_at in 0..9 {
+            let backend = RecordingBackend {
+                state: RefCell::new(RecordingState {
+                    fail_at: Some(fail_at),
+                    ..RecordingState::default()
+                }),
+            };
+            let result = execute_bone_plan(&backend, &two_bone_plan());
+            assert!(result.is_err(), "failure {fail_at} must fail");
+            let state = backend.state.borrow();
+            assert!(state.bones.is_empty(), "failure {fail_at} left bones");
+            let expected: &[&str] = match fail_at {
+                0 => &[],
+                1..=4 => &["root"],
+                _ => &["child", "root"],
+            };
+            assert_eq!(state.rollback_order, expected, "failure {fail_at}");
+        }
+    }
+
+    #[test]
+    fn bone_plan_preserves_all_removal_failures() {
+        let backend = RecordingBackend {
+            state: RefCell::new(RecordingState {
+                fail_at: Some(8),
+                fail_removals: HashSet::from(["root".to_owned(), "child".to_owned()]),
+                ..RecordingState::default()
+            }),
+        };
+        let error = execute_bone_plan(&backend, &two_bone_plan()).expect_err("parent must fail");
+        let state = backend.state.borrow();
+        assert_eq!(state.rollback_order, ["child", "root"]);
+        let mut diagnostics = Vec::new();
+        diagnostic_messages(&error, &mut diagnostics);
+        assert_eq!(diagnostics.len(), 3);
+        assert!(diagnostics[0].contains("step 8 failed"));
+        assert!(diagnostics[1].contains("removing bone \"child\" failed"));
+        assert!(diagnostics[2].contains("removing bone \"root\" failed"));
+    }
+
+    #[test]
+    fn bone_plan_success_commits_expected_parent_graph() {
+        let backend = RecordingBackend::default();
+        execute_bone_plan(&backend, &two_bone_plan()).unwrap();
+        let state = backend.state.borrow();
+        assert_eq!(state.bones.len(), 2);
+        assert_eq!(state.bones["child"].parent.as_deref(), Some("root"));
+        assert!(state.rollback_order.is_empty());
     }
 }

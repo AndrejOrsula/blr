@@ -93,7 +93,13 @@ mod tests {
             );
 
             // Instance the collection as an object.
+            let objects = py
+                .import(intern!(py, "bpy"))?
+                .getattr(intern!(py, "data"))?
+                .getattr(intern!(py, "objects"))?;
+            let object_count = objects.len()?;
             let instance = Object::new_collection_instance(access, &props, [3.0, 0.0, 0.0])?;
+            assert_eq!(objects.len()?, object_count + 1);
             let itype: String = instance.bind(py).getattr(intern!(py, "type"))?.extract()?;
             assert_eq!(itype, "EMPTY", "collection instance is an Empty");
             let inst_coll: Collection = instance

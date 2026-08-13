@@ -58,10 +58,24 @@ mod tests {
                 [1.0, 1.0, 1.0],
             )?;
 
+            // Snapshot every graph surface touched by the transactional builders.
+            let node_groups = py
+                .import(intern!(py, "bpy"))?
+                .getattr(intern!(py, "data"))?
+                .getattr(intern!(py, "node_groups"))?;
+            let node_group_count = node_groups.len()?;
+
             // Typed group build: geometry-first interface + a float parameter.
             let tree = GeometryNodeTree::new(access, "Extrude")?;
+            assert_eq!(node_groups.len()?, node_group_count + 1);
             let iface = tree.interface(py)?.expect("node tree interface");
+            let interface_count = iface.items_tree(py)?.len(py)?;
+            let node_count = tree.nodes(py)?.len(py)?;
+            let link_count = tree.links(py)?.len(py)?;
             iface.add_geometry_io(access)?;
+            assert_eq!(iface.items_tree(py)?.len(py)?, interface_count + 2);
+            assert_eq!(tree.nodes(py)?.len(py)?, node_count);
+            assert_eq!(tree.links(py)?.len(py)?, link_count);
             let scale = iface.add_input::<NodeSocketFloat>(access, "Scale")?;
             assert_eq!(
                 scale.identifier(py)?,
@@ -77,11 +91,15 @@ mod tests {
             tree.link(access, &group_in, "Geometry", &extrude, "Mesh")?;
             tree.link(access, &group_in, "Scale", &extrude, "Offset Scale")?;
             tree.link(access, &extrude, "Mesh", &group_out, "Geometry")?;
+            assert_eq!(tree.nodes(py)?.len(py)?, node_count + 3);
+            assert_eq!(tree.links(py)?.len(py)?, link_count + 3);
             // Generic unlinked-default setter on a bool socket.
             extrude.set_input(access, "Individual", false)?;
 
             // Modifier wiring + input by interface NAME.
+            let modifier_count = cube.modifiers(py)?.len(py)?;
             let modifier = cube.add_geometry_nodes(access, &tree)?;
+            assert_eq!(cube.modifiers(py)?.len(py)?, modifier_count + 1);
             modifier.set_input(access, "Scale", 3.0)?;
             assert!(
                 (modifier.input_value::<f64>(access, "Scale")? - 3.0).abs() < 1e-6,
@@ -272,14 +290,14 @@ mod tests {
                 Some("my_density".to_string()),
                 "attribute name round-trips"
             );
+            let value_before_failed_write = modifier.input_value::<f64>(access, "Density")?;
 
             // A value write that fails (a vector into a scalar Float input) must NOT leave the
             // mode flipped to VALUE: the input's ATTRIBUTE binding has to survive intact.
+            let failed_write = modifier.set_input(access, "Density", [1.0_f64, 2.0, 3.0]);
             assert!(
-                modifier
-                    .set_input(access, "Density", [1.0_f64, 2.0, 3.0])
-                    .is_err(),
-                "writing a vector value to a scalar Float input must fail"
+                matches!(failed_write, Err(BlError::PartialMutation { .. })),
+                "uncertain failing Blender setter must report PartialMutation: {failed_write:?}"
             );
             assert!(
                 modifier.input_uses_attribute(access, "Density")?,
@@ -289,6 +307,11 @@ mod tests {
                 modifier.input_attribute(access, "Density")?,
                 Some("my_density".to_string()),
                 "the attribute binding must survive a failed value write"
+            );
+            assert_eq!(
+                modifier.input_value::<f64>(access, "Density")?,
+                value_before_failed_write,
+                "the prior value must survive a failed write"
             );
 
             // set_input flips the input back to VALUE mode and the value takes effect.

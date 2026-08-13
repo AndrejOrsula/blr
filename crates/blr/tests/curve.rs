@@ -19,9 +19,17 @@ mod tests {
             let session = BlenderSession::from_attached(py)?;
             let access = session.access(py)?;
             let _blend = BlendProject::empty(&session)?;
+            let data = py
+                .import(intern!(py, "bpy"))?
+                .getattr(intern!(py, "data"))?;
+            let curves = data.getattr(intern!(py, "curves"))?;
+            let objects = data.getattr(intern!(py, "objects"))?;
+            let curve_count = curves.len()?;
+            let object_count = objects.len()?;
 
             // Curve: poly + auto-bezier + explicit-bezier splines, plus a generated setter.
             let curve = Curve::new(access, "Path")?;
+            assert_eq!(curves.len()?, curve_count + 1);
             curve.add_poly_spline(
                 access,
                 &[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [2.0, 1.0, 0.0]],
@@ -78,6 +86,7 @@ mod tests {
                 "bevel_depth round-trip (got {bevel_depth})"
             );
             let curve_obj = curve.to_object(access, "Path")?;
+            assert_eq!(objects.len()?, object_count + 1);
             let ctype: String = curve_obj.bind(py).getattr(intern!(py, "type"))?.extract()?;
             assert_eq!(ctype, "CURVE", "curve object type");
             let n_splines = curve.bind(py).getattr(intern!(py, "splines"))?.len()?;
@@ -124,10 +133,12 @@ mod tests {
 
             // Text: create, set body via generated setter, make object.
             let text = TextCurve::new(access, "Label")?;
+            assert_eq!(curves.len()?, curve_count + 2);
             text.set_body(py, "Hello")?; // generated TextCurveMethods setter via prelude
             let body: String = text.body(py)?;
             assert_eq!(body, "Hello", "body round-trip");
             let text_obj = text.to_object(access, "Label")?;
+            assert_eq!(objects.len()?, object_count + 2);
             let ttype: String = text_obj.bind(py).getattr(intern!(py, "type"))?.extract()?;
             assert_eq!(ttype, "FONT", "text object type");
             Ok(())

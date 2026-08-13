@@ -6,6 +6,7 @@
 //! [`Object`] / [`Mesh`] newtypes.
 pub mod camera;
 pub mod constraint;
+pub(crate) mod creation;
 pub mod light;
 pub mod mesh;
 pub mod mesh_attributes;
