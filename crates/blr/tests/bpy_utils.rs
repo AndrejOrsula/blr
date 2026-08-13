@@ -18,7 +18,8 @@ mod tests {
     fn bpy_utils_path_queries() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
-            let _blend = BlendProject::empty(py)?;
+            let session = BlenderSession::from_attached(py)?;
+            let _blend = BlendProject::empty(&session)?;
 
             // Each read-only query must call into `bpy.utils` and extract to its declared type
             // (success via `?` is the assertion). Resource-type strings use documented values.

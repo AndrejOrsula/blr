@@ -6,7 +6,7 @@
 //! located by kind (`ShaderNodeBackground`) via
 //! [`find_node_of`](crate::types::nodes::NodeTreeExt::find_node_of).
 use crate::types::nodes::{NodeExt, NodeTreeExt};
-use crate::{error::BlError, result::Result};
+use crate::{error::BlError, result::Result, runtime::SessionAccess};
 use blr_sys::bpy::types::{
     ShaderNodeBackground, ShaderNodeTexEnvironment, ShaderNodeTree, World, WorldMethods,
 };
@@ -18,17 +18,27 @@ use std::path::Path;
 pub trait WorldExt: Sized {
     /// Returns this world's node tree typed as a [`ShaderNodeTree`] (worlds are always
     /// shader-node-based), for driving it through the node core.
-    fn shader_node_tree(&self, py: Python) -> Result<ShaderNodeTree>;
+    fn shader_node_tree(&self, access: SessionAccess<'_, '_>) -> Result<ShaderNodeTree>;
     /// Sets the world Background node's "Color" (RGBA) and "Strength" inputs — the environment
     /// light that lit surfaces receive from every direction.
-    fn set_background(&self, py: Python, color: [f64; 4], strength: f64) -> Result<()>;
+    fn set_background(
+        &self,
+        access: SessionAccess<'_, '_>,
+        color: [f64; 4],
+        strength: f64,
+    ) -> Result<()>;
     /// Loads an image (e.g. an HDRI) from `image_path`, adds an environment-texture node, and links
     /// its color to the Background node's "Color" input. Requires a node-based world.
-    fn set_environment_texture(&self, py: Python, image_path: &Path) -> Result<()>;
+    fn set_environment_texture(
+        &self,
+        access: SessionAccess<'_, '_>,
+        image_path: &Path,
+    ) -> Result<()>;
 }
 
 impl WorldExt for World {
-    fn shader_node_tree(&self, py: Python) -> Result<ShaderNodeTree> {
+    fn shader_node_tree(&self, access: SessionAccess<'_, '_>) -> Result<ShaderNodeTree> {
+        let py = access.raw_python();
         Ok(self
             .node_tree(py)?
             .ok_or_else(|| {
@@ -37,23 +47,33 @@ impl WorldExt for World {
             .downcast::<ShaderNodeTree>(py)?)
     }
 
-    fn set_background(&self, py: Python, color: [f64; 4], strength: f64) -> Result<()> {
+    fn set_background(
+        &self,
+        access: SessionAccess<'_, '_>,
+        color: [f64; 4],
+        strength: f64,
+    ) -> Result<()> {
         let background = self
-            .shader_node_tree(py)?
-            .find_node_of::<ShaderNodeBackground>(py)?;
-        background.set_input(py, "Color", color)?;
-        background.set_input(py, "Strength", strength)?;
+            .shader_node_tree(access)?
+            .find_node_of::<ShaderNodeBackground>(access)?;
+        background.set_input(access, "Color", color)?;
+        background.set_input(access, "Strength", strength)?;
         Ok(())
     }
 
-    fn set_environment_texture(&self, py: Python, image_path: &Path) -> Result<()> {
+    fn set_environment_texture(
+        &self,
+        access: SessionAccess<'_, '_>,
+        image_path: &Path,
+    ) -> Result<()> {
+        let py = access.raw_python();
         let path = image_path.to_str().ok_or_else(|| {
             BlError::ValueError(format!(
                 "Environment texture path is not valid UTF-8: {}",
                 image_path.display()
             ))
         })?;
-        let tree = self.shader_node_tree(py)?;
+        let tree = self.shader_node_tree(access)?;
         // Intentionally NOT `check_existing=true`: image colorspace is assigned per role (see
         // `material.rs`'s `load_image`), so reusing one datablock for a path already loaded in a
         // different role would let a later "Non-Color" assignment corrupt an earlier sRGB texture
@@ -64,10 +84,10 @@ impl WorldExt for World {
             .getattr(intern!(py, "data"))?
             .getattr(intern!(py, "images"))?
             .call_method1(intern!(py, "load"), (path,))?;
-        let environment = tree.add_node::<ShaderNodeTexEnvironment>(py)?;
+        let environment = tree.add_node::<ShaderNodeTexEnvironment>(access)?;
         environment.bind(py).setattr(intern!(py, "image"), &image)?;
-        let background = tree.find_node_of::<ShaderNodeBackground>(py)?;
-        tree.link(py, &environment, "Color", &background, "Color")?;
+        let background = tree.find_node_of::<ShaderNodeBackground>(access)?;
+        tree.link(access, &environment, "Color", &background, "Color")?;
         Ok(())
     }
 }

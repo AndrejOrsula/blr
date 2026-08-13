@@ -4,10 +4,18 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## blr [0.2.0] - unreleased
+## blr \[0.2.0\] - unreleased
 
 ### Changed
 
+- **Breaking:** safe hand-layer Blender access now requires an explicit process-lifetime
+  `BlenderSession`/owner-checked `SessionAccess`; safe APIs no longer accept an unconstrained
+  `Python` token, and `BlendProject::Default` was removed.
+- Import/export builder facades are fallible and dynamic operators return validated
+  `OperatorOutcome` values. Only Blender's `{FINISHED}` status is normal success.
+- **Breaking:** `OperatorExecutor::execute` now returns the PyO3-free `OperatorResult`; typed
+  `OperatorExecutionError` values preserve adapter versus outcome failures, while import/export
+  facades still convert them ergonomically to `BlError`.
 - **Complete reshape to codegen-backed bindings.** `blr` is now a hand-written idiomatic
   layer over `blr_sys`, a generated raw-binding crate emitted from a pinned Blender RNA
   schema via `pyo3_bindgen`. This replaces the previous hand-curated single crate.
@@ -38,8 +46,15 @@ All notable changes to this project are documented here. The format is based on
 
 ### Added
 
-- Generated coverage of the `bpy` type/operator surface (`blr_sys`), plus hand ergonomics
-  for objects, meshes, curves/text, modifiers/constraints, scenes, materials, and `bmesh`.
+- Wire-neutral `domain::OperatorRequest` values plus the object-safe `runtime::OperatorExecutor`
+  seam. Import/export configurations can now be planned and tested without Python, while
+  `BlenderOperatorExecutor` preserves the existing live `bpy.ops` path.
+- Structured `tracing` spans/events for project, asset-I/O, operator, library, context-override,
+  and cleanup lifecycles. The library does not install a global subscriber.
+- Generated coverage of the hand-layer-reachable `bpy.types` closure (`blr_sys`: 215 classes,
+  427 enums, typed collections/inheritance, no generated operators), plus dynamic `bpy.ops`
+  dispatch and hand ergonomics for objects, meshes, curves/text, modifiers/constraints, scenes,
+  materials, and `bmesh`.
 - Datablock and ID ergonomics: custom ID properties (`IdExt`), typed collection membership
   (`CollectionExt`), and `.blend` library linking/appending of objects, collections,
   materials, and node groups via `BlendProject`.
@@ -72,6 +87,19 @@ All notable changes to this project are documented here. The format is based on
   `GeometryNodeRepeatOutputExt` repeat-item management through the shared `SocketItemType`
   vocabulary, and typed pairing read-back.
 
-## blr_sys [0.1.0] - unreleased
+### Fixed
+
+- Replaced invalidatable node-item handles with collection-qualified generation keys that reject
+  stale access before touching Blender.
+- Made BMesh, temporary context overrides, and evaluated meshes owner-aware, explicitly closable,
+  and non-panicking during best-effort drop; callback panics still trigger cleanup.
+- Enforced RNA-pointer ownership for modifier/particle removal and isolated receiver-scoped object
+  operators from unrelated selection while restoring caller context.
+- Preserved exact world transforms during reparenting, exposed per-channel keyframe outcomes, and
+  prevalidated complete armature graphs before mutation.
+- Narrowed Python exception suppression, checked geometry/index arithmetic, rejected invalid
+  axis-angle inputs, and preserved primary plus cleanup/partial-mutation failures structurally.
+
+## blr_sys \[0.1.0\] - unreleased
 
 - Initial release of the generated raw bindings crate.

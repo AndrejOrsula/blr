@@ -15,25 +15,39 @@
 //! use blr::prelude::*;
 //! use blr::Object;
 //!
-//! pyo3::Python::initialize();
-//! pyo3::Python::attach(|py| -> BlResult<()> {
-//!     let _blend = BlendProject::empty(py)?;
-//!     let cube = Object::new_mesh_primitive_cube(py, 1.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
-//!     let _basis = cube.add_shape_key(py, "Basis", false)?;
-//!     let morph = cube.add_shape_key(py, "Morph", false)?;
-//!     let positions = morph.positions(py)?;
-//!     // Lift every vertex by one unit along Z.
-//!     let lifted: Vec<[f32; 3]> = positions.iter().map(|p| [p[0], p[1], p[2] + 1.0]).collect();
-//!     morph.set_positions(py, &lifted)?;
-//!     morph.set_value(py, 1.0)?; // generated ShapeKeyMethods
-//!     Ok(())
-//! })
-//! .unwrap();
+//! let session = BlenderSession::initialize().unwrap();
+//! let _blend = BlendProject::empty(&session).unwrap();
+//! session
+//!     .with_python(|access| {
+//!         let cube = Object::new_mesh_primitive_cube(
+//!             access,
+//!             1.0,
+//!             true,
+//!             [0.0; 3],
+//!             [0.0; 3],
+//!             [1.0; 3],
+//!         )?;
+//!         let _basis = cube.add_shape_key(access, "Basis", false)?;
+//!         let morph = cube.add_shape_key(access, "Morph", false)?;
+//!         let positions = morph.positions(access)?;
+//!         // Lift every vertex by one unit along Z.
+//!         let lifted: Vec<[f32; 3]> = positions
+//!             .iter()
+//!             .map(|p| [p[0], p[1], p[2] + 1.0])
+//!             .collect();
+//!         morph.set_positions(access, &lifted)?;
+//!         // `set_value` is an explicit generated-layer operation.
+//!         let py = access.raw_python();
+//!         morph.set_value(py, 1.0)?;
+//!         Ok(())
+//!     })
+//!     .unwrap();
 //! ```
 use blr_sys::bpy::types::ShapeKey;
 use blr_sys::PyObjectBase;
 use pyo3::{intern, prelude::*};
 
+use crate::runtime::SessionAccess;
 use crate::utils::pyx::{flatten, foreach_get_f32};
 use crate::{error::BlError, result::Result};
 
@@ -41,14 +55,15 @@ use crate::{error::BlError, result::Result};
 pub trait ShapeKeyExt: Sized {
     /// Sets this key's per-vertex positions (`shape_key.data.foreach_set("co", …)`). `positions`
     /// must have one entry per mesh vertex; a length mismatch returns [`BlError::ValueError`].
-    fn set_positions(&self, py: Python, positions: &[[f32; 3]]) -> Result<()>;
+    fn set_positions(&self, access: SessionAccess<'_, '_>, positions: &[[f32; 3]]) -> Result<()>;
 
     /// This key's per-vertex positions (`shape_key.data.foreach_get("co", …)`).
-    fn positions(&self, py: Python) -> Result<Vec<[f32; 3]>>;
+    fn positions(&self, access: SessionAccess<'_, '_>) -> Result<Vec<[f32; 3]>>;
 }
 
 impl ShapeKeyExt for ShapeKey {
-    fn set_positions(&self, py: Python, positions: &[[f32; 3]]) -> Result<()> {
+    fn set_positions(&self, access: SessionAccess<'_, '_>, positions: &[[f32; 3]]) -> Result<()> {
+        let py = access.raw_python();
         let data = self.bind(py).getattr(intern!(py, "data"))?;
         let n = data.len()?;
         if positions.len() != n {
@@ -57,14 +72,23 @@ impl ShapeKeyExt for ShapeKey {
                 positions.len()
             )));
         }
-        data.call_method1(intern!(py, "foreach_set"), ("co", flatten(positions)))?;
+        let flat_len = n.checked_mul(3).ok_or_else(|| {
+            BlError::ValueError("shape-key position value count overflows usize".to_owned())
+        })?;
+        let flat = flatten(positions);
+        debug_assert_eq!(flat.len(), flat_len);
+        data.call_method1(intern!(py, "foreach_set"), ("co", flat))?;
         Ok(())
     }
 
-    fn positions(&self, py: Python) -> Result<Vec<[f32; 3]>> {
+    fn positions(&self, access: SessionAccess<'_, '_>) -> Result<Vec<[f32; 3]>> {
+        let py = access.raw_python();
         let data = self.bind(py).getattr(intern!(py, "data"))?;
         let n = data.len()?;
-        let flat = foreach_get_f32(&data, py, Some("co"), n * 3)?;
+        let flat_len = n.checked_mul(3).ok_or_else(|| {
+            BlError::ValueError("shape-key position value count overflows usize".to_owned())
+        })?;
+        let flat = foreach_get_f32(&data, py, Some("co"), flat_len)?;
         Ok(flat.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect())
     }
 }

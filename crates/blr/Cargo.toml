@@ -20,9 +20,11 @@ nalgebra = { workspace = true }
 pyo3 = { workspace = true }
 semver = { workspace = true }
 thiserror = { workspace = true }
+tracing = { workspace = true }
 which = { workspace = true }
 
 [dev-dependencies]
+syn = { version = "2", features = ["full", "visit"] }
 tempfile = { workspace = true }
 
 [features]

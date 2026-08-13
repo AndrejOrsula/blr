@@ -22,12 +22,14 @@ mod tests {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
             // Start from a factory-empty scene (no world, no camera).
-            let _blend = BlendProject::empty(py)?;
+            let session = BlenderSession::from_attached(py)?;
+            let access = session.access(py)?;
+            let _blend = BlendProject::empty(&session)?;
             let scene = blr::bpy::context::scene(py)?.expect("context scene");
 
             // 1. Geometry: a cube with real faces so the render is non-trivial.
             let cube = Object::new_mesh_primitive_cube(
-                py,
+                access,
                 1.0,
                 true,
                 [0.0, 0.0, 0.0],
@@ -36,28 +38,28 @@ mod tests {
             )?;
 
             // 2. Material (slice: materials) — node-based PBR, assigned to the cube.
-            let material = Material::new(py, "RedMetal")?;
-            material.set_pbr(py, [0.8, 0.1, 0.1, 1.0], 0.7, 0.3)?;
-            cube.add_material(py, &material)?;
+            let material = Material::new(access, "RedMetal")?;
+            material.set_pbr(access, [0.8, 0.1, 0.1, 1.0], 0.7, 0.3)?;
+            cube.add_material(access, &material)?;
 
             // 3. Light (slice: lighting) — a sun, reached via the data-block downcast.
             // set_energy is the LightExt bridge; set_color is the generated LightMethods setter,
             // reachable here only because the prelude now re-exports the generated method traits.
-            let sun = Object::new_light(py, Light_type::Sun, [4.0, 4.0, 8.0], [0.6, 0.0, 0.8])?;
-            let light = sun.light_data(py)?;
-            light.set_energy(py, 5.0)?;
+            let sun = Object::new_light(access, Light_type::Sun, [4.0, 4.0, 8.0], [0.6, 0.0, 0.8])?;
+            let light = sun.light_data(access)?;
+            light.set_energy(access, 5.0)?;
             light.set_color(py, &[1.0, 0.95, 0.9])?;
 
             // 4. World (slice: world) — create + assign an environment and set its background.
             scene
-                .ensure_world(py)?
-                .set_background(py, [0.05, 0.05, 0.08, 1.0], 1.0)?;
+                .ensure_world(access)?
+                .set_background(access, [0.05, 0.05, 0.08, 1.0], 1.0)?;
 
             // 5. Camera (slice: camera) — intrinsics via the data-block, then made the scene camera.
-            let camera = Object::new_camera(py, [7.0, -7.0, 5.0], [1.1, 0.0, 0.785])?;
-            let camera_data = camera.camera_data(py)?;
-            camera_data.set_clip(py, 0.1, 1000.0)?; // CameraExt combo
-            camera_data.set_sensor(py, 36.0, 24.0)?; // CameraExt combo
+            let camera = Object::new_camera(access, [7.0, -7.0, 5.0], [1.1, 0.0, 0.785])?;
+            let camera_data = camera.camera_data(access)?;
+            camera_data.set_clip(access, 0.1, 1000.0)?; // CameraExt combo
+            camera_data.set_sensor(access, 36.0, 24.0)?; // CameraExt combo
             camera_data.set_lens(py, 50.0)?; // generated CameraMethods (via prelude)
 
             // Generated SceneMethods setter (via prelude); a nullable pointer, hence `Some`.
@@ -66,16 +68,18 @@ mod tests {
             // 6. Render passes (slice: passes) — enable depth/normal/object-index observation channels.
             blr::bpy::context::view_layer(py)?
                 .expect("context view layer")
-                .set_observation_passes(py, true, true, true)?;
+                .set_observation_passes(access, true, true, true)?;
 
             // 7. Animation (slice: anim) — keyframe the cube moving up over a frame range.
-            scene.set_frame_range(py, 1, 24)?;
-            scene.set_frame(py, 1)?;
-            cube.keyframe_transform(py, Some(1))?;
-            cube.translate(py, [0.0, 0.0, 2.0])?;
-            cube.keyframe_transform(py, Some(24))?;
-            scene.set_frame(py, 12)?; // evaluate a mid-range frame
-                                      // Generated SceneMethods getter (via prelude) reflects the frame change.
+            scene.set_frame_range(access, 1, 24)?;
+            scene.set_frame(access, 1)?;
+            let first = cube.keyframe_transform(access, Some(1))?;
+            assert!(first.all_inserted(), "keyframe outcome: {first:?}");
+            cube.translate(access, [0.0, 0.0, 2.0])?;
+            let last = cube.keyframe_transform(access, Some(24))?;
+            assert!(last.all_inserted(), "keyframe outcome: {last:?}");
+            scene.set_frame(access, 12)?; // evaluate a mid-range frame
+                                          // Generated SceneMethods getter (via prelude) reflects the frame change.
             assert_eq!(
                 scene.frame_current(py)?,
                 12,
@@ -85,9 +89,9 @@ mod tests {
             // 8. Render (slice: render) — small still to a temp PNG, then assert the file landed.
             let dir = tempdir().unwrap();
             let out = dir.path().join("frame");
-            scene.set_render_resolution(py, 64, 64)?;
-            scene.set_render_format(py, ImageFormatSettings_file_format::Png)?;
-            scene.render_to_file(py, &out)?;
+            scene.set_render_resolution(access, 64, 64)?;
+            scene.set_render_format(access, ImageFormatSettings_file_format::Png)?;
+            scene.render_to_file(access, &out)?;
 
             let png = out.with_extension("png");
             assert!(png.exists(), "render did not write {}", png.display());
@@ -111,17 +115,34 @@ mod tests {
             {
                 let ctx_overrides = pyo3::types::PyDict::new(py);
                 ctx_overrides.set_item(pyo3::intern!(py, "scene"), other_scene.bind(py))?;
-                let _ctx_guard = blr::TempOverride::new(py, &ctx_overrides)?;
-                // While context.scene == other_scene, render the original scene to a new path.
-                let out2 = dir.path().join("frame2");
-                scene.set_render_resolution(py, 8, 8)?;
-                scene.render_to_file(py, &out2)?;
-                let png2 = out2.with_extension("png");
-                assert!(
-                    png2.exists(),
-                    "multi-scene render did not write {} (render targeted wrong scene)",
-                    png2.display()
-                );
+                let mut ctx_guard = blr::TempOverride::new(access, &ctx_overrides)?;
+                let primary: BlResult<()> = (|| {
+                    // While context.scene == other_scene, render the original scene to a new path.
+                    let out2 = dir.path().join("frame2");
+                    scene.set_render_resolution(access, 8, 8)?;
+                    scene.render_to_file(access, &out2)?;
+                    let png2 = out2.with_extension("png");
+                    assert!(
+                        png2.exists(),
+                        "multi-scene render did not write {} (render targeted wrong scene)",
+                        png2.display()
+                    );
+                    Ok(())
+                })();
+                let cleanup = ctx_guard
+                    .close(access)
+                    .and_then(|()| ctx_guard.close(access));
+                match (primary, cleanup) {
+                    (Ok(()), Ok(())) => {}
+                    (Err(primary), Ok(())) => return Err(primary),
+                    (Err(primary), Err(cleanup)) => {
+                        return Err(BlError::PrimaryAndCleanup {
+                            primary: Box::new(primary),
+                            cleanup: Box::new(cleanup),
+                        })
+                    }
+                    (Ok(()), Err(cleanup)) => return Err(cleanup),
+                }
             }
 
             Ok(())

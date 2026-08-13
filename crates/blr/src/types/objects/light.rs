@@ -6,6 +6,7 @@
 //! [`Light`] from a light object via
 //! [`ObjectExt::light_data`](super::object::ObjectExt::light_data).
 use crate::result::Result;
+use crate::runtime::SessionAccess;
 use blr_sys::PyObjectBase;
 use pyo3::{intern, prelude::*};
 
@@ -20,19 +21,20 @@ pub use blr_sys::bpy::types::{AreaLight, Light, LightMethods, PointLight, SpotLi
 /// generated setters (e.g. `SunLight::set_angle`, `SpotLight::set_spot_size`) become reachable.
 pub trait LightExt: Sized {
     /// Sets the light's power (watts; irradiance in W/m² for sun lamps).
-    fn set_energy(&self, py: Python, energy: f64) -> Result<()>;
+    fn set_energy(&self, access: SessionAccess<'_, '_>, energy: f64) -> Result<()>;
     /// Downcasts to the concrete [`SunLight`], erroring if this light is not a sun.
-    fn as_sun_light(&self, py: Python) -> Result<SunLight>;
+    fn as_sun_light(&self, access: SessionAccess<'_, '_>) -> Result<SunLight>;
     /// Downcasts to the concrete [`SpotLight`], erroring if this light is not a spot.
-    fn as_spot_light(&self, py: Python) -> Result<SpotLight>;
+    fn as_spot_light(&self, access: SessionAccess<'_, '_>) -> Result<SpotLight>;
     /// Downcasts to the concrete [`AreaLight`], erroring if this light is not an area light.
-    fn as_area_light(&self, py: Python) -> Result<AreaLight>;
+    fn as_area_light(&self, access: SessionAccess<'_, '_>) -> Result<AreaLight>;
     /// Downcasts to the concrete [`PointLight`], erroring if this light is not a point light.
-    fn as_point_light(&self, py: Python) -> Result<PointLight>;
+    fn as_point_light(&self, access: SessionAccess<'_, '_>) -> Result<PointLight>;
 }
 
 impl LightExt for Light {
-    fn set_energy(&self, py: Python, energy: f64) -> Result<()> {
+    fn set_energy(&self, access: SessionAccess<'_, '_>, energy: f64) -> Result<()> {
+        let py = access.raw_python();
         // `energy` is defined on each light subtype's RNA (PointLight/SunLight/...), not the shared
         // `Light` base, so it is absent from the generated base trait. The wrapped data-block is a
         // concrete subtype at runtime, so set it dynamically.
@@ -40,19 +42,19 @@ impl LightExt for Light {
         Ok(())
     }
 
-    fn as_sun_light(&self, py: Python) -> Result<SunLight> {
-        Ok(self.downcast::<SunLight>(py)?)
+    fn as_sun_light(&self, access: SessionAccess<'_, '_>) -> Result<SunLight> {
+        Ok(self.downcast::<SunLight>(access.raw_python())?)
     }
 
-    fn as_spot_light(&self, py: Python) -> Result<SpotLight> {
-        Ok(self.downcast::<SpotLight>(py)?)
+    fn as_spot_light(&self, access: SessionAccess<'_, '_>) -> Result<SpotLight> {
+        Ok(self.downcast::<SpotLight>(access.raw_python())?)
     }
 
-    fn as_area_light(&self, py: Python) -> Result<AreaLight> {
-        Ok(self.downcast::<AreaLight>(py)?)
+    fn as_area_light(&self, access: SessionAccess<'_, '_>) -> Result<AreaLight> {
+        Ok(self.downcast::<AreaLight>(access.raw_python())?)
     }
 
-    fn as_point_light(&self, py: Python) -> Result<PointLight> {
-        Ok(self.downcast::<PointLight>(py)?)
+    fn as_point_light(&self, access: SessionAccess<'_, '_>) -> Result<PointLight> {
+        Ok(self.downcast::<PointLight>(access.raw_python())?)
     }
 }

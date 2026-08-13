@@ -4,14 +4,33 @@ use pyo3::{intern, prelude::*, types::PyDict, Bound};
 
 use crate::result::Result;
 
-/// Runs a guarded operation whose cleanup must always execute: returns the `primary`
-/// error if it failed (so a cleanup error never masks it), otherwise propagates the
-/// `cleanup` result. The caller runs the primary body and the cleanup unconditionally,
-/// then combines them here.
+/// Runs a guarded operation whose cleanup must always execute.
+///
+/// The caller runs the primary body and cleanup unconditionally, then combines their results here.
+/// When both fail, the returned [`crate::error::BlError::PrimaryAndCleanup`] retains both
+/// diagnostics instead of silently discarding the secondary cleanup failure.
 pub(crate) fn finish_with_cleanup<T>(primary: Result<T>, cleanup: Result<()>) -> Result<T> {
-    match primary {
-        Err(e) => Err(e),
-        Ok(value) => cleanup.map(|()| value),
+    match (primary, cleanup) {
+        (Err(primary), Err(cleanup)) => {
+            tracing::warn!(
+                primary_error = %primary,
+                cleanup_error = %cleanup,
+                "cleanup failed after primary operation failed; preserving both errors",
+            );
+            Err(crate::error::BlError::PrimaryAndCleanup {
+                primary: Box::new(primary),
+                cleanup: Box::new(cleanup),
+            })
+        }
+        (Err(primary), Ok(())) => Err(primary),
+        (Ok(_value), Err(cleanup)) => {
+            tracing::warn!(
+                error = %cleanup,
+                "cleanup failed; cleanup error returned",
+            );
+            Err(cleanup)
+        }
+        (Ok(value), Ok(())) => Ok(value),
     }
 }
 
@@ -59,6 +78,16 @@ where
     }
 }
 
+/// Stable Blender RNA identity from `bpy_struct.as_pointer()`.
+///
+/// Collection iteration may create a fresh Python wrapper for the same RNA value, so Python
+/// wrapper identity (`is`) is not a valid ownership or membership proof.
+pub(crate) fn rna_pointer(value: &Bound<'_, PyAny>) -> Result<usize> {
+    Ok(value
+        .call_method0(intern!(value.py(), "as_pointer"))?
+        .extract::<usize>()?)
+}
+
 /// Flattens `rows` of `K`-element f32 arrays into one row-major `Vec<f32>`, for feeding
 /// `foreach_set`.
 pub(crate) fn flatten<const K: usize>(rows: &[[f32; K]]) -> Vec<f32> {
@@ -75,6 +104,7 @@ pub(crate) fn single_object_override<'py>(
     overrides.set_item(intern!(py, "object"), object)?;
     overrides.set_item(intern!(py, "active_object"), object)?;
     overrides.set_item(intern!(py, "selected_objects"), vec![object])?;
+    overrides.set_item(intern!(py, "selected_editable_objects"), vec![object])?;
     Ok(overrides)
 }
 
@@ -89,7 +119,8 @@ pub(crate) fn scene_master_collection(py: Python<'_>) -> Result<Bound<'_, PyAny>
 
 #[cfg(test)]
 mod tests {
-    use super::flatten;
+    use super::{finish_with_cleanup, flatten};
+    use crate::BlError;
 
     #[test]
     fn flatten_is_row_major() {
@@ -98,5 +129,27 @@ mod tests {
             vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
         );
         assert_eq!(flatten::<2>(&[]), Vec::<f32>::new());
+    }
+
+    #[test]
+    fn cleanup_combination_preserves_both_errors() {
+        let primary = BlError::ValueError("primary".to_owned());
+        let cleanup = BlError::ValueError("cleanup".to_owned());
+        let result = finish_with_cleanup::<()>(Err(primary), Err(cleanup));
+        match result {
+            Err(BlError::PrimaryAndCleanup { primary, cleanup }) => {
+                assert!(matches!(*primary, BlError::ValueError(message) if message == "primary"));
+                assert!(matches!(*cleanup, BlError::ValueError(message) if message == "cleanup"));
+            }
+            other => panic!("expected both cleanup errors to be retained, got {other:?}"),
+        }
+
+        let cleanup = BlError::ValueError("cleanup".to_owned());
+        let result = finish_with_cleanup(Ok(42), Err(cleanup));
+        assert!(matches!(
+            result,
+            Err(BlError::ValueError(message)) if message == "cleanup"
+        ));
+        assert_eq!(finish_with_cleanup(Ok(42), Ok(())).unwrap(), 42);
     }
 }

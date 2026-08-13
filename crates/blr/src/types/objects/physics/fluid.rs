@@ -1,5 +1,10 @@
 //! Fluid ergonomics. A fluid modifier is one of three roles selected by `fluid_type`;
 //! each exposes its own settings struct.
+use crate::error::BlError;
+use crate::result::Result;
+use crate::runtime::SessionAccess;
+use crate::types::objects::modifier::ModifierExt;
+use crate::types::objects::object::ObjectExt;
 use blr_sys::bpy::types::{
     FluidDomainSettings, FluidDomainSettingsMethods, FluidDomainSettings_cache_type,
     FluidDomainSettings_domain_type, FluidEffectorSettings, FluidEffectorSettingsMethods,
@@ -8,12 +13,6 @@ use blr_sys::bpy::types::{
     FluidModifierMethods, FluidModifier_fluid_type, ModifierMethods, Modifier_type, Object,
     ObjectMethods,
 };
-use pyo3::prelude::*;
-
-use crate::error::BlError;
-use crate::result::Result;
-use crate::types::objects::modifier::ModifierExt;
-use crate::types::objects::object::ObjectExt;
 
 /// Common fluid-domain settings.
 #[derive(Clone, Debug)]
@@ -182,12 +181,13 @@ impl FluidEffectorSpec {
 
 fn as_fluid_of_type(
     object: &Object,
-    py: Python,
+    access: SessionAccess<'_, '_>,
     wanted: FluidModifier_fluid_type,
 ) -> Result<Option<FluidModifier>> {
+    let py = access.raw_python();
     for modifier in object.modifiers(py)?.iter(py)? {
         if matches!(modifier.r#type(py)?, Modifier_type::Fluid) {
-            let fluid = modifier.as_fluid(py)?;
+            let fluid = modifier.as_fluid(access)?;
             if fluid.fluid_type(py)? == wanted {
                 return Ok(Some(fluid));
             }
@@ -199,21 +199,25 @@ fn as_fluid_of_type(
 /// Returns the object's existing Fluid modifier, or adds one if it has none. Blender supports a
 /// single Fluid modifier per object (its `fluid_type` selects Domain/Flow/Effector), so the
 /// `enable_fluid_*` builders reuse it rather than stacking a duplicate on a repeat call.
-fn fluid_modifier_or_add(object: &Object, py: Python) -> Result<FluidModifier> {
+fn fluid_modifier_or_add(object: &Object, access: SessionAccess<'_, '_>) -> Result<FluidModifier> {
+    let py = access.raw_python();
     for modifier in object.modifiers(py)?.iter(py)? {
         if matches!(modifier.r#type(py)?, Modifier_type::Fluid) {
-            return modifier.as_fluid(py);
+            return modifier.as_fluid(access);
         }
     }
-    object.add_modifier(py, Modifier_type::Fluid)?.as_fluid(py)
+    object
+        .add_modifier(access, Modifier_type::Fluid)?
+        .as_fluid(access)
 }
 
 pub(crate) fn enable_fluid_domain(
     object: &Object,
-    py: Python,
+    access: SessionAccess<'_, '_>,
     spec: &FluidDomainSpec,
 ) -> Result<FluidDomainSettings> {
-    let fluid = fluid_modifier_or_add(object, py)?;
+    let py = access.raw_python();
+    let fluid = fluid_modifier_or_add(object, access)?;
     fluid.set_fluid_type(py, &FluidModifier_fluid_type::Domain)?;
     let settings = fluid.domain_settings(py)?.ok_or_else(|| {
         BlError::ValueError(
@@ -231,10 +235,11 @@ pub(crate) fn enable_fluid_domain(
 
 pub(crate) fn enable_fluid_flow(
     object: &Object,
-    py: Python,
+    access: SessionAccess<'_, '_>,
     spec: &FluidFlowSpec,
 ) -> Result<FluidFlowSettings> {
-    let fluid = fluid_modifier_or_add(object, py)?;
+    let py = access.raw_python();
+    let fluid = fluid_modifier_or_add(object, access)?;
     fluid.set_fluid_type(py, &FluidModifier_fluid_type::Flow)?;
     let settings = fluid.flow_settings(py)?.ok_or_else(|| {
         BlError::ValueError(
@@ -251,10 +256,11 @@ pub(crate) fn enable_fluid_flow(
 
 pub(crate) fn enable_fluid_effector(
     object: &Object,
-    py: Python,
+    access: SessionAccess<'_, '_>,
     spec: &FluidEffectorSpec,
 ) -> Result<FluidEffectorSettings> {
-    let fluid = fluid_modifier_or_add(object, py)?;
+    let py = access.raw_python();
+    let fluid = fluid_modifier_or_add(object, access)?;
     fluid.set_fluid_type(py, &FluidModifier_fluid_type::Effector)?;
     let settings = fluid.effector_settings(py)?.ok_or_else(|| {
         BlError::ValueError(
@@ -270,11 +276,12 @@ pub(crate) fn enable_fluid_effector(
 
 pub(crate) fn fluid_domain_settings(
     object: &Object,
-    py: Python,
+    access: SessionAccess<'_, '_>,
 ) -> Result<Option<FluidDomainSettings>> {
+    let py = access.raw_python();
     // A DOMAIN-typed fluid modifier carries its settings; propagate the (theoretical) `None`
     // rather than erroring — absence is already this accessor's "not set up" outcome.
-    match as_fluid_of_type(object, py, FluidModifier_fluid_type::Domain)? {
+    match as_fluid_of_type(object, access, FluidModifier_fluid_type::Domain)? {
         Some(fluid) => Ok(fluid.domain_settings(py)?),
         None => Ok(None),
     }
@@ -282,9 +289,10 @@ pub(crate) fn fluid_domain_settings(
 
 pub(crate) fn fluid_flow_settings(
     object: &Object,
-    py: Python,
+    access: SessionAccess<'_, '_>,
 ) -> Result<Option<FluidFlowSettings>> {
-    match as_fluid_of_type(object, py, FluidModifier_fluid_type::Flow)? {
+    let py = access.raw_python();
+    match as_fluid_of_type(object, access, FluidModifier_fluid_type::Flow)? {
         Some(fluid) => Ok(fluid.flow_settings(py)?),
         None => Ok(None),
     }
@@ -292,9 +300,10 @@ pub(crate) fn fluid_flow_settings(
 
 pub(crate) fn fluid_effector_settings(
     object: &Object,
-    py: Python,
+    access: SessionAccess<'_, '_>,
 ) -> Result<Option<FluidEffectorSettings>> {
-    match as_fluid_of_type(object, py, FluidModifier_fluid_type::Effector)? {
+    let py = access.raw_python();
+    match as_fluid_of_type(object, access, FluidModifier_fluid_type::Effector)? {
         Some(fluid) => Ok(fluid.effector_settings(py)?),
         None => Ok(None),
     }

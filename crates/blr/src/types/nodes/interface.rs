@@ -21,7 +21,7 @@ use pyo3::types::PyDict;
 use pyo3::{intern, prelude::*};
 
 use crate::types::nodes::bl_idname;
-use crate::{error::BlError, result::Result};
+use crate::{error::BlError, result::Result, runtime::SessionAccess};
 
 /// Calls bpy's `interface.new_socket` via kwargs — the generated binding requires the optional
 /// `parent` panel positionally and cannot express "no parent".
@@ -45,12 +45,15 @@ fn new_socket(
 pub trait NodeTreeInterfaceExt {
     /// Declares a new INPUT socket of socket type `S` (e.g. `NodeSocketFloat`) named `name`;
     /// the returned interface item carries the stable `Socket_N` identifier.
-    fn add_input<S: PyTypeMarker>(&self, py: Python, name: &str)
-        -> Result<NodeTreeInterfaceSocket>;
+    fn add_input<S: PyTypeMarker>(
+        &self,
+        access: SessionAccess<'_, '_>,
+        name: &str,
+    ) -> Result<NodeTreeInterfaceSocket>;
     /// Declares a new OUTPUT socket of socket type `S` named `name`.
     fn add_output<S: PyTypeMarker>(
         &self,
-        py: Python,
+        access: SessionAccess<'_, '_>,
         name: &str,
     ) -> Result<NodeTreeInterfaceSocket>;
     /// Declares the Geometry INPUT + OUTPUT pair (both named "Geometry"), in that order, and
@@ -58,31 +61,34 @@ pub trait NodeTreeInterfaceExt {
     /// feeds object geometry into the FIRST Geometry input socket, so geometry must come first.
     fn add_geometry_io(
         &self,
-        py: Python,
+        access: SessionAccess<'_, '_>,
     ) -> Result<(NodeTreeInterfaceSocket, NodeTreeInterfaceSocket)>;
 }
 
 impl NodeTreeInterfaceExt for NodeTreeInterface {
     fn add_input<S: PyTypeMarker>(
         &self,
-        py: Python,
+        access: SessionAccess<'_, '_>,
         name: &str,
     ) -> Result<NodeTreeInterfaceSocket> {
+        let py = access.raw_python();
         new_socket(self, py, name, "INPUT", bl_idname::<S>())
     }
 
     fn add_output<S: PyTypeMarker>(
         &self,
-        py: Python,
+        access: SessionAccess<'_, '_>,
         name: &str,
     ) -> Result<NodeTreeInterfaceSocket> {
+        let py = access.raw_python();
         new_socket(self, py, name, "OUTPUT", bl_idname::<S>())
     }
 
     fn add_geometry_io(
         &self,
-        py: Python,
+        access: SessionAccess<'_, '_>,
     ) -> Result<(NodeTreeInterfaceSocket, NodeTreeInterfaceSocket)> {
+        let py = access.raw_python();
         if !self.items_tree(py)?.iter(py)?.is_empty() {
             return Err(BlError::ValueError(
                 "add_geometry_io requires an empty interface: the NODES modifier feeds object \
@@ -112,7 +118,7 @@ pub trait NodeTreeInterfaceSocketExt {
     /// source; socket-type constrained).
     fn set_attribute(
         &self,
-        py: Python,
+        access: SessionAccess<'_, '_>,
         domain: &NodeTreeInterfaceSocket_attribute_domain,
         default_name: &str,
     ) -> Result<()>;
@@ -121,10 +127,11 @@ pub trait NodeTreeInterfaceSocketExt {
 impl NodeTreeInterfaceSocketExt for NodeTreeInterfaceSocket {
     fn set_attribute(
         &self,
-        py: Python,
+        access: SessionAccess<'_, '_>,
         domain: &NodeTreeInterfaceSocket_attribute_domain,
         default_name: &str,
     ) -> Result<()> {
+        let py = access.raw_python();
         self.set_attribute_domain(py, domain)?;
         self.set_default_attribute_name(py, default_name)?;
         Ok(())

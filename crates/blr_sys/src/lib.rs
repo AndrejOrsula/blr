@@ -8,11 +8,12 @@
 //!
 //! ## Status
 //!
-//! Generated against **Blender 5.2 LTS** (`schema/rna_5_2.json`): 1865 newtypes with a
-//! trait-supertrait inheritance hierarchy, checked up/downcasts, typed collections, enums
-//! (including flag-sets), fixed-size vectors/matrices, and operators. The generated bindings
-//! live behind the `python` feature (off by default so the workspace builds without a Python
-//! toolchain). Regenerate via the `generate` example — see `generated/README.md`.
+//! Generated against **Blender 5.2 LTS** (`schema/rna_5_2.json`). The schema contains 1,865
+//! RNA types and 2,491 operators; the packaged artifact deliberately retains the 215-class
+//! hand-layer-reachable closure, 427 enums, checked inheritance casts, typed collections, and
+//! fixed-size arrays. Operators are omitted and called dynamically by `blr`. The generated
+//! bindings live behind the `python` feature. Regenerate via the `generate` example — see
+//! `generated/README.md`.
 
 #[cfg(feature = "python")]
 mod generated;

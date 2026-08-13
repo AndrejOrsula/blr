@@ -15,7 +15,7 @@
 //! the legacy per-layer/-frame/-stroke Grease Pencil v2 context members were removed. The surviving
 //! grease-pencil members are `grease_pencil`, the Properties-editor `gpencil`, and the annotation
 //! members (`annotation_data` is still `bGPdata`-backed, hence typed `GreasePencil`, per Blender's
-//! `context_type_map`).
+//! `context_type_map`). The maintenance and parity gap is tracked in the repository audit.
 use crate::result::Result;
 use blr_sys::bpy::types::{
     Action, AnnotationLayer, Armature, AssetLibraryReference, AssetRepresentation, Bone, Brush,

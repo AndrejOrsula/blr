@@ -46,9 +46,11 @@ mod tests {
     fn geometry_nodes_end_to_end() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
-            let _blend = BlendProject::empty(py)?;
+            let session = BlenderSession::from_attached(py)?;
+            let _blend = BlendProject::empty(&session)?;
+            let access = session.access(py)?;
             let cube = Object::new_mesh_primitive_cube(
-                py,
+                access,
                 1.0,
                 true,
                 [0.0, 0.0, 0.0],
@@ -57,36 +59,36 @@ mod tests {
             )?;
 
             // Typed group build: geometry-first interface + a float parameter.
-            let tree = GeometryNodeTree::new(py, "Extrude")?;
+            let tree = GeometryNodeTree::new(access, "Extrude")?;
             let iface = tree.interface(py)?.expect("node tree interface");
-            iface.add_geometry_io(py)?;
-            let scale = iface.add_input::<NodeSocketFloat>(py, "Scale")?;
+            iface.add_geometry_io(access)?;
+            let scale = iface.add_input::<NodeSocketFloat>(access, "Scale")?;
             assert_eq!(
                 scale.identifier(py)?,
                 "Socket_2",
                 "identifier creation order"
             );
 
-            let group_in = tree.add_node::<NodeGroupInput>(py)?;
-            let group_out = tree.add_node::<NodeGroupOutput>(py)?;
-            let extrude = tree.add_node::<GeometryNodeExtrudeMesh>(py)?;
+            let group_in = tree.add_node::<NodeGroupInput>(access)?;
+            let group_out = tree.add_node::<NodeGroupOutput>(access)?;
+            let extrude = tree.add_node::<GeometryNodeExtrudeMesh>(access)?;
             // Generated typed RNA prop, free after the typed add_node.
             extrude.set_mode(py, &GeometryNodeExtrudeMesh_mode::Faces)?;
-            tree.link(py, &group_in, "Geometry", &extrude, "Mesh")?;
-            tree.link(py, &group_in, "Scale", &extrude, "Offset Scale")?;
-            tree.link(py, &extrude, "Mesh", &group_out, "Geometry")?;
+            tree.link(access, &group_in, "Geometry", &extrude, "Mesh")?;
+            tree.link(access, &group_in, "Scale", &extrude, "Offset Scale")?;
+            tree.link(access, &extrude, "Mesh", &group_out, "Geometry")?;
             // Generic unlinked-default setter on a bool socket.
-            extrude.set_input(py, "Individual", false)?;
+            extrude.set_input(access, "Individual", false)?;
 
             // Modifier wiring + input by interface NAME.
-            let modifier = cube.add_geometry_nodes(py, &tree)?;
-            modifier.set_input(py, "Scale", 3.0)?;
+            let modifier = cube.add_geometry_nodes(access, &tree)?;
+            modifier.set_input(access, "Scale", 3.0)?;
             assert!(
-                (modifier.input_value::<f64>(py, "Scale")? - 3.0).abs() < 1e-6,
+                (modifier.input_value::<f64>(access, "Scale")? - 3.0).abs() < 1e-6,
                 "modifier input round-trip"
             );
             // Same input via its Socket_N identifier.
-            modifier.set_input(py, "Socket_2", 3.0)?;
+            modifier.set_input(access, "Socket_2", 3.0)?;
 
             // Evaluated proof: with Individual=false (set above) the extrude is per-face, so
             // max_z = 0.5 (half-extent) + Scale/3 = 0.5 + 3.0/3 = 1.5. This value confirms BOTH
@@ -105,55 +107,57 @@ mod tests {
     fn node_error_and_lookup_contracts() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
-            let _blend = BlendProject::empty(py)?;
-            let tree = GeometryNodeTree::new(py, "Contracts")?;
+            let session = BlenderSession::from_attached(py)?;
+            let _blend = BlendProject::empty(&session)?;
+            let access = session.access(py)?;
+            let tree = GeometryNodeTree::new(access, "Contracts")?;
 
             // Wrong tree family and unknown bl_idname error at the bpy layer.
             assert!(
-                tree.add_node::<ShaderNodeTexImage>(py).is_err(),
+                tree.add_node::<ShaderNodeTexImage>(access).is_err(),
                 "shader-only node in a geometry tree must fail"
             );
             assert!(
-                tree.add_node_by_name(py, "GeometryNodeDoesNotExist")
+                tree.add_node_by_name(access, "GeometryNodeDoesNotExist")
                     .is_err(),
                 "unknown node type must fail"
             );
 
             // Shared-family node + duplicate socket names: first-match vs index access.
-            let math = tree.add_node::<ShaderNodeMath>(py)?;
-            math.set_input(py, "Value", 1.0)?; // first "Value" input
-            math.input_at(py, 1)?
+            let math = tree.add_node::<ShaderNodeMath>(access)?;
+            math.set_input(access, "Value", 1.0)?; // first "Value" input
+            math.input_at(access, 1)?
                 .downcast::<NodeSocketFloat>(py)?
                 .set_default_value(py, 2.0)?;
             let first: f64 = math
-                .input_as::<NodeSocketFloat>(py, "Value")?
+                .input_as::<NodeSocketFloat>(access, "Value")?
                 .default_value(py)?;
             assert!((first - 1.0).abs() < 1e-6, "name lookup is first-match");
 
             // output_at: positional output access matches the by-name lookup; out-of-range errors.
             assert_eq!(
-                math.output_at(py, 0)?.name(py)?,
-                math.output(py, "Value")?.name(py)?,
+                math.output_at(access, 0)?.name(py)?,
+                math.output(access, "Value")?.name(py)?,
                 "output_at(0) resolves the same socket as output(\"Value\")"
             );
             assert!(
-                matches!(math.output_at(py, 99), Err(BlError::ValueError(_))),
+                matches!(math.output_at(access, 99), Err(BlError::ValueError(_))),
                 "out-of-range output index is a ValueError"
             );
 
             // link_sockets orientation guards: a reversed socket pair is rejected on each side.
-            let value_in = math.input(py, "Value")?;
-            let value_out = math.output(py, "Value")?;
+            let value_in = math.input(access, "Value")?;
+            let value_out = math.output(access, "Value")?;
             assert!(
                 matches!(
-                    tree.link_sockets(py, &value_in, &value_out),
+                    tree.link_sockets(access, &value_in, &value_out),
                     Err(BlError::ValueError(_))
                 ),
                 "link source that is not an output socket is rejected"
             );
             assert!(
                 matches!(
-                    tree.link_sockets(py, &value_out, &value_out),
+                    tree.link_sockets(access, &value_out, &value_out),
                     Err(BlError::ValueError(_))
                 ),
                 "link target that is not an input socket is rejected"
@@ -164,11 +168,11 @@ mod tests {
                 .bind(py)
                 .getattr(intern!(py, "name"))?
                 .extract::<String>()?;
-            tree.find_node(py, &math_name)?
+            tree.find_node(access, &math_name)?
                 .downcast::<ShaderNodeMath>(py)?;
 
             // Socket-name miss lists candidates as a ValueError.
-            match math.input(py, "Nope") {
+            match math.input(access, "Nope") {
                 Err(BlError::ValueError(msg)) => {
                     assert!(msg.contains("available"), "miss message lists candidates")
                 }
@@ -177,27 +181,27 @@ mod tests {
 
             // find_node miss is a ValueError too.
             assert!(matches!(
-                tree.find_node(py, "Nope"),
+                tree.find_node(access, "Nope"),
                 Err(BlError::ValueError(_))
             ));
 
             // Geometry-first guard: non-empty interface rejects add_geometry_io.
-            let tree2 = GeometryNodeTree::new(py, "WrongOrder")?;
+            let tree2 = GeometryNodeTree::new(access, "WrongOrder")?;
             tree2
                 .interface(py)?
                 .expect("node tree interface")
-                .add_input::<NodeSocketFloat>(py, "Scale")?;
+                .add_input::<NodeSocketFloat>(access, "Scale")?;
             assert!(matches!(
                 tree2
                     .interface(py)?
                     .expect("node tree interface")
-                    .add_geometry_io(py),
+                    .add_geometry_io(access),
                 Err(BlError::ValueError(_))
             ));
 
             // as_nodes wrong-downcast contract.
             let cube = Object::new_mesh_primitive_cube(
-                py,
+                access,
                 1.0,
                 true,
                 [0.0, 0.0, 0.0],
@@ -205,21 +209,21 @@ mod tests {
                 [1.0, 1.0, 1.0],
             )?;
             assert!(
-                cube.add_modifier(py, Modifier_type::Subsurf)?
-                    .as_nodes(py)
+                cube.add_modifier(access, Modifier_type::Subsurf)?
+                    .as_nodes(access)
                     .is_err(),
                 "downcasting a SUBSURF modifier to NodesModifier must fail"
             );
 
             // Unknown modifier input key is a ValueError with candidates.
-            let gn_tree = GeometryNodeTree::new(py, "ForModifier")?;
+            let gn_tree = GeometryNodeTree::new(access, "ForModifier")?;
             gn_tree
                 .interface(py)?
                 .expect("node tree interface")
-                .add_geometry_io(py)?;
-            let modifier = cube.add_geometry_nodes(py, &gn_tree)?;
+                .add_geometry_io(access)?;
+            let modifier = cube.add_geometry_nodes(access, &gn_tree)?;
             assert!(matches!(
-                modifier.set_input(py, "Nope", 1.0),
+                modifier.set_input(access, "Nope", 1.0),
                 Err(BlError::ValueError(_))
             ));
             Ok(())
@@ -231,9 +235,11 @@ mod tests {
     fn modifier_attribute_inputs() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
-            let _blend = BlendProject::empty(py)?;
+            let session = BlenderSession::from_attached(py)?;
+            let _blend = BlendProject::empty(&session)?;
+            let access = session.access(py)?;
             let cube = Object::new_mesh_primitive_cube(
-                py,
+                access,
                 1.0,
                 true,
                 [0.0, 0.0, 0.0],
@@ -242,27 +248,27 @@ mod tests {
             )?;
 
             // GN group: geometry-first + a Float "Density" input; add it as a NODES modifier.
-            let tree = GeometryNodeTree::new(py, "Attr")?;
+            let tree = GeometryNodeTree::new(access, "Attr")?;
             let iface = tree.interface(py)?.expect("node tree interface");
-            iface.add_geometry_io(py)?;
-            iface.add_input::<NodeSocketFloat>(py, "Density")?;
-            let modifier = cube.add_geometry_nodes(py, &tree)?;
+            iface.add_geometry_io(access)?;
+            iface.add_input::<NodeSocketFloat>(access, "Density")?;
+            let modifier = cube.add_geometry_nodes(access, &tree)?;
 
             // A fresh input starts in VALUE mode.
             assert!(
-                !modifier.input_uses_attribute(py, "Density")?,
+                !modifier.input_uses_attribute(access, "Density")?,
                 "fresh input is in VALUE mode"
             );
-            assert_eq!(modifier.input_attribute(py, "Density")?, None);
+            assert_eq!(modifier.input_attribute(access, "Density")?, None);
 
             // Drive the input from a named attribute.
-            modifier.set_input_attribute(py, "Density", "my_density")?;
+            modifier.set_input_attribute(access, "Density", "my_density")?;
             assert!(
-                modifier.input_uses_attribute(py, "Density")?,
+                modifier.input_uses_attribute(access, "Density")?,
                 "set_input_attribute switches to ATTRIBUTE mode"
             );
             assert_eq!(
-                modifier.input_attribute(py, "Density")?,
+                modifier.input_attribute(access, "Density")?,
                 Some("my_density".to_string()),
                 "attribute name round-trips"
             );
@@ -271,33 +277,33 @@ mod tests {
             // mode flipped to VALUE: the input's ATTRIBUTE binding has to survive intact.
             assert!(
                 modifier
-                    .set_input(py, "Density", [1.0_f64, 2.0, 3.0])
+                    .set_input(access, "Density", [1.0_f64, 2.0, 3.0])
                     .is_err(),
                 "writing a vector value to a scalar Float input must fail"
             );
             assert!(
-                modifier.input_uses_attribute(py, "Density")?,
+                modifier.input_uses_attribute(access, "Density")?,
                 "a failed set_input must restore ATTRIBUTE mode, not leave it flipped to VALUE"
             );
             assert_eq!(
-                modifier.input_attribute(py, "Density")?,
+                modifier.input_attribute(access, "Density")?,
                 Some("my_density".to_string()),
                 "the attribute binding must survive a failed value write"
             );
 
             // set_input flips the input back to VALUE mode and the value takes effect.
-            modifier.set_input(py, "Density", 1.5)?;
+            modifier.set_input(access, "Density", 1.5)?;
             assert!(
-                !modifier.input_uses_attribute(py, "Density")?,
+                !modifier.input_uses_attribute(access, "Density")?,
                 "set_input resets to VALUE mode"
             );
             assert_eq!(
-                modifier.input_attribute(py, "Density")?,
+                modifier.input_attribute(access, "Density")?,
                 None,
                 "no attribute reported in VALUE mode"
             );
             assert!(
-                (modifier.input_value::<f64>(py, "Density")? - 1.5).abs() < 1e-6,
+                (modifier.input_value::<f64>(access, "Density")? - 1.5).abs() < 1e-6,
                 "value round-trip after mode reset"
             );
             Ok(())
@@ -309,9 +315,11 @@ mod tests {
     fn modifier_static_bake() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
-            let _blend = BlendProject::empty(py)?;
+            let session = BlenderSession::from_attached(py)?;
+            let _blend = BlendProject::empty(&session)?;
+            let access = session.access(py)?;
             let cube = Object::new_mesh_primitive_cube(
-                py,
+                access,
                 1.0,
                 true,
                 [0.0, 0.0, 0.0],
@@ -321,24 +329,24 @@ mod tests {
 
             // Tree: group_in.Geometry -> Bake -> group_out.Geometry (index-based to avoid guessing
             // the bake node's socket names).
-            let tree = GeometryNodeTree::new(py, "Baked")?;
+            let tree = GeometryNodeTree::new(access, "Baked")?;
             let iface = tree.interface(py)?.expect("node tree interface");
-            iface.add_geometry_io(py)?;
-            let group_in = tree.add_node::<NodeGroupInput>(py)?;
-            let group_out = tree.add_node::<NodeGroupOutput>(py)?;
-            let bake = tree.add_node::<GeometryNodeBake>(py)?;
+            iface.add_geometry_io(access)?;
+            let group_in = tree.add_node::<NodeGroupInput>(access)?;
+            let group_out = tree.add_node::<NodeGroupOutput>(access)?;
+            let bake = tree.add_node::<GeometryNodeBake>(access)?;
             tree.link_sockets(
-                py,
-                &group_in.output(py, "Geometry")?,
-                &bake.input_at(py, 0)?,
+                access,
+                &group_in.output(access, "Geometry")?,
+                &bake.input_at(access, 0)?,
             )?;
             tree.link_sockets(
-                py,
-                &bake.output_at(py, 0)?,
-                &group_out.input(py, "Geometry")?,
+                access,
+                &bake.output_at(access, 0)?,
+                &group_out.input(access, "Geometry")?,
             )?;
 
-            let modifier = cube.add_geometry_nodes(py, &tree)?;
+            let modifier = cube.add_geometry_nodes(access, &tree)?;
 
             // Bake to disk in a fresh temp directory.
             let dir = std::env::temp_dir().join("blr_bake_static");
@@ -348,7 +356,7 @@ mod tests {
             modifier.set_bake_target(py, &NodesModifier_bake_target::Disk)?;
             modifier.set_bake_directory(py, dir_str)?;
 
-            modifier.bake(py)?;
+            modifier.bake(access)?;
             let written = std::fs::read_dir(&dir).expect("read bake dir").count();
             assert!(written > 0, "bake wrote artifacts to the bake directory");
 
@@ -359,14 +367,14 @@ mod tests {
                 .first()
                 .expect("modifier has a bake entry")
                 .bake_id(py)?;
-            modifier.bake_single(py, first_bake_id)?;
+            modifier.bake_single(access, first_bake_id)?;
             assert!(
                 std::fs::read_dir(&dir).expect("read bake dir").count() > 0,
                 "bake_single kept the bake artifacts"
             );
 
             // delete_bakes must not error (clears the bake state).
-            modifier.delete_bakes(py)?;
+            modifier.delete_bakes(access)?;
             Ok(())
         })
     }
@@ -376,9 +384,11 @@ mod tests {
     fn modifier_simulation_bake() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
-            let _blend = BlendProject::empty(py)?;
+            let session = BlenderSession::from_attached(py)?;
+            let _blend = BlendProject::empty(&session)?;
+            let access = session.access(py)?;
             let cube = Object::new_mesh_primitive_cube(
-                py,
+                access,
                 1.0,
                 true,
                 [0.0, 0.0, 0.0],
@@ -390,33 +400,37 @@ mod tests {
                 .getattr(intern!(py, "context"))?
                 .getattr(intern!(py, "scene"))?
                 .extract()?;
-            scene.set_frame_range(py, 1, 3)?;
+            scene.set_frame_range(access, 1, 3)?;
 
             // Tree with a Simulation Input/Output zone; geometry routed through it.
-            let tree = GeometryNodeTree::new(py, "Sim")?;
+            let tree = GeometryNodeTree::new(access, "Sim")?;
             let iface = tree.interface(py)?.expect("node tree interface");
-            iface.add_geometry_io(py)?;
-            let group_in = tree.add_node::<NodeGroupInput>(py)?;
-            let group_out = tree.add_node::<NodeGroupOutput>(py)?;
-            let sim_out = tree.add_node::<GeometryNodeSimulationOutput>(py)?;
-            let sim_in = tree.add_node::<GeometryNodeSimulationInput>(py)?;
+            iface.add_geometry_io(access)?;
+            let group_in = tree.add_node::<NodeGroupInput>(access)?;
+            let group_out = tree.add_node::<NodeGroupOutput>(access)?;
+            let sim_out = tree.add_node::<GeometryNodeSimulationOutput>(access)?;
+            let sim_in = tree.add_node::<GeometryNodeSimulationInput>(access)?;
             // Pair the zone (bpy method, not wrapped in blr).
             sim_in
                 .bind(py)
                 .call_method1(intern!(py, "pair_with_output"), (sim_out.bind(py),))?;
             tree.link_sockets(
-                py,
-                &group_in.output(py, "Geometry")?,
-                &sim_in.input_at(py, 0)?,
+                access,
+                &group_in.output(access, "Geometry")?,
+                &sim_in.input_at(access, 0)?,
             )?;
-            tree.link_sockets(py, &sim_in.output_at(py, 0)?, &sim_out.input_at(py, 0)?)?;
             tree.link_sockets(
-                py,
-                &sim_out.output_at(py, 0)?,
-                &group_out.input(py, "Geometry")?,
+                access,
+                &sim_in.output_at(access, 0)?,
+                &sim_out.input_at(access, 0)?,
+            )?;
+            tree.link_sockets(
+                access,
+                &sim_out.output_at(access, 0)?,
+                &group_out.input(access, "Geometry")?,
             )?;
 
-            let modifier = cube.add_geometry_nodes(py, &tree)?;
+            let modifier = cube.add_geometry_nodes(access, &tree)?;
 
             // Bake the simulation cache to disk so it produces observable artifacts, mirroring
             // modifier_static_bake (the modifier's bake_target/bake_directory govern both).
@@ -427,7 +441,7 @@ mod tests {
             modifier.set_bake_directory(py, dir.to_str().expect("bake dir is UTF-8"))?;
 
             // Full-range simulation cache bake must succeed headless.
-            modifier.bake_simulations(py)?;
+            modifier.bake_simulations(access)?;
             assert!(
                 std::fs::read_dir(&dir).expect("read sim bake dir").count() > 0,
                 "bake_simulations wrote cache artifacts to the bake directory"
@@ -438,7 +452,7 @@ mod tests {
                 .expect("node group is still assigned")
                 .name(py)?;
             assert_eq!(tree_name, "Sim", "node group must survive bake_simulations");
-            modifier.delete_simulations(py)?;
+            modifier.delete_simulations(access)?;
             Ok(())
         })
     }
@@ -448,15 +462,17 @@ mod tests {
     fn interface_attribute_hints() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
-            let _blend = BlendProject::empty(py)?;
-            let tree = GeometryNodeTree::new(py, "IfaceAttr")?;
+            let session = BlenderSession::from_attached(py)?;
+            let _blend = BlendProject::empty(&session)?;
+            let access = session.access(py)?;
+            let tree = GeometryNodeTree::new(access, "IfaceAttr")?;
             let iface = tree.interface(py)?.expect("node tree interface");
-            iface.add_geometry_io(py)?;
+            iface.add_geometry_io(access)?;
 
             // Float input configured for attribute use via the convenience (domain + default name).
-            let density = iface.add_input::<NodeSocketFloat>(py, "Density")?;
+            let density = iface.add_input::<NodeSocketFloat>(access, "Density")?;
             density.set_attribute(
-                py,
+                access,
                 &NodeTreeInterfaceSocket_attribute_domain::Face,
                 "density",
             )?;
@@ -476,7 +492,7 @@ mod tests {
             assert!(density.force_non_field(py)?, "force_non_field round-trips");
 
             // Vector input: default_input field source via the re-exported enum + generated setter.
-            let dir = iface.add_input::<NodeSocketVector>(py, "Dir")?;
+            let dir = iface.add_input::<NodeSocketVector>(access, "Dir")?;
             dir.set_default_input(py, &NodeTreeInterfaceSocket_default_input::Normal)?;
             assert_eq!(
                 dir.default_input(py)?,

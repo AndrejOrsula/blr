@@ -5,9 +5,22 @@ use crate::{
     export::{BlendExport, BlendExporter},
     import::{BlendImport, BlendImporter},
     result::Result,
+    runtime::BlenderSession,
 };
-use pyo3::{intern, prelude::*, types::PyDict};
+use pyo3::{
+    intern,
+    types::{PyDict, PyDictMethods},
+};
 use std::path::{Path, PathBuf};
+
+fn log_lifecycle_result<T>(result: &Result<T>) {
+    match result {
+        Ok(_) => tracing::info!("project lifecycle operation completed"),
+        // Dynamic operator failures already own their warning at `bpy::ops_call`; this event keeps
+        // the high-level lifecycle outcome without emitting a duplicate warning.
+        Err(error) => tracing::debug!(error = %error, "project lifecycle operation failed"),
+    }
+}
 
 /// Blender project using the Python API of Blender.
 ///
@@ -15,19 +28,17 @@ use std::path::{Path, PathBuf};
 /// # Examples
 ///
 /// ```no_run
-/// use blr::BlendProject;
+/// use blr::{BlendProject, BlenderSession};
 ///
-/// let blender_project = pyo3::Python::attach(|py| {
-///    BlendProject::empty(py).unwrap()
-/// });
+/// let session = BlenderSession::initialize().unwrap();
+/// let blender_project = BlendProject::empty(&session).unwrap();
 /// ```
 ///
 /// # Remarks
 ///
 /// The Python API of Blender is not thread-safe. Therefore, this type is neither `Send` nor `Sync`,
-/// and every instance is pinned to the thread on which the first `BlendProject` was created:
-/// constructing one from any other thread returns an error. (There is no single-instance limit —
-/// multiple `BlendProject`s may coexist on that one thread.)
+/// and every instance is pinned to the owner thread recorded by its [`BlenderSession`]. There is
+/// no single-instance limit — multiple sessions and `BlendProject`s may coexist on that thread.
 ///
 /// Therefore, the following examples fail to compile:
 ///
@@ -46,8 +57,7 @@ use std::path::{Path, PathBuf};
 /// ```
 #[derive(Clone, Debug)]
 pub struct BlendProject {
-    /// The Python API of Blender is not thread-safe, so this type is neither `Send` nor `Sync`
-    no_send_sync: std::marker::PhantomData<*const ()>,
+    session: BlenderSession,
 }
 
 impl BlendProject {
@@ -55,20 +65,26 @@ impl BlendProject {
     ///
     /// # Errors
     ///
-    /// Returns an error if the requirements for the Python API of Blender are not met
-    /// or if called from a thread other than the one that first instantiated this type.
-    /// Furthermore, exceptions from the Python API of Blender are propagated.
-    pub fn empty(py: Python) -> Result<Self> {
-        crate::thread_safety::ensure_thread_safety()?;
-        crate::utils::requirements::ensure_bpy_requirements()?;
+    /// Returns an error if the session is not valid or if Blender rejects the factory-settings
+    /// operation. Exceptions from the Python API of Blender are propagated.
+    pub fn empty(session: &BlenderSession) -> Result<Self> {
+        let span = tracing::info_span!("blr.project.lifecycle", operation = "empty");
+        let _entered = span.enter();
+        let result: Result<Self> = (|| {
+            session.with_python(|access| {
+                let py = access.raw_python();
+                let kwargs = PyDict::new(py);
+                kwargs.set_item(intern!(py, "use_empty"), true)?;
+                bpy::ops_call(py, "wm", "read_factory_settings", &kwargs)?;
+                Ok(())
+            })?;
 
-        let kwargs = PyDict::new(py);
-        kwargs.set_item(intern!(py, "use_empty"), true)?;
-        bpy::ops_call(py, "wm", "read_factory_settings", &kwargs)?;
-
-        Ok(Self {
-            no_send_sync: std::marker::PhantomData,
-        })
+            Ok(Self {
+                session: session.clone(),
+            })
+        })();
+        log_lifecycle_result(&result);
+        result
     }
 
     /// Returns a new instance of `BlendProject` from a Blender project `filepath`.
@@ -79,29 +95,39 @@ impl BlendProject {
     ///
     /// # Errors
     ///
-    /// Returns an error if the requirements for the Python API of Blender are not met
-    /// or if called from a thread other than the one that first instantiated this type.
-    /// Error is also returned if the given `filepath` does not point to a valid file.
-    /// Furthermore, exceptions from the Python API of Blender are propagated.
-    pub fn open(py: Python, filepath: impl AsRef<Path>) -> Result<Self> {
-        crate::thread_safety::ensure_thread_safety()?;
-        crate::utils::requirements::ensure_bpy_requirements()?;
-
+    /// Returns an error if the session is not valid, if the given `filepath` does not point to a
+    /// valid file, or if Blender rejects the open operation. Exceptions from the Python API of
+    /// Blender are propagated.
+    pub fn open(session: &BlenderSession, filepath: impl AsRef<Path>) -> Result<Self> {
         let filepath = filepath.as_ref();
-        if !filepath.is_file() {
-            return Err(BlError::ValueError(format!(
-                "Filepath '{}' does not point to a valid file.",
-                filepath.display()
-            )));
-        }
+        let span = tracing::info_span!(
+            "blr.project.lifecycle",
+            operation = "open",
+            filepath = %filepath.display(),
+        );
+        let _entered = span.enter();
+        let result: Result<Self> = (|| {
+            if !filepath.is_file() {
+                return Err(BlError::ValueError(format!(
+                    "Filepath '{}' does not point to a valid file.",
+                    filepath.display()
+                )));
+            }
 
-        let kwargs = PyDict::new(py);
-        kwargs.set_item(intern!(py, "filepath"), bpy::filepath_arg(filepath)?)?;
-        bpy::ops_call(py, "wm", "open_mainfile", &kwargs)?;
+            session.with_python(|access| {
+                let py = access.raw_python();
+                let kwargs = PyDict::new(py);
+                kwargs.set_item(intern!(py, "filepath"), bpy::filepath_arg(filepath)?)?;
+                bpy::ops_call(py, "wm", "open_mainfile", &kwargs)?;
+                Ok(())
+            })?;
 
-        Ok(Self {
-            no_send_sync: std::marker::PhantomData,
-        })
+            Ok(Self {
+                session: session.clone(),
+            })
+        })();
+        log_lifecycle_result(&result);
+        result
     }
 
     /// Saves the current Blender project to a given `filepath`.
@@ -112,19 +138,29 @@ impl BlendProject {
     ///
     /// # Errors
     ///
-    /// Returns an error if the given `filepath` is not valid.
-    /// Furthermore, exceptions from the Python API of Blender are propagated.
-    pub fn save(&self, py: Python, filepath: impl AsRef<Path>) -> Result<PathBuf> {
-        let filepath = Self::check_save_filepath(filepath)?;
+    /// Returns an error if the given `filepath` is not valid or if Blender rejects the save
+    /// operation. Exceptions from the Python API of Blender are propagated.
+    pub fn save(&self, filepath: impl AsRef<Path>) -> Result<PathBuf> {
+        let span = tracing::info_span!("blr.project.lifecycle", operation = "save");
+        let _entered = span.enter();
+        let result: Result<PathBuf> = (|| {
+            let filepath = Self::check_save_filepath(filepath)?;
 
-        let kwargs = PyDict::new(py);
-        kwargs.set_item(
-            intern!(py, "filepath"),
-            bpy::filepath_arg(filepath.as_path())?,
-        )?;
-        bpy::ops_call(py, "wm", "save_mainfile", &kwargs)?;
+            self.session.with_python(|access| {
+                let py = access.raw_python();
+                let kwargs = PyDict::new(py);
+                kwargs.set_item(
+                    intern!(py, "filepath"),
+                    bpy::filepath_arg(filepath.as_path())?,
+                )?;
+                bpy::ops_call(py, "wm", "save_mainfile", &kwargs)?;
+                Ok(())
+            })?;
 
-        Ok(filepath)
+            Ok(filepath)
+        })();
+        log_lifecycle_result(&result);
+        result
     }
 
     /// Imports an asset from a given `filepath` into the current Blender project using a given `importer`.
@@ -137,14 +173,12 @@ impl BlendProject {
     /// # Errors
     ///
     /// Returns an error if the given `filepath` is not valid.
-    /// Furthermore, exceptions from the Python API of Blender are propagated.
-    pub fn import<E: BlendImport>(
-        &self,
-        py: Python<'_>,
-        importer: E,
-        filepath: impl AsRef<Path>,
-    ) -> Result<()> {
-        importer.import(py, filepath)
+    /// Furthermore, exceptions from the Python API of Blender are propagated. The importer is
+    /// invoked only after this project's session has accepted the owner-thread access.
+    pub fn import<E: BlendImport>(&self, importer: E, filepath: impl AsRef<Path>) -> Result<()> {
+        let filepath = filepath.as_ref();
+        self.session
+            .with_python(|access| importer.import(access, filepath))
     }
 
     /// Imports an asset into the current Blender project from a given `filepath`. The importer is
@@ -159,8 +193,11 @@ impl BlendProject {
     /// Returns an error if the given `filepath` is not valid or if it cannot be mapped to a
     /// supported importer.
     /// Furthermore, exceptions from the Python API of Blender are propagated.
-    pub fn import_default(&self, py: Python<'_>, filepath: impl AsRef<Path>) -> Result<()> {
-        BlendImporter::from_filepath_extension(&filepath)?.import(py, &filepath)
+    pub fn import_default(&self, filepath: impl AsRef<Path>) -> Result<()> {
+        let importer = BlendImporter::from_filepath_extension(&filepath)?;
+        let filepath = filepath.as_ref();
+        self.session
+            .with_python(|access| importer.import(access, filepath))
     }
 
     /// Exports the current Blender project to a given `filepath` using a given `exporter`.
@@ -176,11 +213,12 @@ impl BlendProject {
     /// Furthermore, exceptions from the Python API of Blender are propagated.
     pub fn export<E: BlendExport>(
         &self,
-        py: Python<'_>,
         exporter: E,
         filepath: impl AsRef<Path>,
     ) -> Result<PathBuf> {
-        exporter.export(py, filepath)
+        let filepath = filepath.as_ref();
+        self.session
+            .with_python(|access| exporter.export(access, filepath))
     }
 
     /// Exports the current Blender project to a given `filepath`. The exporter is determined
@@ -195,8 +233,15 @@ impl BlendProject {
     /// Returns an error if the given `filepath` is not valid or if it cannot be mapped to a
     /// supported exporter.
     /// Furthermore, exceptions from the Python API of Blender are propagated.
-    pub fn export_default(&self, py: Python<'_>, filepath: impl AsRef<Path>) -> Result<PathBuf> {
-        BlendExporter::from_filepath_extension(&filepath)?.export(py, &filepath)
+    pub fn export_default(&self, filepath: impl AsRef<Path>) -> Result<PathBuf> {
+        let exporter = BlendExporter::from_filepath_extension(&filepath)?;
+        let filepath = filepath.as_ref();
+        self.session
+            .with_python(|access| exporter.export(access, filepath))
+    }
+
+    pub(crate) fn session(&self) -> &BlenderSession {
+        &self.session
     }
 
     fn check_save_filepath(filepath: impl AsRef<Path>) -> Result<PathBuf> {
@@ -221,30 +266,6 @@ impl BlendProject {
                 )))
             }
             _ => Ok(filepath.with_extension("blend")),
-        }
-    }
-}
-
-impl Default for BlendProject {
-    /// Returns a new instance of `BlendProject` with the default factory settings loaded.
-    ///
-    /// # Panics
-    ///
-    /// The instantiation panics if the requirements for the Python API of Blender are not met
-    /// or if called from a thread other than the one that first instantiated this type.
-    /// Furthermore, exceptions from the Python API of Blender are propagated.
-    fn default() -> Self {
-        crate::thread_safety::ensure_thread_safety().unwrap();
-        crate::utils::requirements::ensure_bpy_requirements().unwrap();
-
-        Python::attach(|py| {
-            let kwargs = PyDict::new(py);
-            kwargs.set_item(intern!(py, "use_empty"), false).unwrap();
-            bpy::ops_call(py, "wm", "read_factory_settings", &kwargs).unwrap();
-        });
-
-        Self {
-            no_send_sync: std::marker::PhantomData,
         }
     }
 }

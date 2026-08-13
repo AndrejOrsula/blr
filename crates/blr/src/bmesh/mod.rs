@@ -8,7 +8,7 @@
 //! `free()`, which happens in [`Drop`]. Build geometry incrementally with [`BMesh::add_vert`],
 //! [`BMesh::add_edge`] and [`BMesh::add_face`] (each vertex handed back as an opaque [`BmVert`]
 //! token), then write it into an existing [`Mesh`] data-block with [`BMesh::to_mesh`].
-use crate::{error::BlError, result::Result};
+use crate::{error::BlError, result::Result, runtime::SessionAccess, utils::thread_safety};
 use blr_sys::bpy::types::Mesh;
 use blr_sys::PyObjectBase;
 use pyo3::{
@@ -16,8 +16,15 @@ use pyo3::{
     prelude::*,
     types::{PyDict, PyList, PyModule},
 };
-use std::collections::HashSet;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::{
+    any::Any,
+    collections::HashSet,
+    marker::PhantomData,
+    panic::{catch_unwind, AssertUnwindSafe},
+    rc::Rc,
+    sync::atomic::{AtomicU64, Ordering},
+    thread::ThreadId,
+};
 
 /// Process-wide source of unique [`BMesh`] identities, so a [`BmGeom`] or [`BmVert`] captured from
 /// one bmesh is rejected by operators run on another. Starts at 1 so the `owner_id: 0` default of an
@@ -99,10 +106,27 @@ pub struct BmVert {
 /// An RAII wrapper over a `bmesh.new()` object for procedural mesh construction.
 ///
 /// Freed automatically on drop. See the [module docs](self) for the lifecycle.
+///
+/// This resource is deliberately neither [`Send`] nor [`Sync`].
+///
+/// ```compile_fail
+/// use blr::BMesh;
+///
+/// fn requires_send<T: Send>() {}
+/// requires_send::<BMesh>();
+/// ```
+///
+/// ```compile_fail
+/// use blr::BMesh;
+///
+/// fn requires_sync<T: Sync>() {}
+/// requires_sync::<BMesh>();
+/// ```
 pub struct BMesh {
-    /// The object returned by `bmesh.new()`. `Py` (not a borrowed `Bound`) so `Drop` can
-    /// re-acquire the GIL and call `free()`.
-    obj: Py<PyAny>,
+    /// The owner thread recorded by the [`SessionAccess`] which created this bmesh.
+    owner_thread: ThreadId,
+    /// The live object returned by `bmesh.new()`, or `None` after [`BMesh::close`].
+    obj: Option<Py<PyAny>>,
     /// The `BMVert` Python handles created so far; a [`BmVert`] is an index into this vector.
     verts: Vec<Py<PyAny>>,
     /// Unique identity of this bmesh (see [`NEXT_BMESH_ID`]); stamped onto every [`BmGeom`] it
@@ -112,25 +136,31 @@ pub struct BMesh {
     /// generation is rejected, closing the use-after-free from reusing a snapshot across a
     /// destructive op.
     generation: u64,
+    /// Makes the Blender-owned handle thread-affine despite `Py<T>` being `Send`/`Sync`.
+    _not_send_sync: PhantomData<Rc<()>>,
 }
 
 impl BMesh {
     /// Creates a new, empty bmesh (`bmesh.new()`).
-    pub fn new(py: Python) -> Result<BMesh> {
+    pub fn new(access: SessionAccess<'_, '_>) -> Result<BMesh> {
+        ensure_access_thread(access)?;
+        let py = access.raw_python();
         let obj = import_bmesh(py)?.call_method0(intern!(py, "new"))?.unbind();
         Ok(BMesh {
-            obj,
+            owner_thread: access.owner_thread(),
+            obj: Some(obj),
             verts: Vec::new(),
             id: NEXT_BMESH_ID.fetch_add(1, Ordering::Relaxed),
             generation: 0,
+            _not_send_sync: PhantomData,
         })
     }
 
     /// Adds a vertex at `co` and returns its handle (`bm.verts.new(co)`).
-    pub fn add_vert(&mut self, py: Python, co: [f64; 3]) -> Result<BmVert> {
+    pub fn add_vert(&mut self, access: SessionAccess<'_, '_>, co: [f64; 3]) -> Result<BmVert> {
+        let py = self.checked_python(access)?;
         let vert = self
-            .obj
-            .bind(py)
+            .live_object(py)?
             .getattr(intern!(py, "verts"))?
             .call_method1(intern!(py, "new"), (co,))?
             .unbind();
@@ -174,10 +204,13 @@ impl BMesh {
     }
 
     /// Adds an edge between two vertices (`bm.edges.new((a, b))`).
-    pub fn add_edge(&mut self, py: Python, a: BmVert, b: BmVert) -> Result<()> {
+    pub fn add_edge(&mut self, access: SessionAccess<'_, '_>, a: BmVert, b: BmVert) -> Result<()> {
+        let py = self.checked_python(access)?;
         let a = self.resolve(py, a)?;
         let b = self.resolve(py, b)?;
         self.obj
+            .as_ref()
+            .ok_or_else(|| BlError::ValueError("BMesh is already closed".to_string()))?
             .bind(py)
             .getattr(intern!(py, "edges"))?
             .call_method1(intern!(py, "new"), ((a, b),))?;
@@ -185,12 +218,15 @@ impl BMesh {
     }
 
     /// Adds a face from three or more vertices (`bm.faces.new((v, ...))`).
-    pub fn add_face(&mut self, py: Python, verts: &[BmVert]) -> Result<()> {
+    pub fn add_face(&mut self, access: SessionAccess<'_, '_>, verts: &[BmVert]) -> Result<()> {
+        let py = self.checked_python(access)?;
         let handles = verts
             .iter()
             .map(|&v| self.resolve(py, v))
             .collect::<Result<Vec<_>>>()?;
         self.obj
+            .as_ref()
+            .ok_or_else(|| BlError::ValueError("BMesh is already closed".to_string()))?
             .bind(py)
             .getattr(intern!(py, "faces"))?
             .call_method1(intern!(py, "new"), (handles,))?;
@@ -202,9 +238,9 @@ impl BMesh {
     /// Takes `&self` so the free-on-drop still runs afterward. The mesh is a valid data-block
     /// after this call; Blender computes normals from the geometry, so no explicit recalculation
     /// is needed for basic construction.
-    pub fn to_mesh(&self, py: Python, mesh: &Mesh) -> Result<()> {
-        self.obj
-            .bind(py)
+    pub fn to_mesh(&self, access: SessionAccess<'_, '_>, mesh: &Mesh) -> Result<()> {
+        let py = self.checked_python(access)?;
+        self.live_object(py)?
             .call_method1(intern!(py, "to_mesh"), (mesh.bind(py),))?;
         Ok(())
     }
@@ -214,15 +250,50 @@ impl BMesh {
     ///
     /// Geometry loaded this way is reached through the [`BmGeom`] selectors
     /// ([`BMesh::all_faces`] etc.), not through [`BmVert`] (which is only for `add_vert`).
-    pub fn from_mesh(py: Python, mesh: &Mesh) -> Result<BMesh> {
+    pub fn from_mesh(access: SessionAccess<'_, '_>, mesh: &Mesh) -> Result<BMesh> {
+        ensure_access_thread(access)?;
+        let py = access.raw_python();
         let obj = import_bmesh(py)?.call_method0(intern!(py, "new"))?;
         obj.call_method1(intern!(py, "from_mesh"), (mesh.bind(py),))?;
         Ok(BMesh {
-            obj: obj.unbind(),
+            owner_thread: access.owner_thread(),
+            obj: Some(obj.unbind()),
             verts: Vec::new(),
             id: NEXT_BMESH_ID.fetch_add(1, Ordering::Relaxed),
             generation: 0,
+            _not_send_sync: PhantomData,
         })
+    }
+
+    /// Frees the live bmesh object using an owner-checked session access.
+    ///
+    /// The operation is idempotent: calling `close` after the first successful or failed free
+    /// returns `Ok(())`. The handle is marked closed before Python's `free()` call, so a cleanup
+    /// error cannot leave a resource which safe Rust might try to use again. A wrong owner thread,
+    /// a session access for a different owner, or a Python free failure is returned as a
+    /// [`BlError`].
+    pub fn close(&mut self, access: SessionAccess<'_, '_>) -> Result<()> {
+        if self.obj.is_none() {
+            return Ok(());
+        }
+
+        let py = self.checked_python(access)?;
+        let Some(obj) = self.obj.take() else {
+            return Ok(());
+        };
+
+        let result = catch_unwind(AssertUnwindSafe(|| -> PyResult<()> {
+            obj.bind(py).call_method0(intern!(py, "free"))?;
+            Ok(())
+        }));
+
+        match result {
+            Ok(result) => result.map_err(BlError::from),
+            Err(payload) => Err(BlError::DependencyError(format!(
+                "BMesh close panicked: {}",
+                panic_payload_message(payload.as_ref()),
+            ))),
+        }
     }
 }
 
@@ -241,6 +312,22 @@ impl BMesh {
 /// before any mutating op — even a non-freeing one such as `translate`) or foreign (from another
 /// bmesh) with a clean [`BlError::ValueError`] — never undefined behaviour. To continue a chain,
 /// re-snapshot (e.g. [`BMesh::all_faces`]) or use the geometry the operator returned.
+///
+/// This Blender-owned snapshot is deliberately neither [`Send`] nor [`Sync`].
+///
+/// ```compile_fail
+/// use blr::BmGeom;
+///
+/// fn requires_send<T: Send>() {}
+/// requires_send::<BmGeom>();
+/// ```
+///
+/// ```compile_fail
+/// use blr::BmGeom;
+///
+/// fn requires_sync<T: Sync>() {}
+/// requires_sync::<BmGeom>();
+/// ```
 #[derive(Default)]
 pub struct BmGeom {
     verts: Vec<Py<PyAny>>,
@@ -250,39 +337,47 @@ pub struct BmGeom {
     owner_id: u64,
     /// Topology generation at capture; guards against reuse across a mutating op.
     generation: u64,
+    /// Makes the Blender-owned snapshot thread-affine despite `Py<T>` being `Send`/`Sync`.
+    _not_send_sync: PhantomData<Rc<()>>,
 }
 
 impl BmGeom {
     /// A subset containing only this set's vertices (chainable into an operator).
-    pub fn verts(&self, py: Python) -> BmGeom {
+    pub fn verts(&self, access: SessionAccess<'_, '_>) -> BmGeom {
+        let py = access.raw_python();
         BmGeom {
             verts: self.verts.iter().map(|h| h.clone_ref(py)).collect(),
             edges: Vec::new(),
             faces: Vec::new(),
             owner_id: self.owner_id,
             generation: self.generation,
+            _not_send_sync: PhantomData,
         }
     }
 
     /// A subset containing only this set's edges.
-    pub fn edges(&self, py: Python) -> BmGeom {
+    pub fn edges(&self, access: SessionAccess<'_, '_>) -> BmGeom {
+        let py = access.raw_python();
         BmGeom {
             verts: Vec::new(),
             edges: self.edges.iter().map(|h| h.clone_ref(py)).collect(),
             faces: Vec::new(),
             owner_id: self.owner_id,
             generation: self.generation,
+            _not_send_sync: PhantomData,
         }
     }
 
     /// A subset containing only this set's faces.
-    pub fn faces(&self, py: Python) -> BmGeom {
+    pub fn faces(&self, access: SessionAccess<'_, '_>) -> BmGeom {
+        let py = access.raw_python();
         BmGeom {
             verts: Vec::new(),
             edges: Vec::new(),
             faces: self.faces.iter().map(|h| h.clone_ref(py)).collect(),
             owner_id: self.owner_id,
             generation: self.generation,
+            _not_send_sync: PhantomData,
         }
     }
 
@@ -325,7 +420,7 @@ impl BmGeom {
 impl BMesh {
     /// Snapshots a live bmesh collection (`bm.<coll>`, e.g. `"verts"`) into owned handles.
     fn snapshot(&self, py: Python, coll: &str) -> Result<Vec<Py<PyAny>>> {
-        let collection = self.obj.bind(py).getattr(coll)?;
+        let collection = self.live_object(py)?.getattr(coll)?;
         let mut out = Vec::new();
         for elem in collection.try_iter()? {
             out.push(elem?.unbind());
@@ -334,7 +429,8 @@ impl BMesh {
     }
 
     /// All vertices currently in the bmesh, as a [`BmGeom`] (`list(bm.verts)`).
-    pub fn all_verts(&self, py: Python) -> Result<BmGeom> {
+    pub fn all_verts(&self, access: SessionAccess<'_, '_>) -> Result<BmGeom> {
+        let py = self.checked_python(access)?;
         Ok(self.stamp(BmGeom {
             verts: self.snapshot(py, "verts")?,
             ..Default::default()
@@ -342,7 +438,8 @@ impl BMesh {
     }
 
     /// All edges currently in the bmesh, as a [`BmGeom`] (`list(bm.edges)`).
-    pub fn all_edges(&self, py: Python) -> Result<BmGeom> {
+    pub fn all_edges(&self, access: SessionAccess<'_, '_>) -> Result<BmGeom> {
+        let py = self.checked_python(access)?;
         Ok(self.stamp(BmGeom {
             edges: self.snapshot(py, "edges")?,
             ..Default::default()
@@ -350,7 +447,8 @@ impl BMesh {
     }
 
     /// All faces currently in the bmesh, as a [`BmGeom`] (`list(bm.faces)`).
-    pub fn all_faces(&self, py: Python) -> Result<BmGeom> {
+    pub fn all_faces(&self, access: SessionAccess<'_, '_>) -> Result<BmGeom> {
+        let py = self.checked_python(access)?;
         Ok(self.stamp(BmGeom {
             faces: self.snapshot(py, "faces")?,
             ..Default::default()
@@ -366,31 +464,59 @@ impl BMesh {
         geom: &BmGeom,
         kwargs: &Bound<PyDict>,
     ) -> Result<BmGeom> {
-        self.check_geom(geom)?;
-        // Invalidate BEFORE running the operator, not after: a bmesh op can free C elements and then
-        // raise, which would otherwise leave snapshots captured before this call wrongly "current"
-        // (a use-after-free on next use). Bumping the generation first rejects them regardless of how
-        // the operator exits. `stamp` below re-stamps the RESULT at the new generation, so the
-        // returned geometry stays immediately usable.
-        self.invalidate_geom();
-        let ops = import_bmesh(py)?.getattr(intern!(py, "ops"))?;
-        let result = ops.call_method(name, (self.obj.bind(py),), Some(kwargs))?;
-        let dict = result.cast_into::<PyDict>().map_err(|e| {
-            BlError::TypeError(format!("bmesh.ops.{name} did not return a dict: {e}"))
-        })?;
-        let mut all: Vec<Bound<PyAny>> = Vec::new();
-        for (_key, value) in dict.iter() {
-            // Harvest only list-valued entries. Some ops (e.g. triangulate) also return dict-valued
-            // metadata (face_map / face_map_double) whose iteration would yield spurious "result"
-            // elements; those are not geometry, so skip any non-list value.
-            if value.is_instance_of::<PyList>() {
-                for elem in value.try_iter()? {
-                    all.push(elem?);
+        let (input_verts, input_edges, input_faces) = geom.counts();
+        let span = tracing::debug_span!(
+            "blr.bmesh.operator",
+            bmesh_operator = name,
+            returns_geometry = true,
+            keyword_count = kwargs.len(),
+            input_verts,
+            input_edges,
+            input_faces,
+            generation = self.generation,
+        );
+        let _entered = span.enter();
+        let result: Result<BmGeom> = (|| {
+            self.check_geom(geom)?;
+            // Invalidate BEFORE running the operator, not after: a bmesh op can free C elements and then
+            // raise, which would otherwise leave snapshots captured before this call wrongly "current"
+            // (a use-after-free on next use). Bumping the generation first rejects them regardless of how
+            // the operator exits. `stamp` below re-stamps the RESULT at the new generation, so the
+            // returned geometry stays immediately usable.
+            self.invalidate_geom();
+            let ops = import_bmesh(py)?.getattr(intern!(py, "ops"))?;
+            let result = ops.call_method(name, (self.live_object(py)?,), Some(kwargs))?;
+            let dict = result.cast_into::<PyDict>().map_err(|e| {
+                BlError::TypeError(format!("bmesh.ops.{name} did not return a dict: {e}"))
+            })?;
+            let mut all: Vec<Bound<PyAny>> = Vec::new();
+            for (_key, value) in dict.iter() {
+                // Harvest only list-valued entries. Some ops (e.g. triangulate) also return dict-valued
+                // metadata (face_map / face_map_double) whose iteration would yield spurious "result"
+                // elements; those are not geometry, so skip any non-list value.
+                if value.is_instance_of::<PyList>() {
+                    for elem in value.try_iter()? {
+                        all.push(elem?);
+                    }
                 }
             }
+            let result = partition(py, all)?;
+            Ok(self.stamp(result))
+        })();
+
+        match &result {
+            Ok(output) => {
+                let (output_verts, output_edges, output_faces) = output.counts();
+                tracing::debug!(
+                    output_verts,
+                    output_edges,
+                    output_faces,
+                    "bmesh operator completed"
+                );
+            }
+            Err(error) => tracing::warn!(error = %error, "bmesh operator failed"),
         }
-        let result = partition(py, all)?;
-        Ok(self.stamp(result))
+        result
     }
 
     /// Calls an in-place `bmesh.ops` operator (one that returns no geometry, e.g. translate/delete).
@@ -401,13 +527,33 @@ impl BMesh {
         geom: &BmGeom,
         kwargs: &Bound<PyDict>,
     ) -> Result<()> {
-        self.check_geom(geom)?;
-        // See `run_op_returning`: invalidate before the call so a free-then-raise op cannot leave a
-        // snapshot captured before it looking current.
-        self.invalidate_geom();
-        let ops = import_bmesh(py)?.getattr(intern!(py, "ops"))?;
-        ops.call_method(name, (self.obj.bind(py),), Some(kwargs))?;
-        Ok(())
+        let (input_verts, input_edges, input_faces) = geom.counts();
+        let span = tracing::debug_span!(
+            "blr.bmesh.operator",
+            bmesh_operator = name,
+            returns_geometry = false,
+            keyword_count = kwargs.len(),
+            input_verts,
+            input_edges,
+            input_faces,
+            generation = self.generation,
+        );
+        let _entered = span.enter();
+        let result: Result<()> = (|| {
+            self.check_geom(geom)?;
+            // See `run_op_returning`: invalidate before the call so a free-then-raise op cannot leave a
+            // snapshot captured before it looking current.
+            self.invalidate_geom();
+            let ops = import_bmesh(py)?.getattr(intern!(py, "ops"))?;
+            ops.call_method(name, (self.live_object(py)?,), Some(kwargs))?;
+            Ok(())
+        })();
+
+        match &result {
+            Ok(()) => tracing::debug!("bmesh operator completed"),
+            Err(error) => tracing::warn!(error = %error, "bmesh operator failed"),
+        }
+        result
     }
 
     /// Verifies a [`BmGeom`] belongs to this bmesh and was captured at the current topology
@@ -441,15 +587,109 @@ impl BMesh {
         geom.generation = self.generation;
         geom
     }
+
+    /// Returns the raw Python token after checking that the session access belongs to this live
+    /// bmesh and that the current thread is its owner. This is the single guard used by every
+    /// public Blender-touching method.
+    fn checked_python<'py>(&self, access: SessionAccess<'_, 'py>) -> Result<Python<'py>> {
+        if access.owner_thread() != self.owner_thread {
+            return Err(BlError::ValueError(
+                "BMesh belongs to a different Blender session or owner thread".to_string(),
+            ));
+        }
+        thread_safety::ensure_current_thread(self.owner_thread)?;
+        if self.obj.is_none() {
+            return Err(BlError::ValueError(
+                "BMesh is already closed; its Blender object cannot be used".to_string(),
+            ));
+        }
+        Ok(access.raw_python())
+    }
+
+    /// Returns the live Python object. Callers must perform the public access check first.
+    fn live_object<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyAny>> {
+        self.obj
+            .as_ref()
+            .ok_or_else(|| BlError::ValueError("BMesh is already closed".to_string()))
+            .map(|obj| obj.bind(py).clone())
+    }
 }
 
 impl Drop for BMesh {
     fn drop(&mut self) {
-        // `Python::attach` is re-entrant in pyo3, so acquiring the GIL here is safe even when it
-        // is already held (the normal case). A `free()` error cannot be surfaced from `drop`, so
-        // it is swallowed.
-        Python::attach(|py| {
-            let _ = self.obj.bind(py).call_method0(intern!(py, "free"));
-        });
+        let _ = catch_unwind(AssertUnwindSafe(|| {
+            let current_thread = std::thread::current().id();
+            if current_thread != self.owner_thread {
+                if self.obj.is_some() {
+                    tracing::warn!(
+                        resource = "bmesh",
+                        operation = "free",
+                        bmesh_id = self.id,
+                        generation = self.generation,
+                        current_thread = ?current_thread,
+                        owner_thread = ?self.owner_thread,
+                        "bmesh cleanup skipped on the wrong thread",
+                    );
+                }
+                return;
+            }
+
+            if self.obj.is_none() {
+                return;
+            }
+
+            let Some(obj) = self.obj.take() else {
+                return;
+            };
+
+            let result = catch_unwind(AssertUnwindSafe(|| {
+                Python::try_attach(|py| -> PyResult<()> {
+                    obj.bind(py).call_method0(intern!(py, "free"))?;
+                    Ok(())
+                })
+            }));
+
+            match result {
+                Ok(Some(Ok(()))) => {}
+                Ok(Some(Err(error))) => tracing::warn!(
+                    resource = "bmesh",
+                    operation = "free",
+                    bmesh_id = self.id,
+                    generation = self.generation,
+                    error = %error,
+                    "bmesh cleanup failed; error ignored",
+                ),
+                Ok(None) => tracing::warn!(
+                    resource = "bmesh",
+                    operation = "free",
+                    bmesh_id = self.id,
+                    generation = self.generation,
+                    "bmesh cleanup skipped because Python was unavailable",
+                ),
+                Err(payload) => tracing::warn!(
+                    resource = "bmesh",
+                    operation = "free",
+                    bmesh_id = self.id,
+                    generation = self.generation,
+                    panic = %panic_payload_message(payload.as_ref()),
+                    "bmesh cleanup panicked; error ignored",
+                ),
+            }
+        }));
     }
+}
+
+fn ensure_access_thread(access: SessionAccess<'_, '_>) -> Result<()> {
+    thread_safety::ensure_current_thread(access.owner_thread())
+}
+
+fn panic_payload_message(payload: &(dyn Any + Send)) -> String {
+    if let Some(message) = payload.downcast_ref::<String>() {
+        return message.clone();
+    }
+    if let Some(message) = payload.downcast_ref::<&str>() {
+        return (*message).to_string();
+    }
+
+    "unknown panic payload".to_string()
 }

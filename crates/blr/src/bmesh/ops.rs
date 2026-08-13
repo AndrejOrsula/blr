@@ -4,8 +4,11 @@
 //! parent module. As a child module, `ops` can call the parent's module-private helpers
 //! (`run_op_returning`, `run_op_inplace`) and touch `BmGeom`'s private accessors.
 use super::{BMesh, BmGeom};
-use crate::result::Result;
-use pyo3::{intern, prelude::*, types::PyDict};
+use crate::{result::Result, runtime::SessionAccess};
+use pyo3::{
+    intern,
+    types::{PyDict, PyDictMethods},
+};
 
 /// Which elements [`BMesh::bevel`] operates on (`bmesh.ops.bevel(affect=…)`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -107,7 +110,12 @@ impl NgonMethod {
 impl BMesh {
     /// Extrudes the faces in `geom` (`extrude_face_region(geom=geom.faces)`), returning the created
     /// geometry (new faces, edges, verts). Non-face elements in `geom` are ignored.
-    pub fn extrude_faces(&mut self, py: Python, geom: &BmGeom) -> Result<BmGeom> {
+    pub fn extrude_faces(
+        &mut self,
+        access: SessionAccess<'_, '_>,
+        geom: &BmGeom,
+    ) -> Result<BmGeom> {
+        let py = self.checked_python(access)?;
         let kwargs = PyDict::new(py);
         kwargs.set_item(intern!(py, "geom"), geom.faces_bound(py))?;
         self.run_op_returning(py, "extrude_face_region", geom, &kwargs)
@@ -116,7 +124,13 @@ impl BMesh {
     /// Subdivides the edges in `geom` with `cuts` cuts per edge
     /// (`subdivide_edges(edges=geom.edges, cuts=cuts, use_grid_fill=True)`), returning the affected
     /// geometry. Non-edge elements in `geom` are ignored.
-    pub fn subdivide_edges(&mut self, py: Python, geom: &BmGeom, cuts: i32) -> Result<BmGeom> {
+    pub fn subdivide_edges(
+        &mut self,
+        access: SessionAccess<'_, '_>,
+        geom: &BmGeom,
+        cuts: i32,
+    ) -> Result<BmGeom> {
+        let py = self.checked_python(access)?;
         let kwargs = PyDict::new(py);
         kwargs.set_item(intern!(py, "edges"), geom.edges_bound(py))?;
         kwargs.set_item(intern!(py, "cuts"), cuts)?;
@@ -129,12 +143,13 @@ impl BMesh {
     /// geometry.
     pub fn bevel(
         &mut self,
-        py: Python,
+        access: SessionAccess<'_, '_>,
         geom: &BmGeom,
         offset: f64,
         segments: i32,
         affect: Affect,
     ) -> Result<BmGeom> {
+        let py = self.checked_python(access)?;
         let elems = match affect {
             Affect::Edges => geom.edges_bound(py),
             Affect::Vertices => geom.verts_bound(py),
@@ -154,11 +169,12 @@ impl BMesh {
     /// [`BmGeom::is_empty`].
     pub fn inset_faces(
         &mut self,
-        py: Python,
+        access: SessionAccess<'_, '_>,
         geom: &BmGeom,
         thickness: f64,
         depth: f64,
     ) -> Result<BmGeom> {
+        let py = self.checked_python(access)?;
         let kwargs = PyDict::new(py);
         kwargs.set_item(intern!(py, "faces"), geom.faces_bound(py))?;
         kwargs.set_item(intern!(py, "thickness"), thickness)?;
@@ -168,7 +184,13 @@ impl BMesh {
 
     /// Translates the vertices in `geom` by `vec` (`translate(vec=vec, verts=geom.verts)`).
     /// In-place; non-vertex elements in `geom` are ignored.
-    pub fn translate(&mut self, py: Python, vec: [f64; 3], geom: &BmGeom) -> Result<()> {
+    pub fn translate(
+        &mut self,
+        access: SessionAccess<'_, '_>,
+        vec: [f64; 3],
+        geom: &BmGeom,
+    ) -> Result<()> {
+        let py = self.checked_python(access)?;
         let kwargs = PyDict::new(py);
         kwargs.set_item(intern!(py, "vec"), vec)?;
         kwargs.set_item(intern!(py, "verts"), geom.verts_bound(py))?;
@@ -177,7 +199,13 @@ impl BMesh {
 
     /// Deletes every element in `geom` under the given `context`
     /// (`delete(geom=all-elements, context=…)`). Destructive; in-place.
-    pub fn delete(&mut self, py: Python, geom: &BmGeom, context: DeleteContext) -> Result<()> {
+    pub fn delete(
+        &mut self,
+        access: SessionAccess<'_, '_>,
+        geom: &BmGeom,
+        context: DeleteContext,
+    ) -> Result<()> {
+        let py = self.checked_python(access)?;
         let kwargs = PyDict::new(py);
         kwargs.set_item(intern!(py, "geom"), geom.all(py))?;
         kwargs.set_item(intern!(py, "context"), context.as_str())?;
@@ -188,7 +216,13 @@ impl BMesh {
     /// (`dissolve_faces(faces=geom.faces, use_verts=use_verts)`), returning the resulting region
     /// faces. `use_verts` also removes vertices left interior to the merged region. Non-face
     /// elements in `geom` are ignored.
-    pub fn dissolve_faces(&mut self, py: Python, geom: &BmGeom, use_verts: bool) -> Result<BmGeom> {
+    pub fn dissolve_faces(
+        &mut self,
+        access: SessionAccess<'_, '_>,
+        geom: &BmGeom,
+        use_verts: bool,
+    ) -> Result<BmGeom> {
+        let py = self.checked_python(access)?;
         let kwargs = PyDict::new(py);
         kwargs.set_item(intern!(py, "faces"), geom.faces_bound(py))?;
         kwargs.set_item(intern!(py, "use_verts"), use_verts)?;
@@ -200,11 +234,12 @@ impl BMesh {
     /// returning the resulting region geometry. Non-edge elements in `geom` are ignored.
     pub fn dissolve_edges(
         &mut self,
-        py: Python,
+        access: SessionAccess<'_, '_>,
         geom: &BmGeom,
         use_verts: bool,
         use_face_split: bool,
     ) -> Result<BmGeom> {
+        let py = self.checked_python(access)?;
         let kwargs = PyDict::new(py);
         kwargs.set_item(intern!(py, "edges"), geom.edges_bound(py))?;
         kwargs.set_item(intern!(py, "use_verts"), use_verts)?;
@@ -217,11 +252,12 @@ impl BMesh {
     /// use_boundary_tear=use_boundary_tear)`). In-place; non-vertex elements in `geom` are ignored.
     pub fn dissolve_verts(
         &mut self,
-        py: Python,
+        access: SessionAccess<'_, '_>,
         geom: &BmGeom,
         use_face_split: bool,
         use_boundary_tear: bool,
     ) -> Result<()> {
+        let py = self.checked_python(access)?;
         let kwargs = PyDict::new(py);
         kwargs.set_item(intern!(py, "verts"), geom.verts_bound(py))?;
         kwargs.set_item(intern!(py, "use_face_split"), use_face_split)?;
@@ -235,11 +271,12 @@ impl BMesh {
     /// mappings in the raw result are discarded (they are not geometry).
     pub fn triangulate(
         &mut self,
-        py: Python,
+        access: SessionAccess<'_, '_>,
         geom: &BmGeom,
         quad_method: QuadMethod,
         ngon_method: NgonMethod,
     ) -> Result<BmGeom> {
+        let py = self.checked_python(access)?;
         let kwargs = PyDict::new(py);
         kwargs.set_item(intern!(py, "faces"), geom.faces_bound(py))?;
         kwargs.set_item(intern!(py, "quad_method"), quad_method.as_str())?;
@@ -249,7 +286,12 @@ impl BMesh {
 
     /// Recalculates outward-consistent normals for the faces in `geom`
     /// (`recalc_face_normals(faces=geom.faces)`). In-place; non-face elements in `geom` are ignored.
-    pub fn recalc_face_normals(&mut self, py: Python, geom: &BmGeom) -> Result<()> {
+    pub fn recalc_face_normals(
+        &mut self,
+        access: SessionAccess<'_, '_>,
+        geom: &BmGeom,
+    ) -> Result<()> {
+        let py = self.checked_python(access)?;
         let kwargs = PyDict::new(py);
         kwargs.set_item(intern!(py, "faces"), geom.faces_bound(py))?;
         self.run_op_inplace(py, "recalc_face_normals", geom, &kwargs)
@@ -258,7 +300,13 @@ impl BMesh {
     /// Merges vertices in `geom` that are closer together than `dist`
     /// (`remove_doubles(verts=geom.verts, dist=dist)`). In-place; non-vertex elements in `geom`
     /// are ignored.
-    pub fn remove_doubles(&mut self, py: Python, geom: &BmGeom, dist: f64) -> Result<()> {
+    pub fn remove_doubles(
+        &mut self,
+        access: SessionAccess<'_, '_>,
+        geom: &BmGeom,
+        dist: f64,
+    ) -> Result<()> {
+        let py = self.checked_python(access)?;
         let kwargs = PyDict::new(py);
         kwargs.set_item(intern!(py, "verts"), geom.verts_bound(py))?;
         kwargs.set_item(intern!(py, "dist"), dist)?;
@@ -268,7 +316,12 @@ impl BMesh {
     /// Connects the vertices in `geom` with new edges, splitting the faces they share
     /// (`connect_verts(verts=geom.verts)`), returning the created edges. Non-vertex elements in
     /// `geom` are ignored.
-    pub fn connect_verts(&mut self, py: Python, geom: &BmGeom) -> Result<BmGeom> {
+    pub fn connect_verts(
+        &mut self,
+        access: SessionAccess<'_, '_>,
+        geom: &BmGeom,
+    ) -> Result<BmGeom> {
+        let py = self.checked_python(access)?;
         let kwargs = PyDict::new(py);
         kwargs.set_item(intern!(py, "verts"), geom.verts_bound(py))?;
         self.run_op_returning(py, "connect_verts", geom, &kwargs)
@@ -277,7 +330,8 @@ impl BMesh {
     /// Bridges the edge loops in `geom`, connecting them with a band of faces
     /// (`bridge_loops(edges=geom.edges)`), returning the created faces and edges. Expects edges
     /// that form closed loops; non-edge elements in `geom` are ignored.
-    pub fn bridge_loops(&mut self, py: Python, geom: &BmGeom) -> Result<BmGeom> {
+    pub fn bridge_loops(&mut self, access: SessionAccess<'_, '_>, geom: &BmGeom) -> Result<BmGeom> {
+        let py = self.checked_python(access)?;
         let kwargs = PyDict::new(py);
         kwargs.set_item(intern!(py, "edges"), geom.edges_bound(py))?;
         self.run_op_returning(py, "bridge_loops", geom, &kwargs)
@@ -291,7 +345,7 @@ impl BMesh {
     #[allow(clippy::too_many_arguments)] // deliberate flat-parameter style; spin has six real inputs
     pub fn spin(
         &mut self,
-        py: Python,
+        access: SessionAccess<'_, '_>,
         geom: &BmGeom,
         center: [f64; 3],
         axis: [f64; 3],
@@ -299,6 +353,7 @@ impl BMesh {
         steps: i32,
         use_duplicate: bool,
     ) -> Result<BmGeom> {
+        let py = self.checked_python(access)?;
         let kwargs = PyDict::new(py);
         kwargs.set_item(intern!(py, "geom"), geom.all(py))?;
         kwargs.set_item(intern!(py, "cent"), center)?;

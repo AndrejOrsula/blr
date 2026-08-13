@@ -14,7 +14,8 @@ use pyo3::types::{PyDict, PyList};
 use pyo3::{intern, prelude::*};
 
 use crate::types::TempOverride;
-use crate::{bpy, error::BlError, result::Result};
+use crate::utils::pyx::finish_with_cleanup;
+use crate::{bpy, error::BlError, result::Result, runtime::SessionAccess};
 
 // Re-exported (publicly) so callers can name the bake config enums without reaching into `blr_sys`,
 // matching the crate's other config-enum re-exports.
@@ -154,14 +155,14 @@ pub trait NodesModifierExt {
     /// Reading evaluated data afterwards still requires a `view_layer.update()`.
     fn set_input<'py, V: IntoPyObject<'py>>(
         &self,
-        py: Python<'py>,
+        access: SessionAccess<'_, 'py>,
         key: &str,
         value: V,
     ) -> Result<()>;
     /// Reads a modifier-level group input value (same key resolution), extracted to `V`.
     fn input_value<'py, V: for<'a> FromPyObject<'a, 'py>>(
         &self,
-        py: Python<'py>,
+        access: SessionAccess<'_, 'py>,
         key: &str,
     ) -> Result<V>;
     /// Drives the input identified by `key` from the named mesh attribute `attribute_name` instead
@@ -169,40 +170,46 @@ pub trait NodesModifierExt {
     /// tags the owning object. An empty `attribute_name` is accepted (bpy treats it as "no
     /// attribute set yet"). Key resolution matches [`set_input`](NodesModifierExt::set_input);
     /// reading evaluated data afterwards still requires a `view_layer.update()`.
-    fn set_input_attribute(&self, py: Python, key: &str, attribute_name: &str) -> Result<()>;
+    fn set_input_attribute(
+        &self,
+        access: SessionAccess<'_, '_>,
+        key: &str,
+        attribute_name: &str,
+    ) -> Result<()>;
     /// Returns `Some(attribute_name)` when the input identified by `key` is in ATTRIBUTE mode, or
     /// `None` when it is in VALUE mode (the mode is authoritative — a stale attribute name left over
     /// from a previous ATTRIBUTE assignment is not reported while the input is in VALUE mode).
-    fn input_attribute(&self, py: Python, key: &str) -> Result<Option<String>>;
+    fn input_attribute(&self, access: SessionAccess<'_, '_>, key: &str) -> Result<Option<String>>;
     /// Returns whether the input identified by `key` is driven by an attribute (mode == ATTRIBUTE).
-    fn input_uses_attribute(&self, py: Python, key: &str) -> Result<bool>;
+    fn input_uses_attribute(&self, access: SessionAccess<'_, '_>, key: &str) -> Result<bool>;
     /// Bakes every bake entry in this modifier — each `GeometryNodeBake` node and each simulation
     /// zone (the latter as a single frame). Syncs `bakes` (`view_layer.update()`), then runs
     /// `geometry_node_bake_single` per entry under a context override for the owning object. Honors
     /// the bake target/directory configured on each entry (and the modifier's `bake_directory`). For
     /// a full-range simulation cache use [`bake_simulations`](NodesModifierExt::bake_simulations).
-    fn bake(&self, py: Python) -> Result<()>;
+    fn bake(&self, access: SessionAccess<'_, '_>) -> Result<()>;
     /// Bakes a single bake entry by its `bake_id` (read from `self.bakes(py)?.iter(py)?`), via
     /// `geometry_node_bake_single`.
-    fn bake_single(&self, py: Python, bake_id: i64) -> Result<()>;
+    fn bake_single(&self, access: SessionAccess<'_, '_>, bake_id: i64) -> Result<()>;
     /// Clears all baked data for this modifier: loops `bakes` running
     /// `geometry_node_bake_delete_single` per `bake_id` (there is no delete-all operator).
-    fn delete_bakes(&self, py: Python) -> Result<()>;
+    fn delete_bakes(&self, access: SessionAccess<'_, '_>) -> Result<()>;
     /// Bakes all simulation zones on this modifier's object over the scene frame range
     /// (`simulation_nodes_cache_bake(selected=True)`) — the full-range path for simulation zones.
-    fn bake_simulations(&self, py: Python) -> Result<()>;
+    fn bake_simulations(&self, access: SessionAccess<'_, '_>) -> Result<()>;
     /// Clears all simulation caches on this modifier's object
     /// (`simulation_nodes_cache_delete(selected=True)`).
-    fn delete_simulations(&self, py: Python) -> Result<()>;
+    fn delete_simulations(&self, access: SessionAccess<'_, '_>) -> Result<()>;
 }
 
 impl NodesModifierExt for NodesModifier {
     fn set_input<'py, V: IntoPyObject<'py>>(
         &self,
-        py: Python<'py>,
+        access: SessionAccess<'_, 'py>,
         key: &str,
         value: V,
     ) -> Result<()> {
+        let py = access.raw_python();
         let item = input_item(self, py, key)?;
         // Force VALUE mode so the written value is authoritative even if the input was previously
         // switched to ATTRIBUTE (a value write alone is silently ignored in ATTRIBUTE mode).
@@ -238,9 +245,10 @@ impl NodesModifierExt for NodesModifier {
 
     fn input_value<'py, V: for<'a> FromPyObject<'a, 'py>>(
         &self,
-        py: Python<'py>,
+        access: SessionAccess<'_, 'py>,
         key: &str,
     ) -> Result<V> {
+        let py = access.raw_python();
         // `V::Error` is only bound `Into<PyErr>` (not `Into<BlError>`), so `?` cannot convert it
         // directly; route it through `PyErr` (which `BlError` does implement `From` for).
         Ok(input_item(self, py, key)?
@@ -249,14 +257,21 @@ impl NodesModifierExt for NodesModifier {
             .map_err(Into::<PyErr>::into)?)
     }
 
-    fn set_input_attribute(&self, py: Python, key: &str, attribute_name: &str) -> Result<()> {
+    fn set_input_attribute(
+        &self,
+        access: SessionAccess<'_, '_>,
+        key: &str,
+        attribute_name: &str,
+    ) -> Result<()> {
+        let py = access.raw_python();
         let item = input_item(self, py, key)?;
         item.setattr(intern!(py, "type"), "ATTRIBUTE")?;
         item.setattr(intern!(py, "attribute_name"), attribute_name)?;
         tag_owner(self, py)
     }
 
-    fn input_uses_attribute(&self, py: Python, key: &str) -> Result<bool> {
+    fn input_uses_attribute(&self, access: SessionAccess<'_, '_>, key: &str) -> Result<bool> {
+        let py = access.raw_python();
         // A reference input has no `type` toggle, so it can never be in ATTRIBUTE mode.
         match input_item(self, py, key)?.getattr(intern!(py, "type")) {
             Ok(mode) => Ok(mode.extract::<String>()? == "ATTRIBUTE"),
@@ -265,7 +280,8 @@ impl NodesModifierExt for NodesModifier {
         }
     }
 
-    fn input_attribute(&self, py: Python, key: &str) -> Result<Option<String>> {
+    fn input_attribute(&self, access: SessionAccess<'_, '_>, key: &str) -> Result<Option<String>> {
+        let py = access.raw_python();
         let item = input_item(self, py, key)?;
         // A reference input has no `type` toggle, so it is never in ATTRIBUTE mode.
         let mode: String = match item.getattr(intern!(py, "type")) {
@@ -281,50 +297,64 @@ impl NodesModifierExt for NodesModifier {
         ))
     }
 
-    fn bake(&self, py: Python) -> Result<()> {
+    fn bake(&self, access: SessionAccess<'_, '_>) -> Result<()> {
+        let py = access.raw_python();
         sync_bakes(py)?;
         let ids = bake_ids(self, py)?;
         let (overrides, session_uid, name) = bake_context(self, py)?;
-        let _guard = TempOverride::new(py, &overrides)?;
-        for bake_id in ids {
-            bake_op_single(py, "geometry_node_bake_single", session_uid, &name, bake_id)?;
-        }
-        Ok(())
+        let mut guard = TempOverride::new(access, &overrides)?;
+        let primary = (|| {
+            for bake_id in ids {
+                bake_op_single(py, "geometry_node_bake_single", session_uid, &name, bake_id)?;
+            }
+            Ok(())
+        })();
+        finish_with_cleanup(primary, guard.close(access))
     }
 
-    fn bake_single(&self, py: Python, bake_id: i64) -> Result<()> {
+    fn bake_single(&self, access: SessionAccess<'_, '_>, bake_id: i64) -> Result<()> {
+        let py = access.raw_python();
         sync_bakes(py)?;
         let (overrides, session_uid, name) = bake_context(self, py)?;
-        let _guard = TempOverride::new(py, &overrides)?;
-        bake_op_single(py, "geometry_node_bake_single", session_uid, &name, bake_id)
+        let mut guard = TempOverride::new(access, &overrides)?;
+        let primary = bake_op_single(py, "geometry_node_bake_single", session_uid, &name, bake_id);
+        finish_with_cleanup(primary, guard.close(access))
     }
 
-    fn delete_bakes(&self, py: Python) -> Result<()> {
+    fn delete_bakes(&self, access: SessionAccess<'_, '_>) -> Result<()> {
+        let py = access.raw_python();
         sync_bakes(py)?;
         let ids = bake_ids(self, py)?;
         let (overrides, session_uid, name) = bake_context(self, py)?;
-        let _guard = TempOverride::new(py, &overrides)?;
-        for bake_id in ids {
-            bake_op_single(
-                py,
-                "geometry_node_bake_delete_single",
-                session_uid,
-                &name,
-                bake_id,
-            )?;
-        }
-        Ok(())
+        let mut guard = TempOverride::new(access, &overrides)?;
+        let primary = (|| {
+            for bake_id in ids {
+                bake_op_single(
+                    py,
+                    "geometry_node_bake_delete_single",
+                    session_uid,
+                    &name,
+                    bake_id,
+                )?;
+            }
+            Ok(())
+        })();
+        finish_with_cleanup(primary, guard.close(access))
     }
 
-    fn bake_simulations(&self, py: Python) -> Result<()> {
+    fn bake_simulations(&self, access: SessionAccess<'_, '_>) -> Result<()> {
+        let py = access.raw_python();
         let (overrides, ..) = bake_context(self, py)?;
-        let _guard = TempOverride::new(py, &overrides)?;
-        sim_op(py, "simulation_nodes_cache_bake")
+        let mut guard = TempOverride::new(access, &overrides)?;
+        let primary = sim_op(py, "simulation_nodes_cache_bake");
+        finish_with_cleanup(primary, guard.close(access))
     }
 
-    fn delete_simulations(&self, py: Python) -> Result<()> {
+    fn delete_simulations(&self, access: SessionAccess<'_, '_>) -> Result<()> {
+        let py = access.raw_python();
         let (overrides, ..) = bake_context(self, py)?;
-        let _guard = TempOverride::new(py, &overrides)?;
-        sim_op(py, "simulation_nodes_cache_delete")
+        let mut guard = TempOverride::new(access, &overrides)?;
+        let primary = sim_op(py, "simulation_nodes_cache_delete");
+        finish_with_cleanup(primary, guard.close(access))
     }
 }

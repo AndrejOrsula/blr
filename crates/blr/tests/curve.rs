@@ -16,22 +16,24 @@ mod tests {
     fn curve_and_text() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
-            let _blend = BlendProject::empty(py)?;
+            let session = BlenderSession::from_attached(py)?;
+            let access = session.access(py)?;
+            let _blend = BlendProject::empty(&session)?;
 
             // Curve: poly + auto-bezier + explicit-bezier splines, plus a generated setter.
-            let curve = Curve::new(py, "Path")?;
+            let curve = Curve::new(access, "Path")?;
             curve.add_poly_spline(
-                py,
+                access,
                 &[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [2.0, 1.0, 0.0]],
                 false,
             )?;
             curve.add_bezier_spline(
-                py,
+                access,
                 &[[0.0, 0.0, 0.0], [1.0, 2.0, 0.0], [3.0, 0.0, 0.0]],
                 false,
             )?;
             curve.add_bezier_spline_with_handles(
-                py,
+                access,
                 &[
                     BezierPoint {
                         co: [0.0, 0.0, 0.0],
@@ -47,7 +49,7 @@ mod tests {
                 false,
             )?;
             curve.add_nurbs_spline(
-                py,
+                access,
                 &[
                     [0.0, 0.0, 0.0],
                     [1.0, 1.0, 0.0],
@@ -59,7 +61,7 @@ mod tests {
                 true,
             )?;
             curve.add_nurbs_spline_with_weights(
-                py,
+                access,
                 &[
                     [0.0, 0.0, 0.0, 1.0],
                     [1.0, 2.0, 0.0, 5.0],
@@ -75,7 +77,7 @@ mod tests {
                 (bevel_depth - 0.1).abs() < 1e-6,
                 "bevel_depth round-trip (got {bevel_depth})"
             );
-            let curve_obj = curve.to_object(py, "Path")?;
+            let curve_obj = curve.to_object(access, "Path")?;
             let ctype: String = curve_obj.bind(py).getattr(intern!(py, "type"))?.extract()?;
             assert_eq!(ctype, "CURVE", "curve object type");
             let n_splines = curve.bind(py).getattr(intern!(py, "splines"))?.len()?;
@@ -86,46 +88,46 @@ mod tests {
             // fires before any Python call.
             assert!(
                 matches!(
-                    curve.add_poly_spline(py, &[], false),
+                    curve.add_poly_spline(access, &[], false),
                     Err(BlError::ValueError(_))
                 ),
                 "empty poly points must yield BlError::ValueError"
             );
             assert!(
                 matches!(
-                    curve.add_bezier_spline(py, &[], false),
+                    curve.add_bezier_spline(access, &[], false),
                     Err(BlError::ValueError(_))
                 ),
                 "empty bezier points must yield BlError::ValueError"
             );
             assert!(
                 matches!(
-                    curve.add_bezier_spline_with_handles(py, &[], false),
+                    curve.add_bezier_spline_with_handles(access, &[], false),
                     Err(BlError::ValueError(_))
                 ),
                 "empty explicit-handle bezier points must yield BlError::ValueError"
             );
             assert!(
                 matches!(
-                    curve.add_nurbs_spline(py, &[], 3, false, true),
+                    curve.add_nurbs_spline(access, &[], 3, false, true),
                     Err(BlError::ValueError(_))
                 ),
                 "empty nurbs points must yield BlError::ValueError"
             );
             assert!(
                 matches!(
-                    curve.add_nurbs_spline_with_weights(py, &[], 3, false, true),
+                    curve.add_nurbs_spline_with_weights(access, &[], 3, false, true),
                     Err(BlError::ValueError(_))
                 ),
                 "empty weighted-nurbs points must yield BlError::ValueError"
             );
 
             // Text: create, set body via generated setter, make object.
-            let text = TextCurve::new(py, "Label")?;
+            let text = TextCurve::new(access, "Label")?;
             text.set_body(py, "Hello")?; // generated TextCurveMethods setter via prelude
             let body: String = text.body(py)?;
             assert_eq!(body, "Hello", "body round-trip");
-            let text_obj = text.to_object(py, "Label")?;
+            let text_obj = text.to_object(access, "Label")?;
             let ttype: String = text_obj.bind(py).getattr(intern!(py, "type"))?.extract()?;
             assert_eq!(ttype, "FONT", "text object type");
             Ok(())

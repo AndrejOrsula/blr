@@ -8,7 +8,7 @@ use blr_sys::bpy::types::{NodeMethods, NodeSocket, NodeSocketMethods};
 use blr_sys::{PyCollection, PyObjectBase, PyTypeMarker};
 use pyo3::{intern, prelude::*};
 
-use crate::{error::BlError, result::Result};
+use crate::{error::BlError, result::Result, runtime::SessionAccess};
 
 /// Finds a socket by name in a typed `inputs`/`outputs` collection (first match, like bpy);
 /// unknown names produce a `ValueError` listing the available socket names.
@@ -51,36 +51,42 @@ fn socket_by_index(
 pub trait NodeExt: NodeMethods {
     /// Returns the input socket named `name` (first match; nodes can have duplicate socket
     /// names — use [`NodeExt::input_at`] to disambiguate).
-    fn input(&self, py: Python, name: &str) -> Result<NodeSocket> {
+    fn input(&self, access: SessionAccess<'_, '_>, name: &str) -> Result<NodeSocket> {
+        let py = access.raw_python();
         socket_by_name(py, &self.inputs(py)?, name, "input")
     }
     /// Returns the input socket at positional `index`.
-    fn input_at(&self, py: Python, index: usize) -> Result<NodeSocket> {
+    fn input_at(&self, access: SessionAccess<'_, '_>, index: usize) -> Result<NodeSocket> {
+        let py = access.raw_python();
         socket_by_index(py, &self.inputs(py)?, index, "input")
     }
     /// Returns the output socket named `name` (first match).
-    fn output(&self, py: Python, name: &str) -> Result<NodeSocket> {
+    fn output(&self, access: SessionAccess<'_, '_>, name: &str) -> Result<NodeSocket> {
+        let py = access.raw_python();
         socket_by_name(py, &self.outputs(py)?, name, "output")
     }
     /// Returns the output socket at positional `index`.
-    fn output_at(&self, py: Python, index: usize) -> Result<NodeSocket> {
+    fn output_at(&self, access: SessionAccess<'_, '_>, index: usize) -> Result<NodeSocket> {
+        let py = access.raw_python();
         socket_by_index(py, &self.outputs(py)?, index, "output")
     }
     /// Returns the input socket named `name` downcast to the concrete socket newtype `S`
     /// (e.g. `NodeSocketFloat`) for typed `default_value` access; wrong socket types error.
-    fn input_as<S: PyTypeMarker>(&self, py: Python, name: &str) -> Result<S> {
-        Ok(self.input(py, name)?.downcast::<S>(py)?)
+    fn input_as<S: PyTypeMarker>(&self, access: SessionAccess<'_, '_>, name: &str) -> Result<S> {
+        let py = access.raw_python();
+        Ok(self.input(access, name)?.downcast::<S>(py)?)
     }
     /// Sets the unlinked default (`socket.default_value`) of the input named `name`; pyo3
     /// converts `value`, bpy validates it. Value-less sockets (e.g. Geometry) error at the bpy
     /// layer.
     fn set_input<'py, V: IntoPyObject<'py>>(
         &self,
-        py: Python<'py>,
+        access: SessionAccess<'_, 'py>,
         name: &str,
         value: V,
     ) -> Result<()> {
-        self.input(py, name)?
+        let py = access.raw_python();
+        self.input(access, name)?
             .bind(py)
             .setattr(intern!(py, "default_value"), value)?;
         Ok(())

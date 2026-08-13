@@ -6,15 +6,16 @@
 #![allow(missing_docs)]
 
 use crate::{
-    bpy,
+    domain::{OperatorArguments, OperatorId, OperatorRequest},
     enums::{AxisEnum, DirectionXYZ},
     error::BlError,
     macros::{enum_wrap_inner_fn, operator_config},
     result::Result,
+    runtime::{arguments_to_kwargs, BlenderOperatorExecutor, OperatorExecutor, SessionAccess},
 };
 use builder_derive_more::IntoBuilder;
 use derive_builder::Builder;
-use pyo3::{intern, prelude::*, types::PyDict};
+use pyo3::{prelude::*, types::PyDict};
 use std::{convert::From, fmt::Debug, path::Path};
 
 /// Common interface for all Blender import formats.
@@ -25,24 +26,59 @@ pub trait BlendImport: Sized {
     /// File extensions recognized by this importer (lowercase, without the leading dot).
     const EXTENSIONS: &'static [&'static str];
 
-    /// The `(bpy.ops module, operator)` pair, or an error for formats with no Blender 5.2 operator.
-    fn operator(&self) -> Result<(&'static str, &'static str)>;
+    /// The Blender operator identity, or an error for formats with no Blender 5.2 operator.
+    fn operator(&self) -> Result<OperatorId>;
 
-    /// Builds the operator keyword arguments (operator-level fields only; `filepath` is appended
-    /// by [`import`](Self::import)).
-    fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>>;
+    /// Builds wire-neutral operator arguments (operator-level fields only; `filepath` is appended
+    /// by [`operator_request`](Self::operator_request)).
+    fn operator_arguments(&self) -> OperatorArguments;
 
-    /// Imports from `filepath` using this importer's configuration.
-    fn import(self, py: Python<'_>, filepath: impl AsRef<Path>) -> Result<()> {
+    /// Converts this configuration to raw Python kwargs using the production wire adapter.
+    ///
+    /// Prefer [`operator_arguments`](Self::operator_arguments) or
+    /// [`operator_request`](Self::operator_request) in domain and test code. This compatibility
+    /// bridge keeps direct kwargs inspection available at the explicitly raw PyO3 edge.
+    fn to_kwargs_raw<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
+        arguments_to_kwargs(py, &self.operator_arguments())
+    }
+
+    /// Validates `filepath` and creates an inspectable, wire-neutral operator request.
+    fn operator_request(&self, filepath: impl AsRef<Path>) -> Result<OperatorRequest> {
         let filepath = filepath.as_ref();
         self.check_import_filepath(filepath)?;
-        let (module, operator) = self.operator()?;
+        let mut arguments = self.operator_arguments();
+        let _ = arguments.insert("filepath", filepath.to_path_buf());
+        Ok(OperatorRequest::new(self.operator()?, arguments))
+    }
 
-        let kwargs = self.to_kwargs(py)?;
-        kwargs.set_item(intern!(py, "filepath"), bpy::filepath_arg(filepath)?)?;
-        bpy::ops_call(py, module, operator, &kwargs)?;
-
+    /// Imports through an injected executor.
+    ///
+    /// This is the extension seam for recording, policy, test, and alternate runtime adapters.
+    fn import_with(
+        self,
+        executor: &mut dyn OperatorExecutor,
+        filepath: impl AsRef<Path>,
+    ) -> Result<()> {
+        let request = self.operator_request(filepath)?;
+        let operator = request.operator();
+        let span = tracing::info_span!(
+            "blr.asset.import",
+            bpy_module = operator.module(),
+            bpy_operator = operator.name(),
+        );
+        let _entered = span.enter();
+        let outcome = executor.execute(&request)?;
+        outcome
+            .require_finished()
+            .map_err(|error| BlError::ValueError(error.to_string()))?;
+        tracing::info!(statuses = ?outcome.statuses(), "asset import completed");
         Ok(())
+    }
+
+    /// Imports from `filepath` using this importer's configuration.
+    fn import(self, access: SessionAccess<'_, '_>, filepath: impl AsRef<Path>) -> Result<()> {
+        let mut executor = BlenderOperatorExecutor::new(access);
+        self.import_with(&mut executor, filepath)
     }
 
     /// Validates that `filepath` points to an existing file whose extension (if present) this
@@ -175,7 +211,26 @@ impl BlendImporter {
     enum_wrap_inner_fn! {
         {
             /// Imports from `filepath`, dispatching to the wrapped importer.
-            pub fn import(self, py: Python<'_>, filepath: impl AsRef<Path>) -> Result<()>
+            pub fn import(
+                self,
+                access: SessionAccess<'_, '_>,
+                filepath: impl AsRef<Path>
+            ) -> Result<()>
+        }
+        for [
+            Self::Abc, Self::Dae, Self::Fbx, Self::Gltf, Self::Obj,
+            Self::Ply, Self::Stl, Self::Svg, Self::Usd, Self::X3d,
+        ]
+    }
+
+    enum_wrap_inner_fn! {
+        {
+            /// Imports through `executor`, dispatching to the wrapped importer.
+            pub fn import_with(
+                self,
+                executor: &mut dyn OperatorExecutor,
+                filepath: impl AsRef<Path>
+            ) -> Result<()>
         }
         for [
             Self::Abc, Self::Dae, Self::Fbx, Self::Gltf, Self::Obj,
@@ -205,9 +260,8 @@ pub struct AbcImporter {
 
 impl AbcImporterBuilder {
     /// Builds an [`AbcImporter`] from the current builder state.
-    #[must_use]
-    pub fn build(&self) -> AbcImporter {
-        self.fallible_build().unwrap_or_else(|_| unreachable!())
+    pub fn build(&self) -> Result<AbcImporter> {
+        self.fallible_build()
     }
 }
 
@@ -226,16 +280,15 @@ impl Default for AbcImporter {
 impl BlendImport for AbcImporter {
     const EXTENSIONS: &'static [&'static str] = &["abc"];
 
-    fn operator(&self) -> Result<(&'static str, &'static str)> {
-        Ok(("wm", "alembic_import"))
+    fn operator(&self) -> Result<OperatorId> {
+        Ok(OperatorId::new("wm", "alembic_import"))
     }
 
-    fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
-        self.build_kwargs(py)
+    fn operator_arguments(&self) -> OperatorArguments {
+        self.build_arguments()
     }
 }
 
-operator_config! {
 /// <https://docs.blender.org/api/latest/bpy.ops.wm.html>
 #[allow(missing_docs)] // `IntoBuilder` generates `builder()` which cannot be documented in source
 #[derive(Debug, Clone, Builder, IntoBuilder)]
@@ -256,13 +309,11 @@ pub struct DaeImporter {
     /// Preserve bind-pose information.
     pub keep_bind_info: bool,
 }
-}
 
 impl DaeImporterBuilder {
     /// Builds a [`DaeImporter`] from the current builder state.
-    #[must_use]
-    pub fn build(&self) -> DaeImporter {
-        self.fallible_build().unwrap_or_else(|_| unreachable!())
+    pub fn build(&self) -> Result<DaeImporter> {
+        self.fallible_build()
     }
 }
 
@@ -283,19 +334,18 @@ impl Default for DaeImporter {
 impl BlendImport for DaeImporter {
     const EXTENSIONS: &'static [&'static str] = &["dae"];
 
-    fn operator(&self) -> Result<(&'static str, &'static str)> {
+    fn operator(&self) -> Result<OperatorId> {
         // TODO(port): COLLADA (.dae) import was removed in Blender 5.2 (no operator exists).
         Err(BlError::ValueError(
             "COLLADA (.dae) import is not supported in Blender 5.2".to_string(),
         ))
     }
 
-    fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
+    fn operator_arguments(&self) -> OperatorArguments {
         // COLLADA has no Blender 5.2 operator (`operator()` errors before this is
-        // reached), so no operator kwargs exist to emit. Intentionally not delegated
-        // to the macro-generated `build_kwargs`, which would serialize the legacy
-        // 2.x COLLADA fields for an operator that no longer exists.
-        Ok(PyDict::new(py))
+        // reached), so no operator kwargs exist to emit. The legacy 2.x COLLADA fields
+        // are intentionally not serialized for an operator that no longer exists.
+        OperatorArguments::new()
     }
 }
 
@@ -353,9 +403,8 @@ pub struct FbxImporter {
 
 impl FbxImporterBuilder {
     /// Builds an [`FbxImporter`] from the current builder state.
-    #[must_use]
-    pub fn build(&self) -> FbxImporter {
-        self.fallible_build().unwrap_or_else(|_| unreachable!())
+    pub fn build(&self) -> Result<FbxImporter> {
+        self.fallible_build()
     }
 }
 
@@ -390,12 +439,12 @@ impl Default for FbxImporter {
 impl BlendImport for FbxImporter {
     const EXTENSIONS: &'static [&'static str] = &["fbx"];
 
-    fn operator(&self) -> Result<(&'static str, &'static str)> {
-        Ok(("import_scene", "fbx"))
+    fn operator(&self) -> Result<OperatorId> {
+        Ok(OperatorId::new("import_scene", "fbx"))
     }
 
-    fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
-        self.build_kwargs(py)
+    fn operator_arguments(&self) -> OperatorArguments {
+        self.build_arguments()
     }
 }
 
@@ -425,9 +474,8 @@ pub struct GltfImporter {
 
 impl GltfImporterBuilder {
     /// Builds a [`GltfImporter`] from the current builder state.
-    #[must_use]
-    pub fn build(&self) -> GltfImporter {
-        self.fallible_build().unwrap_or_else(|_| unreachable!())
+    pub fn build(&self) -> Result<GltfImporter> {
+        self.fallible_build()
     }
 }
 
@@ -447,12 +495,12 @@ impl Default for GltfImporter {
 impl BlendImport for GltfImporter {
     const EXTENSIONS: &'static [&'static str] = &["gltf", "glb"];
 
-    fn operator(&self) -> Result<(&'static str, &'static str)> {
-        Ok(("import_scene", "gltf"))
+    fn operator(&self) -> Result<OperatorId> {
+        Ok(OperatorId::new("import_scene", "gltf"))
     }
 
-    fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
-        self.build_kwargs(py)
+    fn operator_arguments(&self) -> OperatorArguments {
+        self.build_arguments()
     }
 }
 
@@ -485,9 +533,8 @@ pub struct ObjImporter {
 
 impl ObjImporterBuilder {
     /// Builds an [`ObjImporter`] from the current builder state.
-    #[must_use]
-    pub fn build(&self) -> ObjImporter {
-        self.fallible_build().unwrap_or_else(|_| unreachable!())
+    pub fn build(&self) -> Result<ObjImporter> {
+        self.fallible_build()
     }
 }
 
@@ -512,12 +559,12 @@ impl BlendImport for ObjImporter {
     // `.mtl` path to `wm.obj_import(filepath=<.mtl>)`.
     const EXTENSIONS: &'static [&'static str] = &["obj"];
 
-    fn operator(&self) -> Result<(&'static str, &'static str)> {
-        Ok(("wm", "obj_import"))
+    fn operator(&self) -> Result<OperatorId> {
+        Ok(OperatorId::new("wm", "obj_import"))
     }
 
-    fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
-        self.build_kwargs(py)
+    fn operator_arguments(&self) -> OperatorArguments {
+        self.build_arguments()
     }
 }
 
@@ -532,12 +579,12 @@ pub struct PlyImporter {}
 impl BlendImport for PlyImporter {
     const EXTENSIONS: &'static [&'static str] = &["ply"];
 
-    fn operator(&self) -> Result<(&'static str, &'static str)> {
-        Ok(("wm", "ply_import"))
+    fn operator(&self) -> Result<OperatorId> {
+        Ok(OperatorId::new("wm", "ply_import"))
     }
 
-    fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
-        self.build_kwargs(py)
+    fn operator_arguments(&self) -> OperatorArguments {
+        self.build_arguments()
     }
 }
 
@@ -564,9 +611,8 @@ pub struct StlImporter {
 
 impl StlImporterBuilder {
     /// Builds an [`StlImporter`] from the current builder state.
-    #[must_use]
-    pub fn build(&self) -> StlImporter {
-        self.fallible_build().unwrap_or_else(|_| unreachable!())
+    pub fn build(&self) -> Result<StlImporter> {
+        self.fallible_build()
     }
 }
 
@@ -585,12 +631,12 @@ impl Default for StlImporter {
 impl BlendImport for StlImporter {
     const EXTENSIONS: &'static [&'static str] = &["stl"];
 
-    fn operator(&self) -> Result<(&'static str, &'static str)> {
-        Ok(("wm", "stl_import"))
+    fn operator(&self) -> Result<OperatorId> {
+        Ok(OperatorId::new("wm", "stl_import"))
     }
 
-    fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
-        self.build_kwargs(py)
+    fn operator_arguments(&self) -> OperatorArguments {
+        self.build_arguments()
     }
 }
 
@@ -605,12 +651,12 @@ pub struct SvgImporter {}
 impl BlendImport for SvgImporter {
     const EXTENSIONS: &'static [&'static str] = &["svg"];
 
-    fn operator(&self) -> Result<(&'static str, &'static str)> {
-        Ok(("import_curve", "svg"))
+    fn operator(&self) -> Result<OperatorId> {
+        Ok(OperatorId::new("import_curve", "svg"))
     }
 
-    fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
-        self.build_kwargs(py)
+    fn operator_arguments(&self) -> OperatorArguments {
+        self.build_arguments()
     }
 }
 
@@ -684,9 +730,8 @@ pub struct UsdImporter {
 
 impl UsdImporterBuilder {
     /// Builds a [`UsdImporter`] from the current builder state.
-    #[must_use]
-    pub fn build(&self) -> UsdImporter {
-        self.fallible_build().unwrap_or_else(|_| unreachable!())
+    pub fn build(&self) -> Result<UsdImporter> {
+        self.fallible_build()
     }
 }
 
@@ -727,16 +772,15 @@ impl Default for UsdImporter {
 impl BlendImport for UsdImporter {
     const EXTENSIONS: &'static [&'static str] = &["usd", "usda", "usdc", "usdz"];
 
-    fn operator(&self) -> Result<(&'static str, &'static str)> {
-        Ok(("wm", "usd_import"))
+    fn operator(&self) -> Result<OperatorId> {
+        Ok(OperatorId::new("wm", "usd_import"))
     }
 
-    fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
-        self.build_kwargs(py)
+    fn operator_arguments(&self) -> OperatorArguments {
+        self.build_arguments()
     }
 }
 
-operator_config! {
 /// <https://docs.blender.org/api/latest/bpy.ops.import_scene.html>
 #[allow(missing_docs)] // `IntoBuilder` generates `builder()` which cannot be documented in source
 #[derive(Debug, Clone, Builder, IntoBuilder)]
@@ -747,13 +791,11 @@ pub struct X3dImporter {
     /// Up axis for the imported coordinate system.
     pub axis_up: DirectionXYZ,
 }
-}
 
 impl X3dImporterBuilder {
     /// Builds an [`X3dImporter`] from the current builder state.
-    #[must_use]
-    pub fn build(&self) -> X3dImporter {
-        self.fallible_build().unwrap_or_else(|_| unreachable!())
+    pub fn build(&self) -> Result<X3dImporter> {
+        self.fallible_build()
     }
 }
 
@@ -769,18 +811,17 @@ impl Default for X3dImporter {
 impl BlendImport for X3dImporter {
     const EXTENSIONS: &'static [&'static str] = &["x3d", "wrl"];
 
-    fn operator(&self) -> Result<(&'static str, &'static str)> {
+    fn operator(&self) -> Result<OperatorId> {
         // TODO(port): X3D import was removed in Blender 5.2 (no operator exists).
         Err(BlError::ValueError(
             "X3D (.x3d/.wrl) import is not supported in Blender 5.2".to_string(),
         ))
     }
 
-    fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
+    fn operator_arguments(&self) -> OperatorArguments {
         // X3D has no Blender 5.2 operator (`operator()` errors before this is
-        // reached), so no operator kwargs exist to emit. Intentionally not delegated
-        // to the macro-generated `build_kwargs`, which would serialize the legacy
-        // X3D fields for an operator that no longer exists.
-        Ok(PyDict::new(py))
+        // reached), so no operator kwargs exist to emit. The legacy X3D fields are
+        // intentionally not serialized for an operator that no longer exists.
+        OperatorArguments::new()
     }
 }

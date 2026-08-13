@@ -7,8 +7,9 @@ use blr_sys::bpy::types::{
     SoftBodySettings, SoftBodySettingsMethods,
 };
 use blr_sys::PyObjectBase;
-use pyo3::{intern, prelude::*};
+use pyo3::{intern, types::PyAnyMethods};
 
+use crate::runtime::SessionAccess;
 use crate::types::objects::modifier::ModifierExt;
 use crate::types::objects::object::ObjectExt;
 use crate::{error::BlError, result::Result};
@@ -266,9 +267,14 @@ impl SoftBodySpec {
     }
 }
 
-pub(crate) fn enable_cloth(object: &Object, py: Python, spec: &ClothSpec) -> Result<ClothSettings> {
-    let modifier = object.add_modifier(py, Modifier_type::Cloth)?;
-    let settings = modifier.as_cloth(py)?.settings(py)?;
+pub(crate) fn enable_cloth(
+    object: &Object,
+    access: SessionAccess<'_, '_>,
+    spec: &ClothSpec,
+) -> Result<ClothSettings> {
+    let py = access.raw_python();
+    let modifier = object.add_modifier(access, Modifier_type::Cloth)?;
+    let settings = modifier.as_cloth(access)?.settings(py)?;
     settings.set_quality(py, spec.quality)?;
     settings.set_mass(py, spec.mass)?;
     settings.set_air_damping(py, spec.air_damping)?;
@@ -281,10 +287,14 @@ pub(crate) fn enable_cloth(object: &Object, py: Python, spec: &ClothSpec) -> Res
     Ok(settings)
 }
 
-pub(crate) fn cloth_settings(object: &Object, py: Python) -> Result<Option<ClothSettings>> {
+pub(crate) fn cloth_settings(
+    object: &Object,
+    access: SessionAccess<'_, '_>,
+) -> Result<Option<ClothSettings>> {
+    let py = access.raw_python();
     for modifier in object.modifiers(py)?.iter(py)? {
         if matches!(modifier.r#type(py)?, Modifier_type::Cloth) {
-            return Ok(Some(modifier.as_cloth(py)?.settings(py)?));
+            return Ok(Some(modifier.as_cloth(access)?.settings(py)?));
         }
     }
     Ok(None)
@@ -292,11 +302,12 @@ pub(crate) fn cloth_settings(object: &Object, py: Python) -> Result<Option<Cloth
 
 pub(crate) fn enable_collision(
     object: &Object,
-    py: Python,
+    access: SessionAccess<'_, '_>,
     spec: &CollisionSpec,
 ) -> Result<CollisionSettings> {
-    object.add_modifier(py, Modifier_type::Collision)?;
-    let settings = collision_settings(object, py)?.ok_or_else(|| {
+    let py = access.raw_python();
+    object.add_modifier(access, Modifier_type::Collision)?;
+    let settings = collision_settings(object, access)?.ok_or_else(|| {
         BlError::ValueError("collision modifier did not create settings".to_string())
     })?;
     settings.set_use(py, spec.enabled)?;
@@ -309,7 +320,11 @@ pub(crate) fn enable_collision(
     Ok(settings)
 }
 
-pub(crate) fn collision_settings(object: &Object, py: Python) -> Result<Option<CollisionSettings>> {
+pub(crate) fn collision_settings(
+    object: &Object,
+    access: SessionAccess<'_, '_>,
+) -> Result<Option<CollisionSettings>> {
+    let py = access.raw_python();
     let value = object.bind(py).getattr(intern!(py, "collision"))?;
     if value.is_none() {
         return Ok(None);
@@ -319,11 +334,12 @@ pub(crate) fn collision_settings(object: &Object, py: Python) -> Result<Option<C
 
 pub(crate) fn enable_soft_body(
     object: &Object,
-    py: Python,
+    access: SessionAccess<'_, '_>,
     spec: &SoftBodySpec,
 ) -> Result<SoftBodySettings> {
-    object.add_modifier(py, Modifier_type::SoftBody)?;
-    let settings = soft_body_settings(object, py)?.ok_or_else(|| {
+    let py = access.raw_python();
+    object.add_modifier(access, Modifier_type::SoftBody)?;
+    let settings = soft_body_settings(object, access)?.ok_or_else(|| {
         BlError::ValueError("soft-body modifier did not create settings".to_string())
     })?;
     settings.set_friction(py, spec.friction)?;
@@ -339,7 +355,11 @@ pub(crate) fn enable_soft_body(
     Ok(settings)
 }
 
-pub(crate) fn soft_body_settings(object: &Object, py: Python) -> Result<Option<SoftBodySettings>> {
+pub(crate) fn soft_body_settings(
+    object: &Object,
+    access: SessionAccess<'_, '_>,
+) -> Result<Option<SoftBodySettings>> {
+    let py = access.raw_python();
     let value = object.bind(py).getattr(intern!(py, "soft_body"))?;
     if value.is_none() {
         return Ok(None);

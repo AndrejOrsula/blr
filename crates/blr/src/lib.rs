@@ -10,6 +10,9 @@
 //!
 //! Blender's bundled CPython interpreter (CPython 3.13 as shipped with Blender 5.2 LTS) must be
 //! reachable at runtime. `pyo3` links against it; no standalone Python installation is needed.
+//! Use [`BlenderSession`] to initialize and validate the process-lifetime runtime. A session is
+//! owner-thread-bound and is never finalized or reset in-process; start a separate process for a
+//! fresh Blender runtime.
 //!
 //! # Features
 //!
@@ -21,25 +24,26 @@
 //! ```no_run
 //! use blr::prelude::*;
 //!
-//! // Blender's CPython is static-only; start the embedded interpreter explicitly.
-//! pyo3::Python::initialize();
-//! pyo3::Python::attach(|py| -> BlResult<()> {
-//!     let project = BlendProject::empty(py)?;
+//! fn main() -> BlResult<()> {
+//!     let session = BlenderSession::initialize()?;
+//!     let project = BlendProject::empty(&session)?;
 //!     // ... drive bpy through the ergonomic extension traits ...
+//!     let _ = project;
 //!     Ok(())
-//! })
-//! .unwrap();
+//! }
 //! ```
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![warn(missing_docs)]
 pub mod bmesh;
 pub mod bpy;
+pub mod domain;
 pub mod enums;
 pub mod export;
 pub mod import;
 pub mod library;
 pub mod math;
 pub mod project;
+pub mod runtime;
 pub mod types;
 pub mod utils;
 
@@ -47,25 +51,30 @@ pub mod utils;
 pub mod prelude {
     pub use crate::bmesh::{Affect, BMesh, BmGeom, BmVert, DeleteContext, NgonMethod, QuadMethod};
     pub use crate::bpy;
+    pub use crate::domain::{OperatorArguments, OperatorId, OperatorRequest, OperatorValue};
     pub use crate::enums::{OriginCenter, OriginType};
     pub use crate::error::BlError;
     pub use crate::project::BlendProject;
     pub use crate::result::BlResult;
+    pub use crate::runtime::{
+        BlenderOperatorExecutor, BlenderSession, OperatorExecutor, SessionAccess,
+    };
     pub use crate::types::{
         Armature, Attribute, Attribute_data_type, Attribute_domain, BezierPoint, Bone, BoneSpec,
         CameraExt, ClothCollisionSettings, ClothModifier, ClothSettings, ClothSpec, CollectionExt,
         CollisionSettings, CollisionSpec, ConstraintExt, Constraint_type, CurveExt, Depsgraph,
-        EditBone, FieldSettings, FieldSettings_shape, FieldSettings_type, FluidDomainSettings,
-        FluidDomainSettings_cache_type, FluidDomainSettings_domain_type, FluidDomainSpec,
-        FluidEffectorSettings, FluidEffectorSettings_effector_type, FluidEffectorSpec,
-        FluidFlowSettings, FluidFlowSettings_flow_behavior, FluidFlowSettings_flow_type,
-        FluidFlowSpec, FluidModifier, FluidModifier_fluid_type, ForceFieldSpec,
-        GeometryNodeClosureToListExt, GeometryNodeRepeatInputExt, GeometryNodeRepeatOutputExt,
-        GeometryNodeSimulationInputExt, GeometryNodeSimulationOutputExt, IdExt, Image, ImageExt,
-        ImageFormatSettings_file_format, Key, LightExt, Light_type, MaterialExt, MeshAttributeExt,
-        MeshExt, MeshGeometryExt, MeshPrimitivesExt, ModifierExt, Modifier_type,
-        NodeClosureInputExt, NodeClosureOutputExt, NodeCombineBundleExt, NodeEvaluateClosureExt,
-        NodeExt, NodeSeparateBundleExt, NodeTreeClosureExt, NodeTreeExt, NodeTreeInterfaceExt,
+        EditBone, EvaluatedMesh, FieldSettings, FieldSettings_shape, FieldSettings_type,
+        FluidDomainSettings, FluidDomainSettings_cache_type, FluidDomainSettings_domain_type,
+        FluidDomainSpec, FluidEffectorSettings, FluidEffectorSettings_effector_type,
+        FluidEffectorSpec, FluidFlowSettings, FluidFlowSettings_flow_behavior,
+        FluidFlowSettings_flow_type, FluidFlowSpec, FluidModifier, FluidModifier_fluid_type,
+        ForceFieldSpec, GeometryNodeClosureToListExt, GeometryNodeRepeatInputExt,
+        GeometryNodeRepeatOutputExt, GeometryNodeSimulationInputExt,
+        GeometryNodeSimulationOutputExt, IdExt, Image, ImageExt, ImageFormatSettings_file_format,
+        Key, LightExt, Light_type, MaterialExt, MeshAttributeExt, MeshExt, MeshGeometryExt,
+        MeshPrimitivesExt, ModifierExt, Modifier_type, NodeClosureInputExt, NodeClosureOutputExt,
+        NodeCombineBundleExt, NodeEvaluateClosureExt, NodeExt, NodeItemCollection, NodeItemKey,
+        NodeSeparateBundleExt, NodeTreeClosureExt, NodeTreeExt, NodeTreeInterfaceExt,
         NodeTreeInterfaceSocketExt, NodeTreeInterfaceSocket_attribute_domain,
         NodeTreeInterfaceSocket_default_input, NodeTreeNewExt, NodeTreeRepeatExt,
         NodeTreeSimulationExt, NodesModifierBake_bake_mode, NodesModifierBake_bake_target,
@@ -80,11 +89,10 @@ pub mod prelude {
         StructureType, TempOverride, TextCurveExt, VertexGroup, VertexGroupAssign, VertexGroupExt,
         VertexGroups, ViewLayerExt, WorldExt,
     };
-    // Generated per-type method traits (the getters/setters) for the newtypes the ergonomics
-    // above hand back, so `use blr::prelude::*` makes the full generated API usable on an obtained
-    // newtype without importing from `blr_sys`. `IDMethods`/`PyObjectBase` are the shared
-    // supertraits (inherited `name`, the checked `downcast`, ...). `PyCollection` is the typed
-    // read surface of RNA collection properties (`len`/`is_empty`/`get`/`get_by_key`/`iter`).
+    // Generated per-type method traits (the getters/setters) for the safe newtypes the ergonomics
+    // above hand back. Dynamic node-item collections are deliberately omitted: their generated
+    // wrappers are raw-tier values, while `NodeItemCollection`/`NodeItemKey` provide the safe
+    // generation-checked surface.
     pub use crate::utils::{
         requirements::verify_bpy_requirements,
         thread_safety::{bpy_thread_id, is_current_thread_bpy_safe},
@@ -102,36 +110,29 @@ pub mod prelude {
         DecimateModifierMethods, DisplaceModifierMethods, FieldSettingsMethods,
         FloorConstraintMethods, FluidDomainSettingsMethods, FluidEffectorSettingsMethods,
         FluidFlowSettingsMethods, FluidModifierMethods, FollowPathConstraintMethods,
-        FollowTrackConstraintMethods, GeometryAttributeConstraintMethods,
-        GeometryNodeClosureToListItemMethods, GeometryNodeClosureToListMethods,
-        GeometryNodeGroupMethods, GeometryNodeRepeatInputMethods, GeometryNodeRepeatOutputMethods,
-        GeometryNodeSimulationInputMethods, GeometryNodeSimulationOutputMethods,
+        FollowTrackConstraintMethods, GeometryAttributeConstraintMethods, GeometryNodeGroupMethods,
+        GeometryNodeRepeatInputMethods, GeometryNodeSimulationInputMethods,
         GeometryNodeTreeMethods, IDMethods, ImageMethods, KeyMethods, KinematicConstraintMethods,
         LayerCollectionMethods, LightMethods, LimitDistanceConstraintMethods,
         LimitLocationConstraintMethods, LimitRotationConstraintMethods,
         LimitScaleConstraintMethods, LockedTrackConstraintMethods, MaintainVolumeConstraintMethods,
         MaterialMethods, MeshMethods, MirrorModifierMethods, ModifierMethods,
-        NodeClosureInputItemMethods, NodeClosureInputMethods, NodeClosureOutputItemMethods,
-        NodeClosureOutputMethods, NodeCombineBundleItemMethods, NodeCombineBundleMethods,
-        NodeEvaluateClosureInputItemMethods, NodeEvaluateClosureMethods,
-        NodeEvaluateClosureOutputItemMethods, NodeGetBundleItemMethods, NodeLinkMethods,
-        NodeLinksMethods, NodeMethods, NodeSeparateBundleItemMethods, NodeSeparateBundleMethods,
-        NodeSocketBoolMethods, NodeSocketColorMethods, NodeSocketFloatFactorMethods,
+        NodeClosureInputMethods, NodeGetBundleItemMethods, NodeLinkMethods, NodeLinksMethods,
+        NodeMethods, NodeSocketBoolMethods, NodeSocketColorMethods, NodeSocketFloatFactorMethods,
         NodeSocketFloatMethods, NodeSocketIntMethods, NodeSocketMethods, NodeSocketStringMethods,
         NodeSocketVectorMethods, NodeStoreBundleItemMethods, NodeTreeInterfaceMethods,
         NodeTreeInterfaceSocketMethods, NodeTreeMethods, NodesMethods, NodesModifierBakeMethods,
         NodesModifierMethods, ObjectMethods, ObjectSolverConstraintMethods,
         ParticleSettingsMethods, ParticleSystemMethods, PivotConstraintMethods, PointLightMethods,
-        PoseBoneMethods, PoseMethods, RemeshModifierMethods, RepeatItemMethods,
-        RigidBodyConstraintMethods, RigidBodyObjectMethods, RigidBodyWorldMethods, SceneMethods,
-        ShaderNodeGroupMethods, ShaderNodeTreeMethods, ShapeKeyMethods,
-        ShrinkwrapConstraintMethods, ShrinkwrapModifierMethods, SimpleDeformModifierMethods,
-        SimulationStateItemMethods, SoftBodySettingsMethods, SolidifyModifierMethods,
-        SplineIKConstraintMethods, SpotLightMethods, StretchToConstraintMethods,
-        SubsurfModifierMethods, SunLightMethods, TextCurveMethods, TextureNodeTreeMethods,
-        TrackToConstraintMethods, TransformCacheConstraintMethods, TransformConstraintMethods,
-        VertexGroupMethods, VertexGroupsMethods, ViewLayerMethods, WaveModifierMethods,
-        WeldModifierMethods, WireframeModifierMethods, WorldMethods,
+        PoseBoneMethods, PoseMethods, RemeshModifierMethods, RigidBodyConstraintMethods,
+        RigidBodyObjectMethods, RigidBodyWorldMethods, SceneMethods, ShaderNodeGroupMethods,
+        ShaderNodeTreeMethods, ShapeKeyMethods, ShrinkwrapConstraintMethods,
+        ShrinkwrapModifierMethods, SimpleDeformModifierMethods, SoftBodySettingsMethods,
+        SolidifyModifierMethods, SplineIKConstraintMethods, SpotLightMethods,
+        StretchToConstraintMethods, SubsurfModifierMethods, SunLightMethods, TextCurveMethods,
+        TextureNodeTreeMethods, TrackToConstraintMethods, TransformCacheConstraintMethods,
+        TransformConstraintMethods, VertexGroupMethods, VertexGroupsMethods, ViewLayerMethods,
+        WaveModifierMethods, WeldModifierMethods, WireframeModifierMethods, WorldMethods,
     };
     pub use blr_sys::PyTypeMarker;
     pub use blr_sys::{PyCollection, PyObjectBase};
@@ -153,6 +154,7 @@ pub use pyo3;
 pub use bmesh::{Affect, BMesh, BmGeom, BmVert, DeleteContext, NgonMethod, QuadMethod};
 pub use enums::*;
 pub use project::BlendProject;
+pub use runtime::{BlenderSession, SessionAccess};
 pub use types::*;
 pub(crate) use utils::macros;
 pub use utils::{

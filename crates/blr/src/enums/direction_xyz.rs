@@ -139,6 +139,18 @@ impl<'py> ::pyo3::IntoPyObject<'py> for &AxisEnum {
     }
 }
 
+impl From<DirectionXYZ> for crate::domain::OperatorValue {
+    fn from(value: DirectionXYZ) -> Self {
+        Self::String(value.to_string())
+    }
+}
+
+impl From<AxisEnum> for crate::domain::OperatorValue {
+    fn from(value: AxisEnum) -> Self {
+        Self::String(value.0.as_axis_enum().to_owned())
+    }
+}
+
 #[cfg(test)]
 mod axis_enum_tests {
     use super::*;
@@ -149,6 +161,14 @@ mod axis_enum_tests {
         assert_eq!(a.0.as_axis_enum(), "NEGATIVE_X");
         // DirectionXYZ's own Display stays the FBX form.
         assert_eq!(DirectionXYZ::NegX.to_string(), "-X");
+        assert_eq!(
+            crate::domain::OperatorValue::from(DirectionXYZ::NegX),
+            crate::domain::OperatorValue::String("-X".to_owned())
+        );
+        assert_eq!(
+            crate::domain::OperatorValue::from(a),
+            crate::domain::OperatorValue::String("NEGATIVE_X".to_owned())
+        );
     }
 }
 

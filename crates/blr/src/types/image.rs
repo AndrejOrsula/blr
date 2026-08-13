@@ -16,18 +16,19 @@
 //! ```no_run
 //! use blr::prelude::*;
 //!
-//! pyo3::Python::initialize();
-//! pyo3::Python::attach(|py| -> BlResult<()> {
-//!     let _blend = BlendProject::empty(py)?;
-//!     let image = Image::new(py, "Tex", 4, 4)?;
-//!     image.write_pixels(py, &vec![0.5_f32; 4 * 4 * 4])?; // flat RGBA
-//!     let _pixels = image.read_pixels(py)?;
-//!     Ok(())
-//! })
-//! .unwrap();
+//! let session = BlenderSession::initialize().unwrap();
+//! let _blend = BlendProject::empty(&session).unwrap();
+//! session
+//!     .with_python(|access| {
+//!         let image = Image::new(access, "Tex", 4, 4)?;
+//!         image.write_pixels(access, &vec![0.5_f32; 4 * 4 * 4])?; // flat RGBA
+//!         let _pixels = image.read_pixels(access)?;
+//!         Ok(())
+//!     })
+//!     .unwrap();
 //! ```
 use crate::utils::pyx::get_opt;
-use crate::{error::BlError, result::Result};
+use crate::{error::BlError, result::Result, runtime::SessionAccess};
 use blr_sys::PyObjectBase;
 use pyo3::{intern, prelude::*, types::PyDict};
 use std::path::Path;
@@ -43,34 +44,35 @@ pub trait ImageExt: Sized {
     /// round-trip exactly — Blender's own `float_buffer=False` default is an 8-bit/channel
     /// buffer, which quantizes `foreach_set` values (e.g. `0.5` comes back as `0.50196078...`,
     /// the nearest `n/255`).
-    fn new(py: Python, name: &str, width: u32, height: u32) -> Result<Self>;
+    fn new(access: SessionAccess<'_, '_>, name: &str, width: u32, height: u32) -> Result<Self>;
 
     /// Loads an image from disk (`bpy.data.images.load`, `check_existing = true`).
-    fn load(py: Python, filepath: impl AsRef<Path>) -> Result<Self>;
+    fn load(access: SessionAccess<'_, '_>, filepath: impl AsRef<Path>) -> Result<Self>;
 
     /// Returns the image named `name`, or `None` if there is none such (`bpy.data.images.get`).
-    fn try_from_name(py: Python, name: &str) -> Result<Option<Self>>;
+    fn try_from_name(access: SessionAccess<'_, '_>, name: &str) -> Result<Option<Self>>;
 
     /// Reads the flat pixel buffer (`image.pixels.foreach_get`) — RGBA float, row-major,
     /// bottom-to-top, length `width * height * channels`.
-    fn read_pixels(&self, py: Python) -> Result<Vec<f32>>;
+    fn read_pixels(&self, access: SessionAccess<'_, '_>) -> Result<Vec<f32>>;
 
     /// Writes the flat pixel buffer (`image.pixels.foreach_set`). `pixels.len()` must equal the
     /// image's pixel count (`width * height * channels`); a mismatch returns [`BlError::ValueError`].
-    fn write_pixels(&self, py: Python, pixels: &[f32]) -> Result<()>;
+    fn write_pixels(&self, access: SessionAccess<'_, '_>, pixels: &[f32]) -> Result<()>;
 
     // Named save_as/resize (not save/scale) to avoid shadowing the generated ImageMethods::save/scale in the prelude.
     /// Saves the image to disk at `filepath` (wraps `save` with `save_copy=True`, so this image's
     /// own source is left intact and it stays usable — e.g. resizable — after saving).
-    fn save_as(&self, py: Python, filepath: impl AsRef<Path>) -> Result<()>;
+    fn save_as(&self, access: SessionAccess<'_, '_>, filepath: impl AsRef<Path>) -> Result<()>;
 
     // Named save_as/resize (not save/scale) to avoid shadowing the generated ImageMethods::save/scale in the prelude.
     /// Resizes the image (wraps `scale`; Blender's frame/tile defaults).
-    fn resize(&self, py: Python, width: u32, height: u32) -> Result<()>;
+    fn resize(&self, access: SessionAccess<'_, '_>, width: u32, height: u32) -> Result<()>;
 }
 
 impl ImageExt for Image {
-    fn new(py: Python, name: &str, width: u32, height: u32) -> Result<Image> {
+    fn new(access: SessionAccess<'_, '_>, name: &str, width: u32, height: u32) -> Result<Image> {
+        let py = access.raw_python();
         // Blender 5.2 made `alpha` / `float_buffer` keyword-only on `BlendDataImages.new`.
         // `float_buffer=True` gives a 32-bit-float buffer so `foreach_set`/`foreach_get` round-trip
         // exactly; Blender's default (`float_buffer=False`) is an 8-bit/channel buffer that
@@ -90,7 +92,8 @@ impl ImageExt for Image {
             .extract()?)
     }
 
-    fn load(py: Python, filepath: impl AsRef<Path>) -> Result<Image> {
+    fn load(access: SessionAccess<'_, '_>, filepath: impl AsRef<Path>) -> Result<Image> {
+        let py = access.raw_python();
         // Blender 5.2 made `check_existing` keyword-only on `BlendDataImages.load()`.
         let kwargs = PyDict::new(py);
         kwargs.set_item(intern!(py, "check_existing"), true)?;
@@ -106,7 +109,8 @@ impl ImageExt for Image {
             .extract()?)
     }
 
-    fn try_from_name(py: Python, name: &str) -> Result<Option<Image>> {
+    fn try_from_name(access: SessionAccess<'_, '_>, name: &str) -> Result<Option<Image>> {
+        let py = access.raw_python();
         let images = py
             .import(intern!(py, "bpy"))?
             .getattr(intern!(py, "data"))?
@@ -114,13 +118,15 @@ impl ImageExt for Image {
         get_opt(&images, py, name)
     }
 
-    fn read_pixels(&self, py: Python) -> Result<Vec<f32>> {
+    fn read_pixels(&self, access: SessionAccess<'_, '_>) -> Result<Vec<f32>> {
+        let py = access.raw_python();
         let pixels = self.bind(py).getattr(intern!(py, "pixels"))?;
         let n = pixels.len()?;
         crate::utils::pyx::foreach_get_f32(&pixels, py, None, n)
     }
 
-    fn write_pixels(&self, py: Python, pixels: &[f32]) -> Result<()> {
+    fn write_pixels(&self, access: SessionAccess<'_, '_>, pixels: &[f32]) -> Result<()> {
+        let py = access.raw_python();
         let pixel_array = self.bind(py).getattr(intern!(py, "pixels"))?;
         let expected = pixel_array.len()?;
         if pixels.len() != expected {
@@ -133,7 +139,8 @@ impl ImageExt for Image {
         Ok(())
     }
 
-    fn save_as(&self, py: Python, filepath: impl AsRef<Path>) -> Result<()> {
+    fn save_as(&self, access: SessionAccess<'_, '_>, filepath: impl AsRef<Path>) -> Result<()> {
+        let py = access.raw_python();
         // Blender 5.2 made `filepath` keyword-only on `Image.save()`. `save_copy=True` writes a
         // copy to `filepath` WITHOUT re-pointing this image's own source at the saved file — the
         // default (`save_copy=False`) turns a generated image into a file-backed one and drops its
@@ -150,7 +157,8 @@ impl ImageExt for Image {
         Ok(())
     }
 
-    fn resize(&self, py: Python, width: u32, height: u32) -> Result<()> {
+    fn resize(&self, access: SessionAccess<'_, '_>, width: u32, height: u32) -> Result<()> {
+        let py = access.raw_python();
         self.bind(py)
             .call_method1(intern!(py, "scale"), (width as i64, height as i64))?;
         Ok(())

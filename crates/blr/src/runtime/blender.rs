@@ -1,0 +1,60 @@
+//! PyO3 adapter for wire-neutral operator requests.
+
+use crate::{
+    bpy,
+    domain::{OperatorArguments, OperatorOutcome, OperatorRequest, OperatorValue},
+    result::Result,
+    runtime::{OperatorExecutionError, OperatorExecutor, OperatorResult, SessionAccess},
+};
+use pyo3::{prelude::*, types::PyDict};
+
+/// Production [`OperatorExecutor`] backed by Blender's embedded Python runtime.
+pub struct BlenderOperatorExecutor<'session, 'py> {
+    access: SessionAccess<'session, 'py>,
+}
+
+impl<'session, 'py> BlenderOperatorExecutor<'session, 'py> {
+    /// Creates an executor bound to an owner-checked session access.
+    #[must_use]
+    pub const fn new(access: SessionAccess<'session, 'py>) -> Self {
+        Self { access }
+    }
+}
+
+impl OperatorExecutor for BlenderOperatorExecutor<'_, '_> {
+    fn execute(&mut self, request: &OperatorRequest) -> OperatorResult<OperatorOutcome> {
+        let py = self.access.raw_python();
+        let operator = request.operator();
+        let span = tracing::info_span!(
+            "blr.operator.execute",
+            backend = "blender",
+            bpy_module = operator.module(),
+            bpy_operator = operator.name(),
+            argument_count = request.arguments().len(),
+        );
+        let _entered = span.enter();
+        let kwargs = arguments_to_kwargs(py, request.arguments())
+            .map_err(|error| OperatorExecutionError::Adapter(Box::new(error)))?;
+        bpy::ops_call_neutral(py, operator.module(), operator.name(), &kwargs)
+    }
+}
+
+/// Converts domain arguments into the Python kwargs dictionary required by `bpy.ops`.
+pub(crate) fn arguments_to_kwargs<'py>(
+    py: Python<'py>,
+    arguments: &OperatorArguments,
+) -> Result<Bound<'py, PyDict>> {
+    let kwargs = PyDict::new(py);
+    for (name, value) in arguments.iter() {
+        match value {
+            OperatorValue::Bool(value) => kwargs.set_item(name, *value)?,
+            OperatorValue::Signed(value) => kwargs.set_item(name, *value)?,
+            OperatorValue::Unsigned(value) => kwargs.set_item(name, *value)?,
+            OperatorValue::Float(value) => kwargs.set_item(name, *value)?,
+            OperatorValue::String(value) => kwargs.set_item(name, value)?,
+            OperatorValue::StringSet(value) => kwargs.set_item(name, value.clone())?,
+            OperatorValue::Path(value) => kwargs.set_item(name, bpy::filepath_arg(value)?)?,
+        }
+    }
+    Ok(kwargs)
+}

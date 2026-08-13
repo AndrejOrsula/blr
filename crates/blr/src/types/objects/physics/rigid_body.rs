@@ -7,12 +7,16 @@ use blr_sys::bpy::types::{
     RigidBodyObject, RigidBodyObjectMethods, RigidBodyObject_collision_shape, RigidBodyObject_type,
 };
 use blr_sys::{PyObjectBase, PyTypeMarker};
-use pyo3::{intern, prelude::*, types::PyDict};
+use pyo3::{
+    intern,
+    types::{PyAnyMethods, PyDict},
+};
 
+use crate::runtime::SessionAccess;
 use crate::types::objects::object::ObjectExt;
 use crate::types::scene::scene_ext::SceneExt;
 use crate::types::temp_override::TempOverride;
-use crate::utils::pyx::single_object_override;
+use crate::utils::pyx::{finish_with_cleanup, single_object_override};
 use crate::{bpy, error::BlError, result::Result};
 
 /// Common rigid-body settings, applied by [`crate::ObjectPhysicsExt::enable_rigid_body`].
@@ -167,7 +171,12 @@ impl RigidBodyConstraintSpec {
     }
 }
 
-fn apply_rigid_body(rb: &RigidBodyObject, py: Python, spec: &RigidBodySpec) -> Result<()> {
+fn apply_rigid_body(
+    rb: &RigidBodyObject,
+    access: SessionAccess<'_, '_>,
+    spec: &RigidBodySpec,
+) -> Result<()> {
+    let py = access.raw_python();
     rb.set_type(py, &spec.kind)?;
     rb.set_collision_shape(py, &spec.collision_shape)?;
     rb.set_mass(py, spec.mass)?;
@@ -184,11 +193,12 @@ fn apply_rigid_body(rb: &RigidBodyObject, py: Python, spec: &RigidBodySpec) -> R
 
 fn apply_constraint(
     c: &RigidBodyConstraint,
-    py: Python,
+    access: SessionAccess<'_, '_>,
     spec: &RigidBodyConstraintSpec,
     object1: &Object,
     object2: &Object,
 ) -> Result<()> {
+    let py = access.raw_python();
     c.set_type(py, &spec.kind)?;
     c.set_enabled(py, spec.enabled)?;
     c.set_disable_collisions(py, spec.disable_collisions)?;
@@ -201,27 +211,33 @@ fn apply_constraint(
 
 pub(crate) fn enable_rigid_body(
     object: &Object,
-    py: Python,
+    access: SessionAccess<'_, '_>,
     spec: &RigidBodySpec,
 ) -> Result<RigidBodyObject> {
+    let py = access.raw_python();
     bpy::context::scene(py)?
         .ok_or_else(|| BlError::ValueError("There is no scene in the current context".to_string()))?
-        .ensure_rigidbody_world(py)?;
-    object.set_active(py)?;
+        .ensure_rigidbody_world(access)?;
+    object.set_active(access)?;
     let bound = object.bind(py);
     {
         let overrides = single_object_override(py, bound.as_any())?;
-        let _guard = TempOverride::new(py, &overrides)?;
-        bpy::ops_call(py, "rigidbody", "object_add", &PyDict::new(py))?;
+        let mut guard = TempOverride::new(access, &overrides)?;
+        let primary = bpy::ops_call(py, "rigidbody", "object_add", &PyDict::new(py)).map(|_| ());
+        finish_with_cleanup(primary, guard.close(access))?;
     }
-    let rb = rigid_body_object(object, py)?.ok_or_else(|| {
+    let rb = rigid_body_object(object, access)?.ok_or_else(|| {
         BlError::ValueError("rigidbody.object_add did not add a rigid body".to_string())
     })?;
-    apply_rigid_body(&rb, py, spec)?;
+    apply_rigid_body(&rb, access, spec)?;
     Ok(rb)
 }
 
-pub(crate) fn rigid_body_object(object: &Object, py: Python) -> Result<Option<RigidBodyObject>> {
+pub(crate) fn rigid_body_object(
+    object: &Object,
+    access: SessionAccess<'_, '_>,
+) -> Result<Option<RigidBodyObject>> {
+    let py = access.raw_python();
     let value = object.bind(py).getattr(intern!(py, "rigid_body"))?;
     if value.is_none() {
         return Ok(None);
@@ -229,43 +245,48 @@ pub(crate) fn rigid_body_object(object: &Object, py: Python) -> Result<Option<Ri
     Ok(Some(value.extract()?))
 }
 
-pub(crate) fn remove_rigid_body(object: &Object, py: Python) -> Result<()> {
-    object.set_active(py)?;
+pub(crate) fn remove_rigid_body(object: &Object, access: SessionAccess<'_, '_>) -> Result<()> {
+    let py = access.raw_python();
+    object.set_active(access)?;
     let bound = object.bind(py);
     let overrides = single_object_override(py, bound.as_any())?;
-    let _guard = TempOverride::new(py, &overrides)?;
-    bpy::ops_call(py, "rigidbody", "object_remove", &PyDict::new(py))?;
-    Ok(())
+    let mut guard = TempOverride::new(access, &overrides)?;
+    let primary = bpy::ops_call(py, "rigidbody", "object_remove", &PyDict::new(py)).map(|_| ());
+    finish_with_cleanup(primary, guard.close(access))
 }
 
 pub(crate) fn enable_rigid_body_constraint(
     object: &Object,
-    py: Python,
+    access: SessionAccess<'_, '_>,
     spec: &RigidBodyConstraintSpec,
     object1: &Object,
     object2: &Object,
 ) -> Result<RigidBodyConstraint> {
+    let py = access.raw_python();
     bpy::context::scene(py)?
         .ok_or_else(|| BlError::ValueError("There is no scene in the current context".to_string()))?
-        .ensure_rigidbody_world(py)?;
-    object.set_active(py)?;
+        .ensure_rigidbody_world(access)?;
+    object.set_active(access)?;
     let bound = object.bind(py);
     {
         let overrides = single_object_override(py, bound.as_any())?;
-        let _guard = TempOverride::new(py, &overrides)?;
-        bpy::ops_call(py, "rigidbody", "constraint_add", &PyDict::new(py))?;
+        let mut guard = TempOverride::new(access, &overrides)?;
+        let primary =
+            bpy::ops_call(py, "rigidbody", "constraint_add", &PyDict::new(py)).map(|_| ());
+        finish_with_cleanup(primary, guard.close(access))?;
     }
-    let con = rigid_body_constraint_object(object, py)?.ok_or_else(|| {
+    let con = rigid_body_constraint_object(object, access)?.ok_or_else(|| {
         BlError::ValueError("rigidbody.constraint_add did not add a constraint".to_string())
     })?;
-    apply_constraint(&con, py, spec, object1, object2)?;
+    apply_constraint(&con, access, spec, object1, object2)?;
     Ok(con)
 }
 
 pub(crate) fn rigid_body_constraint_object(
     object: &Object,
-    py: Python,
+    access: SessionAccess<'_, '_>,
 ) -> Result<Option<RigidBodyConstraint>> {
+    let py = access.raw_python();
     let value = object
         .bind(py)
         .getattr(intern!(py, "rigid_body_constraint"))?;
@@ -275,11 +296,15 @@ pub(crate) fn rigid_body_constraint_object(
     Ok(Some(value.extract()?))
 }
 
-pub(crate) fn remove_rigid_body_constraint(object: &Object, py: Python) -> Result<()> {
-    object.set_active(py)?;
+pub(crate) fn remove_rigid_body_constraint(
+    object: &Object,
+    access: SessionAccess<'_, '_>,
+) -> Result<()> {
+    let py = access.raw_python();
+    object.set_active(access)?;
     let bound = object.bind(py);
     let overrides = single_object_override(py, bound.as_any())?;
-    let _guard = TempOverride::new(py, &overrides)?;
-    bpy::ops_call(py, "rigidbody", "constraint_remove", &PyDict::new(py))?;
-    Ok(())
+    let mut guard = TempOverride::new(access, &overrides)?;
+    let primary = bpy::ops_call(py, "rigidbody", "constraint_remove", &PyDict::new(py)).map(|_| ());
+    finish_with_cleanup(primary, guard.close(access))
 }

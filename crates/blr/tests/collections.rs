@@ -16,39 +16,41 @@ mod tests {
     fn collection_management_round_trip() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
-            let _blend = BlendProject::empty(py)?;
+            let session = BlenderSession::from_attached(py)?;
+            let access = session.access(py)?;
+            let _blend = BlendProject::empty(&session)?;
 
             // Create + link into the scene.
-            let props = Collection::new(py, "Props")?;
-            props.link_to_scene(py)?;
-            assert!(Collection::try_from_name(py, "Props")
+            let props = Collection::new(access, "Props")?;
+            props.link_to_scene(access)?;
+            assert!(Collection::try_from_name(access, "Props")
                 .expect("lookup")
                 .is_some());
-            assert!(Collection::try_from_name(py, "Nope")
+            assert!(Collection::try_from_name(access, "Nope")
                 .expect("lookup miss")
                 .is_none());
 
             // Link an object; assert it appears in the collection's objects.
             let cube =
-                Object::new_mesh_primitive_cube(py, 1.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
-            props.link_object(py, &cube)?;
+                Object::new_mesh_primitive_cube(access, 1.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
+            props.link_object(access, &cube)?;
             let n_objects = props.bind(py).getattr(intern!(py, "objects"))?.len()?;
             assert_eq!(n_objects, 1, "expected cube linked into Props");
 
             // Nest a child collection; assert it appears in children.
-            let sub = Collection::new(py, "Sub")?;
-            props.link_child(py, &sub)?;
+            let sub = Collection::new(access, "Sub")?;
+            props.link_child(access, &sub)?;
             let n_children = props.bind(py).getattr(intern!(py, "children"))?.len()?;
             assert_eq!(n_children, 1, "expected Sub nested under Props");
 
             // Unlink round-trips.
-            props.unlink_object(py, &cube)?;
+            props.unlink_object(access, &cube)?;
             assert_eq!(
                 props.bind(py).getattr(intern!(py, "objects"))?.len()?,
                 0,
                 "cube should be unlinked"
             );
-            props.unlink_child(py, &sub)?;
+            props.unlink_child(access, &sub)?;
             assert_eq!(
                 props.bind(py).getattr(intern!(py, "children"))?.len()?,
                 0,
@@ -66,14 +68,14 @@ mod tests {
                 .getattr(intern!(py, "children"))?
                 .get_item("Props")?;
 
-            props.set_excluded(py, &view_layer, true)?;
+            props.set_excluded(access, &view_layer, true)?;
             let is_excluded: bool = props_layer.getattr(intern!(py, "exclude"))?.extract()?;
             assert!(
                 is_excluded,
                 "set_excluded(true) must set LayerCollection.exclude"
             );
 
-            props.set_excluded(py, &view_layer, false)?;
+            props.set_excluded(access, &view_layer, false)?;
             let is_excluded: bool = props_layer.getattr(intern!(py, "exclude"))?.extract()?;
             assert!(
                 !is_excluded,
@@ -81,17 +83,17 @@ mod tests {
             );
 
             // set_excluded on a collection not in the view layer's tree -> ValueError.
-            let orphan = Collection::new(py, "Orphan")?;
+            let orphan = Collection::new(access, "Orphan")?;
             assert!(
                 matches!(
-                    orphan.set_excluded(py, &view_layer, true),
+                    orphan.set_excluded(access, &view_layer, true),
                     Err(BlError::ValueError(_))
                 ),
                 "excluding a collection not in the view layer must be a ValueError"
             );
 
             // Instance the collection as an object.
-            let instance = Object::new_collection_instance(py, &props, [3.0, 0.0, 0.0])?;
+            let instance = Object::new_collection_instance(access, &props, [3.0, 0.0, 0.0])?;
             let itype: String = instance.bind(py).getattr(intern!(py, "type"))?.extract()?;
             assert_eq!(itype, "EMPTY", "collection instance is an Empty");
             let inst_coll: Collection = instance
@@ -112,17 +114,19 @@ mod tests {
     fn collection_exclude_multi_linked() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
-            let _blend = BlendProject::empty(py)?;
+            let session = BlenderSession::from_attached(py)?;
+            let access = session.access(py)?;
+            let _blend = BlendProject::empty(&session)?;
 
             // A collection linked under two different parents expands to two independent
             // LayerCollection nodes in the view layer, each with its own `exclude` flag.
-            let a = Collection::new(py, "ParentA")?;
-            let b = Collection::new(py, "ParentB")?;
-            a.link_to_scene(py)?;
-            b.link_to_scene(py)?;
-            let shared = Collection::new(py, "Shared")?;
-            a.link_child(py, &shared)?;
-            b.link_child(py, &shared)?;
+            let a = Collection::new(access, "ParentA")?;
+            let b = Collection::new(access, "ParentB")?;
+            a.link_to_scene(access)?;
+            b.link_to_scene(access)?;
+            let shared = Collection::new(access, "Shared")?;
+            a.link_child(access, &shared)?;
+            b.link_child(access, &shared)?;
 
             let view_layer = blr::bpy::context::view_layer(py)?.expect("context view layer");
             // Re-walk from the view layer on every read: setting `.exclude` resyncs the tree, so a
@@ -139,7 +143,7 @@ mod tests {
                     .extract()?)
             };
 
-            shared.set_excluded(py, &view_layer, true)?;
+            shared.set_excluded(access, &view_layer, true)?;
             assert!(
                 read_exclude("ParentA")?,
                 "Shared under ParentA must be excluded"
@@ -150,7 +154,7 @@ mod tests {
             );
 
             // Re-including clears every instance too.
-            shared.set_excluded(py, &view_layer, false)?;
+            shared.set_excluded(access, &view_layer, false)?;
             assert!(
                 !read_exclude("ParentA")?,
                 "Shared under ParentA must be re-included"
@@ -171,9 +175,11 @@ mod tests {
         // indexed get, and iteration must agree. Backs `CollectionExt::set_excluded`'s tree walk.
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
-            let _blend = BlendProject::empty(py)?;
-            let props = Collection::new(py, "TypedProps")?;
-            props.link_to_scene(py)?;
+            let session = BlenderSession::from_attached(py)?;
+            let access = session.access(py)?;
+            let _blend = BlendProject::empty(&session)?;
+            let props = Collection::new(access, "TypedProps")?;
+            props.link_to_scene(access)?;
 
             let view_layer = blr::bpy::context::view_layer(py)?.expect("context view layer");
             let root = view_layer.layer_collection(py)?;
@@ -194,7 +200,7 @@ mod tests {
 
             // The converted helper (`set_excluded`, driven by the typed tree walk) still finds
             // and flips exactly the right node.
-            props.set_excluded(py, &view_layer, true)?;
+            props.set_excluded(access, &view_layer, true)?;
             let is_excluded: bool = view_layer
                 .bind(py)
                 .getattr(intern!(py, "layer_collection"))?

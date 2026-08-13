@@ -6,13 +6,13 @@ once per Blender release, and require a built `bpy` — not needed for normal `c
 | file | role |
 |---|---|
 | `dump_rna.py` | Runs `_rna_info.BuildRNAInfo()` against a built `bpy`, emits `../schema/rna_5_2.json` (full RNA: types, inheritance, typed pointers, collections, enums, operator + function arg schemas). |
-| `build_schema_ir.py` | Translates `rna_5_2.json` → the **generic, Blender-free** `SchemaIr` (the `pyo3_bindgen` CR1 input). Lives here, not in `pyo3_bindgen` (zero-Blender invariant). Self-checks against pinned counts. |
+| `build_schema_ir.py` | Translates the full `rna_5_2.json` into the **generic, Blender-free**, reduced `SchemaIr` consumed by `pyo3_bindgen`. It keeps `USED_TYPES` plus ancestors, emits 215 classes/427 enums at the current pin, and drops all operators. Lives here so `pyo3_bindgen` remains Blender-agnostic. |
 | `Dockerfile.blr` | `ubuntu:24.04` + `gcc-14` + Blender's Debian build deps (Blender 5.2 needs GCC ≥ 14 / Clang ≥ 17; host toolchains are too old). |
 
 ## Producing the pinned dump
 
-Blender 5.2 has no published `bpy` wheel yet, so build the module from source in the
-toolchain container, then run the dumper with the bundled Python.
+To reproduce the pinned schema independently of external wheel availability, build `bpy` from
+Blender tag `v5.2.0` in the toolchain container, then run the dumper with Blender's bundled Python.
 
 All paths below are anchored to a single **workspace root** `$WS` — the directory that
 contains this repository checkout (`$WS/blr`) alongside a sibling `external/` holding the

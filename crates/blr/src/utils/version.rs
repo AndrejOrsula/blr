@@ -1,10 +1,9 @@
 //! `bpy` version query helpers.
-use crate::{bpy, result::Result};
+use crate::{bpy, result::Result, runtime::SessionAccess};
 use pyo3::Python;
 use semver::Version;
 
-/// Returns the version of the Python module of Blender (`bpy`).
-pub fn bpy_version(py: Python) -> Result<Version> {
+pub(crate) fn bpy_version_raw(py: Python<'_>) -> Result<Version> {
     let bpy_version = bpy::app::version(py)?;
     Ok(Version::new(
         u64::from(bpy_version[0]),
@@ -13,17 +12,25 @@ pub fn bpy_version(py: Python) -> Result<Version> {
     ))
 }
 
+/// Returns the version of the Python module of Blender (`bpy`).
+pub fn bpy_version(access: SessionAccess<'_, '_>) -> Result<Version> {
+    bpy_version_raw(access.raw_python())
+}
+
 /// Returns the major version of the Python module of Blender (`bpy`).
-pub fn bpy_version_major(py: Python) -> Result<u8> {
+pub fn bpy_version_major(access: SessionAccess<'_, '_>) -> Result<u8> {
+    let py = access.raw_python();
     Ok(bpy::app::version(py)?[0])
 }
 
 /// Returns the minor version of the Python module of Blender (`bpy`).
-pub fn bpy_version_minor(py: Python) -> Result<u8> {
+pub fn bpy_version_minor(access: SessionAccess<'_, '_>) -> Result<u8> {
+    let py = access.raw_python();
     Ok(bpy::app::version(py)?[1])
 }
 
 /// Returns the patch (version) of the Python module of Blender (`bpy`).
-pub fn bpy_version_patch(py: Python) -> Result<u8> {
+pub fn bpy_version_patch(access: SessionAccess<'_, '_>) -> Result<u8> {
+    let py = access.raw_python();
     Ok(bpy::app::version(py)?[2])
 }

@@ -67,9 +67,8 @@ jobs:
           components: clippy
 
       # A Python interpreter is required only to satisfy the pyo3 `abi3-py310` build;
-      # `bpy` itself is NOT installed here. The bindings are generated for Blender 5.2,
-      # for which no PyPI `bpy` wheel exists yet, so the tests that execute against a
-      # live `bpy` are marked `#[ignore]` and run separately inside the Blender 5.2
+      # `bpy` itself is NOT installed here. Tests that execute against a live `bpy` are
+      # marked `#[ignore]` and run separately inside the repository's pinned Blender 5.2
       # container (`cargo test -- --ignored`). Everything below only compiles the
       # generated/hand code and runs the runtime-independent tests.
       - uses: actions/setup-python@v7

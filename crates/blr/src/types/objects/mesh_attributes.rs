@@ -16,25 +16,44 @@
 //! use blr::prelude::*;
 //! use blr::{Attribute_data_type, Attribute_domain, Mesh, Object};
 //!
-//! pyo3::Python::initialize();
-//! pyo3::Python::attach(|py| -> BlResult<()> {
-//!     let _blend = BlendProject::empty(py)?;
-//!     let _cube = Object::new_mesh_primitive_cube(py, 1.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
-//!     let mesh = Mesh::from_active(py)?;
-//!     // Author a UV map and a per-corner color, then a generic per-face integer attribute.
-//!     let n_loops = 24usize; // default cube: 6 quad faces x 4 corners
-//!     mesh.set_uv_map(py, "UVMap", &vec![[0.0, 0.0]; n_loops])?;
-//!     mesh.set_color_attribute(py, "Col", Attribute_domain::Corner, &vec![[1.0, 0.0, 0.0, 1.0]; n_loops])?;
-//!     let _ids = mesh.add_attribute(py, "face_id", Attribute_data_type::Int, Attribute_domain::Face)?;
-//!     mesh.remove_attribute(py, "face_id")?;
-//!     Ok(())
-//! })
-//! .unwrap();
+//! let session = BlenderSession::initialize().unwrap();
+//! let _blend = BlendProject::empty(&session).unwrap();
+//! session
+//!     .with_python(|access| {
+//!         let _cube = Object::new_mesh_primitive_cube(
+//!             access,
+//!             1.0,
+//!             true,
+//!             [0.0; 3],
+//!             [0.0; 3],
+//!             [1.0; 3],
+//!         )?;
+//!         let mesh = Mesh::from_active(access)?;
+//!         // Author a UV map and a per-corner color, then a generic per-face integer attribute.
+//!         let n_loops = 24usize; // default cube: 6 quad faces x 4 corners
+//!         mesh.set_uv_map(access, "UVMap", &vec![[0.0, 0.0]; n_loops])?;
+//!         mesh.set_color_attribute(
+//!             access,
+//!             "Col",
+//!             Attribute_domain::Corner,
+//!             &vec![[1.0, 0.0, 0.0, 1.0]; n_loops],
+//!         )?;
+//!         let _ids = mesh.add_attribute(
+//!             access,
+//!             "face_id",
+//!             Attribute_data_type::Int,
+//!             Attribute_domain::Face,
+//!         )?;
+//!         mesh.remove_attribute(access, "face_id")?;
+//!         Ok(())
+//!     })
+//!     .unwrap();
 //! ```
 use blr_sys::bpy::types::{Attribute, Attribute_data_type, Attribute_domain, Mesh, MeshMethods};
 use blr_sys::PyObjectBase;
 use pyo3::{intern, prelude::*, types::PyDict};
 
+use crate::runtime::SessionAccess;
 use crate::utils::pyx::flatten;
 use crate::{error::BlError, result::Result};
 
@@ -46,7 +65,12 @@ fn domain_size(mesh: &Mesh, py: Python, domain: Attribute_domain) -> Result<usiz
         .getattr(intern!(py, "attributes"))?
         .call_method1(intern!(py, "domain_size"), (domain.as_py_name(),))?
         .extract()?;
-    Ok(size as usize)
+    usize::try_from(size).map_err(|_| {
+        BlError::ValueError(format!(
+            "mesh attribute domain size for {} does not fit in usize: {size}",
+            domain.as_py_name()
+        ))
+    })
 }
 
 /// Validates that `rows` (one value per domain element) equals `domain_size(domain)` before any
@@ -61,12 +85,24 @@ fn ensure_domain_len(
     components: usize,
 ) -> Result<()> {
     let n_elems = domain_size(mesh, py, domain)?;
+    let expected_values = n_elems.checked_mul(components).ok_or_else(|| {
+        BlError::ValueError(format!(
+            "{} domain value count overflows usize",
+            domain.as_py_name()
+        ))
+    })?;
+    let actual_values = rows.checked_mul(components).ok_or_else(|| {
+        BlError::ValueError(format!(
+            "provided {} value count overflows usize",
+            domain.as_py_name()
+        ))
+    })?;
     if rows != n_elems {
         return Err(BlError::ValueError(format!(
             "expected {n_elems} {} element(s) ({} value(s)), got {rows} ({} value(s))",
             domain.as_py_name(),
-            n_elems * components,
-            rows * components
+            expected_values,
+            actual_values
         )));
     }
     Ok(())
@@ -125,7 +161,7 @@ pub trait MeshAttributeExt: Sized {
     /// (`mesh.attributes.new(name, type, domain)`), returning it.
     fn add_attribute(
         &self,
-        py: Python,
+        access: SessionAccess<'_, '_>,
         name: &str,
         data_type: Attribute_data_type,
         domain: Attribute_domain,
@@ -133,7 +169,7 @@ pub trait MeshAttributeExt: Sized {
 
     /// Removes the attribute named `name`. Returns `Ok(true)` if one was removed, `Ok(false)`
     /// if none existed (idempotent).
-    fn remove_attribute(&self, py: Python, name: &str) -> Result<bool>;
+    fn remove_attribute(&self, access: SessionAccess<'_, '_>, name: &str) -> Result<bool>;
 
     /// Upserts a `FLOAT` attribute on `domain` and writes `values` (one float per element).
     ///
@@ -141,7 +177,7 @@ pub trait MeshAttributeExt: Sized {
     /// and leaves the mesh unchanged (no attribute is created).
     fn set_float_attribute(
         &self,
-        py: Python,
+        access: SessionAccess<'_, '_>,
         name: &str,
         domain: Attribute_domain,
         values: &[f32],
@@ -153,7 +189,7 @@ pub trait MeshAttributeExt: Sized {
     /// and leaves the mesh unchanged (no attribute is created).
     fn set_int_attribute(
         &self,
-        py: Python,
+        access: SessionAccess<'_, '_>,
         name: &str,
         domain: Attribute_domain,
         values: &[i32],
@@ -165,7 +201,7 @@ pub trait MeshAttributeExt: Sized {
     /// and leaves the mesh unchanged (no attribute is created).
     fn set_bool_attribute(
         &self,
-        py: Python,
+        access: SessionAccess<'_, '_>,
         name: &str,
         domain: Attribute_domain,
         values: &[bool],
@@ -177,7 +213,7 @@ pub trait MeshAttributeExt: Sized {
     /// and leaves the mesh unchanged (no attribute is created).
     fn set_vector_attribute(
         &self,
-        py: Python,
+        access: SessionAccess<'_, '_>,
         name: &str,
         domain: Attribute_domain,
         values: &[[f32; 3]],
@@ -191,7 +227,7 @@ pub trait MeshAttributeExt: Sized {
     /// and leaves the mesh unchanged (no attribute is created and the active color is not moved).
     fn set_color_attribute(
         &self,
-        py: Python,
+        access: SessionAccess<'_, '_>,
         name: &str,
         domain: Attribute_domain,
         values: &[[f32; 4]],
@@ -202,17 +238,19 @@ pub trait MeshAttributeExt: Sized {
     ///
     /// A length that does not match the loop count returns [`BlError::ValueError`] and leaves the
     /// mesh unchanged (no UV map is created and the active render UV is not moved).
-    fn set_uv_map(&self, py: Python, name: &str, uvs: &[[f32; 2]]) -> Result<()>;
+    fn set_uv_map(&self, access: SessionAccess<'_, '_>, name: &str, uvs: &[[f32; 2]])
+        -> Result<()>;
 }
 
 impl MeshAttributeExt for Mesh {
     fn add_attribute(
         &self,
-        py: Python,
+        access: SessionAccess<'_, '_>,
         name: &str,
         data_type: Attribute_data_type,
         domain: Attribute_domain,
     ) -> Result<Attribute> {
+        let py = access.raw_python();
         Ok(self
             .bind(py)
             .getattr(intern!(py, "attributes"))?
@@ -223,7 +261,8 @@ impl MeshAttributeExt for Mesh {
             .extract()?)
     }
 
-    fn remove_attribute(&self, py: Python, name: &str) -> Result<bool> {
+    fn remove_attribute(&self, access: SessionAccess<'_, '_>, name: &str) -> Result<bool> {
+        let py = access.raw_python();
         let group = self.attributes(py)?;
         match group.get_by_key(py, name)? {
             None => Ok(false),
@@ -238,11 +277,12 @@ impl MeshAttributeExt for Mesh {
 
     fn set_float_attribute(
         &self,
-        py: Python,
+        access: SessionAccess<'_, '_>,
         name: &str,
         domain: Attribute_domain,
         values: &[f32],
     ) -> Result<Attribute> {
+        let py = access.raw_python();
         ensure_domain_len(self, py, domain, values.len(), 1)?;
         let attr = upsert_in_group(
             self,
@@ -258,11 +298,12 @@ impl MeshAttributeExt for Mesh {
 
     fn set_int_attribute(
         &self,
-        py: Python,
+        access: SessionAccess<'_, '_>,
         name: &str,
         domain: Attribute_domain,
         values: &[i32],
     ) -> Result<Attribute> {
+        let py = access.raw_python();
         ensure_domain_len(self, py, domain, values.len(), 1)?;
         let attr = upsert_in_group(
             self,
@@ -278,11 +319,12 @@ impl MeshAttributeExt for Mesh {
 
     fn set_bool_attribute(
         &self,
-        py: Python,
+        access: SessionAccess<'_, '_>,
         name: &str,
         domain: Attribute_domain,
         values: &[bool],
     ) -> Result<Attribute> {
+        let py = access.raw_python();
         ensure_domain_len(self, py, domain, values.len(), 1)?;
         let attr = upsert_in_group(
             self,
@@ -298,11 +340,12 @@ impl MeshAttributeExt for Mesh {
 
     fn set_vector_attribute(
         &self,
-        py: Python,
+        access: SessionAccess<'_, '_>,
         name: &str,
         domain: Attribute_domain,
         values: &[[f32; 3]],
     ) -> Result<Attribute> {
+        let py = access.raw_python();
         ensure_domain_len(self, py, domain, values.len(), 3)?;
         let attr = upsert_in_group(
             self,
@@ -318,11 +361,12 @@ impl MeshAttributeExt for Mesh {
 
     fn set_color_attribute(
         &self,
-        py: Python,
+        access: SessionAccess<'_, '_>,
         name: &str,
         domain: Attribute_domain,
         values: &[[f32; 4]],
     ) -> Result<Attribute> {
+        let py = access.raw_python();
         ensure_domain_len(self, py, domain, values.len(), 4)?;
         let attr = upsert_in_group(
             self,
@@ -340,7 +384,13 @@ impl MeshAttributeExt for Mesh {
         Ok(attr)
     }
 
-    fn set_uv_map(&self, py: Python, name: &str, uvs: &[[f32; 2]]) -> Result<()> {
+    fn set_uv_map(
+        &self,
+        access: SessionAccess<'_, '_>,
+        name: &str,
+        uvs: &[[f32; 2]],
+    ) -> Result<()> {
+        let py = access.raw_python();
         ensure_domain_len(self, py, Attribute_domain::Corner, uvs.len(), 2)?;
         let uv_layers = self.bind(py).getattr(intern!(py, "uv_layers"))?;
         let existing = uv_layers.call_method1(intern!(py, "get"), (name,))?;

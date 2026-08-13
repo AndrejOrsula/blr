@@ -34,4 +34,5 @@ pyo3 = { version = "0.29", features = ["abi3-py310"] }
 semver = { version = "1" }
 tempfile = { version = "3.2" }
 thiserror = { version = "2.0" }
+tracing = { version = "0.1", default-features = false, features = ["std"] }
 which = { version = "8.0" }

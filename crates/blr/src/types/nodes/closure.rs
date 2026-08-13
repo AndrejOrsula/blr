@@ -17,63 +17,71 @@
 //! use blr::prelude::*;
 //! use blr::{GeometryNodeTree, NodeEvaluateClosure, SocketItemType};
 //!
-//! pyo3::Python::initialize();
-//! pyo3::Python::attach(|py| -> BlResult<()> {
-//!     let _blend = BlendProject::empty(py)?;
-//!     let tree = GeometryNodeTree::new(py, "Closures")?;
+//! let session = BlenderSession::initialize().unwrap();
+//! let _blend = BlendProject::empty(&session).unwrap();
+//! session
+//!     .with_python(|access| {
+//!         let tree = GeometryNodeTree::new(access, "Closures")?;
 //!
-//!     // Zone pairing: the input/output node pair defines the closure.
-//!     let (cin, cout) = tree.add_closure_zone(py)?;
-//!     assert_eq!(cin.paired_output_node(py)?.name(py)?, cout.name(py)?);
+//!         // Zone pairing: the input/output node pair defines the closure.
+//!         let (cin, cout) = tree.add_closure_zone(access)?;
+//!         // `name` is an explicit generated-layer accessor.
+//!         let py = access.raw_python();
+//!         assert_eq!(cin.paired_output_node(access)?.name(py)?, cout.name(py)?);
 //!
-//!     // Signature editing lives on the OUTPUT node.
-//!     cout.add_input_item(py, SocketItemType::Geometry, "geo")?;
-//!     cout.add_output_item(py, SocketItemType::Geometry, "out")?;
+//!         // Signature editing lives on the OUTPUT node.
+//!         cout.add_input_item(access, SocketItemType::Geometry, "geo")?;
+//!         cout.add_output_item(access, SocketItemType::Geometry, "out")?;
 //!
-//!     // Call-site items on NodeEvaluateClosure mirror the same grammar.
-//!     let eval = tree.add_node::<NodeEvaluateClosure>(py)?;
-//!     eval.add_input_item(py, SocketItemType::Geometry, "geo")?;
-//!     eval.add_output_item(py, SocketItemType::Geometry, "out")?;
-//!     Ok(())
-//! })
-//! .unwrap();
+//!         // Call-site items on NodeEvaluateClosure mirror the same grammar.
+//!         let eval = tree.add_node::<NodeEvaluateClosure>(access)?;
+//!         eval.add_input_item(access, SocketItemType::Geometry, "geo")?;
+//!         eval.add_output_item(access, SocketItemType::Geometry, "out")?;
+//!         Ok(())
+//!     })
+//!     .unwrap();
 //! ```
 use super::items::{
-    items_clear, items_move, items_new, items_remove, items_remove_at, SocketItemType,
+    items_clear, items_collection, items_move, items_new, items_remove, items_remove_at, ItemKind,
+    NodeItemCollection, NodeItemKey, SocketItemType,
 };
 use super::tree::NodeTreeExt;
-use crate::error::BlError;
-use crate::result::Result;
+use crate::{error::BlError, result::Result, runtime::SessionAccess};
 use blr_sys::bpy::types::{
     GeometryNodeClosureToListMethods, NodeClosureInputMethods, NodeClosureOutputMethods,
     NodeEvaluateClosureMethods, NodeTreeMethods,
 };
 use blr_sys::PyObjectBase;
-use pyo3::prelude::*;
 
 // Re-exported (publicly) so callers can name the node/item types via `blr::types::...`.
 pub use blr_sys::bpy::types::{
-    GeometryNodeClosureToList, GeometryNodeClosureToListItem, NodeClosureInput,
-    NodeClosureInputItem, NodeClosureOutput, NodeClosureOutputItem, NodeEvaluateClosure,
-    NodeEvaluateClosureInputItem, NodeEvaluateClosureOutputItem, NodeSocketClosure,
+    GeometryNodeClosureToList, NodeClosureInput, NodeClosureOutput, NodeEvaluateClosure,
+    NodeSocketClosure,
 };
 
 /// Closure-zone creation on any node tree.
 pub trait NodeTreeClosureExt {
     /// Adds a paired [`NodeClosureInput`]/[`NodeClosureOutput`] zone. Errors with
     /// [`BlError::ValueError`] if Blender declines the pairing.
-    fn add_closure_zone(&self, py: Python<'_>) -> Result<(NodeClosureInput, NodeClosureOutput)>;
+    fn add_closure_zone(
+        &self,
+        access: SessionAccess<'_, '_>,
+    ) -> Result<(NodeClosureInput, NodeClosureOutput)>;
 }
 
 impl<T: NodeTreeMethods> NodeTreeClosureExt for T {
-    fn add_closure_zone(&self, py: Python<'_>) -> Result<(NodeClosureInput, NodeClosureOutput)> {
-        let input: NodeClosureInput = self.add_node(py)?;
-        let output: NodeClosureOutput = self.add_node(py)?;
+    fn add_closure_zone(
+        &self,
+        access: SessionAccess<'_, '_>,
+    ) -> Result<(NodeClosureInput, NodeClosureOutput)> {
+        let py = access.raw_python();
+        let input: NodeClosureInput = self.add_node(access)?;
+        let output: NodeClosureOutput = self.add_node(access)?;
         if !input.pair_with_output(py, output.as_ref())? {
             // Pairing declined: remove both freshly added nodes so the failure leaves the tree
             // unchanged (best-effort; the pairing decline is the meaningful error).
-            let _ = self.remove_node(py, output.as_ref());
-            let _ = self.remove_node(py, input.as_ref());
+            let _ = self.remove_node(access, output.as_ref());
+            let _ = self.remove_node(access, input.as_ref());
             return Err(BlError::ValueError(
                 "pairing NodeClosureInput with NodeClosureOutput was declined".to_string(),
             ));
@@ -87,11 +95,12 @@ pub trait NodeClosureInputExt {
     /// The paired output node, downcast to the concrete [`NodeClosureOutput`] (the generated
     /// [`paired_output`](NodeClosureInputMethods::paired_output) returns the bare
     /// `Option<Node>`). Errors with [`BlError::ValueError`] if the node is unpaired.
-    fn paired_output_node(&self, py: Python<'_>) -> Result<NodeClosureOutput>;
+    fn paired_output_node(&self, access: SessionAccess<'_, '_>) -> Result<NodeClosureOutput>;
 }
 
 impl<T: NodeClosureInputMethods> NodeClosureInputExt for T {
-    fn paired_output_node(&self, py: Python<'_>) -> Result<NodeClosureOutput> {
+    fn paired_output_node(&self, access: SessionAccess<'_, '_>) -> Result<NodeClosureOutput> {
+        let py = access.raw_python();
         Ok(self
             .paired_output(py)?
             .ok_or_else(|| {
@@ -105,109 +114,164 @@ impl<T: NodeClosureInputMethods> NodeClosureInputExt for T {
 
 /// Signature editing for [`NodeClosureOutput`] — the closure's parameter list lives here.
 pub trait NodeClosureOutputExt {
+    /// Returns the safe input-item collection; reads yield generation-checked keys.
+    fn input_items(&self, access: SessionAccess<'_, '_>) -> Result<NodeItemCollection>;
+    /// Returns the safe output-item collection; reads yield generation-checked keys.
+    fn output_items(&self, access: SessionAccess<'_, '_>) -> Result<NodeItemCollection>;
     /// Adds a closure INPUT parameter (`input_items.new`).
     ///
-    /// The returned item is valid only until the next mutation of this collection — see [the
-    /// items module](super::items) for the validity rules.
+    /// The returned key is rejected after any mutation of this collection — see [the items
+    /// module](super::items) for the validity rules.
     fn add_input_item(
         &self,
-        py: Python<'_>,
+        access: SessionAccess<'_, '_>,
         socket_type: SocketItemType,
         name: &str,
-    ) -> Result<NodeClosureInputItem>;
+    ) -> Result<NodeItemKey>;
     /// Adds a closure OUTPUT parameter (`output_items.new`).
     ///
-    /// The returned item is valid only until the next mutation of this collection — see [the
-    /// items module](super::items) for the validity rules.
+    /// The returned key is rejected after any mutation of this collection — see [the items
+    /// module](super::items) for the validity rules.
     fn add_output_item(
         &self,
-        py: Python<'_>,
+        access: SessionAccess<'_, '_>,
         socket_type: SocketItemType,
         name: &str,
-    ) -> Result<NodeClosureOutputItem>;
+    ) -> Result<NodeItemKey>;
     /// Removes an input parameter (`input_items.remove`).
-    fn remove_input_item(&self, py: Python<'_>, item: &NodeClosureInputItem) -> Result<()>;
+    fn remove_input_item(&self, access: SessionAccess<'_, '_>, item: &NodeItemKey) -> Result<()>;
     /// Removes an output parameter (`output_items.remove`).
-    fn remove_output_item(&self, py: Python<'_>, item: &NodeClosureOutputItem) -> Result<()>;
+    fn remove_output_item(&self, access: SessionAccess<'_, '_>, item: &NodeItemKey) -> Result<()>;
     /// Removes the input parameter at `index` (fetches a fresh handle via `input_items[index]`);
     /// the handle-free removal path — see [the items module](super::items) for why this matters
     /// when no live item handle exists.
-    fn remove_input_item_at(&self, py: Python<'_>, index: usize) -> Result<()>;
+    fn remove_input_item_at(&self, access: SessionAccess<'_, '_>, index: usize) -> Result<()>;
     /// Removes the output parameter at `index` (fetches a fresh handle via `output_items[index]`);
     /// the handle-free removal path — see [the items module](super::items) for why this matters
     /// when no live item handle exists.
-    fn remove_output_item_at(&self, py: Python<'_>, index: usize) -> Result<()>;
+    fn remove_output_item_at(&self, access: SessionAccess<'_, '_>, index: usize) -> Result<()>;
     /// Removes all input parameters (`input_items.clear`).
-    fn clear_input_items(&self, py: Python<'_>) -> Result<()>;
+    fn clear_input_items(&self, access: SessionAccess<'_, '_>) -> Result<()>;
     /// Removes all output parameters (`output_items.clear`).
-    fn clear_output_items(&self, py: Python<'_>) -> Result<()>;
+    fn clear_output_items(&self, access: SessionAccess<'_, '_>) -> Result<()>;
     /// Reorders input parameters (`input_items.move`).
-    fn move_input_item(&self, py: Python<'_>, from_index: usize, to_index: usize) -> Result<()>;
+    fn move_input_item(
+        &self,
+        access: SessionAccess<'_, '_>,
+        from_index: usize,
+        to_index: usize,
+    ) -> Result<()>;
     /// Reorders output parameters (`output_items.move`).
-    fn move_output_item(&self, py: Python<'_>, from_index: usize, to_index: usize) -> Result<()>;
+    fn move_output_item(
+        &self,
+        access: SessionAccess<'_, '_>,
+        from_index: usize,
+        to_index: usize,
+    ) -> Result<()>;
 }
 
 impl<T: NodeClosureOutputMethods> NodeClosureOutputExt for T {
+    fn input_items(&self, access: SessionAccess<'_, '_>) -> Result<NodeItemCollection> {
+        let py = access.raw_python();
+        items_collection(
+            self.__pyo3_obj().bind(py),
+            "input_items",
+            ItemKind::NodeClosureInput,
+        )
+    }
+
+    fn output_items(&self, access: SessionAccess<'_, '_>) -> Result<NodeItemCollection> {
+        let py = access.raw_python();
+        items_collection(
+            self.__pyo3_obj().bind(py),
+            "output_items",
+            ItemKind::NodeClosureOutput,
+        )
+    }
+
     fn add_input_item(
         &self,
-        py: Python<'_>,
+        access: SessionAccess<'_, '_>,
         socket_type: SocketItemType,
         name: &str,
-    ) -> Result<NodeClosureInputItem> {
+    ) -> Result<NodeItemKey> {
+        let py = access.raw_python();
         items_new(
             self.__pyo3_obj().bind(py),
             py,
             "input_items",
             socket_type,
             name,
+            ItemKind::NodeClosureInput,
         )
     }
 
     fn add_output_item(
         &self,
-        py: Python<'_>,
+        access: SessionAccess<'_, '_>,
         socket_type: SocketItemType,
         name: &str,
-    ) -> Result<NodeClosureOutputItem> {
+    ) -> Result<NodeItemKey> {
+        let py = access.raw_python();
         items_new(
             self.__pyo3_obj().bind(py),
             py,
             "output_items",
             socket_type,
             name,
+            ItemKind::NodeClosureOutput,
         )
     }
 
-    fn remove_input_item(&self, py: Python<'_>, item: &NodeClosureInputItem) -> Result<()> {
-        items_remove(self.__pyo3_obj().bind(py), py, "input_items", item.bind(py))
+    fn remove_input_item(&self, access: SessionAccess<'_, '_>, item: &NodeItemKey) -> Result<()> {
+        let py = access.raw_python();
+        items_remove(
+            self.__pyo3_obj().bind(py),
+            py,
+            "input_items",
+            item,
+            ItemKind::NodeClosureInput,
+        )
     }
 
-    fn remove_output_item(&self, py: Python<'_>, item: &NodeClosureOutputItem) -> Result<()> {
+    fn remove_output_item(&self, access: SessionAccess<'_, '_>, item: &NodeItemKey) -> Result<()> {
+        let py = access.raw_python();
         items_remove(
             self.__pyo3_obj().bind(py),
             py,
             "output_items",
-            item.bind(py),
+            item,
+            ItemKind::NodeClosureOutput,
         )
     }
 
-    fn remove_input_item_at(&self, py: Python<'_>, index: usize) -> Result<()> {
+    fn remove_input_item_at(&self, access: SessionAccess<'_, '_>, index: usize) -> Result<()> {
+        let py = access.raw_python();
         items_remove_at(self.__pyo3_obj().bind(py), py, "input_items", index)
     }
 
-    fn remove_output_item_at(&self, py: Python<'_>, index: usize) -> Result<()> {
+    fn remove_output_item_at(&self, access: SessionAccess<'_, '_>, index: usize) -> Result<()> {
+        let py = access.raw_python();
         items_remove_at(self.__pyo3_obj().bind(py), py, "output_items", index)
     }
 
-    fn clear_input_items(&self, py: Python<'_>) -> Result<()> {
+    fn clear_input_items(&self, access: SessionAccess<'_, '_>) -> Result<()> {
+        let py = access.raw_python();
         items_clear(self.__pyo3_obj().bind(py), py, "input_items")
     }
 
-    fn clear_output_items(&self, py: Python<'_>) -> Result<()> {
+    fn clear_output_items(&self, access: SessionAccess<'_, '_>) -> Result<()> {
+        let py = access.raw_python();
         items_clear(self.__pyo3_obj().bind(py), py, "output_items")
     }
 
-    fn move_input_item(&self, py: Python<'_>, from_index: usize, to_index: usize) -> Result<()> {
+    fn move_input_item(
+        &self,
+        access: SessionAccess<'_, '_>,
+        from_index: usize,
+        to_index: usize,
+    ) -> Result<()> {
+        let py = access.raw_python();
         items_move(
             self.__pyo3_obj().bind(py),
             py,
@@ -217,7 +281,13 @@ impl<T: NodeClosureOutputMethods> NodeClosureOutputExt for T {
         )
     }
 
-    fn move_output_item(&self, py: Python<'_>, from_index: usize, to_index: usize) -> Result<()> {
+    fn move_output_item(
+        &self,
+        access: SessionAccess<'_, '_>,
+        from_index: usize,
+        to_index: usize,
+    ) -> Result<()> {
+        let py = access.raw_python();
         items_move(
             self.__pyo3_obj().bind(py),
             py,
@@ -230,117 +300,164 @@ impl<T: NodeClosureOutputMethods> NodeClosureOutputExt for T {
 
 /// Call-site item editing for [`NodeEvaluateClosure`] (mirrors [`NodeClosureOutputExt`]).
 pub trait NodeEvaluateClosureExt {
+    /// Returns the safe input-item collection; reads yield generation-checked keys.
+    fn input_items(&self, access: SessionAccess<'_, '_>) -> Result<NodeItemCollection>;
+    /// Returns the safe output-item collection; reads yield generation-checked keys.
+    fn output_items(&self, access: SessionAccess<'_, '_>) -> Result<NodeItemCollection>;
     /// Adds a call-site INPUT item (`input_items.new`).
     ///
-    /// The returned item is valid only until the next mutation of this collection — see [the
-    /// items module](super::items) for the validity rules.
+    /// The returned key is rejected after any mutation of this collection — see [the items
+    /// module](super::items) for the validity rules.
     fn add_input_item(
         &self,
-        py: Python<'_>,
+        access: SessionAccess<'_, '_>,
         socket_type: SocketItemType,
         name: &str,
-    ) -> Result<NodeEvaluateClosureInputItem>;
+    ) -> Result<NodeItemKey>;
     /// Adds a call-site OUTPUT item (`output_items.new`).
     ///
-    /// The returned item is valid only until the next mutation of this collection — see [the
-    /// items module](super::items) for the validity rules.
+    /// The returned key is rejected after any mutation of this collection — see [the items
+    /// module](super::items) for the validity rules.
     fn add_output_item(
         &self,
-        py: Python<'_>,
+        access: SessionAccess<'_, '_>,
         socket_type: SocketItemType,
         name: &str,
-    ) -> Result<NodeEvaluateClosureOutputItem>;
+    ) -> Result<NodeItemKey>;
     /// Removes an input item (`input_items.remove`).
-    fn remove_input_item(&self, py: Python<'_>, item: &NodeEvaluateClosureInputItem) -> Result<()>;
+    fn remove_input_item(&self, access: SessionAccess<'_, '_>, item: &NodeItemKey) -> Result<()>;
     /// Removes an output item (`output_items.remove`).
-    fn remove_output_item(
-        &self,
-        py: Python<'_>,
-        item: &NodeEvaluateClosureOutputItem,
-    ) -> Result<()>;
+    fn remove_output_item(&self, access: SessionAccess<'_, '_>, item: &NodeItemKey) -> Result<()>;
     /// Removes the input item at `index` (fetches a fresh handle via `input_items[index]`); the
     /// handle-free removal path — see [the items module](super::items) for why this matters when
     /// no live item handle exists.
-    fn remove_input_item_at(&self, py: Python<'_>, index: usize) -> Result<()>;
+    fn remove_input_item_at(&self, access: SessionAccess<'_, '_>, index: usize) -> Result<()>;
     /// Removes the output item at `index` (fetches a fresh handle via `output_items[index]`); the
     /// handle-free removal path — see [the items module](super::items) for why this matters when
     /// no live item handle exists.
-    fn remove_output_item_at(&self, py: Python<'_>, index: usize) -> Result<()>;
+    fn remove_output_item_at(&self, access: SessionAccess<'_, '_>, index: usize) -> Result<()>;
     /// Removes all input items (`input_items.clear`).
-    fn clear_input_items(&self, py: Python<'_>) -> Result<()>;
+    fn clear_input_items(&self, access: SessionAccess<'_, '_>) -> Result<()>;
     /// Removes all output items (`output_items.clear`).
-    fn clear_output_items(&self, py: Python<'_>) -> Result<()>;
+    fn clear_output_items(&self, access: SessionAccess<'_, '_>) -> Result<()>;
     /// Reorders input items (`input_items.move`).
-    fn move_input_item(&self, py: Python<'_>, from_index: usize, to_index: usize) -> Result<()>;
+    fn move_input_item(
+        &self,
+        access: SessionAccess<'_, '_>,
+        from_index: usize,
+        to_index: usize,
+    ) -> Result<()>;
     /// Reorders output items (`output_items.move`).
-    fn move_output_item(&self, py: Python<'_>, from_index: usize, to_index: usize) -> Result<()>;
+    fn move_output_item(
+        &self,
+        access: SessionAccess<'_, '_>,
+        from_index: usize,
+        to_index: usize,
+    ) -> Result<()>;
 }
 
 impl<T: NodeEvaluateClosureMethods> NodeEvaluateClosureExt for T {
+    fn input_items(&self, access: SessionAccess<'_, '_>) -> Result<NodeItemCollection> {
+        let py = access.raw_python();
+        items_collection(
+            self.__pyo3_obj().bind(py),
+            "input_items",
+            ItemKind::NodeEvaluateClosureInput,
+        )
+    }
+
+    fn output_items(&self, access: SessionAccess<'_, '_>) -> Result<NodeItemCollection> {
+        let py = access.raw_python();
+        items_collection(
+            self.__pyo3_obj().bind(py),
+            "output_items",
+            ItemKind::NodeEvaluateClosureOutput,
+        )
+    }
+
     fn add_input_item(
         &self,
-        py: Python<'_>,
+        access: SessionAccess<'_, '_>,
         socket_type: SocketItemType,
         name: &str,
-    ) -> Result<NodeEvaluateClosureInputItem> {
+    ) -> Result<NodeItemKey> {
+        let py = access.raw_python();
         items_new(
             self.__pyo3_obj().bind(py),
             py,
             "input_items",
             socket_type,
             name,
+            ItemKind::NodeEvaluateClosureInput,
         )
     }
 
     fn add_output_item(
         &self,
-        py: Python<'_>,
+        access: SessionAccess<'_, '_>,
         socket_type: SocketItemType,
         name: &str,
-    ) -> Result<NodeEvaluateClosureOutputItem> {
+    ) -> Result<NodeItemKey> {
+        let py = access.raw_python();
         items_new(
             self.__pyo3_obj().bind(py),
             py,
             "output_items",
             socket_type,
             name,
+            ItemKind::NodeEvaluateClosureOutput,
         )
     }
 
-    fn remove_input_item(&self, py: Python<'_>, item: &NodeEvaluateClosureInputItem) -> Result<()> {
-        items_remove(self.__pyo3_obj().bind(py), py, "input_items", item.bind(py))
+    fn remove_input_item(&self, access: SessionAccess<'_, '_>, item: &NodeItemKey) -> Result<()> {
+        let py = access.raw_python();
+        items_remove(
+            self.__pyo3_obj().bind(py),
+            py,
+            "input_items",
+            item,
+            ItemKind::NodeEvaluateClosureInput,
+        )
     }
 
-    fn remove_output_item(
-        &self,
-        py: Python<'_>,
-        item: &NodeEvaluateClosureOutputItem,
-    ) -> Result<()> {
+    fn remove_output_item(&self, access: SessionAccess<'_, '_>, item: &NodeItemKey) -> Result<()> {
+        let py = access.raw_python();
         items_remove(
             self.__pyo3_obj().bind(py),
             py,
             "output_items",
-            item.bind(py),
+            item,
+            ItemKind::NodeEvaluateClosureOutput,
         )
     }
 
-    fn remove_input_item_at(&self, py: Python<'_>, index: usize) -> Result<()> {
+    fn remove_input_item_at(&self, access: SessionAccess<'_, '_>, index: usize) -> Result<()> {
+        let py = access.raw_python();
         items_remove_at(self.__pyo3_obj().bind(py), py, "input_items", index)
     }
 
-    fn remove_output_item_at(&self, py: Python<'_>, index: usize) -> Result<()> {
+    fn remove_output_item_at(&self, access: SessionAccess<'_, '_>, index: usize) -> Result<()> {
+        let py = access.raw_python();
         items_remove_at(self.__pyo3_obj().bind(py), py, "output_items", index)
     }
 
-    fn clear_input_items(&self, py: Python<'_>) -> Result<()> {
+    fn clear_input_items(&self, access: SessionAccess<'_, '_>) -> Result<()> {
+        let py = access.raw_python();
         items_clear(self.__pyo3_obj().bind(py), py, "input_items")
     }
 
-    fn clear_output_items(&self, py: Python<'_>) -> Result<()> {
+    fn clear_output_items(&self, access: SessionAccess<'_, '_>) -> Result<()> {
+        let py = access.raw_python();
         items_clear(self.__pyo3_obj().bind(py), py, "output_items")
     }
 
-    fn move_input_item(&self, py: Python<'_>, from_index: usize, to_index: usize) -> Result<()> {
+    fn move_input_item(
+        &self,
+        access: SessionAccess<'_, '_>,
+        from_index: usize,
+        to_index: usize,
+    ) -> Result<()> {
+        let py = access.raw_python();
         items_move(
             self.__pyo3_obj().bind(py),
             py,
@@ -350,7 +467,13 @@ impl<T: NodeEvaluateClosureMethods> NodeEvaluateClosureExt for T {
         )
     }
 
-    fn move_output_item(&self, py: Python<'_>, from_index: usize, to_index: usize) -> Result<()> {
+    fn move_output_item(
+        &self,
+        access: SessionAccess<'_, '_>,
+        from_index: usize,
+        to_index: usize,
+    ) -> Result<()> {
+        let py = access.raw_python();
         items_move(
             self.__pyo3_obj().bind(py),
             py,
@@ -363,57 +486,90 @@ impl<T: NodeEvaluateClosureMethods> NodeEvaluateClosureExt for T {
 
 /// Item management for [`GeometryNodeClosureToList`].
 pub trait GeometryNodeClosureToListExt {
+    /// Returns the safe list-item collection; reads yield generation-checked keys.
+    fn list_items(&self, access: SessionAccess<'_, '_>) -> Result<NodeItemCollection>;
     /// Adds a list item (`list_items.new`).
     ///
-    /// The returned item is valid only until the next mutation of this collection — see [the
-    /// items module](super::items) for the validity rules.
+    /// The returned key is rejected after any mutation of this collection — see [the items
+    /// module](super::items) for the validity rules.
     fn add_list_item(
         &self,
-        py: Python<'_>,
+        access: SessionAccess<'_, '_>,
         socket_type: SocketItemType,
         name: &str,
-    ) -> Result<GeometryNodeClosureToListItem>;
+    ) -> Result<NodeItemKey>;
     /// Removes `item` (`list_items.remove`).
-    fn remove_list_item(&self, py: Python<'_>, item: &GeometryNodeClosureToListItem) -> Result<()>;
+    fn remove_list_item(&self, access: SessionAccess<'_, '_>, item: &NodeItemKey) -> Result<()>;
     /// Removes the item at `index` (fetches a fresh handle via `list_items[index]`); the
     /// handle-free removal path — see [the items module](super::items) for why this matters when
     /// no live item handle exists.
-    fn remove_list_item_at(&self, py: Python<'_>, index: usize) -> Result<()>;
+    fn remove_list_item_at(&self, access: SessionAccess<'_, '_>, index: usize) -> Result<()>;
     /// Removes all items (`list_items.clear`).
-    fn clear_list_items(&self, py: Python<'_>) -> Result<()>;
+    fn clear_list_items(&self, access: SessionAccess<'_, '_>) -> Result<()>;
     /// Moves the item at `from_index` to `to_index` (`list_items.move`).
-    fn move_list_item(&self, py: Python<'_>, from_index: usize, to_index: usize) -> Result<()>;
+    fn move_list_item(
+        &self,
+        access: SessionAccess<'_, '_>,
+        from_index: usize,
+        to_index: usize,
+    ) -> Result<()>;
 }
 
 impl<T: GeometryNodeClosureToListMethods> GeometryNodeClosureToListExt for T {
+    fn list_items(&self, access: SessionAccess<'_, '_>) -> Result<NodeItemCollection> {
+        let py = access.raw_python();
+        items_collection(
+            self.__pyo3_obj().bind(py),
+            "list_items",
+            ItemKind::GeometryNodeClosureToList,
+        )
+    }
+
     fn add_list_item(
         &self,
-        py: Python<'_>,
+        access: SessionAccess<'_, '_>,
         socket_type: SocketItemType,
         name: &str,
-    ) -> Result<GeometryNodeClosureToListItem> {
+    ) -> Result<NodeItemKey> {
+        let py = access.raw_python();
         items_new(
             self.__pyo3_obj().bind(py),
             py,
             "list_items",
             socket_type,
             name,
+            ItemKind::GeometryNodeClosureToList,
         )
     }
 
-    fn remove_list_item(&self, py: Python<'_>, item: &GeometryNodeClosureToListItem) -> Result<()> {
-        items_remove(self.__pyo3_obj().bind(py), py, "list_items", item.bind(py))
+    fn remove_list_item(&self, access: SessionAccess<'_, '_>, item: &NodeItemKey) -> Result<()> {
+        let py = access.raw_python();
+        items_remove(
+            self.__pyo3_obj().bind(py),
+            py,
+            "list_items",
+            item,
+            ItemKind::GeometryNodeClosureToList,
+        )
     }
 
-    fn remove_list_item_at(&self, py: Python<'_>, index: usize) -> Result<()> {
+    fn remove_list_item_at(&self, access: SessionAccess<'_, '_>, index: usize) -> Result<()> {
+        let py = access.raw_python();
         items_remove_at(self.__pyo3_obj().bind(py), py, "list_items", index)
     }
 
-    fn clear_list_items(&self, py: Python<'_>) -> Result<()> {
+    fn clear_list_items(&self, access: SessionAccess<'_, '_>) -> Result<()> {
+        let py = access.raw_python();
         items_clear(self.__pyo3_obj().bind(py), py, "list_items")
     }
 
-    fn move_list_item(&self, py: Python<'_>, from_index: usize, to_index: usize) -> Result<()> {
+    fn move_list_item(
+        &self,
+        access: SessionAccess<'_, '_>,
+        from_index: usize,
+        to_index: usize,
+    ) -> Result<()> {
+        let py = access.raw_python();
         items_move(
             self.__pyo3_obj().bind(py),
             py,

@@ -19,53 +19,56 @@ mod tests {
     fn nested_geometry_and_shader_groups() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
-            let _blend = BlendProject::empty(py)?;
+            let session = BlenderSession::from_attached(py)?;
+            let _blend = BlendProject::empty(&session)?;
+            let access = session.access(py)?;
 
             // Reusable sub-group: Geometry in/out + a Scale float input driving an extrude.
-            let sub = GeometryNodeTree::new(py, "Sub")?;
+            let sub = GeometryNodeTree::new(access, "Sub")?;
             let iface = sub.interface(py)?.expect("node tree interface");
-            iface.add_geometry_io(py)?;
-            iface.add_input::<NodeSocketFloat>(py, "Scale")?;
-            let sub_in = sub.add_node::<NodeGroupInput>(py)?;
-            let sub_out = sub.add_node::<NodeGroupOutput>(py)?;
-            let extrude = sub.add_node::<GeometryNodeExtrudeMesh>(py)?;
-            sub.link(py, &sub_in, "Geometry", &extrude, "Mesh")?;
-            sub.link(py, &sub_in, "Scale", &extrude, "Offset Scale")?;
-            sub.link(py, &extrude, "Mesh", &sub_out, "Geometry")?;
+            iface.add_geometry_io(access)?;
+            iface.add_input::<NodeSocketFloat>(access, "Scale")?;
+            let sub_in = sub.add_node::<NodeGroupInput>(access)?;
+            let sub_out = sub.add_node::<NodeGroupOutput>(access)?;
+            let extrude = sub.add_node::<GeometryNodeExtrudeMesh>(access)?;
+            sub.link(access, &sub_in, "Geometry", &extrude, "Mesh")?;
+            sub.link(access, &sub_in, "Scale", &extrude, "Offset Scale")?;
+            sub.link(access, &extrude, "Mesh", &sub_out, "Geometry")?;
 
             // Main tree instances the sub-group (type-safe: &GeometryNodeTree required).
-            let main = GeometryNodeTree::new(py, "Main")?;
+            let main = GeometryNodeTree::new(access, "Main")?;
             let main_iface = main.interface(py)?.expect("node tree interface");
-            main_iface.add_geometry_io(py)?;
-            let main_in = main.add_node::<NodeGroupInput>(py)?;
-            let main_out = main.add_node::<NodeGroupOutput>(py)?;
-            let group = main.add_group::<GeometryNodeGroup>(py, &sub)?;
+            main_iface.add_geometry_io(access)?;
+            let main_in = main.add_node::<NodeGroupInput>(access)?;
+            let main_out = main.add_node::<NodeGroupOutput>(access)?;
+            let group = main.add_group::<GeometryNodeGroup>(access, &sub)?;
 
             // The instance exposes the sub-group interface sockets by name.
-            group.input(py, "Geometry")?;
-            group.output(py, "Geometry")?;
+            group.input(access, "Geometry")?;
+            group.output(access, "Geometry")?;
             // Set the exposed Scale default, then wire the instance into the main graph.
-            group.set_input(py, "Scale", 2.5)?;
+            group.set_input(access, "Scale", 2.5)?;
             let scale_back: f64 = group
-                .input(py, "Scale")?
+                .input(access, "Scale")?
                 .downcast::<NodeSocketFloat>(py)?
                 .default_value(py)?;
             assert!(
                 (scale_back - 2.5).abs() < 1e-6,
                 "exposed Scale default round-trip (got {scale_back})"
             );
-            main.link(py, &main_in, "Geometry", &group, "Geometry")?;
-            main.link(py, &group, "Geometry", &main_out, "Geometry")?;
+            main.link(access, &main_in, "Geometry", &group, "Geometry")?;
+            main.link(access, &group, "Geometry", &main_out, "Geometry")?;
 
             // Shader group instance: exposes its own interface too.
-            let shader_sub = ShaderNodeTree::new(py, "ShaderSub")?;
+            let shader_sub = ShaderNodeTree::new(access, "ShaderSub")?;
             let shader_iface = shader_sub.interface(py)?.expect("node tree interface");
-            shader_iface.add_input::<NodeSocketFloat>(py, "Fac")?;
-            shader_iface.add_output::<blr::blr_sys::bpy::types::NodeSocketColor>(py, "Color")?;
-            let shader_main = ShaderNodeTree::new(py, "ShaderMain")?;
-            let shader_group = shader_main.add_group::<ShaderNodeGroup>(py, &shader_sub)?;
-            shader_group.input(py, "Fac")?;
-            shader_group.output(py, "Color")?;
+            shader_iface.add_input::<NodeSocketFloat>(access, "Fac")?;
+            shader_iface
+                .add_output::<blr::blr_sys::bpy::types::NodeSocketColor>(access, "Color")?;
+            let shader_main = ShaderNodeTree::new(access, "ShaderMain")?;
+            let shader_group = shader_main.add_group::<ShaderNodeGroup>(access, &shader_sub)?;
+            shader_group.input(access, "Fac")?;
+            shader_group.output(access, "Color")?;
             Ok(())
         })
     }
@@ -78,10 +81,12 @@ mod tests {
         // `NodeTreeExt::find_node`.
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
-            let _blend = BlendProject::empty(py)?;
-            let tree = GeometryNodeTree::new(py, "Typed")?;
-            let group_in = tree.add_node::<NodeGroupInput>(py)?;
-            let group_out = tree.add_node::<NodeGroupOutput>(py)?;
+            let session = BlenderSession::from_attached(py)?;
+            let _blend = BlendProject::empty(&session)?;
+            let access = session.access(py)?;
+            let tree = GeometryNodeTree::new(access, "Typed")?;
+            let group_in = tree.add_node::<NodeGroupInput>(access)?;
+            let group_out = tree.add_node::<NodeGroupOutput>(access)?;
 
             let nodes = tree.nodes(py)?;
             let n = nodes.len(py)?;
@@ -99,10 +104,10 @@ mod tests {
             );
 
             // The converted helper still finds nodes by name and reports the same failure shape.
-            let found = tree.find_node(py, group_in.name(py)?.as_str())?;
+            let found = tree.find_node(access, group_in.name(py)?.as_str())?;
             assert!(found.bind(py).eq(group_in.bind(py))?, "find_node by name");
             assert!(
-                matches!(tree.find_node(py, "Nope"), Err(BlError::ValueError(_))),
+                matches!(tree.find_node(access, "Nope"), Err(BlError::ValueError(_))),
                 "find_node on a missing name is a ValueError"
             );
             let _ = group_out; // kept alive for the node count above
@@ -117,32 +122,34 @@ mod tests {
         // `NodeExt::{input,input_at,output,output_at}`.
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
-            let _blend = BlendProject::empty(py)?;
-            let sub = GeometryNodeTree::new(py, "SocketTyped")?;
+            let session = BlenderSession::from_attached(py)?;
+            let _blend = BlendProject::empty(&session)?;
+            let access = session.access(py)?;
+            let sub = GeometryNodeTree::new(access, "SocketTyped")?;
             let iface = sub.interface(py)?.expect("node tree interface");
-            iface.add_geometry_io(py)?;
-            iface.add_input::<NodeSocketFloat>(py, "Scale")?;
-            let main = GeometryNodeTree::new(py, "SocketTypedMain")?;
-            let group = main.add_group::<GeometryNodeGroup>(py, &sub)?;
+            iface.add_geometry_io(access)?;
+            iface.add_input::<NodeSocketFloat>(access, "Scale")?;
+            let main = GeometryNodeTree::new(access, "SocketTypedMain")?;
+            let group = main.add_group::<GeometryNodeGroup>(access, &sub)?;
 
             let inputs = group.inputs(py)?;
             assert!(!inputs.is_empty(py)?);
             let first = inputs.get(py, 0)?.expect("first input socket");
             assert!(
-                group.input_at(py, 0)?.bind(py).eq(first.bind(py))?,
+                group.input_at(access, 0)?.bind(py).eq(first.bind(py))?,
                 "input_at(0) matches PyCollection::get(0)"
             );
 
             // The converted helper still finds sockets by name and reports the same failure
             // shape as before the conversion.
-            group.input(py, "Geometry")?;
-            group.output(py, "Geometry")?;
+            group.input(access, "Geometry")?;
+            group.output(access, "Geometry")?;
             assert!(
-                matches!(group.input(py, "Nope"), Err(BlError::ValueError(_))),
+                matches!(group.input(access, "Nope"), Err(BlError::ValueError(_))),
                 "input() on a missing name is a ValueError"
             );
             assert!(
-                matches!(group.output(py, "Nope"), Err(BlError::ValueError(_))),
+                matches!(group.output(access, "Nope"), Err(BlError::ValueError(_))),
                 "output() on a missing name is a ValueError"
             );
             Ok(())

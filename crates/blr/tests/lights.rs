@@ -14,26 +14,28 @@ mod tests {
     fn light_subtype_downcasts() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
-            let _blend = BlendProject::empty(py)?;
+            let session = BlenderSession::from_attached(py)?;
+            let _blend = BlendProject::empty(&session)?;
+            let access = session.access(py)?;
             let z = [0.0, 0.0, 0.0];
 
             // Each light type's data must downcast to its concrete light subtype (the downcast
             // succeeding via `?` is the assertion).
-            let sun = Object::new_light(py, Light_type::Sun, z, z)?;
-            let _ = sun.light_data(py)?.as_sun_light(py)?;
+            let sun = Object::new_light(access, Light_type::Sun, z, z)?;
+            let _ = sun.light_data(access)?.as_sun_light(access)?;
 
-            let point = Object::new_light(py, Light_type::Point, z, z)?;
-            let _ = point.light_data(py)?.as_point_light(py)?;
+            let point = Object::new_light(access, Light_type::Point, z, z)?;
+            let _ = point.light_data(access)?.as_point_light(access)?;
 
-            let spot = Object::new_light(py, Light_type::Spot, z, z)?;
-            let _ = spot.light_data(py)?.as_spot_light(py)?;
+            let spot = Object::new_light(access, Light_type::Spot, z, z)?;
+            let _ = spot.light_data(access)?.as_spot_light(access)?;
 
-            let area = Object::new_light(py, Light_type::Area, z, z)?;
-            let _ = area.light_data(py)?.as_area_light(py)?;
+            let area = Object::new_light(access, Light_type::Area, z, z)?;
+            let _ = area.light_data(access)?.as_area_light(access)?;
 
             // Wrong-downcast contract: a sun light's data is not a spot light.
             assert!(
-                sun.light_data(py)?.as_spot_light(py).is_err(),
+                sun.light_data(access)?.as_spot_light(access).is_err(),
                 "downcasting a SUN light to SpotLight must fail"
             );
             Ok(())

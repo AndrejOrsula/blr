@@ -12,13 +12,29 @@ mod tests {
     use blr::Object;
     use pyo3::{intern, prelude::*};
 
+    fn world_matrix(py: Python<'_>, object: &Object) -> BlResult<Vec<f64>> {
+        let mut values = Vec::with_capacity(16);
+        for row in object
+            .bind(py)
+            .getattr(intern!(py, "matrix_world"))?
+            .try_iter()?
+        {
+            for value in row?.try_iter()? {
+                values.push(value?.extract::<f64>()?);
+            }
+        }
+        Ok(values)
+    }
+
     #[test]
     #[ignore = "requires a live bpy interpreter; run in the bpy container"]
     fn rotate_quaternion_sets_rotation_mode_and_rotation() {
         Python::initialize();
         Python::attach(|py| {
-            let _blend = BlendProject::empty(py).expect("factory reset");
-            let obj = Object::new_mesh(py, [0.0; 3], [0.0; 3]).expect("new mesh object");
+            let session = BlenderSession::from_attached(py).expect("session");
+            let _blend = BlendProject::empty(&session).expect("factory reset");
+            let access = session.access(py).expect("access");
+            let obj = Object::new_mesh(access, [0.0; 3], [0.0; 3]).expect("new mesh object");
 
             // New objects use XYZ Euler rotation by default — not QUATERNION.
             let initial_mode: String = obj
@@ -34,7 +50,7 @@ mod tests {
 
             // Apply a 90-degree rotation about +Z.
             let q = UnitQuaternion::from_euler_angles(0.0, 0.0, std::f64::consts::FRAC_PI_2);
-            obj.rotate_quaternion(py, q).expect("rotate_quaternion");
+            obj.rotate_quaternion(access, q).expect("rotate_quaternion");
 
             // rotate_quaternion must switch the mode to QUATERNION so Blender honours the write.
             // Before the fix, the mode remained "XYZ" and the quaternion write was a silent no-op.
@@ -62,5 +78,38 @@ mod tests {
                 "stored quaternion must match the applied rotation (angle diff {angle_diff:.2e})"
             );
         });
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy interpreter; run in the bpy container"]
+    fn keep_transform_reparent_restores_exact_world_matrix() -> BlResult<()> {
+        Python::initialize();
+        Python::try_attach(|py| -> BlResult<()> {
+            let session = BlenderSession::from_attached(py)?;
+            let _blend = BlendProject::empty(&session)?;
+            let access = session.access(py)?;
+            let first_parent = Object::new_empty(access, [5.0, -2.0, 1.0], [0.2, 0.1, -0.3])?;
+            let second_parent = Object::new_empty(access, [-4.0, 3.0, 2.0], [-0.4, 0.3, 0.2])?;
+            let child = Object::new_empty(access, [1.0, 2.0, 3.0], [0.3, -0.2, 0.5])?;
+            child.set_scale(py, &[1.5, 0.75, 2.0])?;
+
+            child.parent_to(access, &first_parent, true)?;
+            let before = world_matrix(py, &child)?;
+            child.parent_to(access, &second_parent, true)?;
+            let after = world_matrix(py, &child)?;
+
+            assert_eq!(before.len(), 16);
+            assert_eq!(after.len(), 16);
+            for (index, (before, after)) in before.iter().zip(&after).enumerate() {
+                assert!(
+                    (before - after).abs() < 1.0e-9,
+                    "world matrix element {index} changed: {before} -> {after}"
+                );
+            }
+            let actual_parent = child.parent(py)?.expect("child parent");
+            assert!(actual_parent.bind(py).is(second_parent.bind(py).as_any()));
+            Ok(())
+        })
+        .expect("initialized test interpreter should be attachable")
     }
 }

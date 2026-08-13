@@ -8,7 +8,7 @@
 //! ([`SimulationStateItem_attribute_domain`]) instead of a `structure_type`.
 //!
 //! Item handles obey the validity rules in [the items module](super::items): a returned
-//! [`SimulationStateItem`] is valid only until the next mutation of `state_items`.
+//! [`NodeItemKey`] is valid only until the next mutation of `state_items`.
 //!
 //! # Example
 //!
@@ -16,40 +16,41 @@
 //! use blr::prelude::*;
 //! use blr::{GeometryNodeTree, SimulationStateItem_attribute_domain, SocketItemType};
 //!
-//! pyo3::Python::initialize();
-//! pyo3::Python::attach(|py| -> BlResult<()> {
-//!     let _blend = BlendProject::empty(py)?;
-//!     let tree = GeometryNodeTree::new(py, "Simulation")?;
+//! let session = BlenderSession::initialize().unwrap();
+//! let _blend = BlendProject::empty(&session).unwrap();
+//! session
+//!     .with_python(|access| {
+//!         let tree = GeometryNodeTree::new(access, "Simulation")?;
 //!
-//!     // Zone pairing: the input/output node pair defines the simulation zone. The output
-//!     // node is created WITH a default "Geometry" state item, so the zone is geometry-ready.
-//!     let (sim_in, sim_out) = tree.add_simulation_zone(py)?;
-//!     assert_eq!(sim_in.paired_output_node(py)?.name(py)?, sim_out.name(py)?);
+//!         // Zone pairing: the input/output node pair defines the simulation zone. The output
+//!         // node is created WITH a default "Geometry" state item, so the zone is geometry-ready.
+//!         let (sim_in, sim_out) = tree.add_simulation_zone(access)?;
+//!         // `name` is an explicit generated-layer accessor.
+//!         let py = access.raw_python();
+//!         assert_eq!(sim_in.paired_output_node(access)?.name(py)?, sim_out.name(py)?);
 //!
-//!     // State-item editing lives on the OUTPUT node; attribute_domain governs how data-typed
-//!     // items (Float/Vector/...) are stored on the geometry.
-//!     let velocity = sim_out.add_state_item(py, SocketItemType::Vector, "Velocity")?;
-//!     velocity.set_attribute_domain(py, &SimulationStateItem_attribute_domain::Point)?;
-//!     Ok(())
-//! })
-//! .unwrap();
+//!         // State-item editing lives on the OUTPUT node; attribute_domain governs how data-typed
+//!         // items (Float/Vector/...) are stored on the geometry.
+//!         let velocity = sim_out.add_state_item(access, SocketItemType::Vector, "Velocity")?;
+//!         velocity.set_attribute_domain(access, &SimulationStateItem_attribute_domain::Point)?;
+//!         Ok(())
+//!     })
+//!     .unwrap();
 //! ```
 use super::items::{
-    items_clear, items_move, items_new, items_remove, items_remove_at, SocketItemType,
+    items_clear, items_collection, items_move, items_new, items_remove, items_remove_at, ItemKind,
+    NodeItemCollection, NodeItemKey, SocketItemType,
 };
 use super::tree::NodeTreeExt;
-use crate::error::BlError;
-use crate::result::Result;
+use crate::{error::BlError, result::Result, runtime::SessionAccess};
 use blr_sys::bpy::types::{
     GeometryNodeSimulationInputMethods, GeometryNodeSimulationOutputMethods, NodeTreeMethods,
 };
 use blr_sys::PyObjectBase;
-use pyo3::prelude::*;
 
 // Re-exported (publicly) so callers can name the node/item types via `blr::types::...`.
 pub use blr_sys::bpy::types::{
-    GeometryNodeSimulationInput, GeometryNodeSimulationOutput, SimulationStateItem,
-    SimulationStateItem_attribute_domain,
+    GeometryNodeSimulationInput, GeometryNodeSimulationOutput, SimulationStateItem_attribute_domain,
 };
 
 /// Simulation-zone creation on any node tree.
@@ -62,22 +63,23 @@ pub trait NodeTreeSimulationExt {
     /// `Geometry` would be deduplicated to `Geometry.001` (Blender's standard suffixing).
     fn add_simulation_zone(
         &self,
-        py: Python<'_>,
+        access: SessionAccess<'_, '_>,
     ) -> Result<(GeometryNodeSimulationInput, GeometryNodeSimulationOutput)>;
 }
 
 impl<T: NodeTreeMethods> NodeTreeSimulationExt for T {
     fn add_simulation_zone(
         &self,
-        py: Python<'_>,
+        access: SessionAccess<'_, '_>,
     ) -> Result<(GeometryNodeSimulationInput, GeometryNodeSimulationOutput)> {
-        let input: GeometryNodeSimulationInput = self.add_node(py)?;
-        let output: GeometryNodeSimulationOutput = self.add_node(py)?;
+        let py = access.raw_python();
+        let input: GeometryNodeSimulationInput = self.add_node(access)?;
+        let output: GeometryNodeSimulationOutput = self.add_node(access)?;
         if !input.pair_with_output(py, output.as_ref())? {
             // Pairing declined: remove both freshly added nodes so the failure leaves the tree
             // unchanged (best-effort; the pairing decline is the meaningful error).
-            let _ = self.remove_node(py, output.as_ref());
-            let _ = self.remove_node(py, input.as_ref());
+            let _ = self.remove_node(access, output.as_ref());
+            let _ = self.remove_node(access, input.as_ref());
             return Err(BlError::ValueError(
                 "pairing GeometryNodeSimulationInput with GeometryNodeSimulationOutput was declined"
                     .to_string(),
@@ -93,11 +95,18 @@ pub trait GeometryNodeSimulationInputExt {
     /// generated
     /// [`paired_output`](GeometryNodeSimulationInputMethods::paired_output) returns the bare
     /// `Option<Node>`). Errors with [`BlError::ValueError`] if the node is unpaired.
-    fn paired_output_node(&self, py: Python<'_>) -> Result<GeometryNodeSimulationOutput>;
+    fn paired_output_node(
+        &self,
+        access: SessionAccess<'_, '_>,
+    ) -> Result<GeometryNodeSimulationOutput>;
 }
 
 impl<T: GeometryNodeSimulationInputMethods> GeometryNodeSimulationInputExt for T {
-    fn paired_output_node(&self, py: Python<'_>) -> Result<GeometryNodeSimulationOutput> {
+    fn paired_output_node(
+        &self,
+        access: SessionAccess<'_, '_>,
+    ) -> Result<GeometryNodeSimulationOutput> {
+        let py = access.raw_python();
         Ok(self
             .paired_output(py)?
             .ok_or_else(|| {
@@ -113,57 +122,90 @@ impl<T: GeometryNodeSimulationInputMethods> GeometryNodeSimulationInputExt for T
 /// State-item management for [`GeometryNodeSimulationOutput`] — the zone's state signature
 /// lives here.
 pub trait GeometryNodeSimulationOutputExt {
+    /// Returns the safe state-item collection; reads yield generation-checked keys.
+    fn state_items(&self, access: SessionAccess<'_, '_>) -> Result<NodeItemCollection>;
     /// Adds a state item (`state_items.new`); both zone nodes gain matching sockets.
     ///
-    /// The returned item is valid only until the next mutation of this collection — see [the
-    /// items module](super::items) for the validity rules.
+    /// The returned key is rejected after any mutation of this collection — see [the items
+    /// module](super::items) for the validity rules.
     fn add_state_item(
         &self,
-        py: Python<'_>,
+        access: SessionAccess<'_, '_>,
         socket_type: SocketItemType,
         name: &str,
-    ) -> Result<SimulationStateItem>;
+    ) -> Result<NodeItemKey>;
     /// Removes `item` (`state_items.remove`).
-    fn remove_state_item(&self, py: Python<'_>, item: &SimulationStateItem) -> Result<()>;
+    fn remove_state_item(&self, access: SessionAccess<'_, '_>, item: &NodeItemKey) -> Result<()>;
     /// Removes the item at `index` (fetches a fresh handle via `state_items[index]`); the
     /// handle-free removal path — see [the items module](super::items) for why this matters when
     /// no live item handle exists.
-    fn remove_state_item_at(&self, py: Python<'_>, index: usize) -> Result<()>;
+    fn remove_state_item_at(&self, access: SessionAccess<'_, '_>, index: usize) -> Result<()>;
     /// Removes all state items (`state_items.clear`).
-    fn clear_state_items(&self, py: Python<'_>) -> Result<()>;
+    fn clear_state_items(&self, access: SessionAccess<'_, '_>) -> Result<()>;
     /// Moves the item at `from_index` to `to_index` (`state_items.move`).
-    fn move_state_item(&self, py: Python<'_>, from_index: usize, to_index: usize) -> Result<()>;
+    fn move_state_item(
+        &self,
+        access: SessionAccess<'_, '_>,
+        from_index: usize,
+        to_index: usize,
+    ) -> Result<()>;
 }
 
 impl<T: GeometryNodeSimulationOutputMethods> GeometryNodeSimulationOutputExt for T {
+    fn state_items(&self, access: SessionAccess<'_, '_>) -> Result<NodeItemCollection> {
+        let py = access.raw_python();
+        items_collection(
+            self.__pyo3_obj().bind(py),
+            "state_items",
+            ItemKind::SimulationState,
+        )
+    }
+
     fn add_state_item(
         &self,
-        py: Python<'_>,
+        access: SessionAccess<'_, '_>,
         socket_type: SocketItemType,
         name: &str,
-    ) -> Result<SimulationStateItem> {
+    ) -> Result<NodeItemKey> {
+        let py = access.raw_python();
         items_new(
             self.__pyo3_obj().bind(py),
             py,
             "state_items",
             socket_type,
             name,
+            ItemKind::SimulationState,
         )
     }
 
-    fn remove_state_item(&self, py: Python<'_>, item: &SimulationStateItem) -> Result<()> {
-        items_remove(self.__pyo3_obj().bind(py), py, "state_items", item.bind(py))
+    fn remove_state_item(&self, access: SessionAccess<'_, '_>, item: &NodeItemKey) -> Result<()> {
+        let py = access.raw_python();
+        items_remove(
+            self.__pyo3_obj().bind(py),
+            py,
+            "state_items",
+            item,
+            ItemKind::SimulationState,
+        )
     }
 
-    fn remove_state_item_at(&self, py: Python<'_>, index: usize) -> Result<()> {
+    fn remove_state_item_at(&self, access: SessionAccess<'_, '_>, index: usize) -> Result<()> {
+        let py = access.raw_python();
         items_remove_at(self.__pyo3_obj().bind(py), py, "state_items", index)
     }
 
-    fn clear_state_items(&self, py: Python<'_>) -> Result<()> {
+    fn clear_state_items(&self, access: SessionAccess<'_, '_>) -> Result<()> {
+        let py = access.raw_python();
         items_clear(self.__pyo3_obj().bind(py), py, "state_items")
     }
 
-    fn move_state_item(&self, py: Python<'_>, from_index: usize, to_index: usize) -> Result<()> {
+    fn move_state_item(
+        &self,
+        access: SessionAccess<'_, '_>,
+        from_index: usize,
+        to_index: usize,
+    ) -> Result<()> {
+        let py = access.raw_python();
         items_move(
             self.__pyo3_obj().bind(py),
             py,

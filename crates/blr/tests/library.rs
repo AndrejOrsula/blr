@@ -22,26 +22,29 @@ mod tests {
 
             // --- Build the source .blend: one of each datablock kind, then save. ---
             {
-                let project = BlendProject::empty(py)?;
-                let obj = Object::new_mesh(py, [0.0; 3], [0.0; 3])?;
+                let session = BlenderSession::from_attached(py)?;
+                let access = session.access(py)?;
+                let project = BlendProject::empty(&session)?;
+                let obj = Object::new_mesh(access, [0.0; 3], [0.0; 3])?;
                 obj.bind(py).setattr(intern!(py, "name"), "Chair")?;
 
-                let coll = Collection::new(py, "Props")?;
-                coll.link_to_scene(py)?; // gives the collection a user so it is saved
+                let coll = Collection::new(access, "Props")?;
+                coll.link_to_scene(access)?; // gives the collection a user so it is saved
 
                 // Orphan material/node-group need a fake user to survive save -> reload.
-                let mat = Material::new(py, "Steel")?;
+                let mat = Material::new(access, "Steel")?;
                 mat.bind(py).setattr(intern!(py, "use_fake_user"), true)?;
-                let ng = GeometryNodeTree::new(py, "Geo")?;
+                let ng = GeometryNodeTree::new(access, "Geo")?;
                 ng.bind(py).setattr(intern!(py, "use_fake_user"), true)?;
 
-                project.save(py, &src)?;
+                project.save(&src)?;
             }
 
             // --- Fresh project (factory reset wipes the above from the live session). ---
-            let project = BlendProject::empty(py)?;
+            let session = BlenderSession::from_attached(py)?;
+            let project = BlendProject::empty(&session)?;
 
-            let objs = project.append_objects(py, &src, &["Chair"])?;
+            let objs = project.append_objects(&src, &["Chair"])?;
             assert_eq!(objs.len(), 1, "expected one appended object");
             assert_eq!(
                 objs[0]
@@ -51,20 +54,20 @@ mod tests {
                 "Chair"
             );
 
-            let colls = project.append_collections(py, &src, &["Props"])?;
+            let colls = project.append_collections(&src, &["Props"])?;
             assert_eq!(colls.len(), 1, "expected one appended collection");
 
             // Link variant (referenced rather than copied).
-            let mats = project.link_materials(py, &src, &["Steel"])?;
+            let mats = project.link_materials(&src, &["Steel"])?;
             assert_eq!(mats.len(), 1, "expected one linked material");
 
-            let ngs = project.append_node_groups(py, &src, &["Geo"])?;
+            let ngs = project.append_node_groups(&src, &["Geo"])?;
             assert_eq!(ngs.len(), 1, "expected one appended node group");
 
             // A missing name is a ValueError.
             assert!(
                 matches!(
-                    project.append_objects(py, &src, &["Nope"]),
+                    project.append_objects(&src, &["Nope"]),
                     Err(BlError::ValueError(_))
                 ),
                 "requesting a name absent from the source file must be a ValueError"
@@ -88,20 +91,23 @@ mod tests {
 
             // Build a minimal source .blend with one mesh object and one material.
             {
-                let project = BlendProject::empty(py)?;
-                let obj = Object::new_mesh(py, [0.0; 3], [0.0; 3])?;
+                let session = BlenderSession::from_attached(py)?;
+                let access = session.access(py)?;
+                let project = BlendProject::empty(&session)?;
+                let obj = Object::new_mesh(access, [0.0; 3], [0.0; 3])?;
                 obj.bind(py).setattr(intern!(py, "name"), "Prop")?;
-                let mat = Material::new(py, "Paint")?;
+                let mat = Material::new(access, "Paint")?;
                 mat.bind(py).setattr(intern!(py, "use_fake_user"), true)?;
-                project.save(py, &src)?;
+                project.save(&src)?;
             }
 
-            let project = BlendProject::empty(py)?;
+            let session = BlenderSession::from_attached(py)?;
+            let project = BlendProject::empty(&session)?;
 
             // append_objects must return real Object datablocks, not Python name-strings.
             // If the pre-fix bug regresses, IDMethods::name would error (strings have no `name`
             // attribute) or return an unexpected value.
-            let objs = project.append_objects(py, &src, &["Prop"])?;
+            let objs = project.append_objects(&src, &["Prop"])?;
             assert_eq!(
                 objs.len(),
                 1,
@@ -114,7 +120,7 @@ mod tests {
             );
 
             // link_materials must likewise return real Material datablocks.
-            let mats = project.link_materials(py, &src, &["Paint"])?;
+            let mats = project.link_materials(&src, &["Paint"])?;
             assert_eq!(
                 mats.len(),
                 1,

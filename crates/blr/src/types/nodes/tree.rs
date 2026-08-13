@@ -7,7 +7,7 @@ use blr_sys::{PyObjectBase, PyTypeMarker};
 use pyo3::{intern, prelude::*, types::PyDict};
 
 use crate::types::nodes::{bl_idname, NodeExt, NodeGroupInstance};
-use crate::{error::BlError, result::Result};
+use crate::{error::BlError, result::Result, runtime::SessionAccess};
 
 /// Standalone node-group creation in `bpy.data.node_groups` for the concrete tree newtypes.
 ///
@@ -15,13 +15,14 @@ use crate::{error::BlError, result::Result};
 /// base `NodeTree` is abstract in bpy and cannot be instantiated.
 pub trait NodeTreeNewExt: Sized {
     /// Creates a new empty node group of this tree type (`bpy.data.node_groups.new`).
-    fn new(py: Python, name: &str) -> Result<Self>;
+    fn new(access: SessionAccess<'_, '_>, name: &str) -> Result<Self>;
 }
 
 macro_rules! impl_node_tree_new {
     ($($tree:ty),+ $(,)?) => {$(
         impl NodeTreeNewExt for $tree {
-            fn new(py: Python, name: &str) -> Result<Self> {
+            fn new(access: SessionAccess<'_, '_>, name: &str) -> Result<Self> {
+                let py = access.raw_python();
                 Ok(py
                     .import(intern!(py, "bpy"))?
                     .getattr(intern!(py, "data"))?
@@ -44,13 +45,15 @@ impl_node_tree_new!(
 pub trait NodeTreeExt: NodeTreeMethods {
     /// Adds a node of type `T` (bl_idname derived from `T::PY_CLASS`) and returns it typed.
     /// Unknown node types and wrong-family nodes error at the bpy layer with the bpy message.
-    fn add_node<T: PyTypeMarker>(&self, py: Python) -> Result<T> {
+    fn add_node<T: PyTypeMarker>(&self, access: SessionAccess<'_, '_>) -> Result<T> {
+        let py = access.raw_python();
         Ok(self
-            .add_node_by_name(py, bl_idname::<T>())?
+            .add_node_by_name(access, bl_idname::<T>())?
             .downcast::<T>(py)?)
     }
     /// Dynamic escape hatch: adds a node by its `bl_idname` string, returning the base [`Node`].
-    fn add_node_by_name(&self, py: Python, bl_idname: &str) -> Result<Node> {
+    fn add_node_by_name(&self, access: SessionAccess<'_, '_>, bl_idname: &str) -> Result<Node> {
+        let py = access.raw_python();
         let nodes = self.nodes(py)?;
         let node = nodes
             .bind(py)
@@ -59,7 +62,8 @@ pub trait NodeTreeExt: NodeTreeMethods {
     }
     /// Removes `node` from this tree (`tree.nodes.remove(node)`). The collection is duck-typed
     /// (`isinstance(nodes, bpy.types.Nodes)` is False in 5.2), so the call goes on the live handle.
-    fn remove_node(&self, py: Python, node: &Node) -> Result<()> {
+    fn remove_node(&self, access: SessionAccess<'_, '_>, node: &Node) -> Result<()> {
+        let py = access.raw_python();
         self.nodes(py)?
             .bind(py)
             .call_method1(intern!(py, "remove"), (node.bind(py),))?;
@@ -70,17 +74,28 @@ pub trait NodeTreeExt: NodeTreeMethods {
     /// [`NodeTreeExt::link_sockets`] for duplicate socket names).
     fn link<A: NodeMethods, B: NodeMethods>(
         &self,
-        py: Python,
+        access: SessionAccess<'_, '_>,
         from: &A,
         output: &str,
         to: &B,
         input: &str,
     ) -> Result<NodeLink> {
-        self.link_sockets(py, &from.output(py, output)?, &to.input(py, input)?)
+        let _py = access.raw_python();
+        self.link_sockets(
+            access,
+            &from.output(access, output)?,
+            &to.input(access, input)?,
+        )
     }
     /// Raw socket-level link: `from` must be an output socket and `to` an input socket (checked
     /// here, since bpy's argument naming is inverted and easy to get wrong).
-    fn link_sockets(&self, py: Python, from: &NodeSocket, to: &NodeSocket) -> Result<NodeLink> {
+    fn link_sockets(
+        &self,
+        access: SessionAccess<'_, '_>,
+        from: &NodeSocket,
+        to: &NodeSocket,
+    ) -> Result<NodeLink> {
+        let py = access.raw_python();
         if !from.is_output(py)? {
             return Err(BlError::ValueError(format!(
                 "link source socket {:?} is not an output socket",
@@ -108,7 +123,8 @@ pub trait NodeTreeExt: NodeTreeMethods {
         Ok(link.extract()?)
     }
     /// Returns the node named `name`, or a `ValueError` listing the tree's node names.
-    fn find_node(&self, py: Python, name: &str) -> Result<Node> {
+    fn find_node(&self, access: SessionAccess<'_, '_>, name: &str) -> Result<Node> {
+        let py = access.raw_python();
         let nodes = self.nodes(py)?;
         if let Some(node) = nodes.get_by_key(py, name)? {
             return Ok(node);
@@ -126,7 +142,8 @@ pub trait NodeTreeExt: NodeTreeMethods {
     /// present node `type` identifiers (Blender's `Node.type` enum, e.g. `"MATH"`, not the RNA
     /// class name) if no node matches. Use this to locate a well-known node by kind rather than
     /// by (renameable) name.
-    fn find_node_of<T: PyTypeMarker>(&self, py: Python) -> Result<T> {
+    fn find_node_of<T: PyTypeMarker>(&self, access: SessionAccess<'_, '_>) -> Result<T> {
+        let py = access.raw_python();
         let mut present = Vec::new();
         for node in self.nodes(py)?.iter(py)? {
             if let Some(found) = node.try_downcast::<T>(py)? {
@@ -152,15 +169,18 @@ pub trait NodeTreeExt: NodeTreeMethods {
     /// use blr::{GeometryNodeTree, ShaderNodeTree};
     /// use blr::blr_sys::bpy::types::GeometryNodeGroup;
     ///
-    /// pyo3::Python::attach(|py| -> BlResult<()> {
-    ///     let shader = ShaderNodeTree::new(py, "shader")?;
-    ///     let main = GeometryNodeTree::new(py, "main")?;
-    ///     // A GeometryNodeGroup requires a &GeometryNodeTree sub-group — passing a
-    ///     // &ShaderNodeTree is a compile error.
-    ///     let _ = main.add_group::<GeometryNodeGroup>(py, &shader)?;
-    ///     Ok(())
-    /// })
-    /// .unwrap();
+    /// let session = BlenderSession::initialize().unwrap();
+    /// let _blend = BlendProject::empty(&session).unwrap();
+    /// session
+    ///     .with_python(|access| {
+    ///         let shader = ShaderNodeTree::new(access, "shader")?;
+    ///         let main = GeometryNodeTree::new(access, "main")?;
+    ///         // A GeometryNodeGroup requires a &GeometryNodeTree sub-group — passing a
+    ///         // &ShaderNodeTree is a compile error.
+    ///         let _ = main.add_group::<GeometryNodeGroup>(access, &shader)?;
+    ///         Ok(())
+    ///     })
+    ///     .unwrap();
     /// ```
     ///
     /// ```no_run
@@ -168,25 +188,33 @@ pub trait NodeTreeExt: NodeTreeMethods {
     /// use blr::{CompositorNodeTree, GeometryNodeTree, ShaderNodeTree};
     /// use blr::blr_sys::bpy::types::{CompositorNodeGroup, GeometryNodeGroup, ShaderNodeGroup};
     ///
-    /// pyo3::Python::attach(|py| -> BlResult<()> {
-    ///     let geo = GeometryNodeTree::new(py, "geo")?;
-    ///     let geo_sub = GeometryNodeTree::new(py, "geo_sub")?;
-    ///     let _ = geo.add_group::<GeometryNodeGroup>(py, &geo_sub)?;
+    /// let session = BlenderSession::initialize().unwrap();
+    /// let _blend = BlendProject::empty(&session).unwrap();
+    /// session
+    ///     .with_python(|access| {
+    ///         let geo = GeometryNodeTree::new(access, "geo")?;
+    ///         let geo_sub = GeometryNodeTree::new(access, "geo_sub")?;
+    ///         let _ = geo.add_group::<GeometryNodeGroup>(access, &geo_sub)?;
     ///
-    ///     let shader = ShaderNodeTree::new(py, "shader")?;
-    ///     let shader_sub = ShaderNodeTree::new(py, "shader_sub")?;
-    ///     let _ = shader.add_group::<ShaderNodeGroup>(py, &shader_sub)?;
+    ///         let shader = ShaderNodeTree::new(access, "shader")?;
+    ///         let shader_sub = ShaderNodeTree::new(access, "shader_sub")?;
+    ///         let _ = shader.add_group::<ShaderNodeGroup>(access, &shader_sub)?;
     ///
-    ///     let comp = CompositorNodeTree::new(py, "comp")?;
-    ///     let comp_sub = CompositorNodeTree::new(py, "comp_sub")?;
-    ///     let _ = comp.add_group::<CompositorNodeGroup>(py, &comp_sub)?;
-    ///     Ok(())
-    /// })
-    /// .unwrap();
+    ///         let comp = CompositorNodeTree::new(access, "comp")?;
+    ///         let comp_sub = CompositorNodeTree::new(access, "comp_sub")?;
+    ///         let _ = comp.add_group::<CompositorNodeGroup>(access, &comp_sub)?;
+    ///         Ok(())
+    ///     })
+    ///     .unwrap();
     /// ```
-    fn add_group<G: NodeGroupInstance>(&self, py: Python, sub: &G::Tree) -> Result<G> {
-        let group = self.add_node::<G>(py)?;
-        group.assign_node_tree(py, sub)?;
+    fn add_group<G: NodeGroupInstance>(
+        &self,
+        access: SessionAccess<'_, '_>,
+        sub: &G::Tree,
+    ) -> Result<G> {
+        let _py = access.raw_python();
+        let group = self.add_node::<G>(access)?;
+        group.assign_node_tree(access, sub)?;
         Ok(group)
     }
 }

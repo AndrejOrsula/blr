@@ -11,9 +11,8 @@ use blr_sys::bpy::types::{
     NodeTree, ShaderNodeGroup, ShaderNodeGroupMethods,
 };
 use blr_sys::PyTypeMarker;
-use pyo3::prelude::*;
 
-use crate::result::Result;
+use crate::{result::Result, runtime::SessionAccess};
 
 /// A node that instantiates a reusable node group of a specific tree family.
 ///
@@ -24,12 +23,13 @@ pub trait NodeGroupInstance: PyTypeMarker {
     type Tree: AsRef<NodeTree>;
     /// Assigns the family-typed sub-group `tree` to this instance (the family-specific generated
     /// `set_node_tree`). Takes `&Self::Tree` so a wrong-family tree is a compile-time type error.
-    fn assign_node_tree(&self, py: Python, tree: &Self::Tree) -> Result<()>;
+    fn assign_node_tree(&self, access: SessionAccess<'_, '_>, tree: &Self::Tree) -> Result<()>;
 }
 
 impl NodeGroupInstance for GeometryNodeGroup {
     type Tree = blr_sys::bpy::types::GeometryNodeTree;
-    fn assign_node_tree(&self, py: Python, tree: &Self::Tree) -> Result<()> {
+    fn assign_node_tree(&self, access: SessionAccess<'_, '_>, tree: &Self::Tree) -> Result<()> {
+        let py = access.raw_python();
         // `node_tree` is a nullable pointer, so the generated setter takes `Option` (None
         // unassigns); this always assigns, hence `Some` of a cheap refcount clone.
         let tree: &NodeTree = tree.as_ref();
@@ -39,7 +39,8 @@ impl NodeGroupInstance for GeometryNodeGroup {
 
 impl NodeGroupInstance for ShaderNodeGroup {
     type Tree = blr_sys::bpy::types::ShaderNodeTree;
-    fn assign_node_tree(&self, py: Python, tree: &Self::Tree) -> Result<()> {
+    fn assign_node_tree(&self, access: SessionAccess<'_, '_>, tree: &Self::Tree) -> Result<()> {
+        let py = access.raw_python();
         let tree: &NodeTree = tree.as_ref();
         Ok(self.set_node_tree(py, Some(tree.clone_ref(py)))?)
     }
@@ -47,7 +48,8 @@ impl NodeGroupInstance for ShaderNodeGroup {
 
 impl NodeGroupInstance for CompositorNodeGroup {
     type Tree = blr_sys::bpy::types::CompositorNodeTree;
-    fn assign_node_tree(&self, py: Python, tree: &Self::Tree) -> Result<()> {
+    fn assign_node_tree(&self, access: SessionAccess<'_, '_>, tree: &Self::Tree) -> Result<()> {
+        let py = access.raw_python();
         let tree: &NodeTree = tree.as_ref();
         Ok(self.set_node_tree(py, Some(tree.clone_ref(py)))?)
     }

@@ -14,16 +14,24 @@
 //! use blr::prelude::*;
 //! use blr::Object;
 //!
-//! pyo3::Python::initialize();
-//! pyo3::Python::attach(|py| -> BlResult<()> {
-//!     let _blend = BlendProject::empty(py)?;
-//!     let cube = Object::new_mesh_primitive_cube(py, 1.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
-//!     let group = cube.add_vertex_group(py, "Group")?;
-//!     group.assign(py, &[0, 1, 2], 0.5, VertexGroupAssign::Replace)?;
-//!     let _w: Option<f64> = group.vertex_weight(py, 0)?;
-//!     Ok(())
-//! })
-//! .unwrap();
+//! let session = BlenderSession::initialize().unwrap();
+//! let _blend = BlendProject::empty(&session).unwrap();
+//! session
+//!     .with_python(|access| {
+//!         let cube = Object::new_mesh_primitive_cube(
+//!             access,
+//!             1.0,
+//!             true,
+//!             [0.0; 3],
+//!             [0.0; 3],
+//!             [1.0; 3],
+//!         )?;
+//!         let group = cube.add_vertex_group(access, "Group")?;
+//!         group.assign(access, &[0, 1, 2], 0.5, VertexGroupAssign::Replace)?;
+//!         let _w: Option<f64> = group.vertex_weight(access, 0)?;
+//!         Ok(())
+//!     })
+//!     .unwrap();
 //! ```
 use blr_sys::bpy::types::VertexGroup;
 use blr_sys::PyObjectBase;
@@ -31,6 +39,24 @@ use pyo3::exceptions::PyRuntimeError;
 use pyo3::{intern, prelude::*};
 
 use crate::result::Result;
+use crate::runtime::SessionAccess;
+
+const VERTEX_NOT_IN_GROUP: &str = "Vertex not in group";
+const BLENDER_VERTEX_NOT_IN_GROUP: &str = "Error: Vertex not in group\n";
+
+fn is_vertex_not_in_group(py: Python<'_>, error: &PyErr) -> bool {
+    error.is_instance_of::<PyRuntimeError>(py)
+        && error
+            .value(py)
+            .str()
+            .map(|message| {
+                matches!(
+                    message.to_string_lossy().as_ref(),
+                    VERTEX_NOT_IN_GROUP | BLENDER_VERTEX_NOT_IN_GROUP
+                )
+            })
+            .unwrap_or(false)
+}
 
 /// How [`VertexGroupExt::assign`] combines the given weight with a vertex's existing weight.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,14 +85,14 @@ pub trait VertexGroupExt: Sized {
     /// (`group.add(indices, weight, mode)`). Blender clamps weights to `[0.0, 1.0]`.
     fn assign(
         &self,
-        py: Python,
+        access: SessionAccess<'_, '_>,
         indices: &[u32],
         weight: f64,
         mode: VertexGroupAssign,
     ) -> Result<()>;
 
     /// Removes `indices` from this group (`group.remove(indices)`).
-    fn remove_vertices(&self, py: Python, indices: &[u32]) -> Result<()>;
+    fn remove_vertices(&self, access: SessionAccess<'_, '_>, indices: &[u32]) -> Result<()>;
 
     /// This group's weight for vertex `index`, or `None` if the vertex is not in the group.
     /// An out-of-range `index` also reads as `None` (Blender signals both the same way), so a
@@ -74,39 +100,76 @@ pub trait VertexGroupExt: Sized {
     ///
     /// Named `vertex_weight` (not `weight`) to avoid shadowing the generated
     /// `VertexGroupMethods::weight` accessor when both traits are in scope via the prelude.
-    fn vertex_weight(&self, py: Python, index: u32) -> Result<Option<f64>>;
+    fn vertex_weight(&self, access: SessionAccess<'_, '_>, index: u32) -> Result<Option<f64>>;
 }
 
 impl VertexGroupExt for VertexGroup {
     fn assign(
         &self,
-        py: Python,
+        access: SessionAccess<'_, '_>,
         indices: &[u32],
         weight: f64,
         mode: VertexGroupAssign,
     ) -> Result<()> {
+        let py = access.raw_python();
         let index_list: Vec<i64> = indices.iter().map(|&i| i as i64).collect();
         self.bind(py)
             .call_method1(intern!(py, "add"), (index_list, weight, mode.as_py_name()))?;
         Ok(())
     }
 
-    fn remove_vertices(&self, py: Python, indices: &[u32]) -> Result<()> {
+    fn remove_vertices(&self, access: SessionAccess<'_, '_>, indices: &[u32]) -> Result<()> {
+        let py = access.raw_python();
         let index_list: Vec<i64> = indices.iter().map(|&i| i as i64).collect();
         self.bind(py)
             .call_method1(intern!(py, "remove"), (index_list,))?;
         Ok(())
     }
 
-    fn vertex_weight(&self, py: Python, index: u32) -> Result<Option<f64>> {
+    fn vertex_weight(&self, access: SessionAccess<'_, '_>, index: u32) -> Result<Option<f64>> {
+        let py = access.raw_python();
         match self
             .bind(py)
             .call_method1(intern!(py, "weight"), (index as i64,))
         {
             Ok(value) => Ok(Some(value.extract::<f64>()?)),
             // Blender raises RuntimeError("Vertex not in group") for an unweighted vertex.
-            Err(err) if err.is_instance_of::<PyRuntimeError>(py) => Ok(None),
+            Err(err) if is_vertex_not_in_group(py, &err) => Ok(None),
             Err(err) => Err(err.into()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pyo3::exceptions::PyValueError;
+
+    #[test]
+    fn only_the_expected_vertex_group_error_means_absent() {
+        Python::initialize();
+        Python::try_attach(|py| {
+            assert!(is_vertex_not_in_group(
+                py,
+                &PyRuntimeError::new_err(VERTEX_NOT_IN_GROUP)
+            ));
+            assert!(is_vertex_not_in_group(
+                py,
+                &PyRuntimeError::new_err(BLENDER_VERTEX_NOT_IN_GROUP)
+            ));
+            assert!(!is_vertex_not_in_group(
+                py,
+                &PyRuntimeError::new_err("Error: Vertex not in group\nextra context")
+            ));
+            assert!(!is_vertex_not_in_group(
+                py,
+                &PyRuntimeError::new_err("another Blender failure")
+            ));
+            assert!(!is_vertex_not_in_group(
+                py,
+                &PyValueError::new_err(VERTEX_NOT_IN_GROUP)
+            ));
+        })
+        .expect("initialized test interpreter should be attachable");
     }
 }

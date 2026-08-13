@@ -21,90 +21,119 @@
 //! use blr::prelude::*;
 //! use blr::{GeometryNodeTree, NodeCombineBundle, SocketItemType, StructureType};
 //!
-//! pyo3::Python::initialize();
-//! pyo3::Python::attach(|py| -> BlResult<()> {
-//!     let _blend = BlendProject::empty(py)?;
-//!     let tree = GeometryNodeTree::new(py, "Bundles")?;
-//!     let combine = tree.add_node::<NodeCombineBundle>(py)?;
-//!     let geo = combine.add_bundle_item(py, SocketItemType::Geometry, "geo")?;
-//!     geo.set_structure_type(py, &StructureType::Single.into())?;
-//!     Ok(())
-//! })
-//! .unwrap();
+//! let session = BlenderSession::initialize().unwrap();
+//! let _blend = BlendProject::empty(&session).unwrap();
+//! session
+//!     .with_python(|access| {
+//!         let tree = GeometryNodeTree::new(access, "Bundles")?;
+//!         let combine = tree.add_node::<NodeCombineBundle>(access)?;
+//!         let geo = combine.add_bundle_item(access, SocketItemType::Geometry, "geo")?;
+//!         geo.set_structure_type(access, StructureType::Single)?;
+//!         Ok(())
+//!     })
+//!     .unwrap();
 //! ```
 use super::items::{
-    items_clear, items_move, items_new, items_remove, items_remove_at, SocketItemType,
+    items_clear, items_collection, items_move, items_new, items_remove, items_remove_at, ItemKind,
+    NodeItemCollection, NodeItemKey, SocketItemType,
 };
-use crate::result::Result;
+use crate::{result::Result, runtime::SessionAccess};
 use blr_sys::bpy::types::{NodeCombineBundleMethods, NodeSeparateBundleMethods};
-use blr_sys::PyObjectBase;
-use pyo3::prelude::*;
 
 // Re-exported (publicly) so callers can name the node/item types via `blr::types::...`.
 pub use blr_sys::bpy::types::{
     GeometryNodeGetGeometryBundle, GeometryNodeSetGeometryBundle, NodeCombineBundle,
-    NodeCombineBundleItem, NodeGetBundleItem, NodeGetNestedBundlePaths, NodeJoinBundle,
-    NodeSeparateBundle, NodeSeparateBundleItem, NodeSocketBundle, NodeStoreBundleItem,
+    NodeGetBundleItem, NodeGetNestedBundlePaths, NodeJoinBundle, NodeSeparateBundle,
+    NodeSocketBundle, NodeStoreBundleItem,
 };
 
 /// Item management for [`NodeCombineBundle`] (each item = one input socket).
 pub trait NodeCombineBundleExt {
+    /// Returns the safe dynamic item collection. Its [`NodeItemCollection::get`] method yields
+    /// generation-checked [`NodeItemKey`] values rather than generated item wrappers.
+    fn bundle_items(&self, access: SessionAccess<'_, '_>) -> Result<NodeItemCollection>;
     /// Adds an item (`bundle_items.new`); the node gains a matching input socket.
     ///
-    /// The returned item is valid only until the next mutation of this collection — see [the
-    /// items module](super::items) for the validity rules.
+    /// The returned key is rejected after any mutation of this collection — see [the items
+    /// module](super::items) for the validity rules.
     fn add_bundle_item(
         &self,
-        py: Python<'_>,
+        access: SessionAccess<'_, '_>,
         socket_type: SocketItemType,
         name: &str,
-    ) -> Result<NodeCombineBundleItem>;
+    ) -> Result<NodeItemKey>;
     /// Removes `item` (`bundle_items.remove`).
-    fn remove_bundle_item(&self, py: Python<'_>, item: &NodeCombineBundleItem) -> Result<()>;
+    fn remove_bundle_item(&self, access: SessionAccess<'_, '_>, item: &NodeItemKey) -> Result<()>;
     /// Removes the item at `index` (fetches a fresh handle via `bundle_items[index]`); the
     /// handle-free removal path — see [the items module](super::items) for why this matters when
     /// no live item handle exists.
-    fn remove_bundle_item_at(&self, py: Python<'_>, index: usize) -> Result<()>;
+    fn remove_bundle_item_at(&self, access: SessionAccess<'_, '_>, index: usize) -> Result<()>;
     /// Removes all items (`bundle_items.clear`).
-    fn clear_bundle_items(&self, py: Python<'_>) -> Result<()>;
+    fn clear_bundle_items(&self, access: SessionAccess<'_, '_>) -> Result<()>;
     /// Moves the item at `from_index` to `to_index` (`bundle_items.move`).
-    fn move_bundle_item(&self, py: Python<'_>, from_index: usize, to_index: usize) -> Result<()>;
+    fn move_bundle_item(
+        &self,
+        access: SessionAccess<'_, '_>,
+        from_index: usize,
+        to_index: usize,
+    ) -> Result<()>;
 }
 
 impl<T: NodeCombineBundleMethods> NodeCombineBundleExt for T {
+    fn bundle_items(&self, access: SessionAccess<'_, '_>) -> Result<NodeItemCollection> {
+        let py = access.raw_python();
+        items_collection(
+            self.__pyo3_obj().bind(py),
+            "bundle_items",
+            ItemKind::NodeCombineBundle,
+        )
+    }
+
     fn add_bundle_item(
         &self,
-        py: Python<'_>,
+        access: SessionAccess<'_, '_>,
         socket_type: SocketItemType,
         name: &str,
-    ) -> Result<NodeCombineBundleItem> {
+    ) -> Result<NodeItemKey> {
+        let py = access.raw_python();
         items_new(
             self.__pyo3_obj().bind(py),
             py,
             "bundle_items",
             socket_type,
             name,
+            ItemKind::NodeCombineBundle,
         )
     }
 
-    fn remove_bundle_item(&self, py: Python<'_>, item: &NodeCombineBundleItem) -> Result<()> {
+    fn remove_bundle_item(&self, access: SessionAccess<'_, '_>, item: &NodeItemKey) -> Result<()> {
+        let py = access.raw_python();
         items_remove(
             self.__pyo3_obj().bind(py),
             py,
             "bundle_items",
-            item.bind(py),
+            item,
+            ItemKind::NodeCombineBundle,
         )
     }
 
-    fn remove_bundle_item_at(&self, py: Python<'_>, index: usize) -> Result<()> {
+    fn remove_bundle_item_at(&self, access: SessionAccess<'_, '_>, index: usize) -> Result<()> {
+        let py = access.raw_python();
         items_remove_at(self.__pyo3_obj().bind(py), py, "bundle_items", index)
     }
 
-    fn clear_bundle_items(&self, py: Python<'_>) -> Result<()> {
+    fn clear_bundle_items(&self, access: SessionAccess<'_, '_>) -> Result<()> {
+        let py = access.raw_python();
         items_clear(self.__pyo3_obj().bind(py), py, "bundle_items")
     }
 
-    fn move_bundle_item(&self, py: Python<'_>, from_index: usize, to_index: usize) -> Result<()> {
+    fn move_bundle_item(
+        &self,
+        access: SessionAccess<'_, '_>,
+        from_index: usize,
+        to_index: usize,
+    ) -> Result<()> {
+        let py = access.raw_python();
         items_move(
             self.__pyo3_obj().bind(py),
             py,
@@ -117,62 +146,91 @@ impl<T: NodeCombineBundleMethods> NodeCombineBundleExt for T {
 
 /// Item management for [`NodeSeparateBundle`] (each item = one output socket).
 pub trait NodeSeparateBundleExt {
+    /// Returns the safe dynamic item collection. Its [`NodeItemCollection::get`] method yields
+    /// generation-checked [`NodeItemKey`] values rather than generated item wrappers.
+    fn bundle_items(&self, access: SessionAccess<'_, '_>) -> Result<NodeItemCollection>;
     /// Adds an item (`bundle_items.new`); the node gains a matching output socket.
     ///
-    /// The returned item is valid only until the next mutation of this collection — see [the
-    /// items module](super::items) for the validity rules.
+    /// The returned key is rejected after any mutation of this collection — see [the items
+    /// module](super::items) for the validity rules.
     fn add_bundle_item(
         &self,
-        py: Python<'_>,
+        access: SessionAccess<'_, '_>,
         socket_type: SocketItemType,
         name: &str,
-    ) -> Result<NodeSeparateBundleItem>;
+    ) -> Result<NodeItemKey>;
     /// Removes `item` (`bundle_items.remove`).
-    fn remove_bundle_item(&self, py: Python<'_>, item: &NodeSeparateBundleItem) -> Result<()>;
+    fn remove_bundle_item(&self, access: SessionAccess<'_, '_>, item: &NodeItemKey) -> Result<()>;
     /// Removes the item at `index` (fetches a fresh handle via `bundle_items[index]`); the
     /// handle-free removal path — see [the items module](super::items) for why this matters when
     /// no live item handle exists.
-    fn remove_bundle_item_at(&self, py: Python<'_>, index: usize) -> Result<()>;
+    fn remove_bundle_item_at(&self, access: SessionAccess<'_, '_>, index: usize) -> Result<()>;
     /// Removes all items (`bundle_items.clear`).
-    fn clear_bundle_items(&self, py: Python<'_>) -> Result<()>;
+    fn clear_bundle_items(&self, access: SessionAccess<'_, '_>) -> Result<()>;
     /// Moves the item at `from_index` to `to_index` (`bundle_items.move`).
-    fn move_bundle_item(&self, py: Python<'_>, from_index: usize, to_index: usize) -> Result<()>;
+    fn move_bundle_item(
+        &self,
+        access: SessionAccess<'_, '_>,
+        from_index: usize,
+        to_index: usize,
+    ) -> Result<()>;
 }
 
 impl<T: NodeSeparateBundleMethods> NodeSeparateBundleExt for T {
+    fn bundle_items(&self, access: SessionAccess<'_, '_>) -> Result<NodeItemCollection> {
+        let py = access.raw_python();
+        items_collection(
+            self.__pyo3_obj().bind(py),
+            "bundle_items",
+            ItemKind::NodeSeparateBundle,
+        )
+    }
+
     fn add_bundle_item(
         &self,
-        py: Python<'_>,
+        access: SessionAccess<'_, '_>,
         socket_type: SocketItemType,
         name: &str,
-    ) -> Result<NodeSeparateBundleItem> {
+    ) -> Result<NodeItemKey> {
+        let py = access.raw_python();
         items_new(
             self.__pyo3_obj().bind(py),
             py,
             "bundle_items",
             socket_type,
             name,
+            ItemKind::NodeSeparateBundle,
         )
     }
 
-    fn remove_bundle_item(&self, py: Python<'_>, item: &NodeSeparateBundleItem) -> Result<()> {
+    fn remove_bundle_item(&self, access: SessionAccess<'_, '_>, item: &NodeItemKey) -> Result<()> {
+        let py = access.raw_python();
         items_remove(
             self.__pyo3_obj().bind(py),
             py,
             "bundle_items",
-            item.bind(py),
+            item,
+            ItemKind::NodeSeparateBundle,
         )
     }
 
-    fn remove_bundle_item_at(&self, py: Python<'_>, index: usize) -> Result<()> {
+    fn remove_bundle_item_at(&self, access: SessionAccess<'_, '_>, index: usize) -> Result<()> {
+        let py = access.raw_python();
         items_remove_at(self.__pyo3_obj().bind(py), py, "bundle_items", index)
     }
 
-    fn clear_bundle_items(&self, py: Python<'_>) -> Result<()> {
+    fn clear_bundle_items(&self, access: SessionAccess<'_, '_>) -> Result<()> {
+        let py = access.raw_python();
         items_clear(self.__pyo3_obj().bind(py), py, "bundle_items")
     }
 
-    fn move_bundle_item(&self, py: Python<'_>, from_index: usize, to_index: usize) -> Result<()> {
+    fn move_bundle_item(
+        &self,
+        access: SessionAccess<'_, '_>,
+        from_index: usize,
+        to_index: usize,
+    ) -> Result<()> {
+        let py = access.raw_python();
         items_move(
             self.__pyo3_obj().bind(py),
             py,

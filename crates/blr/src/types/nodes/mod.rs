@@ -22,32 +22,39 @@
 //! use blr::prelude::*;
 //! use blr::{GeometryNodeTree, NodeSocketFloat, Object};
 //!
-//! // Blender's CPython is static-only; start the embedded interpreter explicitly.
-//! pyo3::Python::initialize();
-//! pyo3::Python::attach(|py| -> BlResult<()> {
-//!     let _project = BlendProject::empty(py)?;
-//!     let cube = Object::new_mesh_primitive_cube(
-//!         py, 1.0, true, [0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [1.0, 1.0, 1.0],
-//!     )?;
+//! let session = BlenderSession::initialize().unwrap();
+//! let _project = BlendProject::empty(&session).unwrap();
+//! session
+//!     .with_python(|access| {
+//!         let cube = Object::new_mesh_primitive_cube(
+//!             access,
+//!             1.0,
+//!             true,
+//!             [0.0, 0.0, 0.0],
+//!             [0.0, 0.0, 0.0],
+//!             [1.0, 1.0, 1.0],
+//!         )?;
 //!
-//!     let tree = GeometryNodeTree::new(py, "Extrude")?;
-//!     let iface = tree.interface(py)?.expect("a new node tree has an interface");
-//!     iface.add_geometry_io(py)?;
-//!     iface.add_input::<NodeSocketFloat>(py, "Scale")?;
+//!         let tree = GeometryNodeTree::new(access, "Extrude")?;
+//!         // The interface accessor is an explicit generated-layer operation.
+//!         let py = access.raw_python();
+//!         let iface = tree.interface(py)?.expect("a new node tree has an interface");
+//!         iface.add_geometry_io(access)?;
+//!         iface.add_input::<NodeSocketFloat>(access, "Scale")?;
 //!
-//!     let group_in = tree.add_node::<NodeGroupInput>(py)?;
-//!     let group_out = tree.add_node::<NodeGroupOutput>(py)?;
-//!     let extrude = tree.add_node::<GeometryNodeExtrudeMesh>(py)?;
-//!     tree.link(py, &group_in, "Geometry", &extrude, "Mesh")?;
-//!     tree.link(py, &group_in, "Scale", &extrude, "Offset Scale")?;
-//!     tree.link(py, &extrude, "Mesh", &group_out, "Geometry")?;
-//!     extrude.set_input(py, "Individual", false)?;
+//!         let group_in = tree.add_node::<NodeGroupInput>(access)?;
+//!         let group_out = tree.add_node::<NodeGroupOutput>(access)?;
+//!         let extrude = tree.add_node::<GeometryNodeExtrudeMesh>(access)?;
+//!         tree.link(access, &group_in, "Geometry", &extrude, "Mesh")?;
+//!         tree.link(access, &group_in, "Scale", &extrude, "Offset Scale")?;
+//!         tree.link(access, &extrude, "Mesh", &group_out, "Geometry")?;
+//!         extrude.set_input(access, "Individual", false)?;
 //!
-//!     let modifier = cube.add_geometry_nodes(py, &tree)?;
-//!     modifier.set_input(py, "Scale", 3.0)?;
-//!     Ok(())
-//! })
-//! .unwrap();
+//!         let modifier = cube.add_geometry_nodes(access, &tree)?;
+//!         modifier.set_input(access, "Scale", 3.0)?;
+//!         Ok(())
+//!     })
+//!     .unwrap();
 //! ```
 pub mod bundle;
 pub mod closure;
@@ -69,23 +76,20 @@ pub use blr_sys::bpy::types::{
 };
 pub use bundle::{
     GeometryNodeGetGeometryBundle, GeometryNodeSetGeometryBundle, NodeCombineBundle,
-    NodeCombineBundleExt, NodeCombineBundleItem, NodeGetBundleItem, NodeGetNestedBundlePaths,
-    NodeJoinBundle, NodeSeparateBundle, NodeSeparateBundleExt, NodeSeparateBundleItem,
-    NodeSocketBundle, NodeStoreBundleItem,
+    NodeCombineBundleExt, NodeGetBundleItem, NodeGetNestedBundlePaths, NodeJoinBundle,
+    NodeSeparateBundle, NodeSeparateBundleExt, NodeSocketBundle, NodeStoreBundleItem,
 };
 pub use closure::{
-    GeometryNodeClosureToList, GeometryNodeClosureToListExt, GeometryNodeClosureToListItem,
-    NodeClosureInput, NodeClosureInputExt, NodeClosureInputItem, NodeClosureOutput,
-    NodeClosureOutputExt, NodeClosureOutputItem, NodeEvaluateClosure, NodeEvaluateClosureExt,
-    NodeEvaluateClosureInputItem, NodeEvaluateClosureOutputItem, NodeSocketClosure,
-    NodeTreeClosureExt,
+    GeometryNodeClosureToList, GeometryNodeClosureToListExt, NodeClosureInput, NodeClosureInputExt,
+    NodeClosureOutput, NodeClosureOutputExt, NodeEvaluateClosure, NodeEvaluateClosureExt,
+    NodeSocketClosure, NodeTreeClosureExt,
 };
 pub use group::NodeGroupInstance;
 pub use interface::{
     NodeTreeInterfaceExt, NodeTreeInterfaceSocketExt, NodeTreeInterfaceSocket_attribute_domain,
     NodeTreeInterfaceSocket_default_input,
 };
-pub use items::{SocketItemType, StructureType};
+pub use items::{NodeItemCollection, NodeItemKey, SocketItemType, StructureType};
 pub use modifier::{
     NodesModifierBake_bake_mode, NodesModifierBake_bake_target, NodesModifierExt,
     NodesModifier_bake_target,
@@ -93,12 +97,11 @@ pub use modifier::{
 pub use node::NodeExt;
 pub use repeat::{
     GeometryNodeRepeatInput, GeometryNodeRepeatInputExt, GeometryNodeRepeatOutput,
-    GeometryNodeRepeatOutputExt, NodeTreeRepeatExt, RepeatItem,
+    GeometryNodeRepeatOutputExt, NodeTreeRepeatExt,
 };
 pub use simulation::{
     GeometryNodeSimulationInput, GeometryNodeSimulationInputExt, GeometryNodeSimulationOutput,
-    GeometryNodeSimulationOutputExt, NodeTreeSimulationExt, SimulationStateItem,
-    SimulationStateItem_attribute_domain,
+    GeometryNodeSimulationOutputExt, NodeTreeSimulationExt, SimulationStateItem_attribute_domain,
 };
 pub use tree::{NodeTreeExt, NodeTreeNewExt};
 

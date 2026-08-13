@@ -3,12 +3,15 @@ use blr_sys::bpy::types::{
     FieldSettings, FieldSettingsMethods, FieldSettings_shape, FieldSettings_type, Object,
 };
 use blr_sys::PyObjectBase;
-use pyo3::{intern, prelude::*, types::PyDict};
+use pyo3::{
+    intern,
+    types::{PyAnyMethods, PyDict},
+};
 
 use crate::types::objects::object::ObjectExt;
 use crate::types::temp_override::TempOverride;
-use crate::utils::pyx::single_object_override;
-use crate::{bpy, error::BlError, result::Result};
+use crate::utils::pyx::{finish_with_cleanup, single_object_override};
+use crate::{bpy, error::BlError, result::Result, runtime::SessionAccess};
 
 /// Common force-field settings, applied by [`crate::ObjectPhysicsExt::set_force_field`].
 #[derive(Clone, Debug)]
@@ -100,7 +103,12 @@ impl ForceFieldSpec {
     }
 }
 
-fn apply_field(field: &FieldSettings, py: Python, spec: &ForceFieldSpec) -> Result<()> {
+fn apply_field(
+    field: &FieldSettings,
+    access: SessionAccess<'_, '_>,
+    spec: &ForceFieldSpec,
+) -> Result<()> {
+    let py = access.raw_python();
     field.set_type(py, &spec.kind)?;
     field.set_strength(py, spec.strength)?;
     field.set_flow(py, spec.flow)?;
@@ -113,7 +121,11 @@ fn apply_field(field: &FieldSettings, py: Python, spec: &ForceFieldSpec) -> Resu
     Ok(())
 }
 
-pub(crate) fn force_field(object: &Object, py: Python) -> Result<Option<FieldSettings>> {
+pub(crate) fn force_field(
+    object: &Object,
+    access: SessionAccess<'_, '_>,
+) -> Result<Option<FieldSettings>> {
+    let py = access.raw_python();
     let value = object.bind(py).getattr(intern!(py, "field"))?;
     if value.is_none() {
         return Ok(None);
@@ -123,24 +135,28 @@ pub(crate) fn force_field(object: &Object, py: Python) -> Result<Option<FieldSet
 
 pub(crate) fn set_force_field(
     object: &Object,
-    py: Python,
+    access: SessionAccess<'_, '_>,
     spec: &ForceFieldSpec,
 ) -> Result<FieldSettings> {
-    if force_field(object, py)?.is_none() {
-        object.set_active(py)?;
+    let py = access.raw_python();
+    if force_field(object, access)?.is_none() {
+        object.set_active(access)?;
         let bound = object.bind(py);
         let overrides = single_object_override(py, bound.as_any())?;
-        let _guard = TempOverride::new(py, &overrides)?;
-        bpy::ops_call(py, "object", "forcefield_toggle", &PyDict::new(py))?;
+        let mut guard = TempOverride::new(access, &overrides)?;
+        let primary =
+            bpy::ops_call(py, "object", "forcefield_toggle", &PyDict::new(py)).map(|_| ());
+        finish_with_cleanup(primary, guard.close(access))?;
     }
-    let field = force_field(object, py)?
+    let field = force_field(object, access)?
         .ok_or_else(|| BlError::ValueError("could not enable a force field".to_string()))?;
-    apply_field(&field, py, spec)?;
+    apply_field(&field, access, spec)?;
     Ok(field)
 }
 
-pub(crate) fn clear_force_field(object: &Object, py: Python) -> Result<()> {
-    if let Some(field) = force_field(object, py)? {
+pub(crate) fn clear_force_field(object: &Object, access: SessionAccess<'_, '_>) -> Result<()> {
+    let py = access.raw_python();
+    if let Some(field) = force_field(object, access)? {
         field.set_type(py, &FieldSettings_type::None)?;
     }
     Ok(())

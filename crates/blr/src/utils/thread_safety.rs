@@ -1,13 +1,22 @@
 //! Thread-safety enforcement for the `bpy` interpreter.
-use std::sync::Mutex;
+use std::{sync::Mutex, thread::ThreadId};
 
 /// Static that indicates the thread in which the Python API of Blender is instantiated.
 static BPY_THREAD_ID: Mutex<Option<std::thread::ThreadId>> = Mutex::new(None);
 
+fn owner_guard() -> std::sync::MutexGuard<'static, Option<ThreadId>> {
+    // A poisoned owner mutex must not make the next runtime call panic. The owner value is
+    // process-lifetime state, so recovering the guard is safe and deliberately does not clear it.
+    match BPY_THREAD_ID.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    }
+}
+
 /// Returns the thread in which the Python API of Blender is instantiated.
 /// Returns `None` if the Python API of Blender has not been instantiated yet.
 pub fn bpy_thread_id() -> Option<std::thread::ThreadId> {
-    *BPY_THREAD_ID.lock().unwrap()
+    *owner_guard()
 }
 
 /// Returns true if the current thread is the thread in which the Python API of Blender is instantiated
@@ -18,22 +27,34 @@ pub fn is_current_thread_bpy_safe() -> bool {
     bpy_thread_id().is_none_or(|bpy_thread_id| std::thread::current().id() == bpy_thread_id)
 }
 
-/// Ensures the Python API of Blender is only ever instantiated from a single thread.
-pub(crate) fn ensure_thread_safety() -> crate::result::Result<()> {
-    let mut bpy_thread_id = BPY_THREAD_ID.lock().unwrap();
-    match *bpy_thread_id {
-        Some(current_thread_id) => {
-            if current_thread_id != std::thread::current().id() {
+/// Claims the process-lifetime Blender owner thread, or checks that it is unchanged.
+pub(crate) fn claim_owner() -> crate::result::Result<ThreadId> {
+    let current_thread_id = std::thread::current().id();
+    let mut owner = owner_guard();
+    match *owner {
+        Some(registered_thread_id) => {
+            if registered_thread_id != current_thread_id {
                 return Err(crate::error::BlError::ValueError(
-                    "Cannot re-instantiate the Python API of Blender in a new thread after it has been \
-                     instantiated in a different thread."
+                    "Cannot use the Python API of Blender from a thread other than its owner."
                         .to_string(),
                 ));
             }
         }
         None => {
-            *bpy_thread_id = Some(std::thread::current().id());
+            *owner = Some(current_thread_id);
         }
+    }
+
+    Ok(current_thread_id)
+}
+
+/// Checks a known owner without touching Python or Blender.
+pub(crate) fn ensure_current_thread(owner: ThreadId) -> crate::result::Result<()> {
+    let current_thread_id = std::thread::current().id();
+    if current_thread_id != owner {
+        return Err(crate::error::BlError::ValueError(
+            "Cannot use the Python API of Blender from a thread other than its owner.".to_string(),
+        ));
     }
 
     Ok(())
@@ -46,17 +67,28 @@ mod tests {
     #[test]
     fn guard_binds_to_first_thread_and_rejects_others() {
         // First call binds the current thread and succeeds.
-        assert!(ensure_thread_safety().is_ok());
+        let owner = claim_owner().expect("current thread should claim the owner");
+        assert_eq!(owner, std::thread::current().id());
         // Same thread stays safe and idempotent.
         assert!(is_current_thread_bpy_safe());
-        assert!(ensure_thread_safety().is_ok());
+        assert!(claim_owner().is_ok());
 
         // A different thread is rejected.
-        let handle = std::thread::spawn(|| (is_current_thread_bpy_safe(), ensure_thread_safety()));
-        let (safe_on_other, result_on_other) = handle.join().unwrap();
+        let handle = std::thread::spawn(move || {
+            (
+                is_current_thread_bpy_safe(),
+                claim_owner(),
+                ensure_current_thread(owner),
+            )
+        });
+        let (safe_on_other, result_on_other, explicit_result_on_other) = handle.join().unwrap();
         assert!(!safe_on_other);
         assert!(matches!(
             result_on_other,
+            Err(crate::error::BlError::ValueError(_))
+        ));
+        assert!(matches!(
+            explicit_result_on_other,
             Err(crate::error::BlError::ValueError(_))
         ));
     }

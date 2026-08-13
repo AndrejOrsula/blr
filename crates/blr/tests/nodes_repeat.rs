@@ -18,77 +18,118 @@ mod tests {
     fn repeat_zone_items() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
-            let _blend = BlendProject::empty(py)?;
-            let tree = GeometryNodeTree::new(py, "RepeatZone")?;
+            let session = BlenderSession::from_attached(py)?;
+            let _blend = BlendProject::empty(&session)?;
+            let access = session.access(py)?;
+            let tree = GeometryNodeTree::new(access, "RepeatZone")?;
 
             // Zone pairing + typed round-trip back to the output node.
-            let (repeat_in, repeat_out) = tree.add_repeat_zone(py)?;
-            let paired = repeat_in.paired_output_node(py)?;
+            let (repeat_in, repeat_out) = tree.add_repeat_zone(access)?;
+            let paired = repeat_in.paired_output_node(access)?;
             assert_eq!(paired.name(py)?, repeat_out.name(py)?);
 
             // Blender creates the repeat output node WITH a default "Geometry" repeat item
             // (probe-verified on 5.2.0 final) — adding another "Geometry" would dedup to
             // "Geometry.001". Read the default back through the shared vocabulary instead.
-            assert_eq!(repeat_out.repeat_items(py)?.len(py)?, 1);
+            assert_eq!(repeat_out.repeat_items(access)?.len(access)?, 1);
             let geo = repeat_out
-                .repeat_items(py)?
-                .get(py, 0)?
+                .repeat_items(access)?
+                .get(access, 0)?
                 .expect("default repeat item present after zone creation");
-            assert_eq!(
-                SocketItemType::from(geo.socket_type(py)?),
-                SocketItemType::Geometry
-            );
-            assert_eq!(geo.name(py)?, "Geometry");
+            assert_eq!(geo.socket_type(access)?, SocketItemType::Geometry);
+            assert_eq!(geo.name(access)?, "Geometry");
 
             // Item-handle validity: `geo` must not be read past this mutation; `fac` is read
             // IMMEDIATELY after its add.
-            let fac = repeat_out.add_repeat_item(py, SocketItemType::Float, "Fac")?;
-            assert_eq!(
-                SocketItemType::from(fac.socket_type(py)?),
-                SocketItemType::Float
-            );
+            let fac = repeat_out.add_repeat_item(access, SocketItemType::Float, "Fac")?;
+            assert_eq!(fac.socket_type(access)?, SocketItemType::Float);
 
             // `fac` must not be read past this mutation; `dir` is read immediately.
-            let dir = repeat_out.add_repeat_item(py, SocketItemType::Vector, "Dir")?;
-            assert_eq!(
-                SocketItemType::from(dir.socket_type(py)?),
-                SocketItemType::Vector
-            );
-            assert_eq!(repeat_out.repeat_items(py)?.len(py)?, 3);
+            let dir = repeat_out.add_repeat_item(access, SocketItemType::Vector, "Dir")?;
+            assert_eq!(dir.socket_type(access)?, SocketItemType::Vector);
+            assert_eq!(repeat_out.repeat_items(access)?.len(access)?, 3);
 
             // The loop count is the fixed `Iterations` input socket on the input node, which also
             // exposes the current `Iteration` index as an output socket.
-            repeat_in.input(py, "Iterations")?;
-            repeat_in.output(py, "Iteration")?;
+            repeat_in.input(access, "Iterations")?;
+            repeat_in.output(access, "Iteration")?;
 
             // Repeat items materialize as sockets on BOTH zone nodes — the default item's
             // "Geometry" sockets and the added items' "Fac"/"Dir" sockets alike.
-            repeat_in.input(py, "Geometry")?;
-            repeat_out.output(py, "Geometry")?;
-            repeat_in.input(py, "Fac")?;
-            repeat_out.output(py, "Fac")?;
-            repeat_in.input(py, "Dir")?;
-            repeat_out.output(py, "Dir")?;
+            repeat_in.input(access, "Geometry")?;
+            repeat_out.output(access, "Geometry")?;
+            repeat_in.input(access, "Fac")?;
+            repeat_out.output(access, "Fac")?;
+            repeat_in.input(access, "Dir")?;
+            repeat_out.output(access, "Dir")?;
 
             // move: "Dir" (index 2) to index 0; re-fetch before reading.
-            repeat_out.move_repeat_item(py, 2, 0)?;
+            repeat_out.move_repeat_item(access, 2, 0)?;
             let first = repeat_out
-                .repeat_items(py)?
-                .get(py, 0)?
+                .repeat_items(access)?
+                .get(access, 0)?
                 .expect("index 0 present after move");
-            assert_eq!(first.name(py)?, "Dir");
+            assert_eq!(first.name(access)?, "Dir");
 
             // Handle-free removal, then by-handle removal with a fresh fetch, then clear.
-            repeat_out.remove_repeat_item_at(py, 0)?;
-            assert_eq!(repeat_out.repeat_items(py)?.len(py)?, 2);
+            repeat_out.remove_repeat_item_at(access, 0)?;
+            assert_eq!(repeat_out.repeat_items(access)?.len(access)?, 2);
             let fresh = repeat_out
-                .repeat_items(py)?
-                .get(py, 0)?
+                .repeat_items(access)?
+                .get(access, 0)?
                 .expect("index 0 present after remove_repeat_item_at");
-            repeat_out.remove_repeat_item(py, &fresh)?;
-            assert_eq!(repeat_out.repeat_items(py)?.len(py)?, 1);
-            repeat_out.clear_repeat_items(py)?;
-            assert_eq!(repeat_out.repeat_items(py)?.len(py)?, 0);
+            repeat_out.remove_repeat_item(access, &fresh)?;
+            assert_eq!(repeat_out.repeat_items(access)?.len(access)?, 1);
+            repeat_out.clear_repeat_items(access)?;
+            assert_eq!(repeat_out.repeat_items(access)?.len(access)?, 0);
+            Ok(())
+        })
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run alone in an isolated Blender process"]
+    fn stale_repeat_item_keys_are_rejected_before_item_access() -> BlResult<()> {
+        Python::initialize();
+        Python::attach(|py| -> BlResult<()> {
+            let session = BlenderSession::from_attached(py)?;
+            let _blend = BlendProject::empty(&session)?;
+            let access = session.access(py)?;
+            let tree = GeometryNodeTree::new(access, "StaleRepeatKeys")?;
+            let (_, repeat_out) = tree.add_repeat_zone(access)?;
+
+            let stale_after_add =
+                repeat_out.add_repeat_item(access, SocketItemType::Float, "first")?;
+            repeat_out.add_repeat_item(access, SocketItemType::Float, "second")?;
+            assert!(stale_after_add.name(access).is_err());
+
+            let before_remove = repeat_out
+                .repeat_items(access)?
+                .get(access, 0)?
+                .expect("item exists before remove");
+            repeat_out.remove_repeat_item_at(access, 0)?;
+            assert!(before_remove.name(access).is_err());
+
+            let before_clear =
+                repeat_out.add_repeat_item(access, SocketItemType::Boolean, "clear")?;
+            repeat_out.clear_repeat_items(access)?;
+            assert!(before_clear.name(access).is_err());
+
+            repeat_out.add_repeat_item(access, SocketItemType::Float, "left")?;
+            repeat_out.add_repeat_item(access, SocketItemType::Float, "right")?;
+            let before_move = repeat_out
+                .repeat_items(access)?
+                .get(access, 0)?
+                .expect("item exists before move");
+            repeat_out.move_repeat_item(access, 0, 1)?;
+            assert!(before_move.name(access).is_err());
+
+            let (_, independent_out) = tree.add_repeat_zone(access)?;
+            let current = repeat_out
+                .repeat_items(access)?
+                .get(access, 0)?
+                .expect("repeat item exists");
+            independent_out.add_repeat_item(access, SocketItemType::Vector, "other")?;
+            assert!(current.name(access).is_ok());
             Ok(())
         })
     }
@@ -98,9 +139,11 @@ mod tests {
     fn repeat_zone_end_to_end() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
-            let _blend = BlendProject::empty(py)?;
+            let session = BlenderSession::from_attached(py)?;
+            let _blend = BlendProject::empty(&session)?;
+            let access = session.access(py)?;
             let cube = Object::new_mesh_primitive_cube(
-                py,
+                access,
                 2.0,
                 true,
                 [0.0, 0.0, 0.0],
@@ -111,41 +154,41 @@ mod tests {
             // Baseline: the cube's own max-Z before any geometry-nodes modifier is attached.
             let baseline_depsgraph = blr::bpy::evaluated_depsgraph_get(py)?;
             let baseline_max_z =
-                cube.with_evaluated_mesh(py, &baseline_depsgraph, false, |py, mesh| {
+                cube.with_evaluated_mesh(access, &baseline_depsgraph, false, |access, mesh| {
                     Ok(mesh
-                        .positions(py)?
+                        .positions(access)?
                         .iter()
                         .map(|p| p[2])
                         .fold(f32::NEG_INFINITY, f32::max))
                 })?;
 
-            let tree = GeometryNodeTree::new(py, "RepeatZoneE2E")?;
+            let tree = GeometryNodeTree::new(access, "RepeatZoneE2E")?;
             let iface = tree.interface(py)?.expect("node tree interface");
-            iface.add_geometry_io(py)?;
-            let group_in = tree.add_node::<NodeGroupInput>(py)?;
-            let group_out = tree.add_node::<NodeGroupOutput>(py)?;
+            iface.add_geometry_io(access)?;
+            let group_in = tree.add_node::<NodeGroupInput>(access)?;
+            let group_out = tree.add_node::<NodeGroupOutput>(access)?;
 
             // Repeat zone whose body offsets positions by +0.5 in Z per iteration; the zone's
             // default "Geometry" repeat item carries the geometry through the loop. Unlike a
             // simulation zone, a repeat zone runs all iterations at a single evaluation (no frame
             // stepping).
-            let (repeat_in, repeat_out) = tree.add_repeat_zone(py)?;
-            repeat_in.set_input(py, "Iterations", 4_i64)?;
-            let set_pos = tree.add_node::<GeometryNodeSetPosition>(py)?;
-            set_pos.set_input(py, "Offset", [0.0, 0.0, 0.5])?;
-            tree.link(py, &group_in, "Geometry", &repeat_in, "Geometry")?;
-            tree.link(py, &repeat_in, "Geometry", &set_pos, "Geometry")?;
-            tree.link(py, &set_pos, "Geometry", &repeat_out, "Geometry")?;
-            tree.link(py, &repeat_out, "Geometry", &group_out, "Geometry")?;
+            let (repeat_in, repeat_out) = tree.add_repeat_zone(access)?;
+            repeat_in.set_input(access, "Iterations", 4_i64)?;
+            let set_pos = tree.add_node::<GeometryNodeSetPosition>(access)?;
+            set_pos.set_input(access, "Offset", [0.0, 0.0, 0.5])?;
+            tree.link(access, &group_in, "Geometry", &repeat_in, "Geometry")?;
+            tree.link(access, &repeat_in, "Geometry", &set_pos, "Geometry")?;
+            tree.link(access, &set_pos, "Geometry", &repeat_out, "Geometry")?;
+            tree.link(access, &repeat_out, "Geometry", &group_out, "Geometry")?;
 
-            cube.add_geometry_nodes(py, &tree)?;
+            cube.add_geometry_nodes(access, &tree)?;
 
             // Single evaluated readback: four iterations of +0.5 Z should reach the mesh, so the
             // evaluated max-Z equals baseline + 4 * 0.5 exactly.
             let depsgraph = blr::bpy::evaluated_depsgraph_get(py)?;
-            let max_z = cube.with_evaluated_mesh(py, &depsgraph, false, |py, mesh| {
+            let max_z = cube.with_evaluated_mesh(access, &depsgraph, false, |access, mesh| {
                 Ok(mesh
-                    .positions(py)?
+                    .positions(access)?
                     .iter()
                     .map(|p| p[2])
                     .fold(f32::NEG_INFINITY, f32::max))

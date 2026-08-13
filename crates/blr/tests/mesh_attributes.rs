@@ -13,11 +13,13 @@ mod tests {
     fn mesh_attributes_round_trip() {
         Python::initialize();
         Python::attach(|py| {
-            let _blend = BlendProject::empty(py).expect("factory reset");
+            let session = BlenderSession::from_attached(py).expect("session");
+            let _blend = BlendProject::empty(&session).expect("factory reset");
+            let access = session.access(py).expect("access");
             let _cube =
-                Object::new_mesh_primitive_cube(py, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])
+                Object::new_mesh_primitive_cube(access, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])
                     .expect("cube");
-            let mesh = Mesh::from_active(py).expect("active mesh");
+            let mesh = Mesh::from_active(access).expect("active mesh");
 
             let n_verts = mesh
                 .bind(py)
@@ -41,7 +43,7 @@ mod tests {
             // Float attribute on POINT, then read a value back.
             let temps: Vec<f32> = (0..n_verts).map(|i| i as f32 * 0.5).collect();
             let float_attr = mesh
-                .set_float_attribute(py, "temp", Attribute_domain::Point, &temps)
+                .set_float_attribute(access, "temp", Attribute_domain::Point, &temps)
                 .expect("set float");
             assert_eq!(
                 float_attr
@@ -67,13 +69,13 @@ mod tests {
 
             // Vector attribute on POINT.
             let vecs: Vec<[f32; 3]> = (0..n_verts).map(|i| [i as f32, 0.0, 0.0]).collect();
-            mesh.set_vector_attribute(py, "vel", Attribute_domain::Point, &vecs)
+            mesh.set_vector_attribute(access, "vel", Attribute_domain::Point, &vecs)
                 .expect("set vector");
 
             // Color attribute on CORNER — must become the active color.
             let cols: Vec<[f32; 4]> = vec![[1.0, 0.0, 0.0, 1.0]; n_loops];
             let col_attr = mesh
-                .set_color_attribute(py, "Col", Attribute_domain::Corner, &cols)
+                .set_color_attribute(access, "Col", Attribute_domain::Corner, &cols)
                 .expect("set color");
             let active_name: String = mesh
                 .bind(py)
@@ -98,7 +100,7 @@ mod tests {
 
             // UV map — must appear in uv_layers and become the active render UV.
             let uvs: Vec<[f32; 2]> = vec![[0.25, 0.75]; n_loops];
-            mesh.set_uv_map(py, "UVMap", &uvs).expect("set uv");
+            mesh.set_uv_map(access, "UVMap", &uvs).expect("set uv");
             let render_uv: String = mesh
                 .bind(py)
                 .getattr(intern!(py, "uv_layers"))
@@ -114,7 +116,7 @@ mod tests {
             // A second, previously-absent UV map exercises the create branch (uv_layers.new)
             // and must become the sole active-render UV (active_render is exclusive).
             let uvs2: Vec<[f32; 2]> = vec![[0.1, 0.2]; n_loops];
-            mesh.set_uv_map(py, "Secondary", &uvs2)
+            mesh.set_uv_map(access, "Secondary", &uvs2)
                 .expect("set second uv");
             let uv_layers = mesh.bind(py).getattr(intern!(py, "uv_layers")).unwrap();
             let secondary_render: bool = uv_layers
@@ -143,18 +145,19 @@ mod tests {
             // Generic create + idempotent remove.
             let _ids = mesh
                 .add_attribute(
-                    py,
+                    access,
                     "fid",
                     blr::Attribute_data_type::Int,
                     Attribute_domain::Face,
                 )
                 .expect("create");
-            assert!(mesh.remove_attribute(py, "fid").expect("remove"));
-            assert!(!mesh.remove_attribute(py, "fid").expect("remove again"));
+            assert!(mesh.remove_attribute(access, "fid").expect("remove"));
+            assert!(!mesh.remove_attribute(access, "fid").expect("remove again"));
 
             // Length mismatch -> ValueError, and the mesh is untouched (validate-before-create:
             // no "bad" attribute is left behind).
-            let bad = mesh.set_float_attribute(py, "bad", Attribute_domain::Point, &[0.0f32, 1.0]);
+            let bad =
+                mesh.set_float_attribute(access, "bad", Attribute_domain::Point, &[0.0f32, 1.0]);
             assert!(matches!(bad, Err(BlError::ValueError(_))));
             let bad_absent: bool = mesh
                 .bind(py)
@@ -169,7 +172,7 @@ mod tests {
             );
 
             // Upsert reuse -> still exactly one "temp" attribute (no ".001").
-            mesh.set_float_attribute(py, "temp", Attribute_domain::Point, &temps)
+            mesh.set_float_attribute(access, "temp", Attribute_domain::Point, &temps)
                 .expect("upsert");
             let no_dup: bool = mesh
                 .bind(py)
@@ -189,14 +192,16 @@ mod tests {
         // string-keyed lookup must agree. Backs `MeshAttributeExt::remove_attribute`.
         Python::initialize();
         Python::attach(|py| {
-            let _blend = BlendProject::empty(py).expect("factory reset");
+            let session = BlenderSession::from_attached(py).expect("session");
+            let _blend = BlendProject::empty(&session).expect("factory reset");
+            let access = session.access(py).expect("access");
             let _cube =
-                Object::new_mesh_primitive_cube(py, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])
+                Object::new_mesh_primitive_cube(access, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])
                     .expect("cube");
-            let mesh = Mesh::from_active(py).expect("active mesh");
+            let mesh = Mesh::from_active(access).expect("active mesh");
 
             mesh.add_attribute(
-                py,
+                access,
                 "fid",
                 blr::Attribute_data_type::Int,
                 Attribute_domain::Face,
@@ -232,7 +237,7 @@ mod tests {
             );
 
             // The converted helper still removes exactly the matching attribute.
-            assert!(mesh.remove_attribute(py, "fid").expect("remove"));
+            assert!(mesh.remove_attribute(access, "fid").expect("remove"));
             assert!(
                 mesh.attributes(py)
                     .expect("attributes collection")
@@ -241,7 +246,7 @@ mod tests {
                     .is_none(),
                 "fid must be gone after remove_attribute"
             );
-            assert!(!mesh.remove_attribute(py, "fid").expect("remove again"));
+            assert!(!mesh.remove_attribute(access, "fid").expect("remove again"));
         });
     }
 }

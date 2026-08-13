@@ -3,7 +3,7 @@
 //! Thin extension traits for the multi-step operations (create a data-block, build splines, make a
 //! scene object); scalar properties come from the generated `CurveMethods`/`TextCurveMethods`
 //! traits, so bring those into scope (e.g. via the prelude) to set `bevel_depth`, `body`, etc.
-use crate::{error::BlError, result::Result};
+use crate::{error::BlError, result::Result, runtime::SessionAccess};
 use blr_sys::bpy::types::Object;
 use blr_sys::PyObjectBase;
 use pyo3::{intern, prelude::*};
@@ -25,7 +25,12 @@ pub struct BezierPoint {
 
 /// Creates a new object wrapping `data` (any data-block) and links it into the active scene's
 /// collection (`bpy.data.objects.new(name, data)` + `scene.collection.objects.link(obj)`).
-fn object_from_data<'py>(py: Python<'py>, data: &Bound<'py, PyAny>, name: &str) -> Result<Object> {
+fn object_from_data<'py>(
+    access: SessionAccess<'_, 'py>,
+    data: &Bound<'py, PyAny>,
+    name: &str,
+) -> Result<Object> {
+    let py = access.raw_python();
     let bpy = py.import(intern!(py, "bpy"))?;
     let object: Object = bpy
         .getattr(intern!(py, "data"))?
@@ -46,15 +51,25 @@ fn object_from_data<'py>(py: Python<'py>, data: &Bound<'py, PyAny>, name: &str) 
 /// from the generated `CurveMethods` trait, not from here.
 pub trait CurveExt: Sized {
     /// Creates a new, empty curve data-block (`bpy.data.curves.new(name, 'CURVE')`).
-    fn new(py: Python, name: &str) -> Result<Self>;
+    fn new(access: SessionAccess<'_, '_>, name: &str) -> Result<Self>;
     /// Adds a POLY spline through `points` (each a 3D coordinate; stored as 4D with weight 1.0).
-    fn add_poly_spline(&self, py: Python, points: &[[f64; 3]], cyclic: bool) -> Result<()>;
+    fn add_poly_spline(
+        &self,
+        access: SessionAccess<'_, '_>,
+        points: &[[f64; 3]],
+        cyclic: bool,
+    ) -> Result<()>;
     /// Adds a BEZIER spline through `points` with automatically-computed smooth handles (`AUTO`).
-    fn add_bezier_spline(&self, py: Python, points: &[[f64; 3]], cyclic: bool) -> Result<()>;
+    fn add_bezier_spline(
+        &self,
+        access: SessionAccess<'_, '_>,
+        points: &[[f64; 3]],
+        cyclic: bool,
+    ) -> Result<()>;
     /// Adds a BEZIER spline with explicit `FREE` handles for every control point.
     fn add_bezier_spline_with_handles(
         &self,
-        py: Python,
+        access: SessionAccess<'_, '_>,
         points: &[BezierPoint],
         cyclic: bool,
     ) -> Result<()>;
@@ -65,7 +80,7 @@ pub trait CurveExt: Sized {
     /// control points).
     fn add_nurbs_spline(
         &self,
-        py: Python,
+        access: SessionAccess<'_, '_>,
         points: &[[f64; 3]],
         order: i32,
         cyclic: bool,
@@ -76,18 +91,19 @@ pub trait CurveExt: Sized {
     /// `endpoint`.
     fn add_nurbs_spline_with_weights(
         &self,
-        py: Python,
+        access: SessionAccess<'_, '_>,
         points: &[[f64; 4]],
         order: i32,
         cyclic: bool,
         endpoint: bool,
     ) -> Result<()>;
     /// Creates a scene object wrapping this curve and links it into the active scene (`obj.type == 'CURVE'`).
-    fn to_object(&self, py: Python, name: &str) -> Result<Object>;
+    fn to_object(&self, access: SessionAccess<'_, '_>, name: &str) -> Result<Object>;
 }
 
 impl CurveExt for Curve {
-    fn new(py: Python, name: &str) -> Result<Curve> {
+    fn new(access: SessionAccess<'_, '_>, name: &str) -> Result<Curve> {
+        let py = access.raw_python();
         Ok(py
             .import(intern!(py, "bpy"))?
             .getattr(intern!(py, "data"))?
@@ -96,7 +112,13 @@ impl CurveExt for Curve {
             .extract()?)
     }
 
-    fn add_poly_spline(&self, py: Python, points: &[[f64; 3]], cyclic: bool) -> Result<()> {
+    fn add_poly_spline(
+        &self,
+        access: SessionAccess<'_, '_>,
+        points: &[[f64; 3]],
+        cyclic: bool,
+    ) -> Result<()> {
+        let py = access.raw_python();
         if points.is_empty() {
             return Err(BlError::ValueError(
                 "cannot add a spline with no points".to_string(),
@@ -116,7 +138,13 @@ impl CurveExt for Curve {
         Ok(())
     }
 
-    fn add_bezier_spline(&self, py: Python, points: &[[f64; 3]], cyclic: bool) -> Result<()> {
+    fn add_bezier_spline(
+        &self,
+        access: SessionAccess<'_, '_>,
+        points: &[[f64; 3]],
+        cyclic: bool,
+    ) -> Result<()> {
+        let py = access.raw_python();
         if points.is_empty() {
             return Err(BlError::ValueError(
                 "cannot add a spline with no points".to_string(),
@@ -140,10 +168,11 @@ impl CurveExt for Curve {
 
     fn add_bezier_spline_with_handles(
         &self,
-        py: Python,
+        access: SessionAccess<'_, '_>,
         points: &[BezierPoint],
         cyclic: bool,
     ) -> Result<()> {
+        let py = access.raw_python();
         if points.is_empty() {
             return Err(BlError::ValueError(
                 "cannot add a spline with no points".to_string(),
@@ -169,12 +198,13 @@ impl CurveExt for Curve {
 
     fn add_nurbs_spline(
         &self,
-        py: Python,
+        access: SessionAccess<'_, '_>,
         points: &[[f64; 3]],
         order: i32,
         cyclic: bool,
         endpoint: bool,
     ) -> Result<()> {
+        let py = access.raw_python();
         if points.is_empty() {
             return Err(BlError::ValueError(
                 "cannot add a spline with no points".to_string(),
@@ -199,12 +229,13 @@ impl CurveExt for Curve {
 
     fn add_nurbs_spline_with_weights(
         &self,
-        py: Python,
+        access: SessionAccess<'_, '_>,
         points: &[[f64; 4]],
         order: i32,
         cyclic: bool,
         endpoint: bool,
     ) -> Result<()> {
+        let py = access.raw_python();
         if points.is_empty() {
             return Err(BlError::ValueError(
                 "cannot add a spline with no points".to_string(),
@@ -225,8 +256,9 @@ impl CurveExt for Curve {
         Ok(())
     }
 
-    fn to_object(&self, py: Python, name: &str) -> Result<Object> {
-        object_from_data(py, self.bind(py), name)
+    fn to_object(&self, access: SessionAccess<'_, '_>, name: &str) -> Result<Object> {
+        let py = access.raw_python();
+        object_from_data(access, self.bind(py), name)
     }
 }
 
@@ -236,13 +268,14 @@ impl CurveExt for Curve {
 /// `TextCurveMethods`/`CurveMethods` traits, not from here.
 pub trait TextCurveExt: Sized {
     /// Creates a new text-curve data-block (`bpy.data.curves.new(name, 'FONT')`).
-    fn new(py: Python, name: &str) -> Result<Self>;
+    fn new(access: SessionAccess<'_, '_>, name: &str) -> Result<Self>;
     /// Creates a scene object wrapping this text curve and links it (`obj.type == 'FONT'`).
-    fn to_object(&self, py: Python, name: &str) -> Result<Object>;
+    fn to_object(&self, access: SessionAccess<'_, '_>, name: &str) -> Result<Object>;
 }
 
 impl TextCurveExt for TextCurve {
-    fn new(py: Python, name: &str) -> Result<TextCurve> {
+    fn new(access: SessionAccess<'_, '_>, name: &str) -> Result<TextCurve> {
+        let py = access.raw_python();
         Ok(py
             .import(intern!(py, "bpy"))?
             .getattr(intern!(py, "data"))?
@@ -251,7 +284,8 @@ impl TextCurveExt for TextCurve {
             .extract()?)
     }
 
-    fn to_object(&self, py: Python, name: &str) -> Result<Object> {
-        object_from_data(py, self.bind(py), name)
+    fn to_object(&self, access: SessionAccess<'_, '_>, name: &str) -> Result<Object> {
+        let py = access.raw_python();
+        object_from_data(access, self.bind(py), name)
     }
 }

@@ -56,13 +56,13 @@ macro_rules! enum_wrap_inner_fn {
 pub(crate) use enum_wrap_inner_fn;
 
 /// Defines an operator-argument config struct and, from the *same* field list,
-/// an inherent `build_kwargs` that serializes every field into a kwargs dict.
+/// an inherent `build_arguments` that records every field as a wire-neutral value.
 ///
 /// This makes a dropped operator kwarg impossible: a field cannot exist on the
-/// struct without appearing in `build_kwargs`. Struct-level attributes (derives,
+/// struct without appearing in `build_arguments`. Struct-level attributes (derives,
 /// docs, `#[allow(...)]`) and per-field attributes (docs, `#[builder(...)]`) are
-/// preserved verbatim. Each `set_item` uses the field's `IntoPyObject`, so a
-/// field's wire encoding is decided by its type (see `AxisEnum`).
+/// preserved verbatim. The runtime adapter owns the only conversion from these
+/// domain values to a Python kwargs dictionary.
 macro_rules! operator_config {
     (
         $(#[$sattr:meta])*
@@ -82,24 +82,17 @@ macro_rules! operator_config {
         }
 
         impl $name {
-            /// Serializes every field into a Blender operator kwargs dict.
-            #[allow(dead_code)]
-            pub(crate) fn build_kwargs<'py>(
-                &self,
-                py: ::pyo3::Python<'py>,
-            ) -> $crate::result::Result<::pyo3::Bound<'py, ::pyo3::types::PyDict>> {
-                let dict = ::pyo3::types::PyDict::new(py);
+            /// Records every field as wire-neutral Blender operator arguments.
+            pub(crate) fn build_arguments(&self) -> $crate::domain::OperatorArguments {
+                #[allow(unused_mut)] // Empty operator configs still share this expansion.
+                let mut arguments = $crate::domain::OperatorArguments::new();
                 $(
-                    // Fully-qualified trait call keeps the macro self-contained: no
-                    // `use PyDictMethods` required at the call site (and no unused-import
-                    // warning if a config ever has zero fields).
-                    ::pyo3::types::PyDictMethods::set_item(
-                        &dict,
-                        ::pyo3::intern!(py, ::std::stringify!($field)),
+                    let _ = arguments.insert(
+                        ::std::stringify!($field),
                         self.$field.clone(),
-                    )?;
+                    );
                 )*
-                ::std::result::Result::Ok(dict)
+                arguments
             }
         }
     };
@@ -223,13 +216,9 @@ mod operator_config_tests {
         }
     }
 
-    // Compile-time proof the struct, its fields, and `build_kwargs` all exist;
-    // never executed. Referencing the fn item (without calling) is enough: the
-    // method cannot exist unless the macro expanded correctly, and it is not
-    // invoked because constructing kwargs needs a Python interpreter, which is
-    // unavailable in CI.
+    // Compile-time proof the struct, its fields, and `build_arguments` all exist.
     fn _proves(c: &DemoConfig) {
         let _ = (&c.flag, &c.count);
-        let _ = DemoConfig::build_kwargs;
+        let _ = DemoConfig::build_arguments;
     }
 }

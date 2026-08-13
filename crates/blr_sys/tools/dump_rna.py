@@ -8,8 +8,8 @@ headless-capable from a bpy module. Emits JSON + scale counts to drive blr_sys c
 
 Run with the python that bpy was BUILT against (the bundled lib/.../python).
 """
-import sys
 import json
+import sys
 import time
 
 out_path = sys.argv[1] if len(sys.argv) > 1 else "rna_dump.json"
@@ -27,6 +27,7 @@ try:
 except ImportError:
     try:
         import bpy.utils
+
         for p in bpy.utils.script_paths(subdir="modules"):
             if p not in sys.path:
                 sys.path.append(p)
@@ -36,7 +37,7 @@ except ImportError:
     import _rna_info
 
 print("bpy:", bpy.app.version_string, "| building RNA info ...")
-structs, funcs, ops, props = _rna_info.BuildRNAInfo()
+structs, funcs, ops, _ = _rna_info.BuildRNAInfo()
 
 
 def base_chain(s):
@@ -64,9 +65,11 @@ def prop_dump(p):
     }
     dv = getattr(p, "default_str", "")
     d["default_str"] = dv if isinstance(dv, str) else str(dv)
-    ft = getattr(p, "fixed_type", None)          # typed pointer/collection target
+    ft = getattr(p, "fixed_type", None)  # typed pointer/collection target
     d["fixed_type"] = ft.identifier if ft is not None else None
-    ct = getattr(p, "collection_type", None)     # set => collection is keyed (has own srna)
+    ct = getattr(
+        p, "collection_type", None
+    )  # set => collection is keyed (has own srna)
     d["collection_srna"] = ct.identifier if ct is not None else None
     if getattr(p, "type", None) == "enum":
         d["is_enum_flag"] = bool(getattr(p, "is_enum_flag", False))
@@ -74,7 +77,7 @@ def prop_dump(p):
     return d
 
 
-def func_dump(fn):                               # InfoFunctionRNA: args + return_values (InfoPropertyRNA)
+def func_dump(fn):  # InfoFunctionRNA: args + return_values (InfoPropertyRNA)
     return {
         "identifier": getattr(fn, "identifier", None),
         "is_classmethod": bool(getattr(fn, "is_classmethod", False)),
@@ -113,9 +116,11 @@ for _key, o in ops.items():
     ident = getattr(o, "identifier", None) or ".".join(str(x) for x in _key)
     oargs = [prop_dump(p) for p in getattr(o, "args", [])]
     op_arg_total += len(oargs)
-    ops_out[ident] = {"module": getattr(o, "module_name", None),
-                      "n_args": len(oargs),
-                      "args": oargs}
+    ops_out[ident] = {
+        "module": getattr(o, "module_name", None),
+        "n_args": len(oargs),
+        "args": oargs,
+    }
 
 # max inheritance depth + a few deepest chains (validates D4 supertrait feasibility)
 depths = sorted(((len(v["bases"]), k) for k, v in types_out.items()), reverse=True)
@@ -149,7 +154,12 @@ print("  deepest chains:", [(k, d) for d, k in depths[:5]])
 obj = types_out.get("Object")
 if obj:
     print("  Object.bases:", obj["bases"])
-    sample = [(p["identifier"], p["fixed_type"]) for p in obj["properties"] if p.get("fixed_type")][:6]
+    sample = [
+        (p["identifier"], p["fixed_type"])
+        for p in obj["properties"]
+        if p.get("fixed_type")
+    ][:6]
     print("  Object typed-pointer props (sample):", sample)
 import os
+
 print("  wrote:", out_path, "(%.1f MB)" % (os.path.getsize(out_path) / 1e6))

@@ -12,11 +12,13 @@ mod tests {
     fn pose_bones_round_trip() {
         Python::initialize();
         Python::attach(|py| {
-            let _blend = BlendProject::empty(py).expect("factory reset");
-            let armature = Object::new_armature(py, [0.0; 3], [0.0; 3]).expect("armature");
+            let session = BlenderSession::from_attached(py).expect("session");
+            let _blend = BlendProject::empty(&session).expect("factory reset");
+            let access = session.access(py).expect("access");
+            let armature = Object::new_armature(access, [0.0; 3], [0.0; 3]).expect("armature");
             armature
                 .add_bones(
-                    py,
+                    access,
                     &[BoneSpec {
                         name: "root".into(),
                         head: [0.0, 0.0, 0.0],
@@ -27,10 +29,13 @@ mod tests {
                 .expect("add bones");
 
             // Lookup + list.
-            assert_eq!(armature.pose_bones(py).expect("pose bones").len(), 1);
-            assert!(armature.pose_bone(py, "Nope").expect("missing").is_none());
+            assert_eq!(armature.pose_bones(access).expect("pose bones").len(), 1);
+            assert!(armature
+                .pose_bone(access, "Nope")
+                .expect("missing")
+                .is_none());
             let root = armature
-                .pose_bone(py, "root")
+                .pose_bone(access, "root")
                 .expect("root lookup")
                 .expect("root exists");
 
@@ -44,8 +49,8 @@ mod tests {
 
             // Rotation round-trips via the nalgebra convenience (double-cover safe).
             let q = UnitQuaternion::from_euler_angles(0.1, 0.2, 0.3);
-            root.set_rotation(py, q).expect("set rotation");
-            let read = root.rotation(py).expect("rotation");
+            root.set_rotation(access, q).expect("set rotation");
+            let read = root.rotation(access).expect("rotation");
             assert!(
                 read.angle_to(&q) < 1e-5,
                 "rotation angle diff {}",
@@ -61,7 +66,7 @@ mod tests {
                 .setattr("rotation_euler", [0.5f64, -0.3, 0.2])
                 .expect("set euler");
             let want = UnitQuaternion::from_euler_angles(0.5, -0.3, 0.2);
-            let read = root.rotation(py).expect("euler rotation");
+            let read = root.rotation(access).expect("euler rotation");
             assert!(
                 read.angle_to(&want) < 1e-5,
                 "euler-mode rotation angle diff {} (did rotation() read rotation_euler?)",
@@ -71,7 +76,7 @@ mod tests {
             // A non-XYZ Euler order is rejected rather than silently mis-read.
             bound.setattr("rotation_mode", "XZY").expect("set XZY mode");
             assert!(
-                matches!(root.rotation(py), Err(BlError::ValueError(_))),
+                matches!(root.rotation(access), Err(BlError::ValueError(_))),
                 "a non-XYZ Euler pose bone must yield BlError::ValueError"
             );
         });

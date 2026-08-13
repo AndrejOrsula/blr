@@ -12,19 +12,42 @@ mod tests {
     use blr::prelude::*;
     use blr::{
         Constraint_type, Modifier_type, Object, TrackToConstraint_track_axis,
-        TrackToConstraint_up_axis,
+        TrackToConstraint_up_axis, ViewLayer,
     };
-    use pyo3::{intern, prelude::*};
+    use pyo3::{intern, prelude::*, types::PyDict};
+
+    fn rna_pointer(value: &Bound<'_, PyAny>) -> BlResult<usize> {
+        Ok(value
+            .call_method0(intern!(value.py(), "as_pointer"))?
+            .extract()?)
+    }
+
+    fn select_object(
+        py: Python<'_>,
+        object: &Object,
+        state: bool,
+        view_layer: &ViewLayer,
+    ) -> BlResult<()> {
+        let kwargs = PyDict::new(py);
+        kwargs.set_item(intern!(py, "state"), state)?;
+        kwargs.set_item(intern!(py, "view_layer"), view_layer.bind(py))?;
+        object
+            .bind(py)
+            .call_method(intern!(py, "select_set"), (), Some(&kwargs))?;
+        Ok(())
+    }
 
     #[test]
     #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
     fn modifier_and_constraint_subtypes() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
-            let _blend = BlendProject::empty(py)?;
+            let session = BlenderSession::from_attached(py)?;
+            let _blend = BlendProject::empty(&session)?;
+            let access = session.access(py)?;
 
             let cube = Object::new_mesh_primitive_cube(
-                py,
+                access,
                 1.0,
                 true,
                 [0.0, 0.0, 0.0],
@@ -32,7 +55,7 @@ mod tests {
                 [1.0, 1.0, 1.0],
             )?;
             let target = Object::new_mesh_primitive_cube(
-                py,
+                access,
                 1.0,
                 true,
                 [3.0, 0.0, 0.0],
@@ -41,21 +64,21 @@ mod tests {
             )?;
 
             // Modifier: add -> downcast -> generated setters -> read back.
-            let modifier = cube.add_modifier(py, Modifier_type::Subsurf)?;
-            let subsurf = modifier.as_subsurf(py)?;
+            let modifier = cube.add_modifier(access, Modifier_type::Subsurf)?;
+            let subsurf = modifier.as_subsurf(access)?;
             subsurf.set_levels(py, 3)?;
             subsurf.set_render_levels(py, 4)?;
             assert_eq!(subsurf.levels(py)?, 3, "subsurf levels round-trip");
 
             // Wrong-downcast contract: a subsurf modifier is not an array modifier.
             assert!(
-                modifier.as_array(py).is_err(),
+                modifier.as_array(access).is_err(),
                 "downcasting a SUBSURF modifier to ArrayModifier must fail"
             );
 
             // Constraint: add -> downcast -> generated setters (incl. an Object pointer + enums).
-            let constraint = cube.add_constraint(py, Constraint_type::TrackTo)?;
-            let track_to = constraint.as_track_to(py)?;
+            let constraint = cube.add_constraint(access, Constraint_type::TrackTo)?;
+            let track_to = constraint.as_track_to(access)?;
             track_to.set_target(py, Some(target.clone_ref(py)))?;
             track_to.set_track_axis(py, &TrackToConstraint_track_axis::TrackNegativeZ)?;
             track_to.set_up_axis(py, &TrackToConstraint_up_axis::UpY)?;
@@ -69,7 +92,7 @@ mod tests {
 
             // Wrong-downcast contract for constraints too.
             assert!(
-                constraint.as_copy_location(py).is_err(),
+                constraint.as_copy_location(access).is_err(),
                 "downcasting a TRACK_TO constraint to CopyLocationConstraint must fail"
             );
             Ok(())
@@ -81,10 +104,12 @@ mod tests {
     fn modifier_subtype_batch2() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
-            let _blend = BlendProject::empty(py)?;
+            let session = BlenderSession::from_attached(py)?;
+            let _blend = BlendProject::empty(&session)?;
+            let access = session.access(py)?;
 
             let cube = Object::new_mesh_primitive_cube(
-                py,
+                access,
                 1.0,
                 true,
                 [0.0, 0.0, 0.0],
@@ -94,8 +119,8 @@ mod tests {
 
             // Boolean modifier: add -> downcast (new accessor) -> generated setter -> read back.
             let boolean = cube
-                .add_modifier(py, Modifier_type::Boolean)?
-                .as_boolean(py)?;
+                .add_modifier(access, Modifier_type::Boolean)?
+                .as_boolean(access)?;
             boolean.set_double_threshold(py, 0.01)?;
             assert!(
                 (boolean.double_threshold(py)? - 0.01).abs() < 1e-6,
@@ -104,8 +129,8 @@ mod tests {
 
             // Decimate modifier.
             let decimate = cube
-                .add_modifier(py, Modifier_type::Decimate)?
-                .as_decimate(py)?;
+                .add_modifier(access, Modifier_type::Decimate)?
+                .as_decimate(access)?;
             decimate.set_ratio(py, 0.5)?;
             assert!(
                 (decimate.ratio(py)? - 0.5).abs() < 1e-6,
@@ -113,23 +138,23 @@ mod tests {
             );
 
             // Wrong-downcast contract for a new accessor.
-            let subsurf_mod = cube.add_modifier(py, Modifier_type::Subsurf)?;
+            let subsurf_mod = cube.add_modifier(access, Modifier_type::Subsurf)?;
             assert!(
-                subsurf_mod.as_boolean(py).is_err(),
+                subsurf_mod.as_boolean(access).is_err(),
                 "downcasting a SUBSURF modifier to BooleanModifier must fail"
             );
 
             // IK (Kinematic) constraint: add via the 'IK' type -> downcast -> generated setter.
             let ik = cube
-                .add_constraint(py, Constraint_type::Ik)?
-                .as_kinematic(py)?;
+                .add_constraint(access, Constraint_type::Ik)?
+                .as_kinematic(access)?;
             ik.set_chain_count(py, 2)?;
             assert_eq!(ik.chain_count(py)?, 2, "kinematic chain_count round-trip");
 
             // Wrong-downcast contract for the constraint accessor.
             assert!(
-                cube.add_constraint(py, Constraint_type::TrackTo)?
-                    .as_kinematic(py)
+                cube.add_constraint(access, Constraint_type::TrackTo)?
+                    .as_kinematic(access)
                     .is_err(),
                 "downcasting a TRACK_TO constraint to KinematicConstraint must fail"
             );
@@ -142,10 +167,12 @@ mod tests {
     fn constraint_subtype_batch2() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
-            let _blend = BlendProject::empty(py)?;
+            let session = BlenderSession::from_attached(py)?;
+            let _blend = BlendProject::empty(&session)?;
+            let access = session.access(py)?;
 
             let obj = Object::new_mesh_primitive_cube(
-                py,
+                access,
                 1.0,
                 true,
                 [0.0, 0.0, 0.0],
@@ -155,8 +182,8 @@ mod tests {
 
             // Floor: add -> downcast (new accessor) -> subtype setter -> read back.
             let floor = obj
-                .add_constraint(py, Constraint_type::Floor)?
-                .as_floor(py)?;
+                .add_constraint(access, Constraint_type::Floor)?
+                .as_floor(access)?;
             floor.set_offset(py, 0.25)?;
             assert!(
                 (floor.offset(py)? - 0.25).abs() < 1e-6,
@@ -165,8 +192,8 @@ mod tests {
 
             // StretchTo: another subtype-specific setter.
             let stretch = obj
-                .add_constraint(py, Constraint_type::StretchTo)?
-                .as_stretch_to(py)?;
+                .add_constraint(access, Constraint_type::StretchTo)?
+                .as_stretch_to(access)?;
             stretch.set_rest_length(py, 2.0)?;
             assert!(
                 (stretch.rest_length(py)? - 2.0).abs() < 1e-6,
@@ -175,8 +202,8 @@ mod tests {
 
             // DampedTrack: exercise the inherited base setter through the downcast subtype.
             let damped = obj
-                .add_constraint(py, Constraint_type::DampedTrack)?
-                .as_damped_track(py)?;
+                .add_constraint(access, Constraint_type::DampedTrack)?
+                .as_damped_track(access)?;
             damped.set_influence(py, 0.5)?;
             assert!(
                 (damped.influence(py)? - 0.5).abs() < 1e-6,
@@ -185,8 +212,8 @@ mod tests {
 
             // Wrong-downcast contract for a new accessor.
             assert!(
-                obj.add_constraint(py, Constraint_type::TrackTo)?
-                    .as_floor(py)
+                obj.add_constraint(access, Constraint_type::TrackTo)?
+                    .as_floor(access)
                     .is_err(),
                 "downcasting a TRACK_TO constraint to FloorConstraint must fail"
             );
@@ -199,10 +226,12 @@ mod tests {
     fn constraint_copy_limit() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
-            let _blend = BlendProject::empty(py)?;
+            let session = BlenderSession::from_attached(py)?;
+            let _blend = BlendProject::empty(&session)?;
+            let access = session.access(py)?;
 
             let obj = Object::new_mesh_primitive_cube(
-                py,
+                access,
                 1.0,
                 true,
                 [0.0, 0.0, 0.0],
@@ -212,8 +241,8 @@ mod tests {
 
             // CopyScale: add -> downcast (new accessor) -> subtype setter -> read back.
             let copy_scale = obj
-                .add_constraint(py, Constraint_type::CopyScale)?
-                .as_copy_scale(py)?;
+                .add_constraint(access, Constraint_type::CopyScale)?
+                .as_copy_scale(access)?;
             copy_scale.set_power(py, 0.5)?;
             assert!(
                 (copy_scale.power(py)? - 0.5).abs() < 1e-6,
@@ -222,8 +251,8 @@ mod tests {
 
             // LimitDistance: exercise the inherited base setter through the downcast subtype.
             let limit_distance = obj
-                .add_constraint(py, Constraint_type::LimitDistance)?
-                .as_limit_distance(py)?;
+                .add_constraint(access, Constraint_type::LimitDistance)?
+                .as_limit_distance(access)?;
             limit_distance.set_influence(py, 0.5)?;
             assert!(
                 (limit_distance.influence(py)? - 0.5).abs() < 1e-6,
@@ -232,8 +261,8 @@ mod tests {
 
             // Wrong-downcast contract for a new accessor.
             assert!(
-                obj.add_constraint(py, Constraint_type::TrackTo)?
-                    .as_copy_scale(py)
+                obj.add_constraint(access, Constraint_type::TrackTo)?
+                    .as_copy_scale(access)
                     .is_err(),
                 "downcasting a TRACK_TO constraint to CopyScaleConstraint must fail"
             );
@@ -246,9 +275,11 @@ mod tests {
     fn constraint_niche_subtypes() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
-            let _blend = BlendProject::empty(py)?;
+            let session = BlenderSession::from_attached(py)?;
+            let _blend = BlendProject::empty(&session)?;
+            let access = session.access(py)?;
             let obj = Object::new_mesh_primitive_cube(
-                py,
+                access,
                 1.0,
                 true,
                 [0.0, 0.0, 0.0],
@@ -258,15 +289,15 @@ mod tests {
 
             // Action: subtype INT setter round-trip.
             let action = obj
-                .add_constraint(py, Constraint_type::Action)?
-                .as_action(py)?;
+                .add_constraint(access, Constraint_type::Action)?
+                .as_action(access)?;
             action.set_frame_start(py, 5)?;
             assert_eq!(action.frame_start(py)?, 5, "action frame_start round-trip");
 
             // CameraSolver: subtype bool setter round-trip (default true -> set false).
             let camera_solver = obj
-                .add_constraint(py, Constraint_type::CameraSolver)?
-                .as_camera_solver(py)?;
+                .add_constraint(access, Constraint_type::CameraSolver)?
+                .as_camera_solver(access)?;
             camera_solver.set_use_active_clip(py, false)?;
             assert!(
                 !camera_solver.use_active_clip(py)?,
@@ -275,8 +306,8 @@ mod tests {
 
             // FollowTrack: subtype bool setter round-trip (default false -> set true).
             let follow_track = obj
-                .add_constraint(py, Constraint_type::FollowTrack)?
-                .as_follow_track(py)?;
+                .add_constraint(access, Constraint_type::FollowTrack)?
+                .as_follow_track(access)?;
             follow_track.set_use_3d_position(py, true)?;
             assert!(
                 follow_track.use_3d_position(py)?,
@@ -285,8 +316,8 @@ mod tests {
 
             // ObjectSolver: subtype bool setter round-trip.
             let object_solver = obj
-                .add_constraint(py, Constraint_type::ObjectSolver)?
-                .as_object_solver(py)?;
+                .add_constraint(access, Constraint_type::ObjectSolver)?
+                .as_object_solver(access)?;
             object_solver.set_use_active_clip(py, false)?;
             assert!(
                 !object_solver.use_active_clip(py)?,
@@ -295,8 +326,8 @@ mod tests {
 
             // MaintainVolume: subtype float setter round-trip.
             let maintain_volume = obj
-                .add_constraint(py, Constraint_type::MaintainVolume)?
-                .as_maintain_volume(py)?;
+                .add_constraint(access, Constraint_type::MaintainVolume)?
+                .as_maintain_volume(access)?;
             maintain_volume.set_volume(py, 0.5)?;
             assert!(
                 (maintain_volume.volume(py)? - 0.5).abs() < 1e-6,
@@ -305,8 +336,8 @@ mod tests {
 
             // Transform: subtype float setter round-trip.
             let transform = obj
-                .add_constraint(py, Constraint_type::Transform)?
-                .as_transform(py)?;
+                .add_constraint(access, Constraint_type::Transform)?
+                .as_transform(access)?;
             transform.set_from_min_x(py, -1.0)?;
             assert!(
                 (transform.from_min_x(py)? + 1.0).abs() < 1e-6,
@@ -315,8 +346,8 @@ mod tests {
 
             // Shrinkwrap (constraint): subtype float setter round-trip.
             let shrinkwrap = obj
-                .add_constraint(py, Constraint_type::Shrinkwrap)?
-                .as_shrinkwrap(py)?;
+                .add_constraint(access, Constraint_type::Shrinkwrap)?
+                .as_shrinkwrap(access)?;
             shrinkwrap.set_distance(py, 0.25)?;
             assert!(
                 (shrinkwrap.distance(py)? - 0.25).abs() < 1e-6,
@@ -325,8 +356,8 @@ mod tests {
 
             // GeometryAttribute: subtype INT setter round-trip.
             let geometry_attribute = obj
-                .add_constraint(py, Constraint_type::GeometryAttribute)?
-                .as_geometry_attribute(py)?;
+                .add_constraint(access, Constraint_type::GeometryAttribute)?
+                .as_geometry_attribute(access)?;
             geometry_attribute.set_sample_index(py, 3)?;
             assert_eq!(
                 geometry_attribute.sample_index(py)?,
@@ -336,8 +367,8 @@ mod tests {
 
             // Wrong-downcast contract for a new accessor.
             assert!(
-                obj.add_constraint(py, Constraint_type::MaintainVolume)?
-                    .as_transform(py)
+                obj.add_constraint(access, Constraint_type::MaintainVolume)?
+                    .as_transform(access)
                     .is_err(),
                 "downcasting a MAINTAIN_VOLUME constraint to TransformConstraint must fail"
             );
@@ -350,9 +381,11 @@ mod tests {
     fn modifier_subtype_downcasts() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
-            let _blend = BlendProject::empty(py)?;
+            let session = BlenderSession::from_attached(py)?;
+            let _blend = BlendProject::empty(&session)?;
+            let access = session.access(py)?;
             let cube = Object::new_mesh_primitive_cube(
-                py,
+                access,
                 1.0,
                 true,
                 [0.0, 0.0, 0.0],
@@ -362,33 +395,41 @@ mod tests {
 
             // Every remaining modifier subtype accessor must add its type and downcast to the
             // concrete modifier (the downcast succeeding via `?` is the assertion).
-            let _ = cube.add_modifier(py, Modifier_type::Bevel)?.as_bevel(py)?;
-            let _ = cube.add_modifier(py, Modifier_type::Cast)?.as_cast(py)?;
             let _ = cube
-                .add_modifier(py, Modifier_type::Displace)?
-                .as_displace(py)?;
+                .add_modifier(access, Modifier_type::Bevel)?
+                .as_bevel(access)?;
             let _ = cube
-                .add_modifier(py, Modifier_type::Mirror)?
-                .as_mirror(py)?;
+                .add_modifier(access, Modifier_type::Cast)?
+                .as_cast(access)?;
             let _ = cube
-                .add_modifier(py, Modifier_type::Remesh)?
-                .as_remesh(py)?;
+                .add_modifier(access, Modifier_type::Displace)?
+                .as_displace(access)?;
             let _ = cube
-                .add_modifier(py, Modifier_type::SimpleDeform)?
-                .as_simple_deform(py)?;
+                .add_modifier(access, Modifier_type::Mirror)?
+                .as_mirror(access)?;
             let _ = cube
-                .add_modifier(py, Modifier_type::Solidify)?
-                .as_solidify(py)?;
-            let _ = cube.add_modifier(py, Modifier_type::Wave)?.as_wave(py)?;
-            let _ = cube.add_modifier(py, Modifier_type::Weld)?.as_weld(py)?;
+                .add_modifier(access, Modifier_type::Remesh)?
+                .as_remesh(access)?;
             let _ = cube
-                .add_modifier(py, Modifier_type::Wireframe)?
-                .as_wireframe(py)?;
+                .add_modifier(access, Modifier_type::SimpleDeform)?
+                .as_simple_deform(access)?;
+            let _ = cube
+                .add_modifier(access, Modifier_type::Solidify)?
+                .as_solidify(access)?;
+            let _ = cube
+                .add_modifier(access, Modifier_type::Wave)?
+                .as_wave(access)?;
+            let _ = cube
+                .add_modifier(access, Modifier_type::Weld)?
+                .as_weld(access)?;
+            let _ = cube
+                .add_modifier(access, Modifier_type::Wireframe)?
+                .as_wireframe(access)?;
 
             // Wrong-downcast contract: a bevel modifier is not a mirror modifier.
             assert!(
-                cube.add_modifier(py, Modifier_type::Bevel)?
-                    .as_mirror(py)
+                cube.add_modifier(access, Modifier_type::Bevel)?
+                    .as_mirror(access)
                     .is_err(),
                 "downcasting a BEVEL modifier to MirrorModifier must fail"
             );
@@ -401,9 +442,11 @@ mod tests {
     fn constraint_subtype_downcasts() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
-            let _blend = BlendProject::empty(py)?;
+            let session = BlenderSession::from_attached(py)?;
+            let _blend = BlendProject::empty(&session)?;
+            let access = session.access(py)?;
             let obj = Object::new_mesh_primitive_cube(
-                py,
+                access,
                 1.0,
                 true,
                 [0.0, 0.0, 0.0],
@@ -414,52 +457,180 @@ mod tests {
             // Every remaining constraint subtype accessor must add its type and downcast to the
             // concrete constraint (the downcast succeeding via `?` is the assertion).
             let _ = obj
-                .add_constraint(py, Constraint_type::Armature)?
-                .as_armature(py)?;
+                .add_constraint(access, Constraint_type::Armature)?
+                .as_armature(access)?;
             let _ = obj
-                .add_constraint(py, Constraint_type::ChildOf)?
-                .as_child_of(py)?;
+                .add_constraint(access, Constraint_type::ChildOf)?
+                .as_child_of(access)?;
             let _ = obj
-                .add_constraint(py, Constraint_type::ClampTo)?
-                .as_clamp_to(py)?;
+                .add_constraint(access, Constraint_type::ClampTo)?
+                .as_clamp_to(access)?;
             let _ = obj
-                .add_constraint(py, Constraint_type::CopyRotation)?
-                .as_copy_rotation(py)?;
+                .add_constraint(access, Constraint_type::CopyRotation)?
+                .as_copy_rotation(access)?;
             let _ = obj
-                .add_constraint(py, Constraint_type::CopyTransforms)?
-                .as_copy_transforms(py)?;
+                .add_constraint(access, Constraint_type::CopyTransforms)?
+                .as_copy_transforms(access)?;
             let _ = obj
-                .add_constraint(py, Constraint_type::FollowPath)?
-                .as_follow_path(py)?;
+                .add_constraint(access, Constraint_type::FollowPath)?
+                .as_follow_path(access)?;
             let _ = obj
-                .add_constraint(py, Constraint_type::LimitLocation)?
-                .as_limit_location(py)?;
+                .add_constraint(access, Constraint_type::LimitLocation)?
+                .as_limit_location(access)?;
             let _ = obj
-                .add_constraint(py, Constraint_type::LimitRotation)?
-                .as_limit_rotation(py)?;
+                .add_constraint(access, Constraint_type::LimitRotation)?
+                .as_limit_rotation(access)?;
             let _ = obj
-                .add_constraint(py, Constraint_type::LimitScale)?
-                .as_limit_scale(py)?;
+                .add_constraint(access, Constraint_type::LimitScale)?
+                .as_limit_scale(access)?;
             let _ = obj
-                .add_constraint(py, Constraint_type::LockedTrack)?
-                .as_locked_track(py)?;
+                .add_constraint(access, Constraint_type::LockedTrack)?
+                .as_locked_track(access)?;
             let _ = obj
-                .add_constraint(py, Constraint_type::Pivot)?
-                .as_pivot(py)?;
+                .add_constraint(access, Constraint_type::Pivot)?
+                .as_pivot(access)?;
             let _ = obj
-                .add_constraint(py, Constraint_type::SplineIk)?
-                .as_spline_ik(py)?;
+                .add_constraint(access, Constraint_type::SplineIk)?
+                .as_spline_ik(access)?;
             let _ = obj
-                .add_constraint(py, Constraint_type::TransformCache)?
-                .as_transform_cache(py)?;
+                .add_constraint(access, Constraint_type::TransformCache)?
+                .as_transform_cache(access)?;
 
             // Wrong-downcast contract: a child-of constraint is not a pivot constraint.
             assert!(
-                obj.add_constraint(py, Constraint_type::ChildOf)?
-                    .as_pivot(py)
+                obj.add_constraint(access, Constraint_type::ChildOf)?
+                    .as_pivot(access)
                     .is_err(),
                 "downcasting a CHILD_OF constraint to PivotConstraint must fail"
             );
+            Ok(())
+        })
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
+    fn modifier_removal_rejects_foreign_same_name_modifier() -> BlResult<()> {
+        Python::initialize();
+        Python::attach(|py| -> BlResult<()> {
+            let session = BlenderSession::from_attached(py)?;
+            let _blend = BlendProject::empty(&session)?;
+            let access = session.access(py)?;
+            let receiver =
+                Object::new_mesh_primitive_cube(access, 1.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
+            let foreign = Object::new_mesh_primitive_cube(
+                access,
+                1.0,
+                true,
+                [3.0, 0.0, 0.0],
+                [0.0; 3],
+                [1.0; 3],
+            )?;
+
+            let receiver_modifier = receiver.add_modifier(access, Modifier_type::Bevel)?;
+            receiver_modifier.set_name(py, "SharedModifier")?;
+            let foreign_modifier = foreign.add_modifier(access, Modifier_type::Bevel)?;
+            foreign_modifier.set_name(py, "SharedModifier")?;
+
+            assert_eq!(
+                receiver_modifier.name(py)?,
+                foreign_modifier.name(py)?,
+                "test precondition: modifiers must share a name"
+            );
+            assert!(
+                receiver.remove_modifier(access, &foreign_modifier).is_err(),
+                "a same-name modifier from another object must be rejected"
+            );
+
+            let receiver_modifiers = receiver.modifiers(py)?.iter(py)?;
+            assert_eq!(receiver_modifiers.len(), 1);
+            assert_eq!(
+                rna_pointer(receiver_modifiers[0].bind(py).as_any())?,
+                rna_pointer(receiver_modifier.bind(py).as_any())?
+            );
+            let foreign_modifiers = foreign.modifiers(py)?.iter(py)?;
+            assert_eq!(foreign_modifiers.len(), 1);
+            assert_eq!(
+                rna_pointer(foreign_modifiers[0].bind(py).as_any())?,
+                rna_pointer(foreign_modifier.bind(py).as_any())?
+            );
+            Ok(())
+        })
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
+    fn receiver_scoped_object_operators_isolate_and_restore_context() -> BlResult<()> {
+        Python::initialize();
+        Python::attach(|py| -> BlResult<()> {
+            let session = BlenderSession::from_attached(py)?;
+            let _blend = BlendProject::empty(&session)?;
+            let access = session.access(py)?;
+            let receiver =
+                Object::new_mesh_primitive_cube(access, 1.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
+            let other = Object::new_mesh_primitive_cube(
+                access,
+                1.0,
+                true,
+                [3.0, 0.0, 0.0],
+                [0.0; 3],
+                [1.0; 3],
+            )?;
+            let other_modifier = other.add_modifier(access, Modifier_type::Bevel)?;
+            let view_layer = bpy::context::view_layer(py)?.ok_or_else(|| {
+                BlError::ValueError("test requires an active view layer".to_owned())
+            })?;
+
+            for selected in bpy::context_manifest::selected_objects(py)? {
+                select_object(py, &selected, false, &view_layer)?;
+            }
+            select_object(py, &receiver, true, &view_layer)?;
+            select_object(py, &other, true, &view_layer)?;
+            view_layer
+                .objects(py)?
+                .bind(py)
+                .setattr(intern!(py, "active"), other.bind(py))?;
+
+            receiver.set_mode(access, Object_mode::Edit)?;
+            let receiver_mode: String =
+                receiver.bind(py).getattr(intern!(py, "mode"))?.extract()?;
+            assert_eq!(receiver_mode, "EDIT");
+            let objects_in_mode = bpy::context_manifest::objects_in_mode(py)?;
+            assert_eq!(
+                objects_in_mode.len(),
+                1,
+                "only the receiver may participate in Edit Mode"
+            );
+            assert_eq!(
+                rna_pointer(objects_in_mode[0].bind(py).as_any())?,
+                rna_pointer(receiver.bind(py).as_any())?,
+                "a second selected object entered Edit Mode"
+            );
+            receiver.set_mode(access, Object_mode::Object)?;
+            receiver.set_origin(access, OriginType::OriginGeometry, OriginCenter::Median)?;
+
+            let receiver_modifier = receiver.add_modifier(access, Modifier_type::Bevel)?;
+            receiver.clear_modifiers(access)?;
+            assert!(receiver.modifiers(py)?.iter(py)?.is_empty());
+            let other_modifiers = other.modifiers(py)?.iter(py)?;
+            assert_eq!(other_modifiers.len(), 1);
+            assert_eq!(
+                rna_pointer(other_modifiers[0].bind(py).as_any())?,
+                rna_pointer(other_modifier.bind(py).as_any())?
+            );
+
+            let active = bpy::context_manifest::active_object(py)?.ok_or_else(|| {
+                BlError::ValueError("active object was lost after scoped operator".to_owned())
+            })?;
+            assert!(active.bind(py).is(other.bind(py).as_any()));
+            let selected = bpy::context_manifest::selected_objects(py)?;
+            assert_eq!(selected.len(), 2);
+            assert!(selected
+                .iter()
+                .any(|object| object.bind(py).is(receiver.bind(py).as_any())));
+            assert!(selected
+                .iter()
+                .any(|object| object.bind(py).is(other.bind(py).as_any())));
+            let _ = receiver_modifier;
             Ok(())
         })
     }

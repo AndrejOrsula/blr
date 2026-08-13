@@ -6,10 +6,10 @@
 //! subtype method traits are in the prelude). Downcasting to the WRONG subtype fails with an
 //! error (checked isinstance), never a panic.
 use crate::result::Result;
+use crate::runtime::SessionAccess;
 use crate::types::nodes::NodesModifier;
 use blr_sys::bpy::types::Modifier;
 use blr_sys::PyObjectBase;
-use pyo3::prelude::*;
 
 // Re-exported (publicly) so callers can name the subtype newtypes via `blr::types::*` without
 // importing from `blr_sys`. The subtype method traits (SubsurfModifierMethods, ...) are in the
@@ -24,113 +24,113 @@ pub use blr_sys::bpy::types::{
 /// Ergonomic subtype downcasts for the generated [`Modifier`] newtype.
 pub trait ModifierExt: Sized {
     /// Downcasts to the concrete [`ClothModifier`], erroring if this modifier is not a cloth.
-    fn as_cloth(&self, py: Python) -> Result<ClothModifier>;
+    fn as_cloth(&self, access: SessionAccess<'_, '_>) -> Result<ClothModifier>;
     /// Downcasts to the concrete [`SubsurfModifier`], erroring if this modifier is not a subsurf.
-    fn as_subsurf(&self, py: Python) -> Result<SubsurfModifier>;
+    fn as_subsurf(&self, access: SessionAccess<'_, '_>) -> Result<SubsurfModifier>;
     /// Downcasts to the concrete [`MirrorModifier`], erroring if this modifier is not a mirror.
-    fn as_mirror(&self, py: Python) -> Result<MirrorModifier>;
+    fn as_mirror(&self, access: SessionAccess<'_, '_>) -> Result<MirrorModifier>;
     /// Downcasts to the concrete [`ArrayModifier`], erroring if this modifier is not an array.
-    fn as_array(&self, py: Python) -> Result<ArrayModifier>;
+    fn as_array(&self, access: SessionAccess<'_, '_>) -> Result<ArrayModifier>;
     /// Downcasts to the concrete [`SolidifyModifier`], erroring if this modifier is not a solidify.
-    fn as_solidify(&self, py: Python) -> Result<SolidifyModifier>;
+    fn as_solidify(&self, access: SessionAccess<'_, '_>) -> Result<SolidifyModifier>;
     /// Downcasts to the concrete [`BevelModifier`], erroring if this modifier is not a bevel.
-    fn as_bevel(&self, py: Python) -> Result<BevelModifier>;
+    fn as_bevel(&self, access: SessionAccess<'_, '_>) -> Result<BevelModifier>;
     /// Downcasts to the concrete [`BooleanModifier`], erroring if this modifier is not a boolean.
-    fn as_boolean(&self, py: Python) -> Result<BooleanModifier>;
+    fn as_boolean(&self, access: SessionAccess<'_, '_>) -> Result<BooleanModifier>;
     /// Downcasts to the concrete [`DecimateModifier`], erroring if this modifier is not a decimate.
-    fn as_decimate(&self, py: Python) -> Result<DecimateModifier>;
+    fn as_decimate(&self, access: SessionAccess<'_, '_>) -> Result<DecimateModifier>;
     /// Downcasts to the concrete [`RemeshModifier`], erroring if this modifier is not a remesh.
-    fn as_remesh(&self, py: Python) -> Result<RemeshModifier>;
+    fn as_remesh(&self, access: SessionAccess<'_, '_>) -> Result<RemeshModifier>;
     /// Downcasts to the concrete [`ShrinkwrapModifier`], erroring if this modifier is not a shrinkwrap.
-    fn as_shrinkwrap(&self, py: Python) -> Result<ShrinkwrapModifier>;
+    fn as_shrinkwrap(&self, access: SessionAccess<'_, '_>) -> Result<ShrinkwrapModifier>;
     /// Downcasts to the concrete [`DisplaceModifier`], erroring if this modifier is not a displace.
-    fn as_displace(&self, py: Python) -> Result<DisplaceModifier>;
+    fn as_displace(&self, access: SessionAccess<'_, '_>) -> Result<DisplaceModifier>;
     /// Downcasts to the concrete [`WeldModifier`], erroring if this modifier is not a weld.
-    fn as_weld(&self, py: Python) -> Result<WeldModifier>;
+    fn as_weld(&self, access: SessionAccess<'_, '_>) -> Result<WeldModifier>;
     /// Downcasts to the concrete [`CastModifier`], erroring if this modifier is not a cast.
-    fn as_cast(&self, py: Python) -> Result<CastModifier>;
+    fn as_cast(&self, access: SessionAccess<'_, '_>) -> Result<CastModifier>;
     /// Downcasts to the concrete [`WaveModifier`], erroring if this modifier is not a wave.
-    fn as_wave(&self, py: Python) -> Result<WaveModifier>;
+    fn as_wave(&self, access: SessionAccess<'_, '_>) -> Result<WaveModifier>;
     /// Downcasts to the concrete [`WireframeModifier`], erroring if this modifier is not a wireframe.
-    fn as_wireframe(&self, py: Python) -> Result<WireframeModifier>;
+    fn as_wireframe(&self, access: SessionAccess<'_, '_>) -> Result<WireframeModifier>;
     /// Downcasts to the concrete [`SimpleDeformModifier`], erroring if this modifier is not a simple-deform.
-    fn as_simple_deform(&self, py: Python) -> Result<SimpleDeformModifier>;
+    fn as_simple_deform(&self, access: SessionAccess<'_, '_>) -> Result<SimpleDeformModifier>;
     /// Downcasts to the concrete [`FluidModifier`], erroring if this modifier is not a fluid.
-    fn as_fluid(&self, py: Python) -> Result<FluidModifier>;
+    fn as_fluid(&self, access: SessionAccess<'_, '_>) -> Result<FluidModifier>;
     /// Checked downcast to a geometry-nodes modifier (`type == 'NODES'`).
-    fn as_nodes(&self, py: Python) -> Result<NodesModifier>;
+    fn as_nodes(&self, access: SessionAccess<'_, '_>) -> Result<NodesModifier>;
 }
 
 impl ModifierExt for Modifier {
-    fn as_cloth(&self, py: Python) -> Result<ClothModifier> {
-        Ok(self.downcast::<ClothModifier>(py)?)
+    fn as_cloth(&self, access: SessionAccess<'_, '_>) -> Result<ClothModifier> {
+        Ok(self.downcast::<ClothModifier>(access.raw_python())?)
     }
 
-    fn as_subsurf(&self, py: Python) -> Result<SubsurfModifier> {
-        Ok(self.downcast::<SubsurfModifier>(py)?)
+    fn as_subsurf(&self, access: SessionAccess<'_, '_>) -> Result<SubsurfModifier> {
+        Ok(self.downcast::<SubsurfModifier>(access.raw_python())?)
     }
 
-    fn as_mirror(&self, py: Python) -> Result<MirrorModifier> {
-        Ok(self.downcast::<MirrorModifier>(py)?)
+    fn as_mirror(&self, access: SessionAccess<'_, '_>) -> Result<MirrorModifier> {
+        Ok(self.downcast::<MirrorModifier>(access.raw_python())?)
     }
 
-    fn as_array(&self, py: Python) -> Result<ArrayModifier> {
-        Ok(self.downcast::<ArrayModifier>(py)?)
+    fn as_array(&self, access: SessionAccess<'_, '_>) -> Result<ArrayModifier> {
+        Ok(self.downcast::<ArrayModifier>(access.raw_python())?)
     }
 
-    fn as_solidify(&self, py: Python) -> Result<SolidifyModifier> {
-        Ok(self.downcast::<SolidifyModifier>(py)?)
+    fn as_solidify(&self, access: SessionAccess<'_, '_>) -> Result<SolidifyModifier> {
+        Ok(self.downcast::<SolidifyModifier>(access.raw_python())?)
     }
 
-    fn as_bevel(&self, py: Python) -> Result<BevelModifier> {
-        Ok(self.downcast::<BevelModifier>(py)?)
+    fn as_bevel(&self, access: SessionAccess<'_, '_>) -> Result<BevelModifier> {
+        Ok(self.downcast::<BevelModifier>(access.raw_python())?)
     }
 
-    fn as_boolean(&self, py: Python) -> Result<BooleanModifier> {
-        Ok(self.downcast::<BooleanModifier>(py)?)
+    fn as_boolean(&self, access: SessionAccess<'_, '_>) -> Result<BooleanModifier> {
+        Ok(self.downcast::<BooleanModifier>(access.raw_python())?)
     }
 
-    fn as_decimate(&self, py: Python) -> Result<DecimateModifier> {
-        Ok(self.downcast::<DecimateModifier>(py)?)
+    fn as_decimate(&self, access: SessionAccess<'_, '_>) -> Result<DecimateModifier> {
+        Ok(self.downcast::<DecimateModifier>(access.raw_python())?)
     }
 
-    fn as_remesh(&self, py: Python) -> Result<RemeshModifier> {
-        Ok(self.downcast::<RemeshModifier>(py)?)
+    fn as_remesh(&self, access: SessionAccess<'_, '_>) -> Result<RemeshModifier> {
+        Ok(self.downcast::<RemeshModifier>(access.raw_python())?)
     }
 
-    fn as_shrinkwrap(&self, py: Python) -> Result<ShrinkwrapModifier> {
-        Ok(self.downcast::<ShrinkwrapModifier>(py)?)
+    fn as_shrinkwrap(&self, access: SessionAccess<'_, '_>) -> Result<ShrinkwrapModifier> {
+        Ok(self.downcast::<ShrinkwrapModifier>(access.raw_python())?)
     }
 
-    fn as_displace(&self, py: Python) -> Result<DisplaceModifier> {
-        Ok(self.downcast::<DisplaceModifier>(py)?)
+    fn as_displace(&self, access: SessionAccess<'_, '_>) -> Result<DisplaceModifier> {
+        Ok(self.downcast::<DisplaceModifier>(access.raw_python())?)
     }
 
-    fn as_weld(&self, py: Python) -> Result<WeldModifier> {
-        Ok(self.downcast::<WeldModifier>(py)?)
+    fn as_weld(&self, access: SessionAccess<'_, '_>) -> Result<WeldModifier> {
+        Ok(self.downcast::<WeldModifier>(access.raw_python())?)
     }
 
-    fn as_cast(&self, py: Python) -> Result<CastModifier> {
-        Ok(self.downcast::<CastModifier>(py)?)
+    fn as_cast(&self, access: SessionAccess<'_, '_>) -> Result<CastModifier> {
+        Ok(self.downcast::<CastModifier>(access.raw_python())?)
     }
 
-    fn as_wave(&self, py: Python) -> Result<WaveModifier> {
-        Ok(self.downcast::<WaveModifier>(py)?)
+    fn as_wave(&self, access: SessionAccess<'_, '_>) -> Result<WaveModifier> {
+        Ok(self.downcast::<WaveModifier>(access.raw_python())?)
     }
 
-    fn as_wireframe(&self, py: Python) -> Result<WireframeModifier> {
-        Ok(self.downcast::<WireframeModifier>(py)?)
+    fn as_wireframe(&self, access: SessionAccess<'_, '_>) -> Result<WireframeModifier> {
+        Ok(self.downcast::<WireframeModifier>(access.raw_python())?)
     }
 
-    fn as_simple_deform(&self, py: Python) -> Result<SimpleDeformModifier> {
-        Ok(self.downcast::<SimpleDeformModifier>(py)?)
+    fn as_simple_deform(&self, access: SessionAccess<'_, '_>) -> Result<SimpleDeformModifier> {
+        Ok(self.downcast::<SimpleDeformModifier>(access.raw_python())?)
     }
 
-    fn as_fluid(&self, py: Python) -> Result<FluidModifier> {
-        Ok(self.downcast::<FluidModifier>(py)?)
+    fn as_fluid(&self, access: SessionAccess<'_, '_>) -> Result<FluidModifier> {
+        Ok(self.downcast::<FluidModifier>(access.raw_python())?)
     }
 
-    fn as_nodes(&self, py: Python) -> Result<NodesModifier> {
-        Ok(self.downcast::<NodesModifier>(py)?)
+    fn as_nodes(&self, access: SessionAccess<'_, '_>) -> Result<NodesModifier> {
+        Ok(self.downcast::<NodesModifier>(access.raw_python())?)
     }
 }

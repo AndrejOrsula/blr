@@ -33,16 +33,18 @@ mod tests {
     fn shader_material_and_world_on_core() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
-            let _blend = BlendProject::empty(py)?;
+            let session = BlenderSession::from_attached(py)?;
+            let access = session.access(py)?;
+            let _blend = BlendProject::empty(&session)?;
 
             // Material PBR via the refactored core path.
-            let material = Material::new(py, "M")?;
-            material.set_pbr(py, [0.8, 0.1, 0.1, 1.0], 0.25, 0.7)?;
+            let material = Material::new(access, "M")?;
+            material.set_pbr(access, [0.8, 0.1, 0.1, 1.0], 0.25, 0.7)?;
             let bsdf = material
-                .shader_node_tree(py)?
-                .find_node_of::<ShaderNodeBsdfPrincipled>(py)?;
+                .shader_node_tree(access)?
+                .find_node_of::<ShaderNodeBsdfPrincipled>(access)?;
             let roughness: f64 = bsdf
-                .input(py, "Roughness")?
+                .input(access, "Roughness")?
                 .downcast::<NodeSocketFloatFactor>(py)?
                 .default_value(py)?;
             assert!(
@@ -51,9 +53,9 @@ mod tests {
             );
 
             // set_base_color (standalone, non-texture) writes the BSDF Base Color; read it back.
-            material.set_base_color(py, [0.2, 0.4, 0.6, 1.0])?;
+            material.set_base_color(access, [0.2, 0.4, 0.6, 1.0])?;
             let base = bsdf
-                .input_as::<NodeSocketColor>(py, "Base Color")?
+                .input_as::<NodeSocketColor>(access, "Base Color")?
                 .default_value(py)?;
             assert!(
                 (base[0] - 0.2).abs() < 1e-6
@@ -66,20 +68,20 @@ mod tests {
             let png = std::env::temp_dir().join("blr_shader_seed.png");
             let png = png.to_str().expect("temp path is UTF-8");
             seed_png(py, png)?;
-            material.set_base_color_texture(py, &PathBuf::from(png))?;
+            material.set_base_color_texture(access, &PathBuf::from(png))?;
             assert!(
-                bsdf.input(py, "Base Color")?.is_linked(py)?,
+                bsdf.input(access, "Base Color")?.is_linked(py)?,
                 "Base Color input linked after texture"
             );
             // A TexImage node now exists in the tree (find_node_of succeeds).
             material
-                .shader_node_tree(py)?
-                .find_node_of::<ShaderNodeTexImage>(py)?;
+                .shader_node_tree(access)?
+                .find_node_of::<ShaderNodeTexImage>(access)?;
 
             // Normal map: adds TexImage + NormalMap and links to the Normal input.
-            material.set_normal_map(py, &PathBuf::from(png))?;
+            material.set_normal_map(access, &PathBuf::from(png))?;
             assert!(
-                bsdf.input(py, "Normal")?.is_linked(py)?,
+                bsdf.input(access, "Normal")?.is_linked(py)?,
                 "Normal input linked after normal map"
             );
 
@@ -91,32 +93,32 @@ mod tests {
                 .call_method1(intern!(py, "new"), ("W",))?
                 .extract()?;
             world.set_use_nodes(py, true)?;
-            world.set_background(py, [0.05, 0.05, 0.05, 1.0], 2.0)?;
+            world.set_background(access, [0.05, 0.05, 0.05, 1.0], 2.0)?;
             let background = world
-                .shader_node_tree(py)?
-                .find_node_of::<ShaderNodeBackground>(py)?;
+                .shader_node_tree(access)?
+                .find_node_of::<ShaderNodeBackground>(access)?;
             let strength: f64 = background
-                .input(py, "Strength")?
+                .input(access, "Strength")?
                 .downcast::<NodeSocketFloat>(py)?
                 .default_value(py)?;
             assert!(
                 (strength - 2.0).abs() < 1e-6,
                 "world background strength round-trip (got {strength})"
             );
-            world.set_environment_texture(py, &PathBuf::from(png))?;
+            world.set_environment_texture(access, &PathBuf::from(png))?;
             assert!(
-                background.input(py, "Color")?.is_linked(py)?,
+                background.input(access, "Color")?.is_linked(py)?,
                 "world Background Color linked after environment texture"
             );
 
             // find_node_of miss contract: clear the material tree, expect a ValueError.
-            let tree = material.shader_node_tree(py)?;
+            let tree = material.shader_node_tree(access)?;
             tree.bind(py)
                 .getattr(intern!(py, "nodes"))?
                 .call_method0(intern!(py, "clear"))?;
             assert!(
                 matches!(
-                    tree.find_node_of::<ShaderNodeBsdfPrincipled>(py),
+                    tree.find_node_of::<ShaderNodeBsdfPrincipled>(access),
                     Err(BlError::ValueError(_))
                 ),
                 "find_node_of on an empty tree must be a ValueError"
@@ -130,7 +132,9 @@ mod tests {
     fn material_texture_colorspace_and_metallic() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
-            let _blend = BlendProject::empty(py)?;
+            let session = BlenderSession::from_attached(py)?;
+            let access = session.access(py)?;
+            let _blend = BlendProject::empty(&session)?;
             let color_png = std::env::temp_dir().join("blr_shader_color.png");
             let color_png = color_png.to_str().expect("temp path is UTF-8");
             let rough_png = std::env::temp_dir().join("blr_shader_rough.png");
@@ -140,10 +144,11 @@ mod tests {
 
             // Helper: read the colorspace name of a tree's (single) image-texture node.
             fn tex_colorspace(
-                py: Python,
+                access: SessionAccess<'_, '_>,
                 tree: &blr::blr_sys::bpy::types::ShaderNodeTree,
             ) -> BlResult<String> {
-                let tex = tree.find_node_of::<ShaderNodeTexImage>(py)?;
+                let py = access.raw_python();
+                let tex = tree.find_node_of::<ShaderNodeTexImage>(access)?;
                 Ok(tex
                     .bind(py)
                     .getattr(intern!(py, "image"))?
@@ -153,38 +158,38 @@ mod tests {
             }
 
             // Roughness texture: image loaded as Non-Color data, linked to the Roughness input.
-            let rough_mat = Material::new(py, "Rough")?;
-            rough_mat.set_roughness_texture(py, &PathBuf::from(rough_png))?;
-            let rough_tree = rough_mat.shader_node_tree(py)?;
+            let rough_mat = Material::new(access, "Rough")?;
+            rough_mat.set_roughness_texture(access, &PathBuf::from(rough_png))?;
+            let rough_tree = rough_mat.shader_node_tree(access)?;
             assert!(
                 rough_tree
-                    .find_node_of::<ShaderNodeBsdfPrincipled>(py)?
-                    .input(py, "Roughness")?
+                    .find_node_of::<ShaderNodeBsdfPrincipled>(access)?
+                    .input(access, "Roughness")?
                     .is_linked(py)?,
                 "Roughness input linked after roughness texture"
             );
             assert_eq!(
-                tex_colorspace(py, &rough_tree)?,
+                tex_colorspace(access, &rough_tree)?,
                 "Non-Color",
                 "roughness map image is Non-Color data"
             );
 
             // Base-color texture: image keeps its default (color) colorspace.
-            let color_mat = Material::new(py, "Color")?;
-            color_mat.set_base_color_texture(py, &PathBuf::from(color_png))?;
+            let color_mat = Material::new(access, "Color")?;
+            color_mat.set_base_color_texture(access, &PathBuf::from(color_png))?;
             assert_ne!(
-                tex_colorspace(py, &color_mat.shader_node_tree(py)?)?,
+                tex_colorspace(access, &color_mat.shader_node_tree(access)?)?,
                 "Non-Color",
                 "base-color texture keeps its color colorspace"
             );
 
             // set_pbr writes Metallic too (not just Roughness).
-            let pbr_mat = Material::new(py, "Pbr")?;
-            pbr_mat.set_pbr(py, [0.8, 0.1, 0.1, 1.0], 0.25, 0.7)?;
+            let pbr_mat = Material::new(access, "Pbr")?;
+            pbr_mat.set_pbr(access, [0.8, 0.1, 0.1, 1.0], 0.25, 0.7)?;
             let metallic: f64 = pbr_mat
-                .shader_node_tree(py)?
-                .find_node_of::<ShaderNodeBsdfPrincipled>(py)?
-                .input(py, "Metallic")?
+                .shader_node_tree(access)?
+                .find_node_of::<ShaderNodeBsdfPrincipled>(access)?
+                .input(access, "Metallic")?
                 .downcast::<NodeSocketFloatFactor>(py)?
                 .default_value(py)?;
             assert!(

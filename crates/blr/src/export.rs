@@ -6,15 +6,16 @@
 #![allow(missing_docs)]
 
 use crate::{
-    bpy,
+    domain::{OperatorArguments, OperatorId, OperatorRequest},
     enums::{AxisEnum, DirectionXYZ},
     error::BlError,
     macros::{enum_wrap_inner_fn, operator_config},
     result::Result,
+    runtime::{arguments_to_kwargs, BlenderOperatorExecutor, OperatorExecutor, SessionAccess},
 };
 use builder_derive_more::IntoBuilder;
 use derive_builder::Builder;
-use pyo3::{intern, prelude::*, types::PyDict};
+use pyo3::{prelude::*, types::PyDict};
 use std::{
     convert::From,
     fmt::Debug,
@@ -32,28 +33,61 @@ pub trait BlendExport: Sized {
     /// Returns the canonical file extension for this exporter (e.g. `"abc"`, `"fbx"`).
     fn extension(&self) -> &str;
 
-    /// The `(bpy.ops module, operator)` pair, or an error for formats with no Blender 5.2 operator.
-    fn operator(&self) -> Result<(&'static str, &'static str)>;
+    /// The Blender operator identity, or an error for formats with no Blender 5.2 operator.
+    fn operator(&self) -> Result<OperatorId>;
 
-    /// Builds the operator keyword arguments (operator-level fields only; `filepath` is appended
-    /// by [`export`](Self::export)).
-    fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>>;
+    /// Builds wire-neutral operator arguments (operator-level fields only; `filepath` is appended
+    /// by [`operator_request`](Self::operator_request)).
+    fn operator_arguments(&self) -> OperatorArguments;
+
+    /// Converts this configuration to raw Python kwargs using the production wire adapter.
+    ///
+    /// Prefer [`operator_arguments`](Self::operator_arguments) or
+    /// [`operator_request`](Self::operator_request) in domain and test code. This compatibility
+    /// bridge keeps direct kwargs inspection available at the explicitly raw PyO3 edge.
+    fn to_kwargs_raw<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
+        arguments_to_kwargs(py, &self.operator_arguments())
+    }
+
+    /// Validates and normalizes `filepath`, returning its effective path and an inspectable,
+    /// wire-neutral operator request.
+    fn operator_request(&self, filepath: impl AsRef<Path>) -> Result<(PathBuf, OperatorRequest)> {
+        let filepath = self.check_export_filepath(filepath)?;
+        let mut arguments = self.operator_arguments();
+        let _ = arguments.insert("filepath", filepath.clone());
+        Ok((filepath, OperatorRequest::new(self.operator()?, arguments)))
+    }
+
+    /// Exports through an injected executor.
+    ///
+    /// This is the extension seam for recording, policy, test, and alternate runtime adapters.
+    fn export_with(
+        self,
+        executor: &mut dyn OperatorExecutor,
+        filepath: impl AsRef<Path>,
+    ) -> Result<PathBuf> {
+        let (filepath, request) = self.operator_request(filepath)?;
+        let operator = request.operator();
+        let span = tracing::info_span!(
+            "blr.asset.export",
+            bpy_module = operator.module(),
+            bpy_operator = operator.name(),
+        );
+        let _entered = span.enter();
+        let outcome = executor.execute(&request)?;
+        outcome
+            .require_finished()
+            .map_err(|error| BlError::ValueError(error.to_string()))?;
+        tracing::info!(statuses = ?outcome.statuses(), "asset export completed");
+        Ok(filepath)
+    }
 
     /// Exports the current scene to `filepath` using this exporter's configuration.
     ///
     /// If `filepath` has no extension, the canonical extension is appended automatically.
-    fn export(self, py: Python<'_>, filepath: impl AsRef<Path>) -> Result<PathBuf> {
-        let filepath = self.check_export_filepath(filepath)?;
-        let (module, operator) = self.operator()?;
-
-        let kwargs = self.to_kwargs(py)?;
-        kwargs.set_item(
-            intern!(py, "filepath"),
-            bpy::filepath_arg(filepath.as_path())?,
-        )?;
-        bpy::ops_call(py, module, operator, &kwargs)?;
-
-        Ok(filepath)
+    fn export(self, access: SessionAccess<'_, '_>, filepath: impl AsRef<Path>) -> Result<PathBuf> {
+        let mut executor = BlenderOperatorExecutor::new(access);
+        self.export_with(&mut executor, filepath)
     }
 
     /// Validates and normalises `filepath`; called internally by [`export`](Self::export).
@@ -149,13 +183,20 @@ impl BlendExporter {
                     ext if FbxExporter::EXTENSIONS.contains(&ext) => {
                         Ok(Self::Fbx(FbxExporter::default()))
                     }
-                    ext if GltfExporter::EXTENSIONS.contains(&ext) => Ok(Self::Gltf(match ext {
-                        "gltf" => GltfExporter::builder()
-                            .export_format("GLTF_SEPARATE")
-                            .build(),
-                        "glb" => GltfExporter::builder().export_format("GLB").build(),
-                        _ => unreachable!(),
-                    })),
+                    ext if GltfExporter::EXTENSIONS.contains(&ext) => {
+                        let exporter = match ext {
+                            "gltf" => GltfExporter::builder()
+                                .export_format("GLTF_SEPARATE")
+                                .build()?,
+                            "glb" => GltfExporter::builder().export_format("GLB").build()?,
+                            _ => {
+                                return Err(BlError::ValueError(format!(
+                                    "Invalid glTF export extension: '{ext}'"
+                                )))
+                            }
+                        };
+                        Ok(Self::Gltf(exporter))
+                    }
                     ext if ObjExporter::EXTENSIONS.contains(&ext) => {
                         Ok(Self::Obj(ObjExporter::default()))
                     }
@@ -197,7 +238,26 @@ impl BlendExporter {
     enum_wrap_inner_fn! {
         {
             /// Exports the scene to `filepath`, dispatching to the wrapped exporter.
-            pub fn export(self, py: Python<'_>, filepath: impl AsRef<Path>) -> Result<PathBuf>
+            pub fn export(
+                self,
+                access: SessionAccess<'_, '_>,
+                filepath: impl AsRef<Path>
+            ) -> Result<PathBuf>
+        }
+        for [
+            Self::Abc, Self::Dae, Self::Fbx, Self::Gltf, Self::Obj,
+            Self::Ply, Self::Stl, Self::Usd, Self::X3d,
+        ]
+    }
+
+    enum_wrap_inner_fn! {
+        {
+            /// Exports through `executor`, dispatching to the wrapped exporter.
+            pub fn export_with(
+                self,
+                executor: &mut dyn OperatorExecutor,
+                filepath: impl AsRef<Path>
+            ) -> Result<PathBuf>
         }
         for [
             Self::Abc, Self::Dae, Self::Fbx, Self::Gltf, Self::Obj,
@@ -278,9 +338,8 @@ pub struct AbcExporter {
 
 impl AbcExporterBuilder {
     /// Builds an [`AbcExporter`] from the current builder state.
-    #[must_use]
-    pub fn build(&self) -> AbcExporter {
-        self.fallible_build().unwrap_or_else(|_| unreachable!())
+    pub fn build(&self) -> Result<AbcExporter> {
+        self.fallible_build()
     }
 }
 
@@ -326,16 +385,15 @@ impl BlendExport for AbcExporter {
         Self::EXTENSIONS[0]
     }
 
-    fn operator(&self) -> Result<(&'static str, &'static str)> {
-        Ok(("wm", "alembic_export"))
+    fn operator(&self) -> Result<OperatorId> {
+        Ok(OperatorId::new("wm", "alembic_export"))
     }
 
-    fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
-        self.build_kwargs(py)
+    fn operator_arguments(&self) -> OperatorArguments {
+        self.build_arguments()
     }
 }
 
-operator_config! {
 /// <https://docs.blender.org/api/latest/bpy.ops.wm.html>
 #[allow(missing_docs)] // `IntoBuilder` generates `builder()` which cannot be documented in source
 #[derive(Debug, Clone, Builder, IntoBuilder)]
@@ -411,13 +469,11 @@ pub struct DaeExporter {
     /// Export bind-pose information.
     pub keep_bind_info: bool,
 }
-}
 
 impl DaeExporterBuilder {
     /// Builds a [`DaeExporter`] from the current builder state.
-    #[must_use]
-    pub fn build(&self) -> DaeExporter {
-        self.fallible_build().unwrap_or_else(|_| unreachable!())
+    pub fn build(&self) -> Result<DaeExporter> {
+        self.fallible_build()
     }
 }
 
@@ -467,19 +523,18 @@ impl BlendExport for DaeExporter {
         Self::EXTENSIONS[0]
     }
 
-    fn operator(&self) -> Result<(&'static str, &'static str)> {
+    fn operator(&self) -> Result<OperatorId> {
         // TODO(port): COLLADA (.dae) export was removed in Blender 5.2 (no operator exists).
         Err(BlError::ValueError(
             "COLLADA (.dae) export is not supported in Blender 5.2".to_string(),
         ))
     }
 
-    fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
+    fn operator_arguments(&self) -> OperatorArguments {
         // COLLADA has no Blender 5.2 operator (`operator()` errors before this is
-        // reached), so no operator kwargs exist to emit. Intentionally not delegated
-        // to the macro-generated `build_kwargs`, which would serialize the legacy
-        // 2.x COLLADA fields for an operator that no longer exists.
-        Ok(PyDict::new(py))
+        // reached), so no operator kwargs exist to emit. The legacy 2.x COLLADA fields
+        // are intentionally not serialized for an operator that no longer exists.
+        OperatorArguments::new()
     }
 }
 
@@ -577,9 +632,8 @@ pub struct FbxExporter {
 
 impl FbxExporterBuilder {
     /// Builds an [`FbxExporter`] from the current builder state.
-    #[must_use]
-    pub fn build(&self) -> FbxExporter {
-        self.fallible_build().unwrap_or_else(|_| unreachable!())
+    pub fn build(&self) -> Result<FbxExporter> {
+        self.fallible_build()
     }
 }
 
@@ -642,12 +696,12 @@ impl BlendExport for FbxExporter {
         Self::EXTENSIONS[0]
     }
 
-    fn operator(&self) -> Result<(&'static str, &'static str)> {
-        Ok(("export_scene", "fbx"))
+    fn operator(&self) -> Result<OperatorId> {
+        Ok(OperatorId::new("export_scene", "fbx"))
     }
 
-    fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
-        self.build_kwargs(py)
+    fn operator_arguments(&self) -> OperatorArguments {
+        self.build_arguments()
     }
 }
 
@@ -802,9 +856,8 @@ pub struct GltfExporter {
 
 impl GltfExporterBuilder {
     /// Builds a [`GltfExporter`] from the current builder state.
-    #[must_use]
-    pub fn build(&self) -> GltfExporter {
-        self.fallible_build().unwrap_or_else(|_| unreachable!())
+    pub fn build(&self) -> Result<GltfExporter> {
+        self.fallible_build()
     }
 }
 
@@ -922,12 +975,12 @@ impl BlendExport for GltfExporter {
         Ok(filepath.with_extension(self.extension()))
     }
 
-    fn operator(&self) -> Result<(&'static str, &'static str)> {
-        Ok(("export_scene", "gltf"))
+    fn operator(&self) -> Result<OperatorId> {
+        Ok(OperatorId::new("export_scene", "gltf"))
     }
 
-    fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
-        self.build_kwargs(py)
+    fn operator_arguments(&self) -> OperatorArguments {
+        self.build_arguments()
     }
 }
 
@@ -992,9 +1045,8 @@ pub struct ObjExporter {
 
 impl ObjExporterBuilder {
     /// Builds an [`ObjExporter`] from the current builder state.
-    #[must_use]
-    pub fn build(&self) -> ObjExporter {
-        self.fallible_build().unwrap_or_else(|_| unreachable!())
+    pub fn build(&self) -> Result<ObjExporter> {
+        self.fallible_build()
     }
 }
 
@@ -1035,12 +1087,12 @@ impl BlendExport for ObjExporter {
         Self::EXTENSIONS[0]
     }
 
-    fn operator(&self) -> Result<(&'static str, &'static str)> {
-        Ok(("wm", "obj_export"))
+    fn operator(&self) -> Result<OperatorId> {
+        Ok(OperatorId::new("wm", "obj_export"))
     }
 
-    fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
-        self.build_kwargs(py)
+    fn operator_arguments(&self) -> OperatorArguments {
+        self.build_arguments()
     }
 }
 
@@ -1080,9 +1132,8 @@ pub struct PlyExporter {
 
 impl PlyExporterBuilder {
     /// Builds a [`PlyExporter`] from the current builder state.
-    #[must_use]
-    pub fn build(&self) -> PlyExporter {
-        self.fallible_build().unwrap_or_else(|_| unreachable!())
+    pub fn build(&self) -> Result<PlyExporter> {
+        self.fallible_build()
     }
 }
 
@@ -1111,12 +1162,12 @@ impl BlendExport for PlyExporter {
         Self::EXTENSIONS[0]
     }
 
-    fn operator(&self) -> Result<(&'static str, &'static str)> {
-        Ok(("wm", "ply_export"))
+    fn operator(&self) -> Result<OperatorId> {
+        Ok(OperatorId::new("wm", "ply_export"))
     }
 
-    fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
-        self.build_kwargs(py)
+    fn operator_arguments(&self) -> OperatorArguments {
+        self.build_arguments()
     }
 }
 
@@ -1152,9 +1203,8 @@ pub struct StlExporter {
 
 impl StlExporterBuilder {
     /// Builds an [`StlExporter`] from the current builder state.
-    #[must_use]
-    pub fn build(&self) -> StlExporter {
-        self.fallible_build().unwrap_or_else(|_| unreachable!())
+    pub fn build(&self) -> Result<StlExporter> {
+        self.fallible_build()
     }
 }
 
@@ -1181,12 +1231,12 @@ impl BlendExport for StlExporter {
         Self::EXTENSIONS[0]
     }
 
-    fn operator(&self) -> Result<(&'static str, &'static str)> {
-        Ok(("wm", "stl_export"))
+    fn operator(&self) -> Result<OperatorId> {
+        Ok(OperatorId::new("wm", "stl_export"))
     }
 
-    fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
-        self.build_kwargs(py)
+    fn operator_arguments(&self) -> OperatorArguments {
+        self.build_arguments()
     }
 }
 
@@ -1228,9 +1278,8 @@ pub struct UsdExporter {
 
 impl UsdExporterBuilder {
     /// Builds a [`UsdExporter`] from the current builder state.
-    #[must_use]
-    pub fn build(&self) -> UsdExporter {
-        self.fallible_build().unwrap_or_else(|_| unreachable!())
+    pub fn build(&self) -> Result<UsdExporter> {
+        self.fallible_build()
     }
 }
 
@@ -1260,16 +1309,15 @@ impl BlendExport for UsdExporter {
         Self::EXTENSIONS[0]
     }
 
-    fn operator(&self) -> Result<(&'static str, &'static str)> {
-        Ok(("wm", "usd_export"))
+    fn operator(&self) -> Result<OperatorId> {
+        Ok(OperatorId::new("wm", "usd_export"))
     }
 
-    fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
-        self.build_kwargs(py)
+    fn operator_arguments(&self) -> OperatorArguments {
+        self.build_arguments()
     }
 }
 
-operator_config! {
 /// <https://docs.blender.org/api/latest/bpy.ops.export_scene.html>
 #[allow(missing_docs)] // `IntoBuilder` generates `builder()` which cannot be documented in source
 #[derive(Debug, Clone, Builder, IntoBuilder)]
@@ -1301,13 +1349,11 @@ pub struct X3dExporter {
     /// Up axis for the exported coordinate system.
     pub axis_up: DirectionXYZ,
 }
-}
 
 impl X3dExporterBuilder {
     /// Builds an [`X3dExporter`] from the current builder state.
-    #[must_use]
-    pub fn build(&self) -> X3dExporter {
-        self.fallible_build().unwrap_or_else(|_| unreachable!())
+    pub fn build(&self) -> Result<X3dExporter> {
+        self.fallible_build()
     }
 }
 
@@ -1337,18 +1383,17 @@ impl BlendExport for X3dExporter {
         Self::EXTENSIONS[0]
     }
 
-    fn operator(&self) -> Result<(&'static str, &'static str)> {
+    fn operator(&self) -> Result<OperatorId> {
         // TODO(port): X3D export was removed in Blender 5.2 (no operator exists).
         Err(BlError::ValueError(
             "X3D (.x3d) export is not supported in Blender 5.2".to_string(),
         ))
     }
 
-    fn to_kwargs<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
+    fn operator_arguments(&self) -> OperatorArguments {
         // X3D has no Blender 5.2 operator (`operator()` errors before this is
-        // reached), so no operator kwargs exist to emit. Intentionally not delegated
-        // to the macro-generated `build_kwargs`, which would serialize the legacy
-        // 2.x X3D fields for an operator that no longer exists.
-        Ok(PyDict::new(py))
+        // reached), so no operator kwargs exist to emit. The legacy 2.x X3D fields are
+        // intentionally not serialized for an operator that no longer exists.
+        OperatorArguments::new()
     }
 }

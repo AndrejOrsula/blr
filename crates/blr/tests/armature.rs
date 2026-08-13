@@ -12,13 +12,15 @@ mod tests {
     fn armature_round_trip() {
         Python::initialize();
         Python::attach(|py| {
-            let _blend = BlendProject::empty(py).expect("factory reset");
-            let armature = Object::new_armature(py, [0.0; 3], [0.0; 3]).expect("armature");
+            let session = BlenderSession::from_attached(py).expect("session");
+            let _blend = BlendProject::empty(&session).expect("factory reset");
+            let access = session.access(py).expect("access");
+            let armature = Object::new_armature(access, [0.0; 3], [0.0; 3]).expect("armature");
 
             // A two-bone skeleton: child parented to root.
             armature
                 .add_bones(
-                    py,
+                    access,
                     &[
                         BoneSpec {
                             name: "root".into(),
@@ -37,11 +39,14 @@ mod tests {
                 )
                 .expect("create bones");
 
-            assert_eq!(armature.bones(py).expect("bones").len(), 2);
-            assert!(armature.bone(py, "root").expect("root lookup").is_some());
+            assert_eq!(armature.bones(access).expect("bones").len(), 2);
+            assert!(armature
+                .bone(access, "root")
+                .expect("root lookup")
+                .is_some());
 
             let child = armature
-                .bone(py, "child")
+                .bone(access, "child")
                 .expect("child lookup")
                 .expect("child exists");
             let parent = child
@@ -52,16 +57,16 @@ mod tests {
 
             // None-safe parent walk: child -> root -> None.
             let child_parent = armature
-                .bone_parent(py, &child)
+                .bone_parent(access, &child)
                 .expect("child parent")
                 .expect("child has a parent");
             assert_eq!(child_parent.name(py).expect("name"), "root");
             let root = armature
-                .bone(py, "root")
+                .bone(access, "root")
                 .expect("root lookup")
                 .expect("root exists");
             assert!(armature
-                .bone_parent(py, &root)
+                .bone_parent(access, &root)
                 .expect("root parent")
                 .is_none());
             // The generated nullable-pointer getter itself: an unparented ROOT bone reads back
@@ -79,11 +84,14 @@ mod tests {
                 );
             }
 
-            assert!(armature.bone(py, "Nope").expect("missing lookup").is_none());
+            assert!(armature
+                .bone(access, "Nope")
+                .expect("missing lookup")
+                .is_none());
 
             // A zero-length bone (head == tail) -> ValueError BEFORE entering edit mode.
             let zero = armature.add_bones(
-                py,
+                access,
                 &[BoneSpec {
                     name: "degenerate".into(),
                     head: [0.0, 0.0, 0.0],
@@ -99,17 +107,16 @@ mod tests {
             // Armature must still be intact (2 bones, not 3).
             assert_eq!(
                 armature
-                    .bones(py)
+                    .bones(access)
                     .expect("bones after zero-length rejection")
                     .len(),
                 2,
                 "armature must be untouched after zero-length rejection"
             );
 
-            // An unknown parent -> ValueError, and the object is left back in Object mode
-            // (a subsequent read succeeds).
+            // An unknown parent is rejected before Edit Mode and leaves the armature unchanged.
             let bad = armature.add_bones(
-                py,
+                access,
                 &[BoneSpec {
                     name: "orphan".into(),
                     head: [0.0, 0.0, 0.0],
@@ -119,7 +126,13 @@ mod tests {
                 }],
             );
             assert!(matches!(bad, Err(BlError::ValueError(_))));
-            // The guard must have restored Object mode even though the build errored.
+            assert_eq!(
+                armature
+                    .bones(access)
+                    .expect("bones after bad parent")
+                    .len(),
+                2
+            );
             let mode: String = armature
                 .bind(py)
                 .getattr(pyo3::intern!(py, "mode"))
@@ -127,6 +140,94 @@ mod tests {
                 .extract()
                 .expect("mode string");
             assert_eq!(mode, "OBJECT", "edit-mode guard must restore Object mode");
+
+            let invalid_plans = vec![
+                (
+                    "empty name",
+                    vec![BoneSpec {
+                        name: String::new(),
+                        ..Default::default()
+                    }],
+                ),
+                (
+                    "duplicate incoming names",
+                    vec![
+                        BoneSpec {
+                            name: "duplicate".into(),
+                            ..Default::default()
+                        },
+                        BoneSpec {
+                            name: "duplicate".into(),
+                            head: [0.0, 1.0, 0.0],
+                            tail: [0.0, 2.0, 0.0],
+                            ..Default::default()
+                        },
+                    ],
+                ),
+                (
+                    "existing-name collision",
+                    vec![BoneSpec {
+                        name: "root".into(),
+                        ..Default::default()
+                    }],
+                ),
+                (
+                    "self parent",
+                    vec![BoneSpec {
+                        name: "self_parent".into(),
+                        parent: Some("self_parent".into()),
+                        ..Default::default()
+                    }],
+                ),
+                (
+                    "parent cycle",
+                    vec![
+                        BoneSpec {
+                            name: "cycle_a".into(),
+                            parent: Some("cycle_b".into()),
+                            ..Default::default()
+                        },
+                        BoneSpec {
+                            name: "cycle_b".into(),
+                            parent: Some("cycle_a".into()),
+                            head: [0.0, 1.0, 0.0],
+                            tail: [0.0, 2.0, 0.0],
+                            ..Default::default()
+                        },
+                    ],
+                ),
+                (
+                    "non-finite coordinate",
+                    vec![BoneSpec {
+                        name: "non_finite".into(),
+                        head: [f64::NAN, 0.0, 0.0],
+                        ..Default::default()
+                    }],
+                ),
+            ];
+
+            for (case, plan) in invalid_plans {
+                let result = armature.add_bones(access, &plan);
+                assert!(
+                    matches!(result, Err(BlError::ValueError(_))),
+                    "{case} must fail before mutation: {result:?}"
+                );
+                assert_eq!(
+                    armature
+                        .bones(access)
+                        .expect("bones after invalid plan")
+                        .len(),
+                    2,
+                    "{case} mutated the armature"
+                );
+                let mode: String = armature
+                    .bind(py)
+                    .getattr(pyo3::intern!(py, "mode"))
+                    .expect("mode attr")
+                    .extract()
+                    .expect("mode string");
+                assert_eq!(mode, "OBJECT", "{case} entered or retained Edit Mode");
+            }
         });
     }
 }

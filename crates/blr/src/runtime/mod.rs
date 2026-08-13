@@ -1,0 +1,13 @@
+//! Runtime seams and production adapters for executing domain requests.
+//!
+//! Consumers can decorate or replace [`OperatorExecutor`] for recording, policy enforcement,
+//! testing, or telemetry. [`BlenderOperatorExecutor`] is the production PyO3 adapter.
+
+mod blender;
+mod executor;
+mod session;
+
+pub(crate) use blender::arguments_to_kwargs;
+pub use blender::BlenderOperatorExecutor;
+pub use executor::{OperatorExecutionError, OperatorExecutor, OperatorResult};
+pub use session::{BlenderSession, SessionAccess};

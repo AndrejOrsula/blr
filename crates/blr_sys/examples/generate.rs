@@ -2,20 +2,18 @@
 //!
 //! Pipeline:
 //! 1. `python3 tools/build_schema_ir.py schema/rna_5_2.json <tmp>/schema_ir.json` — the
-//!    Blender-RNA -> generic-IR translation. Lives in blr (the zero-Blender invariant keeps
-//!    `pyo3_bindgen` Blender-free). Validated: 14/14 schema counts reconcile + per-CR
-//!    consumability audit passes.
+//!    Blender-RNA -> generic-IR translation. Lives in blr so `pyo3_bindgen` stays
+//!    Blender-free. The provider validates pinned schema invariants before emitting.
 //! 2. `pyo3_bindgen --ir <tmp>/schema_ir.json -o generated/blr.rs --report ...` — the
-//!    GENERIC SchemaIr -> Rust emit, via the `pyo3_bindgen` external schema-source seam
-//!    (CR1, the `--ir` flag; landed).
+//!    generic SchemaIr -> Rust emit via the external schema-source seam.
 //!
 //! ```bash
 //! cargo run -p blr_sys --example generate            # regenerate generated/blr.rs
 //! cargo run -p blr_sys --example generate -- --check # verify committed output is fresh
 //! ```
-//! The generator is the sibling `pyo3_bindgen` checkout, resolved as-is (latest; `pyo3_bindgen`
-//! is considered stable). Override the generator binary with `PYO3_BINDGEN_BIN`, or its
-//! Cargo.toml path with `PYO3_BINDGEN_MANIFEST_DIR` (defaults to
+//! The generator is the current sibling `pyo3_bindgen` checkout, resolved as-is and not pinned by
+//! this repository. Override the generator binary with `PYO3_BINDGEN_BIN`, or its Cargo.toml path
+//! with `PYO3_BINDGEN_MANIFEST_DIR` (defaults to
 //! `../../../pyo3_bindgen/Cargo.toml`).
 
 use std::{env, error::Error, path::PathBuf, process::Command};
@@ -41,7 +39,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     eprintln!("[1/2] SchemaIr ready -> {}", ir_out.display());
 
-    // Step 2 — generic SchemaIr -> Rust via the pyo3_bindgen `--ir` seam (CR1).
+    // Step 2 — generic SchemaIr -> Rust via the pyo3_bindgen `--ir` seam.
     //
     // `-o`/`--report` are passed in BOTH modes: under `--check` the CLI uses the
     // output path as the existing-file comparison target (it diffs, it does not
@@ -58,7 +56,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         // backing Python enum class; `plain_mirror`: flag enums sign off the plain
         // mirror — the typed `HashSet<Enum>` set-property lowering carries the set
         // semantics), and strict validation accepts required-after-defaulted
-        // parameters unconditionally since the post-0.6 generator — so neither
+        // parameters unconditionally in the current generator — so neither
         // `--lenient-ir` nor `--enum-string-backed` is needed anymore. The remaining
         // flag suppresses the per-method inherent forwarders (blr reaches members
         // through the `*Methods` traits). It MUST also be set in the drift-test

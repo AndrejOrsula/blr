@@ -1,9 +1,10 @@
 # syntax=docker/dockerfile:1
 
 ### Stage 1: build the Blender 5.2 `bpy` Python module from source.
-# No PyPI `bpy` wheel is published for Blender 5.2, so the module is compiled from the
-# pinned tag. The toolchain (Ubuntu 24.04 + gcc-14 + Blender's authoritative Debian
-# build-dep list) mirrors the proven `crates/blr_sys/tools/Dockerfile.blr` recipe.
+# Compile the module from the same pinned source tag as the RNA schema, independent of
+# external wheel availability. The toolchain (Ubuntu 24.04 + gcc-14 + Blender's
+# authoritative Debian build-dep list) mirrors the proven
+# `crates/blr_sys/tools/Dockerfile.blr` recipe.
 FROM ubuntu:24.04 AS bpy-build
 ENV DEBIAN_FRONTEND=noninteractive
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
@@ -51,7 +52,12 @@ RUN curl --proto "=https" --tlsv1.2 -sSfL https://sh.rustup.rs \
     | sh -s -- --no-modify-path -y --default-toolchain "${RUST_VERSION}" --profile default
 ENV PATH="/root/.cargo/bin:${PATH}"
 
-# If a future Blender build changes this layout, these are the two lines to adjust.
+# --- Built Blender 5.2 `bpy` + its bundled CPython 3.13 (both from stage 1) ------------
+# These two copy points mirror the repo's known-working `blr-bpy-builder` layout
+# (documented in crates/blr_sys/tools/README.md): the importable package lives at
+# `build_linux_bpy/bin`, and the interpreter it is compiled against lives at
+# `<blender>/lib/linux_x64/python`. If a future Blender build changes this layout, these
+# are the two lines to adjust.
 COPY --from=bpy-build /src/build_linux_bpy/bin /opt/bpy
 COPY --from=bpy-build /src/blender/lib/linux_x64/python /opt/python
 

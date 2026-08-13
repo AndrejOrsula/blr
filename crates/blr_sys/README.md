@@ -8,6 +8,11 @@ Most users want the higher-level [`blr`](https://crates.io/crates/blr) crate, wh
 these bindings in an idiomatic, hand-written layer. Depend on `blr_sys` directly only when
 you need the raw generated surface.
 
+The pinned schema is a full Blender 5.2 RNA dump, but the packaged artifact is deliberately
+reduced to the closure reached by `blr`: currently 215 classes, 427 enums, and no generated
+operators. `blr` calls operators dynamically. This crate is therefore not a complete standalone
+mirror of every `bpy.types` class or `bpy.ops` function.
+
 ## Features
 
 - **`python`** — compile the generated bindings (they call into `pyo3` at runtime). Off by
@@ -18,7 +23,9 @@ you need the raw generated surface.
 `generated/blr.rs` is **generated — never hand-edit it**. See
 [`generated/README.md`](generated/README.md) for provenance (Blender version, schema
 source) and how to regenerate. The committed artifact is verified against the pinned schema
-by a drift check (`BLR_CHECK_GENERATED`).
+by an opt-in drift check (`BLR_CHECK_GENERATED`). The current generator comes from an unpinned
+sibling `pyo3_bindgen` checkout, so a normal host test alone does not prove reproducibility or
+freshness.
 
 ## License
 

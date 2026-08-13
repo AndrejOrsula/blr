@@ -7,12 +7,14 @@ use pyo3::Python;
 fn rigid_body_round_trip() {
     Python::initialize();
     Python::attach(|py| {
-        let cube =
-            Object::new_mesh_primitive_cube(py, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3]).unwrap();
+        let session = BlenderSession::from_attached(py).unwrap();
+        let access = session.access(py).unwrap();
+        let cube = Object::new_mesh_primitive_cube(access, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])
+            .unwrap();
 
         let rb = cube
             .enable_rigid_body(
-                py,
+                access,
                 &RigidBodySpec::default()
                     .kind(RigidBodyObject_type::Passive)
                     .mass(2.0)
@@ -24,17 +26,17 @@ fn rigid_body_round_trip() {
             RigidBodyObject_type::Passive
         ));
         assert_eq!(rb.mass(py).unwrap(), 2.0);
-        assert!(cube.rigid_body_object(py).unwrap().is_some());
+        assert!(cube.rigid_body_object(access).unwrap().is_some());
 
         let other =
-            Object::new_mesh_primitive_cube(py, 2.0, true, [3.0, 0.0, 0.0], [0.0; 3], [1.0; 3])
+            Object::new_mesh_primitive_cube(access, 2.0, true, [3.0, 0.0, 0.0], [0.0; 3], [1.0; 3])
                 .unwrap();
         other
-            .enable_rigid_body(py, &RigidBodySpec::default())
+            .enable_rigid_body(access, &RigidBodySpec::default())
             .unwrap();
         let con = cube
             .enable_rigid_body_constraint(
-                py,
+                access,
                 &RigidBodyConstraintSpec::default().kind(RigidBodyConstraint_type::Hinge),
                 &cube,
                 &other,
@@ -44,11 +46,11 @@ fn rigid_body_round_trip() {
             con.r#type(py).unwrap(),
             RigidBodyConstraint_type::Hinge
         ));
-        assert!(cube.rigid_body_constraint_object(py).unwrap().is_some());
+        assert!(cube.rigid_body_constraint_object(access).unwrap().is_some());
 
-        cube.remove_rigid_body_constraint(py).unwrap();
-        assert!(cube.rigid_body_constraint_object(py).unwrap().is_none());
-        cube.remove_rigid_body(py).unwrap();
-        assert!(cube.rigid_body_object(py).unwrap().is_none());
+        cube.remove_rigid_body_constraint(access).unwrap();
+        assert!(cube.rigid_body_constraint_object(access).unwrap().is_none());
+        cube.remove_rigid_body(access).unwrap();
+        assert!(cube.rigid_body_object(access).unwrap().is_none());
     });
 }

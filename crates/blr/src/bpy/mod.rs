@@ -1,9 +1,10 @@
 //! Low-level bindings for the Python module of Blender ([`bpy`](https://docs.blender.org/api/latest/)).
 //!
-//! PORT (pyo3 0.29 + blr_sys): `bpy.data`, `bpy.types` and `bpy.ops` are provided by the
-//! generated [`blr_sys`] crate. `app`, `context`, `utils` keep hand bindings, ported to the
-//! pyo3 0.29 `Bound` API; `context` additionally carries a Blender-specific dynamic-member
-//! manifest ([`context_manifest`]) for the members absent from the RNA `Context` type.
+//! `bpy.data` and the retained `bpy.types` closure are provided by the generated [`blr_sys`]
+//! crate. Operators are intentionally not generated; this module calls `bpy.ops` dynamically
+//! with keyword dictionaries. `app`, `context`, and `utils` remain hand-written, and `context`
+//! additionally carries a Blender-specific dynamic-member manifest ([`context_manifest`]) for
+//! members absent from the RNA `Context` type.
 #![allow(clippy::too_many_arguments)]
 
 pub mod app;
@@ -18,6 +19,12 @@ pub use blr_sys::bpy::types::*;
 // Convenience re-export so `blr::bpy::evaluated_depsgraph_get` is the stable public path.
 pub use context::evaluated_depsgraph_get;
 
+use crate::{
+    domain::{OperatorOutcome, OperatorOutcomeError, OperatorOutcomePolicy},
+    error::BlError,
+    result::Result,
+    runtime::{OperatorExecutionError, OperatorResult},
+};
 use pyo3::{intern, prelude::*, types::PyDict};
 use std::path::Path;
 
@@ -39,19 +46,177 @@ pub(crate) fn filepath_arg(path: &Path) -> crate::result::Result<&str> {
 
 /// Calls a Blender operator `bpy.ops.<module>.<op>(**kwargs)` via dynamic attribute access.
 ///
-/// `blr_sys` emits operators as all-positional, every-argument-required functions, which makes
-/// them unusable for the sparse/builder-style calls this crate performs. Going through
-/// `getattr` + a keyword dict lets Python fill operator defaults for the omitted fields.
+/// The generated surface omits operators. Going through `getattr` and a keyword dictionary keeps
+/// sparse/builder-style calls possible and lets Python fill defaults for omitted fields.
 pub(crate) fn ops_call<'py>(
     py: Python<'py>,
     module: &str,
     op: &str,
     kwargs: &Bound<'py, PyDict>,
-) -> PyResult<Bound<'py, PyAny>> {
-    let function = py
-        .import(intern!(py, "bpy"))?
-        .getattr(intern!(py, "ops"))?
-        .getattr(module)?
-        .getattr(op)?;
-    function.call((), Some(kwargs))
+) -> Result<OperatorOutcome> {
+    ops_call_neutral(py, module, op, kwargs).map_err(BlError::from)
+}
+
+/// Calls a Blender operator while keeping adapter and typed outcome failures wire-neutral.
+pub(crate) fn ops_call_neutral<'py>(
+    py: Python<'py>,
+    module: &str,
+    op: &str,
+    kwargs: &Bound<'py, PyDict>,
+) -> OperatorResult<OperatorOutcome> {
+    let span = tracing::debug_span!(
+        "blr.bpy.operator",
+        bpy_module = module,
+        bpy_operator = op,
+        keyword_count = kwargs.len(),
+    );
+    let _entered = span.enter();
+    tracing::debug!("dispatching bpy operator");
+
+    let result = (|| -> PyResult<Bound<'py, PyAny>> {
+        let function = py
+            .import(intern!(py, "bpy"))?
+            .getattr(intern!(py, "ops"))?
+            .getattr(module)?
+            .getattr(op)?;
+        function.call((), Some(kwargs))
+    })();
+    let result = match result {
+        Ok(result) => result,
+        Err(error) => {
+            tracing::warn!(error = %error, "bpy operator failed");
+            return Err(OperatorExecutionError::Adapter(Box::new(error)));
+        }
+    };
+
+    let outcome = match parse_operator_outcome(&result) {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            tracing::warn!(error = %error, "bpy operator returned malformed status");
+            return Err(OperatorExecutionError::Outcome(error));
+        }
+    };
+    tracing::debug!(statuses = ?outcome.statuses(), "bpy operator returned parsed status");
+
+    if let Err(error) = outcome.enforce(OperatorOutcomePolicy::FinishedOnly) {
+        tracing::warn!(
+            statuses = ?outcome.statuses(),
+            error = %error,
+            "bpy operator status rejected"
+        );
+        return Err(OperatorExecutionError::Outcome(error));
+    }
+
+    tracing::debug!(statuses = ?outcome.statuses(), "bpy operator completed");
+    Ok(outcome)
+}
+
+fn parse_operator_outcome(
+    value: &Bound<'_, PyAny>,
+) -> std::result::Result<OperatorOutcome, OperatorOutcomeError> {
+    let status_set = value.cast::<pyo3::types::PySet>().map_err(|_| {
+        OperatorOutcomeError::MalformedStatusSet {
+            reason: "expected a Python set of string statuses".to_owned(),
+        }
+    })?;
+    let statuses = status_set
+        .iter()
+        .map(|status| {
+            status
+                .extract::<String>()
+                .map_err(|_| OperatorOutcomeError::MalformedStatusSet {
+                    reason: "every status must be a string".to_owned(),
+                })
+        })
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+
+    OperatorOutcome::from_statuses(statuses)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::CString;
+
+    #[test]
+    fn ops_call_enforces_fake_bpy_status_sets() {
+        Python::initialize();
+        let (finished, cancelled, malformed) = Python::attach(|py| -> Result<_> {
+            let sys = py.import("sys")?;
+            let modules_object = sys.getattr("modules")?;
+            let modules = modules_object
+                .cast::<pyo3::types::PyDict>()
+                .map_err(|_| BlError::TypeError("sys.modules was not a dict".to_owned()))?;
+            let previous = modules.get_item("bpy")?;
+            let globals = pyo3::types::PyDict::new(py);
+            let code = CString::new(
+                "import types\n\
+fake_bpy = types.SimpleNamespace()\n\
+fake_bpy.ops = types.SimpleNamespace()\n\
+fake_bpy.ops.test = types.SimpleNamespace()\n\
+fake_bpy.ops.test.finished = lambda **kwargs: {'FINISHED'}\n\
+fake_bpy.ops.test.cancelled = lambda **kwargs: {'CANCELLED'}\n\
+fake_bpy.ops.test.malformed = lambda **kwargs: []\n",
+            )
+            .expect("test Python source has no interior NUL");
+            py.run(code.as_c_str(), Some(&globals), None)?;
+            let fake_bpy = globals
+                .get_item("fake_bpy")?
+                .ok_or_else(|| BlError::ValueError("fake bpy module was not created".to_owned()))?;
+            modules.set_item("bpy", fake_bpy)?;
+
+            let kwargs = pyo3::types::PyDict::new(py);
+            let finished = ops_call(py, "test", "finished", &kwargs)
+                .map(|outcome| outcome.is_finished())
+                .map_err(|error| error.to_string());
+            let cancelled = ops_call(py, "test", "cancelled", &kwargs)
+                .map(|_| ())
+                .map_err(|error| error.to_string());
+            let malformed = ops_call(py, "test", "malformed", &kwargs)
+                .map(|_| ())
+                .map_err(|error| error.to_string());
+
+            match previous {
+                Some(previous) => modules.set_item("bpy", previous)?,
+                None => modules.del_item("bpy")?,
+            }
+
+            Ok((finished, cancelled, malformed))
+        })
+        .expect("fake bpy status test must initialize Python");
+
+        assert_eq!(finished, Ok(true));
+        assert!(cancelled
+            .expect_err("CANCELLED must be rejected")
+            .contains("CANCELLED"));
+        assert!(malformed
+            .expect_err("a non-set return must be rejected")
+            .contains("expected a Python set"));
+    }
+
+    #[test]
+    #[ignore = "requires a live Blender bpy runtime; run one test per process"]
+    fn live_bpy_cancelled_operator_is_not_completion() {
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            let bpy = py.import("bpy")?;
+            let globals = pyo3::types::PyDict::new(py);
+            globals.set_item("bpy", &bpy)?;
+            let code = CString::new(
+                r#"for obj in list(bpy.context.selected_objects):
+    obj.select_set(False)
+bpy.context.view_layer.objects.active = None
+"#,
+            )
+            .expect("test Python source has no interior NUL");
+            py.run(code.as_c_str(), Some(&globals), None)?;
+
+            let kwargs = pyo3::types::PyDict::new(py);
+            let error = ops_call(py, "object", "delete", &kwargs)
+                .expect_err("deleting with no selected objects must not complete");
+            assert!(error.to_string().contains("CANCELLED"));
+            Ok(())
+        })
+        .expect("live cancellation probe failed");
+    }
 }

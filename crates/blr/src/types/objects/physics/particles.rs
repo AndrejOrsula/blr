@@ -6,11 +6,14 @@ use blr_sys::bpy::types::{
     ParticleSystem, ParticleSystemMethods,
 };
 use blr_sys::PyObjectBase;
-use pyo3::{intern, prelude::*, types::PyDict};
+use pyo3::{
+    intern,
+    types::{PyAnyMethods, PyDict},
+};
 
-use crate::types::objects::object::ObjectExt;
+use crate::runtime::SessionAccess;
 use crate::types::temp_override::TempOverride;
-use crate::utils::pyx::single_object_override;
+use crate::utils::pyx::{finish_with_cleanup, rna_pointer, single_object_override};
 use crate::{bpy, error::BlError, result::Result};
 
 /// Common particle-settings values bundled for [`crate::ObjectPhysicsExt::add_particle_system`].
@@ -110,9 +113,10 @@ impl ParticleSpec {
 
 fn apply_particle_settings(
     settings: &ParticleSettings,
-    py: Python,
+    access: SessionAccess<'_, '_>,
     spec: &ParticleSpec,
 ) -> Result<()> {
+    let py = access.raw_python();
     settings.set_type(py, &spec.kind)?;
     settings.set_count(py, spec.count)?;
     settings.set_frame_start(py, spec.frame_start)?;
@@ -127,16 +131,18 @@ fn apply_particle_settings(
 
 pub(crate) fn add_particle_system(
     object: &Object,
-    py: Python,
+    access: SessionAccess<'_, '_>,
     name: &str,
     spec: &ParticleSpec,
 ) -> Result<ParticleSystem> {
-    object.set_active(py)?;
+    let py = access.raw_python();
     let bound = object.bind(py);
     {
         let overrides = single_object_override(py, bound.as_any())?;
-        let _guard = TempOverride::new(py, &overrides)?;
-        bpy::ops_call(py, "object", "particle_system_add", &PyDict::new(py))?;
+        let mut guard = TempOverride::new(access, &overrides)?;
+        let primary =
+            bpy::ops_call(py, "object", "particle_system_add", &PyDict::new(py)).map(|_| ());
+        finish_with_cleanup(primary, guard.close(access))?;
     }
     // Retrieve the newly-added system from the active slot (Blender sets it immediately).
     let active = bound
@@ -149,15 +155,16 @@ pub(crate) fn add_particle_system(
     }
     let system: ParticleSystem = active.extract()?;
     system.set_name(py, name)?;
-    apply_particle_settings(&system.settings(py)?, py, spec)?;
+    apply_particle_settings(&system.settings(py)?, access, spec)?;
     Ok(system)
 }
 
 pub(crate) fn particle_system(
     object: &Object,
-    py: Python,
+    access: SessionAccess<'_, '_>,
     name: &str,
 ) -> Result<Option<ParticleSystem>> {
+    let py = access.raw_python();
     for system in object.particle_systems(py)?.iter(py)? {
         if system.name(py)? == name {
             return Ok(Some(system));
@@ -168,28 +175,43 @@ pub(crate) fn particle_system(
 
 pub(crate) fn remove_particle_system(
     object: &Object,
-    py: Python,
+    access: SessionAccess<'_, '_>,
     system: &ParticleSystem,
 ) -> Result<()> {
-    // Find this system's index so we can activate it before calling the operator.
-    let name = system.name(py)?;
+    let py = access.raw_python();
+    // Find the active-index position only after proving that both the exact system and its
+    // settings are members of this object's particle-system collection. Names are local labels,
+    // and an index found without the identity checks could target a same-named foreign system.
+    let requested_system = rna_pointer(system.bind(py).as_any())?;
+    let requested_settings = system.settings(py)?;
+    let requested_settings = rna_pointer(requested_settings.bind(py).as_any())?;
     let systems = object.particle_systems(py)?;
-    let index = systems
-        .iter(py)?
-        .into_iter()
-        .enumerate()
-        .find_map(|(i, s)| (s.name(py).ok().as_deref() == Some(&name)).then_some(i))
-        .ok_or_else(|| {
-            BlError::ValueError(format!("particle system '{name}' not found on object"))
-        })?;
-    object.set_active(py)?;
+    let mut index = None;
+    for (i, candidate) in systems.iter(py)?.into_iter().enumerate() {
+        if rna_pointer(candidate.bind(py).as_any())? == requested_system {
+            let candidate_settings = candidate.settings(py)?;
+            if rna_pointer(candidate_settings.bind(py).as_any())? != requested_settings {
+                return Err(BlError::ValueError(
+                    "particle system settings do not belong to the requested system".to_owned(),
+                ));
+            }
+            index = Some(i);
+            break;
+        }
+    }
+    let index = index.ok_or_else(|| {
+        BlError::ValueError("particle system does not belong to this object".to_owned())
+    })?;
     let bound = object.bind(py);
-    // Activate the target system by index so the operator removes the right one.
-    bound
-        .getattr(intern!(py, "particle_systems"))?
-        .setattr(intern!(py, "active_index"), index)?;
     let overrides = single_object_override(py, bound.as_any())?;
-    let _guard = TempOverride::new(py, &overrides)?;
-    bpy::ops_call(py, "object", "particle_system_remove", &PyDict::new(py))?;
-    Ok(())
+    let mut guard = TempOverride::new(access, &overrides)?;
+    let primary = (|| {
+        // Blender's remove operator selects the system through active_index. The index is safe to
+        // use here because it came from the exact Python-identity match above, never from a name.
+        bound
+            .getattr(intern!(py, "particle_systems"))?
+            .setattr(intern!(py, "active_index"), index)?;
+        bpy::ops_call(py, "object", "particle_system_remove", &PyDict::new(py)).map(|_| ())
+    })();
+    finish_with_cleanup(primary, guard.close(access))
 }

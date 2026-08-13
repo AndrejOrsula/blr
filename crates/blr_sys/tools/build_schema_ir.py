@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""blr RNA -> generic pyo3_bindgen ``SchemaIr`` provider (the Blender->generic
-translation; lives in blr per D9).
+"""blr RNA -> generic pyo3_bindgen ``SchemaIr`` provider.
 
 ``rna_5_2.json`` (Blender-specific) -> a GENERIC ``SchemaIr`` JSON
-(``{"modules": [...]}``) consumed by the pyo3_bindgen CR1 external schema-source
+(``{"modules": [...]}``) consumed by the pyo3_bindgen external schema-source
 seam (``Codegen::modules_from_ir`` / CLI ``--ir``).
 
 The emitted IR is 100% generic: only modules / classes / enums / functions /
@@ -15,13 +14,14 @@ sees RNA.
 
 Layout emitted:
   bpy                      (package; module-level `data`/`context` anchor getters)
-   ├── bpy.types           (package; one class newtype per RNA type + enums)
-   └── bpy.ops             (package)
-        └── bpy.ops.<mod>  (package; one free function per operator)
+   └── bpy.types           (package; USED_TYPES + ancestor closure + their enums)
 
-Class properties/methods are DIRECT-only (inherited members are filtered out via
-the RNA `.bases` chain) and `base_classes` is carried for the later supertrait
-work; until supertraits are emitted each newtype exposes its own direct API.
+The full input's ``bpy.ops`` tree and classes outside the audited reachable closure are
+deliberately omitted. The hand layer calls operators dynamically with keyword dictionaries.
+
+Class properties/methods are direct-only (inherited members are filtered out via
+the RNA `.bases` chain); ``base_classes`` drives the emitted trait-supertrait
+inheritance hierarchy.
 
 Usage: build_schema_ir.py [rna_5_2.json] [schema_ir.json]
 """
@@ -306,7 +306,7 @@ keep &= known
 types = {name: info for name, info in types.items() if name in keep}
 known = set(types.keys())
 
-# RNA scalar -> Python-style annotation token (CR1; CR7 will add fixed arrays).
+# RNA scalar -> Python-style annotation token.
 SCALAR = {"float": "float", "int": "int", "boolean": "bool", "string": "str"}
 
 # Collected generic enums, keyed by their dotted name (deduped).
@@ -360,7 +360,7 @@ def type_anno(p):
     if t == "pointer":
         return "bpy.types." + ft if (ft and ft in known) else "Any"
     if t == "collection":
-        # CR5: a homogeneous RNA collection (implements __len__/__iter__/__getitem__)
+        # A homogeneous RNA collection (implements __len__/__iter__/__getitem__)
         # binds to the generic `PyCollection<Element>` ergonomic wrapper via the
         # `typing.Collection[...]` annotation. Keep the standard spelling qualified:
         # this module also defines Blender's `bpy.types.Collection`, whose local name
@@ -377,7 +377,7 @@ def type_anno(p):
     if t in ("float", "int", "boolean"):
         base = SCALAR[t]
         if p.get("is_array"):
-            # CR7: fixed-shape numeric array -> `Array[<elem>; d1, d2, ...]` (lowers
+            # Fixed-shape numeric array -> `Array[<elem>; d1, d2, ...]` (lowers
             # to a Rust `[T; N]` / `[[T; N]; M]`). RNA pads `array_dimensions` with
             # trailing zeros (e.g. (3,0,0)=vec3, (4,4,0)=mat4); strip them. A dynamic
             # array (is_array but no concrete dims, e.g. Image.pixels with
@@ -405,7 +405,7 @@ def register_enum(class_name, prop):
         py_name = item[0] if isinstance(item, (list, tuple)) else item
         ident = sanitize_variant(py_name)
         if not ident or ident in seen:
-            continue  # drop empties / collisions (CR6 will disambiguate properly)
+            continue  # Drop empty or colliding sanitized identifiers.
         seen.add(ident)
         variants.append({"py_name": py_name, "value_repr": repr(py_name)})
     if not variants:
@@ -437,7 +437,7 @@ def prop_ir(class_name, p):
     if p.get("type") == "enum":
         enum_name = register_enum(class_name, p)
         if enum_name and p.get("is_enum_flag"):
-            # CR6 (flag enums as set): a flag enum is a Python `set` of members. The
+            # A flag enum is a Python `set` of members. The
             # enum itself is still generated normally (variants + str round-trip);
             # the property binds to a `set[<EnumName>]` -> Rust `HashSet<Enum>`.
             py_type = "set[" + enum_name + "]"

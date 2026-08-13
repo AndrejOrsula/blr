@@ -25,24 +25,25 @@
 //! use blr::prelude::*;
 //! use blr::Object;
 //!
-//! // Blender's CPython is static-only; start the embedded interpreter explicitly.
-//! pyo3::Python::initialize();
-//! pyo3::Python::attach(|py| -> BlResult<()> {
-//!     let _blend = BlendProject::empty(py)?;
-//!     let obj = Object::new_mesh(py, [0.0; 3], [0.0; 3])?;
-//!     obj.set_custom_property(py, "class_id", 3_i64)?;
-//!     let class_id: Option<i64> = obj.custom_property(py, "class_id")?;
-//!     assert_eq!(class_id, Some(3));
-//!     assert!(obj.has_custom_property(py, "class_id")?);
-//!     assert!(obj.remove_custom_property(py, "class_id")?);
-//!     Ok(())
-//! })
-//! .unwrap();
+//! let session = BlenderSession::initialize().unwrap();
+//! let _blend = BlendProject::empty(&session).unwrap();
+//! session
+//!     .with_python(|access| {
+//!         let obj = Object::new_mesh(access, [0.0; 3], [0.0; 3])?;
+//!         obj.set_custom_property(access, "class_id", 3_i64)?;
+//!         let class_id: Option<i64> = obj.custom_property(access, "class_id")?;
+//!         assert_eq!(class_id, Some(3));
+//!         assert!(obj.has_custom_property(access, "class_id")?);
+//!         assert!(obj.remove_custom_property(access, "class_id")?);
+//!         Ok(())
+//!     })
+//!     .unwrap();
 //! ```
 use blr_sys::bpy::types::IDMethods;
 use pyo3::{intern, prelude::*};
 
 use crate::result::Result;
+use crate::runtime::SessionAccess;
 use crate::utils::pyx::get_opt;
 
 /// Custom-property (ID-property) access for any Blender datablock (blanket-implemented
@@ -52,10 +53,11 @@ pub trait IdExt: IDMethods {
     /// value and Blender validates it; unsupported value types error at the bpy layer.
     fn set_custom_property<'py, V: IntoPyObject<'py>>(
         &self,
-        py: Python<'py>,
+        access: SessionAccess<'_, 'py>,
         key: &str,
         value: V,
     ) -> Result<()> {
+        let py = access.raw_python();
         // `key` is a runtime string, so it cannot be `intern!`d (that needs a literal);
         // `set_item` converts the `&str` to a `PyString` itself.
         self.__pyo3_obj().bind(py).set_item(key, value)?;
@@ -66,22 +68,25 @@ pub trait IdExt: IDMethods {
     /// A key that is present but whose stored type is not convertible to `T` errors.
     fn custom_property<'py, T: for<'a> FromPyObject<'a, 'py>>(
         &self,
-        py: Python<'py>,
+        access: SessionAccess<'_, 'py>,
         key: &str,
     ) -> Result<Option<T>> {
+        let py = access.raw_python();
         // bpy's `.get(key)` returns Python `None` when absent (id-properties never store
         // a real `None`), which avoids `KeyError` handling.
         get_opt::<T>(self.__pyo3_obj().bind(py), py, key)
     }
 
     /// Returns whether custom property `key` is set (`key in id`).
-    fn has_custom_property(&self, py: Python, key: &str) -> Result<bool> {
+    fn has_custom_property(&self, access: SessionAccess<'_, '_>, key: &str) -> Result<bool> {
+        let py = access.raw_python();
         Ok(self.__pyo3_obj().bind(py).contains(key)?)
     }
 
     /// Removes custom property `key`; returns `true` if it was present, `false` if it
     /// was already absent. Idempotent — never errors on a missing key.
-    fn remove_custom_property(&self, py: Python, key: &str) -> Result<bool> {
+    fn remove_custom_property(&self, access: SessionAccess<'_, '_>, key: &str) -> Result<bool> {
+        let py = access.raw_python();
         let bound = self.__pyo3_obj().bind(py);
         if bound.contains(key)? {
             bound.del_item(key)?;
@@ -99,7 +104,8 @@ pub trait IdExt: IDMethods {
     /// iterable but does not implement the `Sequence` protocol, so it is collected through the
     /// iterator protocol rather than extracted directly (a direct `Vec<String>` extraction
     /// requires `Sequence` and errors with "object is not an instance of 'Sequence'").
-    fn custom_property_keys(&self, py: Python) -> Result<Vec<String>> {
+    fn custom_property_keys(&self, access: SessionAccess<'_, '_>) -> Result<Vec<String>> {
+        let py = access.raw_python();
         let keys = self
             .__pyo3_obj()
             .bind(py)

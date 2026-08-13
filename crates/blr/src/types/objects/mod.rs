@@ -51,14 +51,14 @@ pub use constraint::{
 pub use light::{AreaLight, Light, LightExt, PointLight, SpotLight, SunLight};
 pub use mesh::MeshExt;
 pub use mesh_attributes::MeshAttributeExt;
-pub use mesh_geometry::MeshGeometryExt;
+pub use mesh_geometry::{EvaluatedMesh, MeshGeometryExt};
 pub use modifier::{
     ArrayModifier, BevelModifier, BooleanModifier, CastModifier, ClothModifier, DecimateModifier,
     DisplaceModifier, FluidModifier, MirrorModifier, ModifierExt, RemeshModifier,
     ShrinkwrapModifier, SimpleDeformModifier, SolidifyModifier, SubsurfModifier, WaveModifier,
     WeldModifier, WireframeModifier,
 };
-pub use object::ObjectExt;
+pub use object::{KeyframeTransformOutcome, ObjectExt};
 pub use physics::{
     ClothSpec, CollisionSpec, FluidDomainSpec, FluidEffectorSpec, FluidFlowSpec, ForceFieldSpec,
     ObjectPhysicsExt, ParticleSpec, RigidBodyConstraintSpec, RigidBodySpec, SoftBodySpec,
