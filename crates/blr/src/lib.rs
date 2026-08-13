@@ -18,6 +18,17 @@
 //!
 //! - **`glam`** — enables [`math::glam_conv`] with `glam` (f64) conversion helpers for
 //!   vectors, quaternions, and matrices.
+//! - **`python`** — retained as a compatibility marker for existing build commands. The
+//!   Blender/Python runtime is always required, so this feature does not change the dependency
+//!   graph.
+//!
+//! # Facade tiers
+//!
+//! - The stable hand-written tier lives in named modules such as [`types`], [`project`],
+//!   [`import`], and [`export`].
+//! - The convenience tier is the existing crate-root reexports and [`prelude`].
+//! - The explicit escape hatch is [`raw`], which groups generated `blr_sys`, PyO3, and dynamic
+//!   [`bpy`] access. Root-level `blr_sys` and `pyo3` reexports remain compatibility aliases.
 //!
 //! # Example
 //!
@@ -43,6 +54,14 @@ pub mod import;
 pub mod library;
 pub mod math;
 pub mod project;
+/// Explicit escape hatch for generated bindings, PyO3, and dynamic `bpy` helpers.
+///
+/// Prefer the hand-written modules for application code. These reexports expose implementation
+/// details whose compatibility follows their upstream crates and Blender's Python API.
+pub mod raw {
+    pub use crate::bpy;
+    pub use crate::{blr_sys, pyo3};
+}
 pub mod runtime;
 pub mod types;
 pub mod utils;

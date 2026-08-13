@@ -20,6 +20,14 @@ Rust interface for the Python API of [Blender](https://www.blender.org), facilit
 
 This mirrors the `gymnasium_sys` / `gymnasium` split of the sibling [`gymnasium_rs`](https://github.com/AndrejOrsula/gymnasium_rs) project.
 
+The public facade has three deliberate tiers:
+
+- **Stable hand layer:** named `blr` modules such as `types`, `project`, `import`, and `export`.
+- **Convenience:** the existing crate-root reexports and `blr::prelude::*`; these paths remain
+  compatibility adapters.
+- **Raw:** `blr::raw::{blr_sys, pyo3, bpy}` for generated RNA, PyO3, or dynamic Blender access.
+  The older root-level `blr_sys` and `pyo3` aliases remain available for compatibility.
+
 The project audit, purge, scale, discovery, and phase execution reports are evidence snapshots, not
 independent backlogs.
 
@@ -37,6 +45,8 @@ blr = { version = "0.2" }
 #### Features
 
 - **`glam`** *(optional)* — adds [`glam`](https://docs.rs/glam) conversions to the math layer. [`nalgebra`](https://docs.rs/nalgebra) is the always-on default backend.
+- **`python`** *(compatibility marker)* — accepted for existing build commands, but changes no
+  dependencies: Blender/Python support is an unconditional runtime requirement.
 
 #### Runtime
 
@@ -61,7 +71,7 @@ Callers may write `use blr::pyo3;` (or `blr::pyo3::prelude::*`) instead of decla
 use blr::export::GltfExporter;
 use blr::prelude::*;
 use blr::types::Object;
-use blr::blr_sys::bpy::types::Light_type;
+use blr::raw::blr_sys::bpy::types::Light_type;
 
 fn main() -> BlResult<()> {
     let session = BlenderSession::initialize()?;
@@ -155,7 +165,9 @@ This project is in early development: the API is not yet stable and live coverag
 
 The hand layer currently covers project lifecycle; import/export; `.blend` library linking and appending; dynamic context/app/utils access; BMesh editing; objects, meshes, curves/text, materials, images, scenes and collections; mesh attributes and evaluated geometry; armatures, pose bones, shape keys and vertex groups; modifiers, constraints and physics authoring; and typed geometry/shader/compositor/texture node graphs including bake, closure, simulation and repeat-zone helpers.
 
-DAE and X3D remain recognizable legacy format variants but return explicit unsupported errors because Blender 5.2 removed their operators.
+DAE and X3D remain explicit legacy types/variants for source compatibility, but extension-based
+format discovery rejects them immediately because Blender 5.2 removed their operators. Direct use
+also returns an unsupported error.
 
 ## License
 

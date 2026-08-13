@@ -8,14 +8,14 @@
 use blr::{
     bpy,
     domain::{
-        OperatorId, OperatorOutcome, OperatorOutcomeError, OperatorRequest, OperatorStatus,
-        OperatorValue,
+        OperatorArguments, OperatorId, OperatorOutcome, OperatorOutcomeError, OperatorRequest,
+        OperatorStatus, OperatorValue,
     },
     export::{
         AbcExporter, BlendExport, BlendExporter, DaeExporter, FbxExporter, GltfExporter,
         ObjExporter, UsdExporter, X3dExporter,
     },
-    import::{BlendImport, BlendImporter, ObjImporter, SvgImporter},
+    import::{BlendImport, BlendImporter, DaeImporter, ObjImporter, SvgImporter, X3dImporter},
     prelude::*,
     runtime::{OperatorExecutionError, OperatorExecutor, OperatorResult},
     types::{Mesh, Object},
@@ -50,6 +50,38 @@ impl OperatorExecutor for RecordingOperatorExecutor {
             return Err(error);
         }
         Ok(self.outcome.clone())
+    }
+}
+
+struct CustomExporter;
+
+impl BlendExport for CustomExporter {
+    const EXTENSIONS: &'static [&'static str] = &["custom"];
+
+    fn extension(&self) -> &str {
+        "custom"
+    }
+
+    fn operator(&self) -> BlResult<OperatorId> {
+        Ok(OperatorId::new("wm", "custom_export"))
+    }
+
+    fn operator_arguments(&self) -> OperatorArguments {
+        OperatorArguments::new().with("quality", 7_i32)
+    }
+}
+
+struct CustomImporter;
+
+impl BlendImport for CustomImporter {
+    const EXTENSIONS: &'static [&'static str] = &["custom"];
+
+    fn operator(&self) -> BlResult<OperatorId> {
+        Ok(OperatorId::new("wm", "custom_import"))
+    }
+
+    fn operator_arguments(&self) -> OperatorArguments {
+        OperatorArguments::new().with("validate", true)
     }
 }
 
@@ -174,6 +206,45 @@ fn io_builder_facades_return_results_without_panicking() {
 fn removed_collada_x3d_report_unsupported() {
     assert!(DaeExporter::default().operator().is_err());
     assert!(X3dExporter::default().operator().is_err());
+    assert!(DaeImporter::default().operator().is_err());
+    assert!(X3dImporter::default().operator().is_err());
+
+    for path in ["scene.dae", "scene.x3d"] {
+        assert!(BlendExporter::from_filepath_extension(path).is_err());
+        assert!(BlendImporter::from_filepath_extension(path).is_err());
+    }
+}
+
+#[test]
+fn custom_import_export_implementations_use_the_wire_neutral_contract() {
+    let dir = tempdir().unwrap();
+    let source = dir.path().join("source.custom");
+    std::fs::write(&source, b"custom format fixture").unwrap();
+    let mut executor = RecordingOperatorExecutor::default();
+
+    CustomImporter.import_with(&mut executor, &source).unwrap();
+    let target = CustomExporter
+        .export_with(&mut executor, dir.path().join("target"))
+        .unwrap();
+
+    assert_eq!(target.extension().unwrap(), "custom");
+    assert_eq!(executor.requests.len(), 2);
+    assert_eq!(
+        executor.requests[0].operator(),
+        &OperatorId::new("wm", "custom_import")
+    );
+    assert_eq!(
+        executor.requests[0].arguments().get("validate"),
+        Some(&OperatorValue::Bool(true))
+    );
+    assert_eq!(
+        executor.requests[1].operator(),
+        &OperatorId::new("wm", "custom_export")
+    );
+    assert_eq!(
+        executor.requests[1].arguments().get("quality"),
+        Some(&OperatorValue::Signed(7))
+    );
 }
 
 #[test]

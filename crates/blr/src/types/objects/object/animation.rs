@@ -1,0 +1,61 @@
+//! Object keyframe operations and channel-qualified outcomes.
+
+use blr_sys::bpy::types::Object;
+use blr_sys::PyObjectBase;
+use pyo3::{intern, prelude::*, types::PyDict};
+
+use crate::{result::Result, runtime::SessionAccess};
+
+use super::KeyframeTransformOutcome;
+
+pub(super) fn insert_keyframe(
+    object: &Object,
+    access: SessionAccess<'_, '_>,
+    data_path: &str,
+    frame: Option<i32>,
+) -> Result<bool> {
+    let py = access.raw_python();
+    let kwargs = PyDict::new(py);
+    kwargs.set_item(intern!(py, "data_path"), data_path)?;
+    if let Some(frame) = frame {
+        kwargs.set_item(intern!(py, "frame"), frame)?;
+    }
+    let inserted =
+        object
+            .bind(py)
+            .call_method(intern!(py, "keyframe_insert"), (), Some(&kwargs))?;
+    Ok(inserted.extract()?)
+}
+
+pub(super) fn delete_keyframe(
+    object: &Object,
+    access: SessionAccess<'_, '_>,
+    data_path: &str,
+    frame: Option<i32>,
+) -> Result<bool> {
+    let py = access.raw_python();
+    let kwargs = PyDict::new(py);
+    kwargs.set_item(intern!(py, "data_path"), data_path)?;
+    if let Some(frame) = frame {
+        kwargs.set_item(intern!(py, "frame"), frame)?;
+    }
+    let deleted = object
+        .bind(py)
+        .call_method(intern!(py, "keyframe_delete"), (), Some(&kwargs))?;
+    Ok(deleted.extract()?)
+}
+
+pub(super) fn keyframe_transform(
+    object: &Object,
+    access: SessionAccess<'_, '_>,
+    frame: Option<i32>,
+) -> Result<KeyframeTransformOutcome> {
+    let location = insert_keyframe(object, access, "location", frame)?;
+    let rotation_euler = insert_keyframe(object, access, "rotation_euler", frame)?;
+    let scale = insert_keyframe(object, access, "scale", frame)?;
+    Ok(KeyframeTransformOutcome {
+        location,
+        rotation_euler,
+        scale,
+    })
+}

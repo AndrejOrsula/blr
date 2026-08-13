@@ -5,268 +5,27 @@
 //! ergonomics that survive the migration, rebased onto `blr_sys` + the [`crate::math`] layer and
 //! standardized on `f64`. Operators are omitted from the reduced generated surface, so calls go
 //! through `bpy::ops_call` with keyword dictionaries.
+mod animation;
+mod armature_ops;
+mod context;
+mod data;
+mod lifecycle;
+mod modifiers;
+mod transform;
+
 use crate::runtime::SessionAccess;
-use crate::types::armature::{build_bones, validate_bone_plan, BoneSpec};
+use crate::types::armature::BoneSpec;
 use crate::types::nodes::{GeometryNodeTree, NodesModifier};
-use crate::types::objects::creation::{
-    armature_object, collection_instance, operator_created_object,
-};
 use crate::types::objects::mesh_geometry::EvaluatedMesh;
-use crate::types::objects::modifier::ModifierExt;
-use crate::types::temp_override::TempOverride;
-use crate::utils::pyx::{finish_with_cleanup, get_opt, rna_pointer, single_object_override};
 use crate::{
-    bpy,
-    enums::{Alignment, OriginCenter, OriginType},
-    error::BlError,
-    math,
+    enums::{OriginCenter, OriginType},
     result::Result,
 };
 use blr_sys::bpy::types::{
-    BlendDataMethods, Bone, Camera, Collection, Constraint, Constraint_type, Depsgraph, IDMethods,
-    Light, Light_type, Material, Mesh, Modifier, ModifierMethods, Modifier_type,
-    NodesModifierMethods, Object, ObjectMethods, Object_mode, Object_rotation_mode, Object_type,
-    PoseBone, ShapeKey, VertexGroup, ViewLayer, ViewLayerMethods,
+    Bone, Camera, Collection, Constraint, Constraint_type, Depsgraph, Light, Light_type, Material,
+    Modifier, Modifier_type, Object, Object_mode, Object_type, PoseBone, ShapeKey, VertexGroup,
 };
-use blr_sys::PyObjectBase;
-use blr_sys::PyTypeMarker;
 use nalgebra::UnitQuaternion;
-use pyo3::{intern, prelude::*, types::PyDict};
-use std::{
-    cell::RefCell,
-    collections::{HashMap, HashSet},
-    panic::{catch_unwind, resume_unwind, AssertUnwindSafe},
-};
-
-struct ObjectContextSnapshot {
-    selected: Vec<Object>,
-    active: Option<Object>,
-}
-
-impl ObjectContextSnapshot {
-    fn clone_ref(&self, py: Python<'_>) -> Self {
-        Self {
-            selected: self
-                .selected
-                .iter()
-                .map(|object| object.clone_ref(py))
-                .collect(),
-            active: self.active.as_ref().map(|object| object.clone_ref(py)),
-        }
-    }
-}
-
-thread_local! {
-    /// Original selections held while one receiver remains in a non-Object mode. Blender cannot
-    /// reselect other objects without adding them to multi-object Edit Mode, so restoration is
-    /// deferred until that receiver returns to Object mode.
-    static MODE_CONTEXT_SNAPSHOTS: RefCell<HashMap<usize, ObjectContextSnapshot>> =
-        RefCell::new(HashMap::new());
-}
-
-/// Proves that `modifier` is the exact Python object in `object`'s modifier collection.
-///
-/// Modifier names are only unique within one object, so a name lookup is not an ownership check.
-fn ensure_modifier_member(object: &Object, py: Python<'_>, modifier: &Modifier) -> Result<()> {
-    let requested = rna_pointer(modifier.bind(py).as_any())?;
-    for candidate in object.modifiers(py)?.iter(py)? {
-        if rna_pointer(candidate.bind(py).as_any())? == requested {
-            return Ok(());
-        }
-    }
-    Err(BlError::ValueError(
-        "modifier does not belong to this object".to_owned(),
-    ))
-}
-
-fn set_selected(
-    py: Python<'_>,
-    object: &Object,
-    selected: bool,
-    view_layer: &ViewLayer,
-) -> Result<()> {
-    let kwargs = PyDict::new(py);
-    kwargs.set_item(intern!(py, "state"), selected)?;
-    kwargs.set_item(intern!(py, "view_layer"), view_layer.bind(py))?;
-    object
-        .bind(py)
-        .call_method(intern!(py, "select_set"), (), Some(&kwargs))?;
-    Ok(())
-}
-
-fn restore_selection(
-    py: Python<'_>,
-    view_layer: &ViewLayer,
-    selected_before: &[Object],
-) -> Result<()> {
-    let selected_before_ids = selected_before
-        .iter()
-        .map(|object| rna_pointer(object.bind(py).as_any()))
-        .collect::<Result<HashSet<_>>>()?;
-    let mut result = Ok(());
-
-    match bpy::context_manifest::selected_objects(py) {
-        Ok(current) => {
-            for object in current {
-                let should_remain = rna_pointer(object.bind(py).as_any())
-                    .map(|identity| selected_before_ids.contains(&identity));
-                let step = should_remain.and_then(|should_remain| {
-                    if should_remain {
-                        Ok(())
-                    } else {
-                        set_selected(py, &object, false, view_layer)
-                    }
-                });
-                result = finish_with_cleanup(result, step);
-            }
-        }
-        Err(error) => result = Err(error),
-    }
-
-    for object in selected_before {
-        result = finish_with_cleanup(result, set_selected(py, object, true, view_layer));
-    }
-    result
-}
-
-fn set_active_object(
-    py: Python<'_>,
-    view_layer: &ViewLayer,
-    active: Option<&Object>,
-) -> Result<()> {
-    let objects = view_layer.objects(py)?;
-    match active {
-        Some(active) => objects
-            .bind(py)
-            .setattr(intern!(py, "active"), active.bind(py))?,
-        None => objects.bind(py).setattr(intern!(py, "active"), py.None())?,
-    }
-    Ok(())
-}
-
-fn restore_object_context(
-    py: Python<'_>,
-    view_layer: &ViewLayer,
-    snapshot: &ObjectContextSnapshot,
-) -> Result<()> {
-    finish_with_cleanup(
-        restore_selection(py, view_layer, &snapshot.selected),
-        set_active_object(py, view_layer, snapshot.active.as_ref()),
-    )
-}
-
-fn isolate_receiver_selection(
-    object: &Object,
-    py: Python<'_>,
-) -> Result<(ViewLayer, ObjectContextSnapshot)> {
-    let view_layer = bpy::context::view_layer(py)?
-        .ok_or_else(|| BlError::ValueError("There is no active view layer".to_owned()))?;
-    let snapshot = ObjectContextSnapshot {
-        selected: bpy::context_manifest::selected_objects(py)?,
-        active: bpy::context_manifest::active_object(py)?,
-    };
-    let receiver_id = rna_pointer(object.bind(py).as_any())?;
-
-    let mut setup = Ok(());
-    let mut receiver_selected = false;
-    for selected in &snapshot.selected {
-        match rna_pointer(selected.bind(py).as_any()) {
-            Ok(identity) if identity == receiver_id => receiver_selected = true,
-            Ok(_) => {
-                setup = finish_with_cleanup(setup, set_selected(py, selected, false, &view_layer));
-            }
-            Err(error) => setup = finish_with_cleanup(setup, Err(error)),
-        }
-    }
-    if !receiver_selected {
-        setup = finish_with_cleanup(setup, set_selected(py, object, true, &view_layer));
-    }
-    setup = finish_with_cleanup(setup, set_active_object(py, &view_layer, Some(object)));
-    if let Err(error) = setup {
-        return finish_with_cleanup(
-            Err(error),
-            restore_object_context(py, &view_layer, &snapshot),
-        );
-    }
-
-    let isolated = bpy::context_manifest::selected_objects(py)?;
-    let isolated_ids = isolated
-        .iter()
-        .map(|selected| rna_pointer(selected.bind(py).as_any()))
-        .collect::<Result<Vec<_>>>()?;
-    if isolated_ids.len() != 1 || isolated_ids[0] != receiver_id {
-        return finish_with_cleanup(
-            Err(BlError::ValueError(
-                "failed to isolate the receiver as the sole selected object".to_owned(),
-            )),
-            restore_object_context(py, &view_layer, &snapshot),
-        );
-    }
-
-    let isolated_active = bpy::context_manifest::active_object(py)?
-        .ok_or_else(|| BlError::ValueError("isolated receiver is not active".to_owned()))?;
-    if rna_pointer(isolated_active.bind(py).as_any())? != receiver_id {
-        return finish_with_cleanup(
-            Err(BlError::ValueError(
-                "failed to isolate the receiver as the active object".to_owned(),
-            )),
-            restore_object_context(py, &view_layer, &snapshot),
-        );
-    }
-
-    Ok((view_layer, snapshot))
-}
-
-fn run_receiver_override_parts<'py, R>(
-    object: &Object,
-    access: SessionAccess<'_, 'py>,
-    operation: impl FnOnce(Python<'py>) -> Result<R>,
-) -> Result<(Result<R>, Result<()>)> {
-    let py = access.raw_python();
-    let overrides = single_object_override(py, object.bind(py).as_any())?;
-    let mut guard = TempOverride::new(access, &overrides)?;
-    let primary = operation(py);
-    let cleanup = guard.close(access);
-    Ok((primary, cleanup))
-}
-
-fn with_receiver_operator<'py, R>(
-    object: &Object,
-    access: SessionAccess<'_, 'py>,
-    operation: impl FnOnce(Python<'py>) -> Result<R>,
-) -> Result<R> {
-    let py = access.raw_python();
-    let (view_layer, snapshot) = isolate_receiver_selection(object, py)?;
-    let primary = match run_receiver_override_parts(object, access, operation) {
-        Ok((primary, cleanup)) => finish_with_cleanup(primary, cleanup),
-        Err(error) => Err(error),
-    };
-    finish_with_cleanup(primary, restore_object_context(py, &view_layer, &snapshot))
-}
-
-fn saved_mode_context(py: Python<'_>, receiver_id: usize) -> Option<ObjectContextSnapshot> {
-    MODE_CONTEXT_SNAPSHOTS.with(|snapshots| {
-        snapshots
-            .borrow()
-            .get(&receiver_id)
-            .map(|snapshot| snapshot.clone_ref(py))
-    })
-}
-
-fn save_mode_context(receiver_id: usize, snapshot: ObjectContextSnapshot) {
-    MODE_CONTEXT_SNAPSHOTS.with(|snapshots| {
-        snapshots
-            .borrow_mut()
-            .entry(receiver_id)
-            .or_insert(snapshot);
-    });
-}
-
-fn clear_mode_context(receiver_id: usize) {
-    MODE_CONTEXT_SNAPSHOTS.with(|snapshots| {
-        snapshots.borrow_mut().remove(&receiver_id);
-    });
-}
 
 /// Per-channel result of [`ObjectExt::keyframe_transform`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -399,7 +158,7 @@ pub trait ObjectExt: Sized {
     /// The returned [`EvaluatedMesh`] retains the evaluated object and Blender's `to_mesh` result
     /// privately. Read geometry through its session-gated [`MeshGeometryExt`](crate::MeshGeometryExt)
     /// methods and call [`EvaluatedMesh::close`] when finished. Obtain `depsgraph` from
-    /// [`crate::bpy::evaluated_depsgraph_get`]. Returns [`BlError::ValueError`] if the evaluated
+    /// [`crate::bpy::evaluated_depsgraph_get`]. Returns [`crate::BlError::ValueError`] if the evaluated
     /// object's data is not a mesh.
     fn evaluated_mesh(
         &self,
@@ -409,7 +168,7 @@ pub trait ObjectExt: Sized {
 
     /// Runs `f` with an opaque, owned evaluated-mesh temporary, then always frees it.
     ///
-    /// The callback cannot access the generated [`Mesh`] or retain the wrapper beyond this call.
+    /// The callback cannot access the generated [`crate::Mesh`] or retain the wrapper beyond this call.
     /// Callback errors and cleanup errors are preserved structurally; a callback panic is resumed
     /// after cleanup has been attempted.
     ///
@@ -552,7 +311,7 @@ pub trait ObjectExt: Sized {
     /// Builds this armature's bones in one Edit-Mode session. Names, finite coordinates, lengths,
     /// collisions, and the complete parent graph are validated before entering Edit Mode, so a
     /// validation error leaves the armature untouched. Blender writes are still not transactional:
-    /// an unexpected runtime failure returns [`BlError::PartialMutation`] with the number of
+    /// an unexpected runtime failure returns [`crate::BlError::PartialMutation`] with the number of
     /// completed mutation steps, and mode-exit failures are preserved separately.
     fn add_bones(&self, access: SessionAccess<'_, '_>, bones: &[BoneSpec]) -> Result<()>;
 
@@ -584,67 +343,13 @@ pub trait ObjectExt: Sized {
     fn shape_keys(&self, access: SessionAccess<'_, '_>) -> Result<Vec<ShapeKey>>;
 }
 
-/// Builds the `align`/`location`/`rotation`/`scale` keyword set shared by `object.*_add` ops.
-fn transform_kwargs<'py>(
-    py: Python<'py>,
-    location: [f64; 3],
-    rotation: [f64; 3],
-) -> Result<Bound<'py, PyDict>> {
-    let kwargs = PyDict::new(py);
-    kwargs.set_item(intern!(py, "align"), Alignment::World)?;
-    kwargs.set_item(intern!(py, "location"), location)?;
-    kwargs.set_item(intern!(py, "rotation"), rotation)?;
-    kwargs.set_item(intern!(py, "scale"), [1.0_f64, 1.0, 1.0])?;
-    Ok(kwargs)
-}
-
-/// Evaluates `object` and owns the temporary mesh returned by the evaluated object's `to_mesh`.
-fn make_evaluated_mesh(
-    object: &Object,
-    access: SessionAccess<'_, '_>,
-    depsgraph: &Depsgraph,
-    preserve_all_data_layers: bool,
-) -> Result<EvaluatedMesh> {
-    let py = access.raw_python();
-    // `to_mesh` must be called on the evaluated object: calling it on the original object would
-    // return the base mesh without modifiers or geometry-nodes output.
-    let evaluated = object
-        .evaluated_get(py, depsgraph)?
-        .downcast::<Object>(py)?;
-    // Blender 5.2 makes these arguments keyword-only, so use the dynamic call rather than the
-    // generated positional method.
-    let kwargs = PyDict::new(py);
-    kwargs.set_item(
-        intern!(py, "preserve_all_data_layers"),
-        preserve_all_data_layers,
-    )?;
-    kwargs.set_item(intern!(py, "depsgraph"), depsgraph.bind(py))?;
-    let temporary = evaluated
-        .bind(py)
-        .call_method(intern!(py, "to_mesh"), (), Some(&kwargs))?;
-    let mesh: Mesh = match temporary.extract() {
-        Ok(mesh) => mesh,
-        Err(error) => {
-            let primary =
-                BlError::ValueError(format!("evaluated object data is not a mesh: {error}"));
-            let cleanup = evaluated.to_mesh_clear(py).map(|_| ()).map_err(Into::into);
-            return finish_with_cleanup(Err(primary), cleanup);
-        }
-    };
-    Ok(EvaluatedMesh::from_parts(access, evaluated, mesh))
-}
-
 impl ObjectExt for Object {
     fn new_camera(
         access: SessionAccess<'_, '_>,
         location: [f64; 3],
         rotation: [f64; 3],
     ) -> Result<Object> {
-        let py = access.raw_python();
-        Self::force_object_mode(access)?;
-        let kwargs = transform_kwargs(py, location, rotation)?;
-        kwargs.set_item(intern!(py, "enter_editmode"), false)?;
-        operator_created_object(access, "object", "camera_add", &kwargs)
+        lifecycle::new_camera(access, location, rotation)
     }
 
     fn new_empty(
@@ -652,12 +357,7 @@ impl ObjectExt for Object {
         location: [f64; 3],
         rotation: [f64; 3],
     ) -> Result<Object> {
-        let py = access.raw_python();
-        Self::force_object_mode(access)?;
-        let kwargs = transform_kwargs(py, location, rotation)?;
-        kwargs.set_item(intern!(py, "type"), "PLAIN_AXES")?;
-        kwargs.set_item(intern!(py, "radius"), 1.0_f64)?;
-        operator_created_object(access, "object", "empty_add", &kwargs)
+        lifecycle::new_empty(access, location, rotation)
     }
 
     fn new_light(
@@ -666,12 +366,7 @@ impl ObjectExt for Object {
         location: [f64; 3],
         rotation: [f64; 3],
     ) -> Result<Object> {
-        let py = access.raw_python();
-        Self::force_object_mode(access)?;
-        let kwargs = transform_kwargs(py, location, rotation)?;
-        kwargs.set_item(intern!(py, "type"), r#type.as_py_name())?;
-        kwargs.set_item(intern!(py, "radius"), 1.0_f64)?;
-        operator_created_object(access, "object", "light_add", &kwargs)
+        lifecycle::new_light(access, r#type, location, rotation)
     }
 
     fn new_mesh(
@@ -679,13 +374,7 @@ impl ObjectExt for Object {
         location: [f64; 3],
         rotation: [f64; 3],
     ) -> Result<Object> {
-        let py = access.raw_python();
-        Self::force_object_mode(access)?;
-        let kwargs = transform_kwargs(py, location, rotation)?;
-        kwargs.set_item(intern!(py, "type"), Object_type::Mesh.as_py_name())?;
-        kwargs.set_item(intern!(py, "radius"), 1.0_f64)?;
-        kwargs.set_item(intern!(py, "enter_editmode"), false)?;
-        operator_created_object(access, "object", "add", &kwargs)
+        lifecycle::new_mesh(access, location, rotation)
     }
 
     fn new_pointcloud(
@@ -693,13 +382,7 @@ impl ObjectExt for Object {
         location: [f64; 3],
         rotation: [f64; 3],
     ) -> Result<Object> {
-        let py = access.raw_python();
-        Self::force_object_mode(access)?;
-        let kwargs = transform_kwargs(py, location, rotation)?;
-        // `object.pointcloud_add` only registers when the experimental point-cloud preference is
-        // enabled; `object.pointcloud_random_add` is the always-available operator in Blender 5.2
-        // and takes the same align/location/rotation/scale arguments.
-        operator_created_object(access, "object", "pointcloud_random_add", &kwargs)
+        lifecycle::new_pointcloud(access, location, rotation)
     }
 
     fn new_text(
@@ -707,12 +390,7 @@ impl ObjectExt for Object {
         location: [f64; 3],
         rotation: [f64; 3],
     ) -> Result<Object> {
-        let py = access.raw_python();
-        Self::force_object_mode(access)?;
-        let kwargs = transform_kwargs(py, location, rotation)?;
-        kwargs.set_item(intern!(py, "radius"), 1.0_f64)?;
-        kwargs.set_item(intern!(py, "enter_editmode"), false)?;
-        operator_created_object(access, "object", "text_add", &kwargs)
+        lifecycle::new_text(access, location, rotation)
     }
 
     fn new_volume(
@@ -720,79 +398,35 @@ impl ObjectExt for Object {
         location: [f64; 3],
         rotation: [f64; 3],
     ) -> Result<Object> {
-        let py = access.raw_python();
-        Self::force_object_mode(access)?;
-        let kwargs = transform_kwargs(py, location, rotation)?;
-        operator_created_object(access, "object", "volume_add", &kwargs)
+        lifecycle::new_volume(access, location, rotation)
     }
 
     fn from_name(access: SessionAccess<'_, '_>, name: &str) -> Result<Object> {
-        let py = access.raw_python();
-        bpy::data(py)?
-            .objects(py)?
-            .get_by_key(py, name)?
-            .ok_or_else(|| BlError::ValueError(format!("There is no object named '{name}'")))
+        lifecycle::from_name(access, name)
     }
 
     fn try_from_active(access: SessionAccess<'_, '_>) -> Result<Option<Object>> {
-        let py = access.raw_python();
-        bpy::context_manifest::active_object(py)
+        lifecycle::try_from_active(access)
     }
 
     fn set_active(&self, access: SessionAccess<'_, '_>) -> Result<()> {
-        let py = access.raw_python();
-        let view_layer = bpy::context::view_layer(py)?.ok_or_else(|| {
-            BlError::ValueError("There is no view layer in the current context".to_string())
-        })?;
-        view_layer
-            .objects(py)?
-            .bind(py)
-            .setattr(intern!(py, "active"), self.bind(py))?;
-        Ok(())
+        context::set_active(self, access)
     }
 
     fn delete(self, access: SessionAccess<'_, '_>) -> Result<()> {
-        let py = access.raw_python();
-        let objects = bpy::data(py)?.objects(py)?;
-        let kwargs = PyDict::new(py);
-        kwargs.set_item(intern!(py, "do_unlink"), true)?;
-        objects
-            .bind(py)
-            .call_method(intern!(py, "remove"), (self.bind(py),), Some(&kwargs))?;
-        Ok(())
+        lifecycle::delete(self, access)
     }
 
     fn object_type(&self, access: SessionAccess<'_, '_>) -> Result<Object_type> {
-        let py = access.raw_python();
-        Ok(self.r#type(py)?)
+        lifecycle::object_type(self, access)
     }
 
     fn translate(&self, access: SessionAccess<'_, '_>, translation: [f64; 3]) -> Result<()> {
-        let py = access.raw_python();
-        let location = math::vec3_from(self.location(py)?) + math::vec3_from(translation);
-        self.set_location(py, &math::vec3_to(&location))?;
-        Ok(())
+        transform::translate(self, access, translation)
     }
 
     fn rotate_euler(&self, access: SessionAccess<'_, '_>, rotation: [f64; 3]) -> Result<()> {
-        let py = access.raw_python();
-        // On QUATERNION or AXIS_ANGLE mode a `rotation_euler` write is silently ignored; switch to
-        // Euler XYZ first so the write is honoured (mirrors `rotate_quaternion`). An object already
-        // in an Euler mode keeps its order — `set_rotation_mode` converts the stored orientation.
-        if matches!(
-            self.rotation_mode(py)?,
-            Object_rotation_mode::Quaternion | Object_rotation_mode::AxisAngle
-        ) {
-            self.set_rotation_mode(py, &Object_rotation_mode::Xyz)?;
-        }
-        let current = self.rotation_euler(py)?;
-        let result = [
-            current[0] + rotation[0],
-            current[1] + rotation[1],
-            current[2] + rotation[2],
-        ];
-        self.set_rotation_euler(py, &result)?;
-        Ok(())
+        transform::rotate_euler(self, access, rotation)
     }
 
     fn rotate_quaternion(
@@ -800,64 +434,15 @@ impl ObjectExt for Object {
         access: SessionAccess<'_, '_>,
         rotation: UnitQuaternion<f64>,
     ) -> Result<()> {
-        let py = access.raw_python();
-        // Switch to QUATERNION mode first so Blender actually honours the write; on the default
-        // Euler XYZ mode the `rotation_quaternion` write is silently ignored.
-        self.set_rotation_mode(py, &Object_rotation_mode::Quaternion)?;
-        let current = math::quat_from_wxyz(self.rotation_quaternion(py)?);
-        let result = current * rotation;
-        self.set_rotation_quaternion(py, &math::quat_to_wxyz(&result))?;
-        Ok(())
+        transform::rotate_quaternion(self, access, rotation)
     }
 
     fn resize(&self, access: SessionAccess<'_, '_>, size: [f64; 3]) -> Result<()> {
-        let py = access.raw_python();
-        let scale = math::vec3_from(self.scale(py)?).component_mul(&math::vec3_from(size));
-        self.set_scale(py, &math::vec3_to(&scale))?;
-        Ok(())
+        transform::resize(self, access, size)
     }
 
     fn set_mode(&self, access: SessionAccess<'_, '_>, mode: Object_mode) -> Result<()> {
-        let py = access.raw_python();
-        let receiver_id = rna_pointer(self.bind(py).as_any())?;
-        let returning_to_object = matches!(mode, Object_mode::Object);
-        let saved_context = saved_mode_context(py, receiver_id);
-        let (view_layer, context_before) = isolate_receiver_selection(self, py)?;
-        let operation = run_receiver_override_parts(self, access, |py| {
-            let kwargs = PyDict::new(py);
-            kwargs.set_item(intern!(py, "mode"), mode.as_py_name())?;
-            kwargs.set_item(intern!(py, "toggle"), false)?;
-            bpy::ops_call(py, "object", "mode_set", &kwargs).map(|_| ())
-        });
-
-        match operation {
-            Err(error) => finish_with_cleanup(
-                Err(error),
-                restore_object_context(py, &view_layer, &context_before),
-            ),
-            Ok((Err(primary), override_cleanup)) => {
-                let cleanup = finish_with_cleanup(
-                    override_cleanup,
-                    restore_object_context(py, &view_layer, &context_before),
-                );
-                finish_with_cleanup(Err(primary), cleanup)
-            }
-            Ok((Ok(()), override_cleanup)) if returning_to_object => {
-                let restore_to = saved_context.as_ref().unwrap_or(&context_before);
-                let context_cleanup = restore_object_context(py, &view_layer, restore_to);
-                if context_cleanup.is_ok() && saved_context.is_some() {
-                    clear_mode_context(receiver_id);
-                }
-                let cleanup = finish_with_cleanup(override_cleanup, context_cleanup);
-                finish_with_cleanup(Ok(()), cleanup)
-            }
-            Ok((Ok(()), override_cleanup)) => {
-                if saved_context.is_none() {
-                    save_mode_context(receiver_id, context_before);
-                }
-                finish_with_cleanup(Ok(()), override_cleanup)
-            }
-        }
+        context::set_mode(self, access, mode)
     }
 
     fn set_origin(
@@ -866,19 +451,11 @@ impl ObjectExt for Object {
         r#type: OriginType,
         center: OriginCenter,
     ) -> Result<()> {
-        with_receiver_operator(self, access, |py| {
-            let kwargs = PyDict::new(py);
-            kwargs.set_item(intern!(py, "type"), r#type)?;
-            kwargs.set_item(intern!(py, "center"), center)?;
-            bpy::ops_call(py, "object", "origin_set", &kwargs).map(|_| ())
-        })
+        context::set_origin(self, access, r#type, center)
     }
 
     fn force_object_mode(access: SessionAccess<'_, '_>) -> Result<()> {
-        if let Some(object) = Self::try_from_active(access)? {
-            object.set_mode(access, Object_mode::Object)?;
-        }
-        Ok(())
+        context::force_object_mode(access)
     }
 
     fn add_modifier(
@@ -886,20 +463,7 @@ impl ObjectExt for Object {
         access: SessionAccess<'_, '_>,
         modifier_type: Modifier_type,
     ) -> Result<Modifier> {
-        let py = access.raw_python();
-        let bound = self.bind(py);
-        let overrides = single_object_override(py, bound.as_any())?;
-        let mut guard = TempOverride::new(access, &overrides)?;
-        let primary = (|| {
-            let kwargs = PyDict::new(py);
-            kwargs.set_item(intern!(py, "type"), modifier_type.as_py_name())?;
-            bpy::ops_call(py, "object", "modifier_add", &kwargs)?;
-            // `object.modifier_add` appends to the active object's stack; the new modifier is the last.
-            self.modifiers(py)?.iter(py)?.pop().ok_or_else(|| {
-                BlError::ValueError("modifier_add did not add a modifier".to_string())
-            })
-        })();
-        finish_with_cleanup(primary, guard.close(access))
+        modifiers::add_modifier(self, access, modifier_type)
     }
 
     fn add_geometry_nodes(
@@ -907,44 +471,15 @@ impl ObjectExt for Object {
         access: SessionAccess<'_, '_>,
         tree: &GeometryNodeTree,
     ) -> Result<NodesModifier> {
-        let py = access.raw_python();
-        let modifier = self
-            .add_modifier(access, Modifier_type::Nodes)?
-            .as_nodes(access)?;
-        let tree: &blr_sys::bpy::types::NodeTree = tree.as_ref();
-        modifier.set_node_group(py, Some(tree.clone_ref(py)))?;
-        Ok(modifier)
+        modifiers::add_geometry_nodes(self, access, tree)
     }
 
     fn remove_modifier(&self, access: SessionAccess<'_, '_>, modifier: &Modifier) -> Result<()> {
-        let py = access.raw_python();
-        ensure_modifier_member(self, py, modifier)?;
-        let bound = self.bind(py);
-        let overrides = single_object_override(py, bound.as_any())?;
-        let mut guard = TempOverride::new(access, &overrides)?;
-        let primary = (|| {
-            let kwargs = PyDict::new(py);
-            kwargs.set_item(intern!(py, "modifier"), modifier.name(py)?)?;
-            bpy::ops_call(py, "object", "modifier_remove", &kwargs).map(|_| ())
-        })();
-        finish_with_cleanup(primary, guard.close(access))
+        modifiers::remove_modifier(self, access, modifier)
     }
 
     fn clear_modifiers(&self, access: SessionAccess<'_, '_>) -> Result<()> {
-        let py = access.raw_python();
-        let modifiers = self.modifiers(py)?.iter(py)?;
-        let bound = self.bind(py);
-        let overrides = single_object_override(py, bound.as_any())?;
-        let mut guard = TempOverride::new(access, &overrides)?;
-        let primary = (|| {
-            for modifier in modifiers {
-                let kwargs = PyDict::new(py);
-                kwargs.set_item(intern!(py, "modifier"), modifier.name(py)?)?;
-                bpy::ops_call(py, "object", "modifier_remove", &kwargs)?;
-            }
-            Ok(())
-        })();
-        finish_with_cleanup(primary, guard.close(access))
+        modifiers::clear_modifiers(self, access)
     }
 
     fn evaluated_mesh(
@@ -952,7 +487,7 @@ impl ObjectExt for Object {
         access: SessionAccess<'_, '_>,
         depsgraph: &Depsgraph,
     ) -> Result<EvaluatedMesh> {
-        make_evaluated_mesh(self, access, depsgraph, false)
+        modifiers::evaluated_mesh(self, access, depsgraph)
     }
 
     fn with_evaluated_mesh<R>(
@@ -962,24 +497,7 @@ impl ObjectExt for Object {
         preserve_all_data_layers: bool,
         f: impl FnOnce(SessionAccess<'_, '_>, &EvaluatedMesh) -> Result<R>,
     ) -> Result<R> {
-        let mut evaluated = make_evaluated_mesh(self, access, depsgraph, preserve_all_data_layers)?;
-        let callback = catch_unwind(AssertUnwindSafe(|| f(access, &evaluated)));
-        let cleanup = evaluated.close(access);
-
-        match callback {
-            Ok(primary) => finish_with_cleanup(primary, cleanup),
-            Err(payload) => {
-                if let Err(error) = cleanup {
-                    tracing::warn!(
-                        resource = "evaluated_mesh",
-                        operation = "close",
-                        error = %error,
-                        "evaluated mesh cleanup failed after callback panic"
-                    );
-                }
-                resume_unwind(payload);
-            }
-        }
+        modifiers::with_evaluated_mesh(self, access, depsgraph, preserve_all_data_layers, f)
     }
 
     fn parent_to(
@@ -988,28 +506,11 @@ impl ObjectExt for Object {
         parent: &Object,
         keep_transform: bool,
     ) -> Result<()> {
-        let py = access.raw_python();
-        let child = self.bind(py);
-        let world_before = if keep_transform {
-            Some(
-                child
-                    .getattr(intern!(py, "matrix_world"))?
-                    .call_method0(intern!(py, "copy"))?,
-            )
-        } else {
-            None
-        };
-        child.setattr(intern!(py, "parent"), parent.bind(py))?;
-        if let Some(world_before) = world_before {
-            child.setattr(intern!(py, "matrix_world"), world_before)?;
-        }
-        Ok(())
+        transform::parent_to(self, access, parent, keep_transform)
     }
 
     fn clear_parent(&self, access: SessionAccess<'_, '_>) -> Result<()> {
-        let py = access.raw_python();
-        self.bind(py).setattr(intern!(py, "parent"), py.None())?;
-        Ok(())
+        transform::clear_parent(self, access)
     }
 
     fn add_constraint(
@@ -1017,14 +518,7 @@ impl ObjectExt for Object {
         access: SessionAccess<'_, '_>,
         constraint_type: Constraint_type,
     ) -> Result<Constraint> {
-        let py = access.raw_python();
-        // No `object.constraint_remove` operator exists, so constraints are managed entirely via
-        // the `object.constraints` collection data-API (whose `new` returns the new constraint).
-        let constraint = self
-            .bind(py)
-            .getattr(intern!(py, "constraints"))?
-            .call_method1(intern!(py, "new"), (constraint_type.as_py_name(),))?;
-        Ok(constraint.extract()?)
+        data::add_constraint(self, access, constraint_type)
     }
 
     fn remove_constraint(
@@ -1032,35 +526,15 @@ impl ObjectExt for Object {
         access: SessionAccess<'_, '_>,
         constraint: &Constraint,
     ) -> Result<()> {
-        let py = access.raw_python();
-        self.bind(py)
-            .getattr(intern!(py, "constraints"))?
-            .call_method1(intern!(py, "remove"), (constraint.bind(py),))?;
-        Ok(())
+        data::remove_constraint(self, access, constraint)
     }
 
     fn clear_constraints(&self, access: SessionAccess<'_, '_>) -> Result<()> {
-        let py = access.raw_python();
-        self.bind(py)
-            .getattr(intern!(py, "constraints"))?
-            .call_method0(intern!(py, "clear"))?;
-        Ok(())
+        data::clear_constraints(self, access)
     }
 
     fn add_vertex_group(&self, access: SessionAccess<'_, '_>, name: &str) -> Result<VertexGroup> {
-        let py = access.raw_python();
-        // Bypass the generated `VertexGroupsMethods::new`: Blender 5.2 made `name` keyword-only
-        // (`VertexGroups.new(name="Group")`), so the generated positional call raises `TypeError`.
-        // `obj.vertex_groups` also no longer passes `isinstance(_, bpy.types.VertexGroups)` in
-        // 5.2, so it can't be `extract`ed to the typed collection either — call `new` duck-typed
-        // on the raw attribute instead.
-        let kwargs = PyDict::new(py);
-        kwargs.set_item(intern!(py, "name"), name)?;
-        let group = self
-            .bind(py)
-            .getattr(intern!(py, "vertex_groups"))?
-            .call_method(intern!(py, "new"), (), Some(&kwargs))?;
-        Ok(group.extract()?)
+        data::add_vertex_group(self, access, name)
     }
 
     fn vertex_group(
@@ -1068,12 +542,7 @@ impl ObjectExt for Object {
         access: SessionAccess<'_, '_>,
         name: &str,
     ) -> Result<Option<VertexGroup>> {
-        let py = access.raw_python();
-        get_opt(
-            &self.bind(py).getattr(intern!(py, "vertex_groups"))?,
-            py,
-            name,
-        )
+        data::vertex_group(self, access, name)
     }
 
     fn remove_vertex_group(
@@ -1081,19 +550,11 @@ impl ObjectExt for Object {
         access: SessionAccess<'_, '_>,
         group: &VertexGroup,
     ) -> Result<()> {
-        let py = access.raw_python();
-        self.bind(py)
-            .getattr(intern!(py, "vertex_groups"))?
-            .call_method1(intern!(py, "remove"), (group.bind(py),))?;
-        Ok(())
+        data::remove_vertex_group(self, access, group)
     }
 
     fn clear_vertex_groups(&self, access: SessionAccess<'_, '_>) -> Result<()> {
-        let py = access.raw_python();
-        self.bind(py)
-            .getattr(intern!(py, "vertex_groups"))?
-            .call_method0(intern!(py, "clear"))?;
-        Ok(())
+        data::clear_vertex_groups(self, access)
     }
 
     fn add_shape_key(
@@ -1102,52 +563,23 @@ impl ObjectExt for Object {
         name: &str,
         from_mix: bool,
     ) -> Result<ShapeKey> {
-        let py = access.raw_python();
-        // Bypass the generated `shape_key_add`: Blender 5.2 made both `name` and `from_mix`
-        // keyword-only (`Object.shape_key_add(name="Key", from_mix=True)`), so the generated
-        // positional call raises `TypeError`.
-        let kwargs = PyDict::new(py);
-        kwargs.set_item(intern!(py, "name"), name)?;
-        kwargs.set_item(intern!(py, "from_mix"), from_mix)?;
-        let key = self
-            .bind(py)
-            .call_method(intern!(py, "shape_key_add"), (), Some(&kwargs))?;
-        Ok(key.extract()?)
+        data::add_shape_key(self, access, name, from_mix)
     }
 
     fn shape_key(&self, access: SessionAccess<'_, '_>, name: &str) -> Result<Option<ShapeKey>> {
-        let py = access.raw_python();
-        let shape_keys = self
-            .bind(py)
-            .getattr(intern!(py, "data"))?
-            .getattr(intern!(py, "shape_keys"))?;
-        if shape_keys.is_none() {
-            return Ok(None);
-        }
-        get_opt(&shape_keys.getattr(intern!(py, "key_blocks"))?, py, name)
+        data::shape_key(self, access, name)
     }
 
     fn remove_shape_key(&self, access: SessionAccess<'_, '_>, key: &ShapeKey) -> Result<()> {
-        let py = access.raw_python();
-        self.shape_key_remove(py, key)?;
-        Ok(())
+        data::remove_shape_key(self, access, key)
     }
 
     fn clear_shape_keys(&self, access: SessionAccess<'_, '_>) -> Result<()> {
-        let py = access.raw_python();
-        self.shape_key_clear(py)?;
-        Ok(())
+        data::clear_shape_keys(self, access)
     }
 
     fn add_material(&self, access: SessionAccess<'_, '_>, material: &Material) -> Result<()> {
-        let py = access.raw_python();
-        // Append onto `object.data.materials` (the data-block's material collection) so a new
-        // slot is created; `active_material` would only overwrite the active slot.
-        self.bind(py)
-            .getattr(intern!(py, "data"))?
-            .getattr(intern!(py, "materials"))?
-            .call_method1(intern!(py, "append"), (material.bind(py),))?;
-        Ok(())
+        data::add_material(self, access, material)
     }
 
     fn insert_keyframe(
@@ -1156,18 +588,7 @@ impl ObjectExt for Object {
         data_path: &str,
         frame: Option<i32>,
     ) -> Result<bool> {
-        let py = access.raw_python();
-        // `keyframe_insert` is a bpy_struct method (not emitted by the generated bindings) with an
-        // optional `frame`, so call it dynamically with a keyword dict.
-        let kwargs = PyDict::new(py);
-        kwargs.set_item(intern!(py, "data_path"), data_path)?;
-        if let Some(frame) = frame {
-            kwargs.set_item(intern!(py, "frame"), frame)?;
-        }
-        let inserted =
-            self.bind(py)
-                .call_method(intern!(py, "keyframe_insert"), (), Some(&kwargs))?;
-        Ok(inserted.extract()?)
+        animation::insert_keyframe(self, access, data_path, frame)
     }
 
     fn delete_keyframe(
@@ -1176,16 +597,7 @@ impl ObjectExt for Object {
         data_path: &str,
         frame: Option<i32>,
     ) -> Result<bool> {
-        let py = access.raw_python();
-        let kwargs = PyDict::new(py);
-        kwargs.set_item(intern!(py, "data_path"), data_path)?;
-        if let Some(frame) = frame {
-            kwargs.set_item(intern!(py, "frame"), frame)?;
-        }
-        let deleted =
-            self.bind(py)
-                .call_method(intern!(py, "keyframe_delete"), (), Some(&kwargs))?;
-        Ok(deleted.extract()?)
+        animation::delete_keyframe(self, access, data_path, frame)
     }
 
     fn keyframe_transform(
@@ -1193,39 +605,15 @@ impl ObjectExt for Object {
         access: SessionAccess<'_, '_>,
         frame: Option<i32>,
     ) -> Result<KeyframeTransformOutcome> {
-        let location = self.insert_keyframe(access, "location", frame)?;
-        let rotation_euler = self.insert_keyframe(access, "rotation_euler", frame)?;
-        let scale = self.insert_keyframe(access, "scale", frame)?;
-        Ok(KeyframeTransformOutcome {
-            location,
-            rotation_euler,
-            scale,
-        })
+        animation::keyframe_transform(self, access, frame)
     }
 
     fn camera_data(&self, access: SessionAccess<'_, '_>) -> Result<Camera> {
-        let py = access.raw_python();
-        // `object.data` is the base `Option<ID>` (`None` for an Empty); the checked downcast
-        // errors (TypeError) if this object is not a camera, rather than silently wrapping a
-        // non-camera data-block.
-        Ok(self
-            .data(py)?
-            .ok_or_else(|| {
-                BlError::ValueError("Object has no data block, so it is not a camera".to_string())
-            })?
-            .downcast::<Camera>(py)?)
+        lifecycle::camera_data(self, access)
     }
 
     fn light_data(&self, access: SessionAccess<'_, '_>) -> Result<Light> {
-        let py = access.raw_python();
-        // Downcasts to the `Light` base, which every light subtype (point/sun/spot/area)
-        // satisfies; subtype-specific properties need a further downcast to that subtype.
-        Ok(self
-            .data(py)?
-            .ok_or_else(|| {
-                BlError::ValueError("Object has no data block, so it is not a light".to_string())
-            })?
-            .downcast::<Light>(py)?)
+        lifecycle::light_data(self, access)
     }
 
     fn new_collection_instance(
@@ -1233,7 +621,7 @@ impl ObjectExt for Object {
         collection: &Collection,
         location: [f64; 3],
     ) -> Result<Object> {
-        collection_instance(access, collection, location)
+        lifecycle::new_collection_instance(access, collection, location)
     }
 
     fn new_armature(
@@ -1241,113 +629,39 @@ impl ObjectExt for Object {
         location: [f64; 3],
         rotation: [f64; 3],
     ) -> Result<Object> {
-        armature_object(access, location, rotation)
+        lifecycle::new_armature(access, location, rotation)
     }
 
     fn add_bones(&self, access: SessionAccess<'_, '_>, bones: &[BoneSpec]) -> Result<()> {
-        let py = access.raw_python();
-        let mut existing_names = HashSet::new();
-        let existing = self
-            .bind(py)
-            .getattr(intern!(py, "data"))?
-            .getattr(intern!(py, "bones"))?;
-        for bone in existing.try_iter()? {
-            existing_names.insert(bone?.getattr(intern!(py, "name"))?.extract::<String>()?);
-        }
-        validate_bone_plan(bones, &existing_names)?;
-        if bones.is_empty() {
-            return Ok(());
-        }
-
-        self.set_mode(access, Object_mode::Edit)?;
-        let result = build_bones(self, py, bones);
-        // Always leave Edit Mode. `finish_with_cleanup` preserves both a partial-mutation error and
-        // a mode-exit error when Blender reports both.
-        let exited = self.set_mode(access, Object_mode::Object);
-        finish_with_cleanup(result, exited)
+        armature_ops::add_bones(self, access, bones)
     }
 
     fn bones(&self, access: SessionAccess<'_, '_>) -> Result<Vec<Bone>> {
-        let py = access.raw_python();
-        let bones = self
-            .bind(py)
-            .getattr(intern!(py, "data"))?
-            .getattr(intern!(py, "bones"))?;
-        let mut out = Vec::new();
-        for bone in bones.try_iter()? {
-            out.push(bone?.extract::<Bone>()?);
-        }
-        Ok(out)
+        armature_ops::bones(self, access)
     }
 
     fn bone(&self, access: SessionAccess<'_, '_>, name: &str) -> Result<Option<Bone>> {
-        let py = access.raw_python();
-        get_opt(
-            &self
-                .bind(py)
-                .getattr(intern!(py, "data"))?
-                .getattr(intern!(py, "bones"))?,
-            py,
-            name,
-        )
+        armature_ops::bone(self, access, name)
     }
 
     fn bone_parent(&self, access: SessionAccess<'_, '_>, bone: &Bone) -> Result<Option<Bone>> {
-        let py = access.raw_python();
-        let parent = bone.bind(py).getattr(intern!(py, "parent"))?;
-        if parent.is_none() {
-            Ok(None)
-        } else {
-            Ok(Some(parent.extract::<Bone>()?))
-        }
+        armature_ops::bone_parent(bone, access)
     }
 
     fn pose_bone(&self, access: SessionAccess<'_, '_>, name: &str) -> Result<Option<PoseBone>> {
-        let py = access.raw_python();
-        let bones = self
-            .bind(py)
-            .getattr(intern!(py, "pose"))?
-            .getattr(intern!(py, "bones"))?;
-        crate::utils::pyx::get_opt(&bones, py, name)
+        armature_ops::pose_bone(self, access, name)
     }
 
     fn pose_bones(&self, access: SessionAccess<'_, '_>) -> Result<Vec<PoseBone>> {
-        let py = access.raw_python();
-        let bones = self
-            .bind(py)
-            .getattr(intern!(py, "pose"))?
-            .getattr(intern!(py, "bones"))?;
-        let mut out = Vec::new();
-        for pose_bone in bones.try_iter()? {
-            out.push(pose_bone?.extract::<PoseBone>()?);
-        }
-        Ok(out)
+        armature_ops::pose_bones(self, access)
     }
 
     fn vertex_group_list(&self, access: SessionAccess<'_, '_>) -> Result<Vec<VertexGroup>> {
-        let py = access.raw_python();
-        let groups = self.bind(py).getattr(intern!(py, "vertex_groups"))?;
-        let mut out = Vec::new();
-        for group in groups.try_iter()? {
-            out.push(group?.extract::<VertexGroup>()?);
-        }
-        Ok(out)
+        data::vertex_group_list(self, access)
     }
 
     fn shape_keys(&self, access: SessionAccess<'_, '_>) -> Result<Vec<ShapeKey>> {
-        let py = access.raw_python();
-        let shape_keys = self
-            .bind(py)
-            .getattr(intern!(py, "data"))?
-            .getattr(intern!(py, "shape_keys"))?;
-        if shape_keys.is_none() {
-            return Ok(Vec::new());
-        }
-        let mut out = Vec::new();
-        for key in shape_keys.getattr(intern!(py, "key_blocks"))?.try_iter()? {
-            out.push(key?.extract::<ShapeKey>()?);
-        }
-        Ok(out)
+        data::shape_keys(self, access)
     }
 }
 

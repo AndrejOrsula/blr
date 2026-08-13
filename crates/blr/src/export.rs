@@ -26,6 +26,11 @@ use std::{
 ///
 /// Each concrete exporter implements this trait, which is then used by [`BlendExporter`] and
 /// [`crate::BlendProject`] to dispatch to the correct Blender operator.
+///
+/// Custom 0.2 implementations provide a typed [`OperatorId`] from [`operator`](Self::operator)
+/// and wire-neutral [`OperatorArguments`] from
+/// [`operator_arguments`](Self::operator_arguments). This replaces the 0.1 operator tuple and
+/// direct `to_kwargs` requirements; [`to_kwargs_raw`](Self::to_kwargs_raw) remains the raw bridge.
 pub trait BlendExport: Sized {
     /// File extensions recognized by this exporter (lowercase, without the leading dot).
     const EXTENSIONS: &'static [&'static str];
@@ -177,9 +182,9 @@ impl BlendExporter {
                     ext if AbcExporter::EXTENSIONS.contains(&ext) => {
                         Ok(Self::Abc(AbcExporter::default()))
                     }
-                    ext if DaeExporter::EXTENSIONS.contains(&ext) => {
-                        Ok(Self::Dae(DaeExporter::default()))
-                    }
+                    ext if DaeExporter::EXTENSIONS.contains(&ext) => Err(BlError::ValueError(
+                        "COLLADA export is unavailable in Blender 5.2".to_owned(),
+                    )),
                     ext if FbxExporter::EXTENSIONS.contains(&ext) => {
                         Ok(Self::Fbx(FbxExporter::default()))
                     }
@@ -209,9 +214,9 @@ impl BlendExporter {
                     ext if UsdExporter::EXTENSIONS.contains(&ext) => {
                         Ok(Self::Usd(UsdExporter::default()))
                     }
-                    ext if X3dExporter::EXTENSIONS.contains(&ext) => {
-                        Ok(Self::X3d(X3dExporter::default()))
-                    }
+                    ext if X3dExporter::EXTENSIONS.contains(&ext) => Err(BlError::ValueError(
+                        "X3D export is unavailable in Blender 5.2".to_owned(),
+                    )),
                     _ => Err(BlError::ValueError(format!(
                         "Invalid file extension for exporting from Blender: '{ext}'"
                     ))),

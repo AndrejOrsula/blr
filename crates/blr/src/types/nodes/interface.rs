@@ -21,7 +21,7 @@ use pyo3::types::PyDict;
 use pyo3::{intern, prelude::*};
 
 use crate::types::nodes::bl_idname;
-use crate::utils::transaction;
+use crate::utils::transaction::{self, RollbackRunner};
 use crate::{error::BlError, result::Result, runtime::SessionAccess};
 
 /// Calls bpy's `interface.new_socket` via kwargs — the generated binding requires the optional
@@ -143,6 +143,20 @@ pub trait NodeTreeInterfaceSocketExt {
     ) -> Result<()>;
 }
 
+fn configure_attribute_plan<'a>(
+    runner: &mut RollbackRunner<'a>,
+    set_domain: impl FnOnce() -> Result<()>,
+    restore_domain: impl FnOnce() -> Result<()> + 'a,
+    set_default_name: impl FnOnce() -> Result<()>,
+    restore_default_name: impl FnOnce() -> Result<()> + 'a,
+) -> Result<()> {
+    runner.register_rollback(restore_domain);
+    runner.non_restorable_step(set_domain)?;
+    runner.register_rollback(restore_default_name);
+    runner.non_restorable_step(set_default_name)?;
+    Ok(())
+}
+
 impl NodeTreeInterfaceSocketExt for NodeTreeInterfaceSocket {
     fn set_attribute(
         &self,
@@ -155,21 +169,101 @@ impl NodeTreeInterfaceSocketExt for NodeTreeInterfaceSocket {
         let previous_default_name = self.default_attribute_name(py)?;
 
         transaction::run("configure node interface attribute", |runner| {
-            runner.step(|| self.set_attribute_domain(py, domain).map_err(Into::into))?;
-            runner.register_rollback(move || {
-                self.set_attribute_domain(py, &previous_domain)?;
-                Ok(())
+            configure_attribute_plan(
+                runner,
+                || self.set_attribute_domain(py, domain).map_err(Into::into),
+                move || {
+                    self.set_attribute_domain(py, &previous_domain)?;
+                    Ok(())
+                },
+                || {
+                    self.set_default_attribute_name(py, default_name)
+                        .map_err(Into::into)
+                },
+                move || {
+                    self.set_default_attribute_name(py, &previous_default_name)?;
+                    Ok(())
+                },
+            )
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        cell::{Cell, RefCell},
+        rc::Rc,
+    };
+
+    use super::*;
+
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    struct AttributeState {
+        domain: &'static str,
+        default_name: &'static str,
+    }
+
+    fn mutate(
+        state: &Rc<RefCell<AttributeState>>,
+        attempt: &Rc<Cell<usize>>,
+        fail_at: usize,
+        apply: impl FnOnce(&mut AttributeState),
+    ) -> Result<()> {
+        apply(&mut state.borrow_mut());
+        let current = attempt.get();
+        attempt.set(current + 1);
+        if current == fail_at {
+            Err(BlError::ValueError(format!(
+                "attribute step {current} failed"
+            )))
+        } else {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn attribute_plan_restores_both_fields_after_every_uncertain_failure() {
+        let before = AttributeState {
+            domain: "POINT",
+            default_name: "old",
+        };
+        for fail_at in 0..2 {
+            let state = Rc::new(RefCell::new(before.clone()));
+            let attempt = Rc::new(Cell::new(0));
+            let set_domain_state = Rc::clone(&state);
+            let set_domain_attempt = Rc::clone(&attempt);
+            let restore_domain_state = Rc::clone(&state);
+            let set_name_state = Rc::clone(&state);
+            let set_name_attempt = Rc::clone(&attempt);
+            let restore_name_state = Rc::clone(&state);
+
+            let result = transaction::run("record interface attribute", |runner| {
+                configure_attribute_plan(
+                    runner,
+                    move || {
+                        mutate(&set_domain_state, &set_domain_attempt, fail_at, |state| {
+                            state.domain = "FACE"
+                        })
+                    },
+                    move || {
+                        restore_domain_state.borrow_mut().domain = "POINT";
+                        Ok(())
+                    },
+                    move || {
+                        mutate(&set_name_state, &set_name_attempt, fail_at, |state| {
+                            state.default_name = "new";
+                        })
+                    },
+                    move || {
+                        restore_name_state.borrow_mut().default_name = "old";
+                        Ok(())
+                    },
+                )
             });
 
-            runner.step(|| {
-                self.set_default_attribute_name(py, default_name)
-                    .map_err(Into::into)
-            })?;
-            runner.register_rollback(move || {
-                self.set_default_attribute_name(py, &previous_default_name)?;
-                Ok(())
-            });
-            Ok(())
-        })
+            assert!(result.is_err());
+            assert_eq!(*state.borrow(), before, "failure {fail_at} leaked state");
+        }
     }
 }

@@ -16,6 +16,17 @@ All notable changes to this project are documented here. The format is based on
 - **Breaking:** `OperatorExecutor::execute` now returns the PyO3-free `OperatorResult`; typed
   `OperatorExecutionError` values preserve adapter versus outcome failures, while import/export
   facades still convert them ergonomically to `BlError`.
+- **Breaking for custom format implementers:** `BlendImport`/`BlendExport` now require typed
+  `operator() -> BlResult<OperatorId>` and wire-neutral `operator_arguments()` methods. Replace
+  the 0.1 operator tuple and direct `to_kwargs` implementation; `to_kwargs_raw` is the provided
+  PyO3 compatibility bridge. Built-in and custom recording-adapter tests pin the new contract.
+- Defined facade tiers: named hand-written modules are the stable tier, root/prelude reexports are
+  convenience compatibility paths, and `raw::{blr_sys, pyo3, bpy}` is the explicit escape hatch.
+  Existing root `blr_sys`/`pyo3` paths remain available. The `python` Cargo feature remains an
+  accepted no-op compatibility marker because Blender/Python support is unconditional.
+- Extension-based format discovery now rejects DAE/COLLADA and X3D immediately; their explicit
+  legacy types and enum variants remain source-compatible but return unsupported errors because
+  Blender 5.2 has no corresponding operators.
 - **Complete reshape to codegen-backed bindings.** `blr` is now a hand-written idiomatic
   layer over `blr_sys`, a generated raw-binding crate emitted from a pinned Blender RNA
   schema via `pyo3_bindgen`. This replaces the previous hand-curated single crate.

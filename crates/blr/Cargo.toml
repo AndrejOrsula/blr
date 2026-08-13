@@ -29,9 +29,9 @@ tempfile = { workspace = true }
 
 [features]
 default = []
-# `blr_sys` already enables its own `python` feature via the path dependency above; this
-# passthrough exists so `--features python` is accepted and forwards explicitly.
-python = ["blr_sys/python"]
+# Compatibility marker: `blr_sys/python` is unconditionally enabled by the dependency above.
+# Keep accepting existing `--features python` commands without pretending Python is optional.
+python = []
 glam = ["dep:glam"]
 
 [lib]
