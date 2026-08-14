@@ -507,11 +507,14 @@ impl BMesh {
         match &result {
             Ok(output) => {
                 let (output_verts, output_edges, output_faces) = output.counts();
+                // Distinct from the in-place "bmesh operator completed": the tracing contract
+                // requires one field shape per event message, and only this variant reports
+                // output geometry counts.
                 tracing::debug!(
                     output_verts,
                     output_edges,
                     output_faces,
-                    "bmesh operator completed"
+                    "bmesh operator returned geometry"
                 );
             }
             Err(error) => tracing::warn!(error = %error, "bmesh operator failed"),

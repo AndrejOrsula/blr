@@ -8,6 +8,23 @@ All notable changes to this project are documented here. The format is based on
 
 ### Changed
 
+- **Breaking for subscribers:** generated `PyCollection::get` now converts only Python
+  `IndexError` to `None` (was `IndexError`/`KeyError`) and `get_by_key` only `KeyError` (was
+  `KeyError`/`IndexError`/`TypeError`); other Python errors propagate instead of being
+  swallowed. Regenerated from pinned `pyo3_bindgen`
+  `e199ed593b576eea754d9ea087f7baf915bd570b`.
+- Regeneration is now provenance-pinned: `crates/blr_sys/generated/provenance.json` records the
+  schema/provider hashes, exact generator revision, PyO3 version, flags, and output identity; the
+  drift gate fails closed on a missing/stale manifest, a wrong-revision or dirty generator
+  checkout, or an unacknowledged `PYO3_BINDGEN_BIN` override, and the provider emits the
+  versioned external-IR envelope (`schema_version` 1).
+- Tracing field/event names are now a tested contract; observable renames for subscribers:
+  temp-override span `phase` → `operation`, thread fields `owner`/`current` →
+  `owner_thread`/`current_thread`, cleanup-only warning field `error` → `cleanup_error`,
+  path-valued fields replaced by redacted `file_name` (final component only), and the
+  geometry-returning bmesh completion message is now `"bmesh operator returned geometry"`. New
+  debug/info session-lifecycle and structured rollback diagnostic events were added; the library
+  still installs no subscriber.
 - **Breaking:** safe hand-layer Blender access now requires an explicit process-lifetime
   `BlenderSession`/owner-checked `SessionAccess`; safe APIs no longer accept an unconstrained
   `Python` token, and `BlendProject::Default` was removed.

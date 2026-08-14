@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
 """blr RNA -> generic pyo3_bindgen ``SchemaIr`` provider.
 
-``rna_5_2.json`` (Blender-specific) -> a GENERIC ``SchemaIr`` JSON
-(``{"modules": [...]}``) consumed by the pyo3_bindgen external schema-source
-seam (``Codegen::modules_from_ir`` / CLI ``--ir``).
+``rna_5_2.json`` (Blender-specific) -> a GENERIC ``SchemaIr`` JSON wrapped in
+the versioned external-IR envelope
+(``{"schema_version": 1, "schema": {"modules": [...]}}``) consumed by the
+pyo3_bindgen external schema-source seam (``Codegen::modules_from_ir`` / CLI
+``--ir``). The envelope is the pinned generator's current wire contract
+(``docs/EXTERNAL_IR_LOWERING_CONTRACT.md``, validated by its checked-in
+``schemas/schema_ir.v1.json``); the inner document itself stays version-free.
 
 The emitted IR is 100% generic: only modules / classes / enums / functions /
 properties with **Python-style annotation strings**. No Blender/RNA vocabulary
@@ -287,15 +291,75 @@ USED_TYPES = {
     "MeshPolygon",
 }
 
-_missing = sorted(t for t in USED_TYPES if t not in known)
-if _missing:
-    # A typo or an upstream rename would silently drop a class blr needs; surface it
-    # loudly rather than fail a later `cargo check` with a cryptic missing-type error.
+# USED_TYPES_ABSENCE_ALLOWLIST: the ONLY sanctioned way to keep a USED_TYPES entry
+# that is absent from the pinned schema (e.g. an audited type that disappeared
+# upstream mid-re-pin, kept while the hand layer migrates off it). Every entry MUST
+# carry a comment naming the divergence and its removal condition. It is EMPTY
+# because the pinned Blender 5.2.0 schema satisfies every audited entry; do not add
+# to it without recording the reason.
+USED_TYPES_ABSENCE_ALLOWLIST = set()
+
+# BLR_SCHEMA_IR_ALLOW_ABSENT_USED_TYPES=1 downgrades the absence hard-error to the
+# legacy warning. It exists ONLY for test harnesses that feed this provider a tiny
+# synthetic schema in which the real USED_TYPES are absent by construction (the
+# `enum_variant_mirror_matches_generator` gate in
+# crates/blr_sys/tests/generated_drift.rs). Production, drift-gate, and
+# regeneration invocations must never set it; the default is strict.
+_allow_absent = os.environ.get("BLR_SCHEMA_IR_ALLOW_ABSENT_USED_TYPES") == "1"
+
+# The allowlist itself must not rot: every entry must name a real USED_TYPES member
+# that is genuinely absent (schema-independent membership first, so a stale entry
+# fails even under the synthetic-schema escape).
+_stale_allow = sorted(t for t in USED_TYPES_ABSENCE_ALLOWLIST if t not in USED_TYPES)
+if _stale_allow:
     print(
-        "WARNING: %d USED_TYPES absent from the schema (ignored): %s"
-        % (len(_missing), ", ".join(_missing)),
+        "ERROR: USED_TYPES_ABSENCE_ALLOWLIST entries are not USED_TYPES members: %s"
+        % ", ".join(_stale_allow),
         file=sys.stderr,
     )
+    sys.exit(1)
+
+_missing = sorted(t for t in USED_TYPES if t not in known)
+_tolerated = [t for t in _missing if t in USED_TYPES_ABSENCE_ALLOWLIST]
+_fatal = [t for t in _missing if t not in USED_TYPES_ABSENCE_ALLOWLIST]
+if _tolerated:
+    print(
+        "NOTE: %d USED_TYPES absent from the schema but allowlisted "
+        "(USED_TYPES_ABSENCE_ALLOWLIST): %s" % (len(_tolerated), ", ".join(_tolerated)),
+        file=sys.stderr,
+    )
+if not _allow_absent:
+    _satisfied_allow = sorted(t for t in USED_TYPES_ABSENCE_ALLOWLIST if t in known)
+    if _satisfied_allow:
+        print(
+            "ERROR: USED_TYPES_ABSENCE_ALLOWLIST entries are present in the schema "
+            "(stale allowlist; remove them): %s" % ", ".join(_satisfied_allow),
+            file=sys.stderr,
+        )
+        sys.exit(1)
+if _fatal:
+    if _allow_absent:
+        print(
+            "WARNING: %d USED_TYPES absent from the schema (tolerated because "
+            "BLR_SCHEMA_IR_ALLOW_ABSENT_USED_TYPES=1; synthetic-schema harnesses "
+            "only): %s" % (len(_fatal), ", ".join(_fatal)),
+            file=sys.stderr,
+        )
+    else:
+        # A typo or an upstream rename would silently drop a class blr needs — the
+        # emit would degrade its references to PyAny and the break would surface
+        # later as a cryptic missing-type `cargo check` failure (or not at all).
+        # Fail the emit instead; the keep-set is audited data, not trust-me data.
+        print(
+            "ERROR: %d USED_TYPES entries are absent from the schema: %s\n"
+            "Fix the entry (typo or upstream rename), or record a deliberate "
+            "divergence in USED_TYPES_ABSENCE_ALLOWLIST with a comment. Test "
+            "harnesses driving a synthetic schema may set "
+            "BLR_SCHEMA_IR_ALLOW_ABSENT_USED_TYPES=1 instead."
+            % (len(_fatal), ", ".join(_fatal)),
+            file=sys.stderr,
+        )
+        sys.exit(1)
 
 # Keep the used types plus their transitive ancestors (`bases` is already the full
 # ancestor closure per RNA), then restrict `types`/`known` to the survivors.
@@ -590,7 +654,11 @@ schema_ir = {
     ]
 }
 
-json.dump(schema_ir, open(out_path, "w"))
+# Versioned envelope (wire shape v1). Envelope documents reject unknown fields
+# outside `extensions`, so this also keeps the emitted IR honest against the
+# generator's checked-in `schemas/schema_ir.v1.json`. Transport-only: the
+# envelope never changes the emitted Rust bytes.
+json.dump({"schema_version": 1, "schema": schema_ir}, open(out_path, "w"))
 
 n_props = sum(len(c["properties"]) for c in classes)
 n_methods = sum(len(c["methods"]) for c in classes)

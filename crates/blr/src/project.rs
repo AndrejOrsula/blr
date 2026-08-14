@@ -6,6 +6,7 @@ use crate::{
     import::{BlendImport, BlendImporter},
     result::Result,
     runtime::BlenderSession,
+    utils::observability::redacted_path,
 };
 use pyo3::{
     intern,
@@ -103,7 +104,7 @@ impl BlendProject {
         let span = tracing::info_span!(
             "blr.project.lifecycle",
             operation = "open",
-            filepath = %filepath.display(),
+            file_name = %redacted_path(filepath),
         );
         let _entered = span.enter();
         let result: Result<Self> = (|| {
@@ -141,7 +142,11 @@ impl BlendProject {
     /// Returns an error if the given `filepath` is not valid or if Blender rejects the save
     /// operation. Exceptions from the Python API of Blender are propagated.
     pub fn save(&self, filepath: impl AsRef<Path>) -> Result<PathBuf> {
-        let span = tracing::info_span!("blr.project.lifecycle", operation = "save");
+        let span = tracing::info_span!(
+            "blr.project.lifecycle",
+            operation = "save",
+            file_name = %redacted_path(filepath.as_ref()),
+        );
         let _entered = span.enter();
         let result: Result<PathBuf> = (|| {
             let filepath = Self::check_save_filepath(filepath)?;

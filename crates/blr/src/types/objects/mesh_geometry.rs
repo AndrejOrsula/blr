@@ -160,8 +160,8 @@ impl Drop for EvaluatedMesh {
                 tracing::warn!(
                     resource = "evaluated_mesh",
                     operation = "drop",
-                    owner = ?self.owner_thread,
-                    current = ?current,
+                    owner_thread = ?self.owner_thread,
+                    current_thread = ?current,
                     "evaluated mesh dropped from the wrong thread; Python cleanup skipped",
                 );
                 return;

@@ -150,14 +150,14 @@ To join a running Docker container from another terminal, you can use [`.docker/
 
 ### Regenerating `blr_sys`
 
-The generated bindings are checked in. To regenerate them from the pinned schema (requires a sibling [`pyo3_bindgen`](https://github.com/AndrejOrsula/pyo3_bindgen) checkout on its current `dev` branch):
+The generated bindings are checked in, and their full identity — schema and provider hashes, the exact [`pyo3_bindgen`](https://github.com/AndrejOrsula/pyo3_bindgen) generator revision, PyO3 version, flags, and output hash — is recorded in the canonical [`crates/blr_sys/generated/provenance.json`](crates/blr_sys/generated/provenance.json) manifest. Regeneration requires a **clean** `pyo3_bindgen` checkout at exactly the manifest's recorded revision (the tooling fails closed on any other state):
 
 ```bash
 cargo run -p blr_sys --example generate            # regenerate generated/blr.rs
 cargo run -p blr_sys --example generate -- --check # verify the committed output is fresh
 ```
 
-The `BLR_CHECK_GENERATED=1` drift gate enforces the same check from `cargo test`. The generator checkout is not commit-pinned, so record its exact commit whenever regeneration changes the artifact. Full provenance and commands are in [`crates/blr_sys/generated/README.md`](crates/blr_sys/generated/README.md).
+The `BLR_CHECK_GENERATED=1` drift gate enforces the same check from `cargo test`, plus manifest freshness. The provider emits the versioned external-IR envelope (`schema_version: 1`) accepted by the pinned generator. Full provenance rules, commands, and the re-pin procedure are in [`crates/blr_sys/generated/README.md`](crates/blr_sys/generated/README.md).
 
 ## Status
 

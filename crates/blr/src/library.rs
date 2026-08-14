@@ -10,6 +10,7 @@
 //! any scene** — make them visible with the collection API
 //! (e.g. [`CollectionExt::link_object`](crate::CollectionExt::link_object)).
 use crate::project::BlendProject;
+use crate::utils::observability::redacted_path;
 use crate::utils::pyx::finish_with_cleanup;
 use crate::{error::BlError, result::Result};
 use blr_sys::bpy::types::{Collection, Material, NodeTree, Object};
@@ -32,7 +33,7 @@ where
 {
     let span = tracing::info_span!(
         "blr.library.load",
-        filepath = %filepath.display(),
+        file_name = %redacted_path(filepath),
         data_kind = attr,
         link,
         requested_count = names.len(),

@@ -140,6 +140,8 @@ mod tests {
 
     #[test]
     fn ops_call_enforces_fake_bpy_status_sets() {
+        // Serialize with every other host test that swaps interpreter-global fakes.
+        let _python = crate::utils::test_tracing::python_test_lock();
         Python::initialize();
         let (finished, cancelled, malformed) = Python::attach(|py| -> Result<_> {
             let sys = py.import("sys")?;
@@ -192,6 +194,105 @@ fake_bpy.ops.test.malformed = lambda **kwargs: []\n",
         assert!(malformed
             .expect_err("a non-set return must be rejected")
             .contains("expected a Python set"));
+    }
+
+    #[test]
+    fn ops_call_emits_contract_spans_and_single_failure_events() {
+        use crate::utils::test_tracing::{python_test_lock, with_capture};
+        use tracing::Level;
+
+        // Serialize with every other host test that swaps interpreter-global fakes.
+        let _python = python_test_lock();
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            let sys = py.import("sys")?;
+            let modules_object = sys.getattr("modules")?;
+            let modules = modules_object
+                .cast::<pyo3::types::PyDict>()
+                .map_err(|_| BlError::TypeError("sys.modules was not a dict".to_owned()))?;
+            let previous = modules.get_item("bpy")?;
+            let globals = pyo3::types::PyDict::new(py);
+            let code = CString::new(
+                "import types\n\
+fake_bpy = types.SimpleNamespace()\n\
+fake_bpy.ops = types.SimpleNamespace()\n\
+fake_bpy.ops.test = types.SimpleNamespace()\n\
+fake_bpy.ops.test.finished = lambda **kwargs: {'FINISHED'}\n\
+fake_bpy.ops.test.cancelled = lambda **kwargs: {'CANCELLED'}\n\
+fake_bpy.ops.test.malformed = lambda **kwargs: []\n",
+            )
+            .expect("test Python source has no interior NUL");
+            py.run(code.as_c_str(), Some(&globals), None)?;
+            let fake_bpy = globals
+                .get_item("fake_bpy")?
+                .ok_or_else(|| BlError::ValueError("fake bpy module was not created".to_owned()))?;
+            modules.set_item("bpy", fake_bpy)?;
+
+            let kwargs = pyo3::types::PyDict::new(py);
+
+            // Success: the dispatch span carries the pinned fields and no warning is emitted.
+            let (result, log) = with_capture(|| ops_call(py, "test", "finished", &kwargs));
+            result.expect("FINISHED must succeed");
+            assert_eq!(log.spans.len(), 1);
+            let span = &log.spans[0];
+            assert_eq!(span.name, "blr.bpy.operator");
+            assert_eq!(span.level, Level::DEBUG);
+            assert_eq!(
+                span.field_keys(),
+                ["bpy_module", "bpy_operator", "keyword_count"]
+            );
+            assert_eq!(span.field("bpy_module"), Some("test"));
+            assert_eq!(span.field("bpy_operator"), Some("finished"));
+            assert_eq!(span.field("keyword_count"), Some("0"));
+            assert_eq!(
+                log.event_messages(),
+                [
+                    "dispatching bpy operator",
+                    "bpy operator returned parsed status",
+                    "bpy operator completed",
+                ]
+            );
+            assert!(log.warn_events().is_empty());
+            for event in &log.events {
+                assert_eq!(
+                    event.span.as_deref(),
+                    Some("blr.bpy.operator"),
+                    "operator events must be emitted inside the operator span"
+                );
+            }
+
+            // Adapter failure (missing operator): exactly one warning at this owning seam.
+            let (result, log) = with_capture(|| ops_call(py, "test", "does_not_exist", &kwargs));
+            result.expect_err("a missing operator must fail");
+            let warns = log.warn_events();
+            assert_eq!(warns.len(), 1, "one failure event at the owning seam");
+            assert_eq!(warns[0].message, "bpy operator failed");
+            assert_eq!(warns[0].field_keys(), ["error"]);
+
+            // Malformed status set: the parse failure owns its single warning.
+            let (result, log) = with_capture(|| ops_call(py, "test", "malformed", &kwargs));
+            result.expect_err("a malformed status set must fail");
+            let warns = log.warn_events();
+            assert_eq!(warns.len(), 1);
+            assert_eq!(warns[0].message, "bpy operator returned malformed status");
+            assert_eq!(warns[0].field_keys(), ["error"]);
+
+            // Policy rejection: statuses and error are reported together, once.
+            let (result, log) = with_capture(|| ops_call(py, "test", "cancelled", &kwargs));
+            result.expect_err("CANCELLED must be rejected");
+            let warns = log.warn_events();
+            assert_eq!(warns.len(), 1);
+            assert_eq!(warns[0].message, "bpy operator status rejected");
+            assert_eq!(warns[0].field_keys(), ["statuses", "error"]);
+            assert!(warns[0].field("statuses").unwrap().contains("Cancelled"));
+
+            match previous {
+                Some(previous) => modules.set_item("bpy", previous)?,
+                None => modules.del_item("bpy")?,
+            }
+            Ok(())
+        })
+        .expect("ops_call tracing capture test must initialize Python");
     }
 
     #[test]

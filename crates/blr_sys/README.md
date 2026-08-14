@@ -20,12 +20,13 @@ mirror of every `bpy.types` class or `bpy.ops` function.
 
 ## Generated code
 
-`generated/blr.rs` is **generated — never hand-edit it**. See
-[`generated/README.md`](generated/README.md) for provenance (Blender version, schema
-source) and how to regenerate. The committed artifact is verified against the pinned schema
-by an opt-in drift check (`BLR_CHECK_GENERATED`). The current generator comes from an unpinned
-sibling `pyo3_bindgen` checkout, so a normal host test alone does not prove reproducibility or
-freshness.
+`generated/blr.rs` is **generated — never hand-edit it**. Its full identity (schema and
+provider hashes, exact `pyo3_bindgen` generator revision, PyO3 version, flags, output hash) is
+recorded in the canonical [`generated/provenance.json`](generated/provenance.json) manifest; see
+[`generated/README.md`](generated/README.md) for the provenance rules and how to regenerate.
+The committed artifact is verified against the pinned schema and the pinned generator revision
+by an opt-in, fail-closed drift check (`BLR_CHECK_GENERATED`). Because that check is opt-in, a
+normal host test alone does not prove freshness.
 
 ## License
 

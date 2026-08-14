@@ -1,0 +1,32 @@
+{
+  "manifest_version": 1,
+  "blender": "5.2.0",
+  "schema": {
+    "path": "schema/rna_5_2.json",
+    "sha256": "d855c7c788837c231f1268984271f7147b15fe619f7b8fee218a7d1539b8ff4c"
+  },
+  "provider": {
+    "path": "tools/build_schema_ir.py",
+    "sha256": "82c65e9ac2e45e6eca4ca1f8e1fad54cb87c6d5f103ef27f06653d8fe7093e30"
+  },
+  "generator": {
+    "repository": "https://github.com/AndrejOrsula/pyo3_bindgen",
+    "revision": "e199ed593b576eea754d9ea087f7baf915bd570b"
+  },
+  "pyo3_version": "0.29.0",
+  "flags": ["--no-inherent-forwarders"],
+  "ir": {
+    "schema_version": 1
+  },
+  "output": {
+    "path": "generated/blr.rs",
+    "sha256": "226b7cc4dc27e6ebac4baaa6cc077be4553e70fee40d44f250e9088e509ed4fd",
+    "bytes": 6500460,
+    "counts": {
+      "classes": 215,
+      "enums": 427,
+      "module_anchors": 2,
+      "operators_dropped": 2491
+    }
+  }
+}

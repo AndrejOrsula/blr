@@ -29,8 +29,10 @@ struct SessionRuntime {
 
 impl SessionRuntime {
     fn claimed() -> BlResult<Self> {
+        let owner_thread = thread_safety::claim_owner()?;
+        tracing::debug!(owner_thread = ?owner_thread, "blender session owner claimed");
         Ok(Self {
-            owner_thread: thread_safety::claim_owner()?,
+            owner_thread,
             state: Cell::new(SessionState::Initializing),
         })
     }
@@ -51,6 +53,7 @@ impl SessionRuntime {
             Some(Ok(())) => Ok(runtime),
             Some(Err(error)) => Err(error),
             None => {
+                tracing::debug!("blender session python attachment failed");
                 runtime.invalidate();
                 Err(interpreter_unavailable())
             }
@@ -71,9 +74,13 @@ impl SessionRuntime {
         match verify_runtime_compatibility(py) {
             Ok(()) => {
                 self.state.set(SessionState::Active);
+                tracing::info!("blender session activated");
                 Ok(())
             }
             Err(error) => {
+                // The rejection reason is returned to the caller; this event only preserves the
+                // lifecycle context, so the level stays below the invalidation warning.
+                tracing::debug!(error = %error, "blender session compatibility rejected");
                 self.invalidate();
                 Err(error)
             }
@@ -112,6 +119,7 @@ impl SessionRuntime {
         match Python::try_attach(|py| f(self.access(session, py)?)) {
             Some(result) => result,
             None => {
+                tracing::debug!("blender session python attachment failed");
                 self.invalidate();
                 Err(interpreter_unavailable())
             }
@@ -125,6 +133,11 @@ impl SessionRuntime {
     }
 
     fn invalidate(&self) {
+        // Invalidation is permanent and shared by every session clone, so it owns the single
+        // warning even though the triggering error is also returned to the caller.
+        if self.state.get() != SessionState::Invalidated {
+            tracing::warn!("blender session invalidated");
+        }
         self.state.set(SessionState::Invalidated);
     }
 
@@ -139,6 +152,22 @@ impl SessionRuntime {
             owner_thread,
             state: Cell::new(SessionState::Active),
         }
+    }
+}
+
+impl Drop for SessionRuntime {
+    fn drop(&mut self) {
+        // Dropping the last capability clone releases only Rust state (Python is never
+        // finalized). Even a panicking tracing subscriber must not turn this teardown into a
+        // destructor panic, matching the crate's other Drop diagnostics.
+        let _ = std::panic::catch_unwind(AssertUnwindSafe(|| {
+            let session_state = match self.state.get() {
+                SessionState::Initializing => "initializing",
+                SessionState::Active => "active",
+                SessionState::Invalidated => "invalidated",
+            };
+            tracing::debug!(session_state, "blender session released");
+        }));
     }
 }
 
@@ -433,5 +462,185 @@ mod tests {
             session.runtime.ensure_entry(),
             Err(BlError::DependencyError(message)) if message.contains("fresh process")
         ));
+    }
+
+    #[test]
+    fn invalidation_and_release_events_are_captured() {
+        use crate::utils::test_tracing::with_capture;
+        use tracing::Level;
+
+        let ((), log) = with_capture(|| {
+            let session = active_test_session();
+            session.runtime.invalidate();
+            // Idempotent re-invalidation must not emit a second warning.
+            session.runtime.invalidate();
+            drop(session);
+        });
+
+        assert_eq!(
+            log.event_messages(),
+            ["blender session invalidated", "blender session released"]
+        );
+        let invalidated = &log.events[0];
+        assert_eq!(invalidated.level, Level::WARN);
+        assert!(invalidated.fields.is_empty());
+        let released = &log.events[1];
+        assert_eq!(released.level, Level::DEBUG);
+        assert_eq!(released.field_keys(), ["session_state"]);
+        assert_eq!(released.field("session_state"), Some("invalidated"));
+    }
+
+    /// Installs a fake `bpy` in `sys.modules` reporting `version`, with a
+    /// `bpy.ops.test.finished` operator. Only for child-process tests: the fake is
+    /// process-global and is deliberately not removed.
+    fn install_fake_bpy(py: Python<'_>, version: (u8, u8, u8)) {
+        use std::ffi::CString;
+
+        let code = format!(
+            "import sys, types\n\
+             fake_bpy = types.SimpleNamespace()\n\
+             fake_bpy.app = types.SimpleNamespace()\n\
+             fake_bpy.app.version = ({}, {}, {})\n\
+             fake_bpy.ops = types.SimpleNamespace()\n\
+             fake_bpy.ops.test = types.SimpleNamespace()\n\
+             fake_bpy.ops.test.finished = lambda **kwargs: {{'FINISHED'}}\n\
+             sys.modules['bpy'] = fake_bpy\n",
+            version.0, version.1, version.2,
+        );
+        let code = CString::new(code).expect("fake bpy source has no interior NUL");
+        py.run(code.as_c_str(), None, None)
+            .expect("fake bpy module must install");
+    }
+
+    #[test]
+    fn session_lifecycle_events_cover_claim_activation_operator_and_release() {
+        use crate::domain::{OperatorArguments, OperatorId, OperatorRequest};
+        use crate::runtime::{BlenderOperatorExecutor, OperatorExecutor};
+        use crate::utils::test_tracing::with_capture;
+        use tracing::Level;
+
+        const CHILD: &str = "BLR_SESSION_TRACE_LIFECYCLE_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            run_child(
+                "session_lifecycle_events_cover_claim_activation_operator_and_release",
+                CHILD,
+            );
+            return;
+        }
+
+        Python::initialize();
+        let ((), log) = with_capture(|| {
+            Python::attach(|py| {
+                install_fake_bpy(py, (5, 2, 0));
+                let session =
+                    BlenderSession::from_attached(py).expect("fake bpy 5.2.0 must activate");
+                session
+                    .with_python(|access| {
+                        let mut executor = BlenderOperatorExecutor::new(access);
+                        let request = OperatorRequest::new(
+                            OperatorId::new("test", "finished"),
+                            OperatorArguments::new(),
+                        );
+                        executor
+                            .execute(&request)
+                            .map(|outcome| assert!(outcome.is_finished()))
+                            .map_err(|error| BlError::ValueError(error.to_string()))
+                    })
+                    .expect("scripted operator must finish");
+                drop(session);
+            });
+        });
+
+        assert_eq!(
+            log.event_messages(),
+            [
+                "blender session owner claimed",
+                "blender session activated",
+                "dispatching bpy operator",
+                "bpy operator returned parsed status",
+                "bpy operator completed",
+                "blender session released",
+            ]
+        );
+        assert!(log.warn_events().is_empty(), "happy path must not warn");
+
+        let claimed = log.events_named("blender session owner claimed")[0];
+        assert_eq!(claimed.level, Level::DEBUG);
+        assert_eq!(claimed.field_keys(), ["owner_thread"]);
+        let activated = log.events_named("blender session activated")[0];
+        assert_eq!(activated.level, Level::INFO);
+        assert!(activated.fields.is_empty());
+        let released = log.events_named("blender session released")[0];
+        assert_eq!(released.field("session_state"), Some("active"));
+
+        // The production executor seam and the dynamic operator seam nest their spans.
+        let execute = log.spans_named("blr.operator.execute");
+        assert_eq!(execute.len(), 1);
+        assert_eq!(execute[0].level, Level::INFO);
+        assert_eq!(
+            execute[0].field_keys(),
+            ["backend", "bpy_module", "bpy_operator", "argument_count"]
+        );
+        assert_eq!(execute[0].field("backend"), Some("blender"));
+        assert_eq!(execute[0].field("bpy_module"), Some("test"));
+        assert_eq!(execute[0].field("bpy_operator"), Some("finished"));
+        assert_eq!(execute[0].field("argument_count"), Some("0"));
+        let ops = log.spans_named("blr.bpy.operator");
+        assert_eq!(ops.len(), 1);
+        assert_eq!(
+            ops[0].field_keys(),
+            ["bpy_module", "bpy_operator", "keyword_count"]
+        );
+        for message in [
+            "dispatching bpy operator",
+            "bpy operator returned parsed status",
+            "bpy operator completed",
+        ] {
+            assert_eq!(
+                log.events_named(message)[0].span.as_deref(),
+                Some("blr.bpy.operator"),
+                "operator events must be emitted inside the operator span"
+            );
+        }
+    }
+
+    #[test]
+    fn session_compatibility_rejection_events_are_captured() {
+        use crate::utils::test_tracing::with_capture;
+        use tracing::Level;
+
+        const CHILD: &str = "BLR_SESSION_TRACE_REJECTION_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            run_child("session_compatibility_rejection_events_are_captured", CHILD);
+            return;
+        }
+
+        Python::initialize();
+        let ((), log) = with_capture(|| {
+            Python::attach(|py| {
+                install_fake_bpy(py, (4, 5, 0));
+                let error =
+                    BlenderSession::from_attached(py).expect_err("fake bpy 4.5.0 must be rejected");
+                assert!(matches!(error, BlError::DependencyError(_)));
+            });
+        });
+
+        assert_eq!(
+            log.event_messages(),
+            [
+                "blender session owner claimed",
+                "blender session compatibility rejected",
+                "blender session invalidated",
+                "blender session released",
+            ]
+        );
+        let rejected = log.events_named("blender session compatibility rejected")[0];
+        assert_eq!(rejected.level, Level::DEBUG);
+        assert_eq!(rejected.field_keys(), ["error"]);
+        assert!(rejected.field("error").unwrap().contains("4.5.0"));
+        let invalidated = log.events_named("blender session invalidated")[0];
+        assert_eq!(invalidated.level, Level::WARN);
+        let released = log.events_named("blender session released")[0];
+        assert_eq!(released.field("session_state"), Some("invalidated"));
     }
 }

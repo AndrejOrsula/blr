@@ -6,13 +6,21 @@ The file is generated and must never be hand-edited.
 
 ## Provenance and surface
 
+`provenance.json` in this directory is the **canonical identity manifest** for the artifact. It
+records the Blender version, schema and provider SHA-256 hashes, the exact `pyo3_bindgen`
+repository revision, the PyO3 version, the emit flags, the IR envelope version, and the output
+path/SHA-256/bytes/counts. The drift gate, the regeneration example, and the CI drift job all
+enforce it; treat every identity claim below as a human-readable echo of that manifest.
+
 - Source: `../schema/rna_5_2.json`, dumped from Blender **5.2.0 LTS** tag `v5.2.0` with
   `_rna_info.BuildRNAInfo()`.
 - Provider: `../tools/build_schema_ir.py`, which converts Blender RNA to generic
-  `pyo3_bindgen` `SchemaIr`.
-- Emitter: sibling `pyo3_bindgen` through its external `--ir` seam, targeting PyO3 0.29 and
-  `--no-inherent-forwarders`.
-- Artifact: `blr.rs`, 6,500,800 bytes and 156,442 lines at the 2026-08-02 audit baseline.
+  `pyo3_bindgen` `SchemaIr` wrapped in the versioned external-IR envelope
+  (`{"schema_version": 1, "schema": {...}}`, validated by the pinned generator's checked-in
+  `schemas/schema_ir.v1.json`).
+- Emitter: `pyo3_bindgen` at the revision pinned in `provenance.json`, through its external
+  `--ir` seam, targeting PyO3 0.29 and `--no-inherent-forwarders`.
+- Artifact: `blr.rs`, 6,500,460 bytes and 156,436 lines at the pinned generator revision.
 - Emitted report: 215 classes, 427 enums, zero free/operator functions, two root `bpy` property
   anchors, and zero diagnostics.
 
@@ -35,28 +43,51 @@ uses `--no-inherent-forwarders`.
 
 ## Generator identity
 
-By default, generation uses the current sibling checkout at `../../../pyo3_bindgen` on branch
-`dev`. It is intentionally not pinned by this repository. Consequently, the same `blr` commit can
-emit different bytes after that sibling advances.
+The generator is **pinned**: `provenance.json` records the exact `pyo3_bindgen` revision, and both
+the drift gate (`tests/generated_drift.rs`) and the regeneration example (`examples/generate.rs`)
+refuse to run unless the resolved checkout is at exactly that revision with a clean tree (they
+never mutate the checkout — a mismatch fails with the fix commands). The same `blr` commit
+therefore always regenerates the same bytes.
 
-For a reviewable regeneration, record the exact sibling commit. `PYO3_BINDGEN_BIN` can select a
-specific built CLI. `PYO3_BINDGEN_MANIFEST_DIR` can select a specific `Cargo.toml` path; its name is
-legacy and it does not require a directory.
+`PYO3_BINDGEN_MANIFEST_DIR` selects the checkout's `Cargo.toml` path (its name is legacy and it
+does not require a directory); the default is the sibling `../../../pyo3_bindgen/Cargo.toml`.
+Because a development sibling is often dirty or ahead of the pin, regenerate against a clean
+scratch clone:
+
+```bash
+git clone ../pyo3_bindgen /tmp/pyo3_bindgen_pin
+git -C /tmp/pyo3_bindgen_pin checkout <revision from provenance.json>
+export PYO3_BINDGEN_MANIFEST_DIR=/tmp/pyo3_bindgen_pin/Cargo.toml
+```
+
+`PYO3_BINDGEN_BIN` still selects a specific built CLI, but its provenance cannot be verified, so it
+only works together with the explicit acknowledgment `PYO3_BINDGEN_BIN_UNPINNED_OK=1`; without it
+the tooling fails closed. The child process's `PYO3_BINDGEN_PYO3_VERSION` is set from the manifest,
+and the checkout's `cargo run` uses `--locked`.
+
+**Re-pinning** (an owner-level decision) is a single deliberate change: update
+`provenance.json` (`generator.revision`), regenerate at that revision, update the manifest's
+provider/output hashes and counts, update the `ref` in `.github/workflows/rust.yml`'s drift job to
+the same revision, and run the enforced drift gate plus the live suite before adopting.
 
 ## Regenerate and check
 
-```bash
-PYO3_BINDGEN_PYO3_VERSION=0.29.0 PYO3_PYTHON=/usr/bin/python3 \
-  cargo run -p blr_sys --example generate
+With `PYO3_BINDGEN_MANIFEST_DIR` pointing at a clean checkout at the pinned revision (see above;
+`PYO3_BINDGEN_PYO3_VERSION` is supplied to the generator from `provenance.json` automatically):
 
-PYO3_BINDGEN_PYO3_VERSION=0.29.0 PYO3_PYTHON=/usr/bin/python3 \
-  cargo run -p blr_sys --example generate -- --check
+```bash
+PYO3_PYTHON=/usr/bin/python3 cargo run -p blr_sys --example generate
+
+PYO3_PYTHON=/usr/bin/python3 cargo run -p blr_sys --example generate -- --check
 
 BLR_CHECK_GENERATED=1 \
-PYO3_BINDGEN_PYO3_VERSION=0.29.0 \
 PYO3_PYTHON=/usr/bin/python3 \
   cargo test -p blr_sys --test generated_drift -- --test-threads=1
 ```
+
+Any regeneration that changes bytes must update `provenance.json` in the same change: the drift
+gate verifies the schema/provider hashes and the committed artifact's size + SHA-256 against the
+manifest before it regenerates, and fails closed on a missing, unparseable, or stale manifest.
 
 An emission-changing generator update requires all-target compilation and the live Blender 5.2
 suite, not only byte drift:

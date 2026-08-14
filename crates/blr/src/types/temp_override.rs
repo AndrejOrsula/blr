@@ -48,7 +48,7 @@ impl TempOverride {
         let span = tracing::debug_span!(
             "blr.context.override",
             resource = "temp_override",
-            phase = "enter",
+            operation = "enter",
             override_count = overrides.len(),
         );
         let _entered = span.enter();
@@ -113,8 +113,8 @@ impl Drop for TempOverride {
                 tracing::warn!(
                     resource = "temp_override",
                     operation = "drop",
-                    owner = ?self.owner_thread,
-                    current = ?current,
+                    owner_thread = ?self.owner_thread,
+                    current_thread = ?current,
                     "temporary context override dropped from the wrong thread; Python cleanup skipped",
                 );
                 return;

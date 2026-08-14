@@ -104,13 +104,12 @@ pub fn __pyo3_bindgen_resolve_py_type<'py>(
         }
     }
 }
-///Generic, typed wrapper over a homogeneous Python collection.
+///Lazy, typed view over an opaque Python object.
 ///
-///Models any Python container implementing the collection protocol
-///(`__len__` + `__iter__` + `__getitem__`) whose elements can be
-///extracted as `T`. Provides length, integer indexing, string-keyed
-///lookup, and iteration. Emitted once per generation; a collection
-///property binds to `PyCollection<Element>`.
+///Extraction performs no protocol or element validation; each operation
+///checks the corresponding Python behavior when called. Provides length,
+///integer indexing, string-keyed lookup, and iteration. Emitted once per
+///generation; a collection property binds to `PyCollection<Element>`.
 #[derive(Debug)]
 #[repr(transparent)]
 pub struct PyCollection<T> {
@@ -118,7 +117,7 @@ pub struct PyCollection<T> {
     _marker: ::core::marker::PhantomData<T>,
 }
 impl<T> PyCollection<T> {
-    ///Wrap a Python collection handle as this typed collection.
+    ///Wrap a Python object as this typed collection without validation.
     pub fn __from_obj(obj: ::pyo3::Py<::pyo3::types::PyAny>) -> Self {
         Self {
             obj,
@@ -149,10 +148,10 @@ impl<T> PyCollection<T> {
     }
 }
 impl<T> PyCollection<T> {
-    ///Element at integer `index`, or `None` if out of range.
+    ///Element at integer `index`, or `None` only for Python `IndexError`.
     ///
-    ///Swallows Python `IndexError`/`KeyError` into `None`; any other
-    ///Python error propagates.
+    ///Python `IndexError` becomes `None`; `KeyError`, `TypeError`, and
+    ///all other Python errors propagate.
     pub fn get<'py>(
         &self,
         py: ::pyo3::marker::Python<'py>,
@@ -172,19 +171,16 @@ impl<T> PyCollection<T> {
             }
             ::std::result::Result::Err(
                 err,
-            ) if err.is_instance_of::<::pyo3::exceptions::PyIndexError>(py)
-                || err.is_instance_of::<::pyo3::exceptions::PyKeyError>(py) => {
+            ) if err.is_instance_of::<::pyo3::exceptions::PyIndexError>(py) => {
                 ::std::result::Result::Ok(::std::option::Option::None)
             }
             ::std::result::Result::Err(err) => ::std::result::Result::Err(err),
         }
     }
-    ///Element keyed by `key` (`obj[key]`), or `None` if absent.
+    ///Element keyed by `key` (`obj[key]`), or `None` only for Python `KeyError`.
     ///
-    ///Works for keyed (mapping-like) collections; swallows Python
-    ///`KeyError`/`IndexError`/`TypeError` into `None`, so calling it on a
-    ///non-keyed collection simply yields `None`. Any other Python error
-    ///propagates.
+    ///Python `KeyError` becomes `None`; `IndexError`, `TypeError`, and all
+    ///other Python errors propagate.
     pub fn get_by_key<'py>(
         &self,
         py: ::pyo3::marker::Python<'py>,
@@ -204,9 +200,7 @@ impl<T> PyCollection<T> {
             }
             ::std::result::Result::Err(
                 err,
-            ) if err.is_instance_of::<::pyo3::exceptions::PyKeyError>(py)
-                || err.is_instance_of::<::pyo3::exceptions::PyIndexError>(py)
-                || err.is_instance_of::<::pyo3::exceptions::PyTypeError>(py) => {
+            ) if err.is_instance_of::<::pyo3::exceptions::PyKeyError>(py) => {
                 ::std::result::Result::Ok(::std::option::Option::None)
             }
             ::std::result::Result::Err(err) => ::std::result::Result::Err(err),

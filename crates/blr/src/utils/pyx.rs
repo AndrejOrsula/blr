@@ -25,7 +25,7 @@ pub(crate) fn finish_with_cleanup<T>(primary: Result<T>, cleanup: Result<()>) ->
         (Err(primary), Ok(())) => Err(primary),
         (Ok(_value), Err(cleanup)) => {
             tracing::warn!(
-                error = %cleanup,
+                cleanup_error = %cleanup,
                 "cleanup failed; cleanup error returned",
             );
             Err(cleanup)
@@ -151,5 +151,67 @@ mod tests {
             Err(BlError::ValueError(message)) if message == "cleanup"
         ));
         assert_eq!(finish_with_cleanup(Ok(42), Ok(())).unwrap(), 42);
+    }
+
+    #[test]
+    fn cleanup_failure_events_follow_the_tracing_contract() {
+        use crate::utils::test_tracing::with_capture;
+        use tracing::Level;
+
+        // Dual failure: one warning that names both diagnostics.
+        let (result, log) = with_capture(|| {
+            finish_with_cleanup::<()>(
+                Err(BlError::ValueError("primary boom".to_owned())),
+                Err(BlError::ValueError("cleanup boom".to_owned())),
+            )
+        });
+        result.expect_err("dual failure must fail");
+        assert_eq!(
+            log.event_messages(),
+            ["cleanup failed after primary operation failed; preserving both errors"]
+        );
+        let event = &log.events[0];
+        assert_eq!(event.level, Level::WARN);
+        assert_eq!(event.field_keys(), ["primary_error", "cleanup_error"]);
+        assert!(event
+            .field("primary_error")
+            .unwrap()
+            .contains("primary boom"));
+        assert!(event
+            .field("cleanup_error")
+            .unwrap()
+            .contains("cleanup boom"));
+
+        // Cleanup-only failure: the diagnostic keeps the `cleanup_error` key.
+        let (result, log) = with_capture(|| {
+            finish_with_cleanup(Ok(7), Err(BlError::ValueError("cleanup boom".to_owned())))
+        });
+        result.expect_err("cleanup failure must fail");
+        assert_eq!(
+            log.event_messages(),
+            ["cleanup failed; cleanup error returned"]
+        );
+        let event = &log.events[0];
+        assert_eq!(event.level, Level::WARN);
+        assert_eq!(event.field_keys(), ["cleanup_error"]);
+        assert!(event
+            .field("cleanup_error")
+            .unwrap()
+            .contains("cleanup boom"));
+
+        // Primary-only failure and full success stay silent: the primary error is owned by the
+        // failing operation's own seam, not by this combinator.
+        let (_, log) = with_capture(|| {
+            let primary_only = finish_with_cleanup::<()>(
+                Err(BlError::ValueError("primary boom".to_owned())),
+                Ok(()),
+            );
+            primary_only.expect_err("primary failure must fail");
+            finish_with_cleanup(Ok(1), Ok(())).expect("success must succeed")
+        });
+        assert!(
+            log.events.is_empty(),
+            "silent paths must not emit events: {log:?}"
+        );
     }
 }

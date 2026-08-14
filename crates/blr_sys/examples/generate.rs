@@ -1,9 +1,11 @@
-//! Generator for `blr_sys`: pinned RNA dump -> generic SchemaIr -> `pyo3_bindgen` emit.
+//! Generator for `blr_sys`: pinned RNA dump -> generic SchemaIr envelope -> `pyo3_bindgen` emit.
 //!
 //! Pipeline:
 //! 1. `python3 tools/build_schema_ir.py schema/rna_5_2.json <tmp>/schema_ir.json` — the
-//!    Blender-RNA -> generic-IR translation. Lives in blr so `pyo3_bindgen` stays
-//!    Blender-free. The provider validates pinned schema invariants before emitting.
+//!    Blender-RNA -> generic-IR translation, emitting the versioned external-IR
+//!    envelope (`{"schema_version": 1, "schema": {...}}`). Lives in blr so
+//!    `pyo3_bindgen` stays Blender-free. The provider validates pinned schema
+//!    invariants before emitting.
 //! 2. `pyo3_bindgen --ir <tmp>/schema_ir.json -o generated/blr.rs --report ...` — the
 //!    generic SchemaIr -> Rust emit via the external schema-source seam.
 //!
@@ -11,10 +13,18 @@
 //! cargo run -p blr_sys --example generate            # regenerate generated/blr.rs
 //! cargo run -p blr_sys --example generate -- --check # verify committed output is fresh
 //! ```
-//! The generator is the current sibling `pyo3_bindgen` checkout, resolved as-is and not pinned by
-//! this repository. Override the generator binary with `PYO3_BINDGEN_BIN`, or its Cargo.toml path
-//! with `PYO3_BINDGEN_MANIFEST_DIR` (defaults to
-//! `../../../pyo3_bindgen/Cargo.toml`).
+//! The generator identity is PINNED by the committed `generated/provenance.json`
+//! manifest (shared rules in `tests/support/provenance.rs`): the resolved checkout —
+//! `PYO3_BINDGEN_MANIFEST_DIR` (a Cargo.toml path despite the legacy name), defaulting
+//! to `../../../pyo3_bindgen/Cargo.toml` — must be at exactly the manifest's recorded
+//! revision with a clean tree, and the child's `PYO3_BINDGEN_PYO3_VERSION` comes from
+//! the manifest. `PYO3_BINDGEN_BIN` still overrides the binary, but only together with
+//! the explicit `PYO3_BINDGEN_BIN_UNPINNED_OK=1` acknowledgment. After an intentional
+//! regeneration that changes inputs or output, update `generated/provenance.json` in
+//! the same change (the drift gate binds it to the artifact).
+
+#[path = "../tests/support/provenance.rs"]
+mod provenance;
 
 use std::{env, error::Error, path::PathBuf, process::Command};
 
@@ -27,7 +37,15 @@ fn main() -> Result<(), Box<dyn Error>> {
     let generated = root.join("generated/blr.rs");
     let report = root.join("generated/blr.report.json");
 
-    // Step 1 — RNA -> generic SchemaIr (always runs; deterministic data transform).
+    // Fail-closed provenance: the committed manifest is the canonical generator
+    // identity; resolving the generator below asserts the pinned revision + clean
+    // tree (or the acknowledged `PYO3_BINDGEN_BIN` escape). Unlike the drift gate,
+    // regeneration does NOT require the schema/provider hashes to match the
+    // manifest — regenerating after an intentional input change is this example's
+    // job — but the drift gate will fail until the manifest is updated to match.
+    let provenance = provenance::load(&root);
+
+    // Step 1 — RNA -> generic SchemaIr envelope (always runs; deterministic transform).
     let status = Command::new("python3")
         .arg(&provider)
         .arg(&dump)
@@ -44,7 +62,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     // `-o`/`--report` are passed in BOTH modes: under `--check` the CLI uses the
     // output path as the existing-file comparison target (it diffs, it does not
     // write), and `--check` requires that target to be set.
-    let mut cmd = pyo3_bindgen_command();
+    let mut cmd = provenance.generator_command();
     cmd.arg("--ir")
         .arg(&ir_out)
         .arg("-o")
@@ -56,12 +74,12 @@ fn main() -> Result<(), Box<dyn Error>> {
         // backing Python enum class; `plain_mirror`: flag enums sign off the plain
         // mirror — the typed `HashSet<Enum>` set-property lowering carries the set
         // semantics), and strict validation accepts required-after-defaulted
-        // parameters unconditionally in the current generator — so neither
+        // parameters unconditionally in the pinned generator — so neither
         // `--lenient-ir` nor `--enum-string-backed` is needed anymore. The remaining
         // flag suppresses the per-method inherent forwarders (blr reaches members
         // through the `*Methods` traits). It MUST also be set in the drift-test
         // mirror (tests/generated_drift.rs) so `--check` regenerates byte-identical
-        // output.
+        // output, and it is recorded in generated/provenance.json `flags`.
         .arg("--no-inherent-forwarders");
     if check {
         cmd.arg("--check");
@@ -74,6 +92,10 @@ fn main() -> Result<(), Box<dyn Error>> {
                 eprintln!("[2/2] up to date -> {}", generated.display());
             } else {
                 eprintln!("[2/2] emitted -> {}", generated.display());
+                eprintln!(
+                    "      if the bytes changed, update generated/provenance.json \
+                     (schema/provider/output hashes + counts) in the same change"
+                );
             }
             Ok(())
         }
@@ -90,27 +112,4 @@ fn main() -> Result<(), Box<dyn Error>> {
         )
         .into()),
     }
-}
-
-fn pyo3_bindgen_command() -> Command {
-    if let Some(bin) = env::var_os("PYO3_BINDGEN_BIN") {
-        // Explicit binary override: the caller owns generator provenance.
-        return Command::new(bin);
-    }
-    let manifest = env::var_os("PYO3_BINDGEN_MANIFEST_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../pyo3_bindgen/Cargo.toml")
-        });
-    let mut command =
-        Command::new(env::var_os("CARGO").unwrap_or_else(|| std::ffi::OsString::from("cargo")));
-    command
-        .arg("run")
-        .arg("--quiet")
-        .arg("--manifest-path")
-        .arg(manifest)
-        .arg("-p")
-        .arg("pyo3_bindgen_cli")
-        .arg("--");
-    command
 }

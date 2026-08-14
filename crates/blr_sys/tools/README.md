@@ -6,7 +6,7 @@ once per Blender release, and require a built `bpy` — not needed for normal `c
 | file | role |
 |---|---|
 | `dump_rna.py` | Runs `_rna_info.BuildRNAInfo()` against a built `bpy`, emits `../schema/rna_5_2.json` (full RNA: types, inheritance, typed pointers, collections, enums, operator + function arg schemas). |
-| `build_schema_ir.py` | Translates the full `rna_5_2.json` into the **generic, Blender-free**, reduced `SchemaIr` consumed by `pyo3_bindgen`. It keeps `USED_TYPES` plus ancestors, emits 215 classes/427 enums at the current pin, and drops all operators. Lives here so `pyo3_bindgen` remains Blender-agnostic. |
+| `build_schema_ir.py` | Translates the full `rna_5_2.json` into the **generic, Blender-free**, reduced `SchemaIr` consumed by `pyo3_bindgen` (wrapped in the versioned external-IR envelope, `schema_version: 1`). It keeps `USED_TYPES` plus ancestors, emits 215 classes/427 enums at the current pin, and drops all operators. `USED_TYPES` entries absent from the schema are a **hard error** by default; deliberate divergences go in the commented `USED_TYPES_ABSENCE_ALLOWLIST` (empty at the current pin), and only synthetic-schema test harnesses may set `BLR_SCHEMA_IR_ALLOW_ABSENT_USED_TYPES=1` to downgrade the error to a warning. Lives here so `pyo3_bindgen` remains Blender-agnostic. Its SHA-256 is recorded in `../generated/provenance.json`; changing it requires regenerating and updating that manifest. |
 | `Dockerfile.blr` | `ubuntu:24.04` + `gcc-14` + Blender's Debian build deps (Blender 5.2 needs GCC ≥ 14 / Clang ≥ 17; host toolchains are too old). |
 
 ## Producing the pinned dump

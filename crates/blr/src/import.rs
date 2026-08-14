@@ -830,3 +830,106 @@ impl BlendImport for X3dImporter {
         OperatorArguments::new()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::OperatorOutcome;
+    use crate::runtime::{OperatorExecutionError, OperatorResult};
+    use crate::utils::test_tracing::with_capture;
+    use tracing::Level;
+
+    struct ScriptedImporter;
+
+    impl BlendImport for ScriptedImporter {
+        const EXTENSIONS: &'static [&'static str] = &["scripted"];
+
+        fn operator(&self) -> Result<OperatorId> {
+            Ok(OperatorId::new("wm", "scripted_import"))
+        }
+
+        fn operator_arguments(&self) -> OperatorArguments {
+            OperatorArguments::new().with("validate", true)
+        }
+    }
+
+    enum Script {
+        Finish,
+        AdapterError,
+        Cancel,
+    }
+
+    struct ScriptedExecutor {
+        script: Script,
+    }
+
+    impl OperatorExecutor for ScriptedExecutor {
+        fn execute(&mut self, _request: &OperatorRequest) -> OperatorResult<OperatorOutcome> {
+            match self.script {
+                Script::Finish => Ok(OperatorOutcome::finished()),
+                Script::AdapterError => Err(OperatorExecutionError::Adapter(
+                    "scripted adapter failure".into(),
+                )),
+                Script::Cancel => Ok(OperatorOutcome::from_statuses(["CANCELLED"])
+                    .expect("CANCELLED is a valid status")),
+            }
+        }
+    }
+
+    fn scripted_asset() -> (tempfile::TempDir, std::path::PathBuf) {
+        let dir = tempfile::tempdir().expect("temp dir must be created");
+        let filepath = dir.path().join("asset.scripted");
+        std::fs::write(&filepath, b"scripted").expect("temp asset must be written");
+        (dir, filepath)
+    }
+
+    #[test]
+    fn import_with_emits_the_contract_span_and_completion_event() {
+        let (_dir, filepath) = scripted_asset();
+        let mut executor = ScriptedExecutor {
+            script: Script::Finish,
+        };
+        let (result, log) = with_capture(|| ScriptedImporter.import_with(&mut executor, &filepath));
+        result.expect("scripted import must finish");
+
+        assert_eq!(log.spans.len(), 1);
+        let span = &log.spans[0];
+        assert_eq!(span.name, "blr.asset.import");
+        assert_eq!(span.level, Level::INFO);
+        assert_eq!(span.field_keys(), ["bpy_module", "bpy_operator"]);
+        assert_eq!(span.field("bpy_module"), Some("wm"));
+        assert_eq!(span.field("bpy_operator"), Some("scripted_import"));
+
+        assert_eq!(log.event_messages(), ["asset import completed"]);
+        let event = &log.events[0];
+        assert_eq!(event.level, Level::INFO);
+        assert_eq!(event.field_keys(), ["statuses"]);
+        assert_eq!(event.span.as_deref(), Some("blr.asset.import"));
+    }
+
+    #[test]
+    fn import_failures_stay_silent_because_the_executor_owns_them() {
+        let (_dir, filepath) = scripted_asset();
+
+        // Adapter failure: the executor seam owns the failure event; the import seam only
+        // propagates the error inside its span.
+        let mut executor = ScriptedExecutor {
+            script: Script::AdapterError,
+        };
+        let (result, log) = with_capture(|| ScriptedImporter.import_with(&mut executor, &filepath));
+        result.expect_err("adapter failure must propagate");
+        assert_eq!(log.spans.len(), 1, "the import span is still created");
+        assert!(
+            log.events.is_empty(),
+            "no duplicate failure event at the import seam: {log:?}"
+        );
+
+        // Rejected outcome: same ownership rule.
+        let mut executor = ScriptedExecutor {
+            script: Script::Cancel,
+        };
+        let (result, log) = with_capture(|| ScriptedImporter.import_with(&mut executor, &filepath));
+        result.expect_err("a cancelled outcome must propagate");
+        assert!(log.events.is_empty(), "no event for rejected outcomes");
+    }
+}

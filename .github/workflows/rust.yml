@@ -135,10 +135,14 @@ jobs:
   # `PYO3_BINDGEN_PAT` secret; without it every step is skipped and the job is NOT a
   # silent no-op — the skip is annotated with a workflow warning + step summary (see
   # "Warn when drift is skipped" below), except at release time, where a missing
-  # secret fails the job closed instead. The generator is NOT pinned: drift verifies
-  # the committed artifact against the LATEST pyo3_bindgen `dev`, so an upstream
-  # change that alters the emitted bytes surfaces here as drift and requires a
-  # regen commit in blr — intended behavior.
+  # secret fails the job closed instead. The generator IS pinned: the committed
+  # crates/blr_sys/generated/provenance.json manifest records the exact pyo3_bindgen
+  # revision (plus schema/provider/output hashes, PyO3 version, and flags), the
+  # checkout below is fixed to that revision, and the drift test itself fails closed
+  # on a wrong-revision or dirty generator checkout, a stale manifest, or an
+  # unacknowledged PYO3_BINDGEN_BIN override. Re-pinning the generator is a
+  # deliberate change: regenerate at the new revision, update provenance.json, and
+  # update the `ref` below to match it.
   drift:
     needs: rustfmt
     runs-on: ubuntu-latest
@@ -166,9 +170,10 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: AndrejOrsula/pyo3_bindgen
-          # Latest development branch: `dev` carries the `--ir` seam (the default
-          # branch may lag behind it).
-          ref: dev
+          # Pinned generator revision. Source of truth:
+          # crates/blr_sys/generated/provenance.json (generator.revision) — keep this
+          # ref identical to it; the drift test fails closed on any mismatch.
+          ref: e199ed593b576eea754d9ea087f7baf915bd570b
           token: ${{ secrets.PYO3_BINDGEN_PAT }}
           path: pyo3_bindgen
       - uses: dtolnay/rust-toolchain@stable
@@ -191,7 +196,7 @@ jobs:
         env:
           BLR_CHECK_GENERATED: "1"
           PYO3_BINDGEN_MANIFEST_DIR: ${{ github.workspace }}/pyo3_bindgen/Cargo.toml
-        run: cargo test -p blr_sys --test generated_drift -- --nocapture
+        run: cargo test -p blr_sys --test generated_drift -- --test-threads=1 --nocapture
 
   deny:
     runs-on: ubuntu-latest

@@ -4,9 +4,16 @@
 //! byte-identical to a fresh emit from the pinned `schema/rna_5_2.json`. This makes
 //! the "drift-checked codegen" convention enforceable from `cargo test` / CI.
 //!
-//! Opt-in (env-gated) because a full emit is slow (~810k lines). Offline-safe: it
-//! needs only `python3`, the pinned schema, and the sibling `pyo3_bindgen` checkout
-//! (used as-is — latest; the generator is not pinned) — never a live Blender.
+//! Opt-in (env-gated) because a full emit is slow (~150k lines). Offline-safe: it
+//! needs only `python3`, the pinned schema, and a `pyo3_bindgen` checkout at the
+//! exact revision pinned by `generated/provenance.json` — never a live Blender.
+//!
+//! Provenance is fail-closed (see `tests/support/provenance.rs`): the committed
+//! `generated/provenance.json` manifest is the canonical generator identity, and
+//! both tests refuse to run when the manifest is missing/unparseable, when the
+//! schema/provider on disk drifted from the recorded hashes, when the generator
+//! checkout is at the wrong revision or dirty, or when a `PYO3_BINDGEN_BIN`
+//! override is not explicitly acknowledged via `PYO3_BINDGEN_BIN_UNPINNED_OK=1`.
 //!
 //! NOTE: because it is opt-in, ordinary `cargo test` and PR CI do NOT verify drift —
 //! only the release-gated CI job that sets `BLR_CHECK_GENERATED` does. A mis-regenerated
@@ -18,6 +25,9 @@
 //! already holds. Nesting only into `pyo3_bindgen`'s separate target dir is safe
 //! (same approach the gymnasium generator uses).
 
+#[path = "support/provenance.rs"]
+mod provenance;
+
 use std::{env, path::PathBuf, process::Command};
 
 #[test]
@@ -28,16 +38,21 @@ fn committed_blr_rs_matches_pinned_schema() {
     }
 
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let dump = root.join("schema/rna_5_2.json");
-    let provider = root.join("tools/build_schema_ir.py");
+    // Fail-closed provenance: manifest present and parseable, schema/provider
+    // hashes fresh, and the committed artifact bound to the recorded output
+    // identity — all BEFORE any pipeline runs.
+    let provenance = provenance::load(&root);
+    provenance.assert_inputs_fresh();
+    provenance.assert_output_bound();
+
     let generated = root.join("generated/blr.rs");
     let report = root.join("generated/blr.report.json");
     let ir_out = env::temp_dir().join(format!("blr_sys_drift_ir_{}.json", std::process::id()));
 
-    // Step 1 — RNA dump -> generic SchemaIr (deterministic data transform).
+    // Step 1 — RNA dump -> generic SchemaIr envelope (deterministic data transform).
     let step1 = Command::new("python3")
-        .arg(&provider)
-        .arg(&dump)
+        .arg(&provenance.provider_path)
+        .arg(&provenance.schema_path)
         .arg(&ir_out)
         .status()
         .expect("failed to spawn python3 for build_schema_ir.py");
@@ -45,7 +60,7 @@ fn committed_blr_rs_matches_pinned_schema() {
 
     // Step 2 — generic SchemaIr -> Rust, in `--check` mode (diff, do not write).
     // `-o` doubles as the existing-file comparison target the CLI's `--check` needs.
-    let mut cmd = pyo3_bindgen_command(&root);
+    let mut cmd = provenance.generator_command();
     cmd.arg("--ir")
         .arg(&ir_out)
         .arg("-o")
@@ -63,33 +78,11 @@ fn committed_blr_rs_matches_pinned_schema() {
         status.success(),
         "committed {} regeneration failed or drifted from the pinned schema \
          (pyo3_bindgen CLI exited {}); \
-         re-run `cargo run -p blr_sys --example generate` to regenerate",
+         re-run `cargo run -p blr_sys --example generate` against the pinned generator \
+         to regenerate, and update generated/provenance.json in the same change",
         generated.display(),
         status
     );
-}
-
-/// Resolve the `pyo3_bindgen` CLI exactly as `examples/generate.rs` does:
-/// `PYO3_BINDGEN_BIN` overrides the binary; otherwise `cargo run` the sibling
-/// checkout (`PYO3_BINDGEN_MANIFEST_DIR`, default `../../../pyo3_bindgen`), used
-/// as-is (latest; the generator is not pinned).
-fn pyo3_bindgen_command(root: &std::path::Path) -> Command {
-    if let Some(bin) = env::var_os("PYO3_BINDGEN_BIN") {
-        return Command::new(bin);
-    }
-    let manifest = env::var_os("PYO3_BINDGEN_MANIFEST_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("../../../pyo3_bindgen/Cargo.toml"));
-    let mut command = Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
-    command
-        .arg("run")
-        .arg("--quiet")
-        .arg("--manifest-path")
-        .arg(manifest)
-        .arg("-p")
-        .arg("pyo3_bindgen_cli")
-        .arg("--");
-    command
 }
 
 /// Fixture gate for the `sanitize_variant` mirror (build_schema_ir.py) vs pyo3_bindgen's
@@ -98,10 +91,11 @@ fn pyo3_bindgen_command(root: &std::path::Path) -> Command {
 /// emit) rather than silently dropping it. If the mirror diverged it would either lose a variant the
 /// generator keeps or feed it one it rejects.
 ///
-/// Routes an adversarial enum through the REAL provider + the real generator end to end: members
-/// that collide after sanitizing (`AL_PHA`/`al_pha`), a leading digit (`3GAMMA`), and members that
-/// sanitize to nothing (`!!!`, `@#$`). The provider's kept set must be exactly what the generator
-/// emits, without error. Env-gated like the drift gate (it needs the generator + `python3`).
+/// Routes an adversarial enum through the REAL provider + the real pinned generator end to end:
+/// members that collide after sanitizing (`AL_PHA`/`al_pha`), a leading digit (`3GAMMA`), and
+/// members that sanitize to nothing (`!!!`, `@#$`). The provider's kept set must be exactly what
+/// the generator emits, without error. Env-gated like the drift gate (it needs the generator +
+/// `python3`) and provenance-checked like it too (same manifest, same pinned checkout).
 #[test]
 fn enum_variant_mirror_matches_generator() {
     if env::var_os("BLR_CHECK_GENERATED").is_none() {
@@ -110,7 +104,12 @@ fn enum_variant_mirror_matches_generator() {
     }
 
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let provider = root.join("tools/build_schema_ir.py");
+    // Same fail-closed provenance rules as the drift gate (shared support module);
+    // `assert_output_bound` is not relevant here — this test emits a synthetic
+    // fixture, not the committed artifact.
+    let provenance = provenance::load(&root);
+    provenance.assert_inputs_fresh();
+
     let pid = std::process::id();
     let dump = env::temp_dir().join(format!("blr_enum_mirror_rna_{pid}.json"));
     let ir = env::temp_dir().join(format!("blr_enum_mirror_ir_{pid}.json"));
@@ -124,8 +123,13 @@ fn enum_variant_mirror_matches_generator() {
     std::fs::write(&dump, rna).expect("write synthetic RNA dump");
 
     // Step 1 — the REAL provider (this is where sanitize_variant dedups/drops).
+    // The synthetic dump deliberately contains only "Camera", so every other real
+    // USED_TYPES entry is absent — which the provider hard-rejects by default. This
+    // fixture is exactly what the documented escape hatch exists for; the drift gate
+    // above still runs the provider strict against the real schema.
     let step1 = Command::new("python3")
-        .arg(&provider)
+        .env("BLR_SCHEMA_IR_ALLOW_ABSENT_USED_TYPES", "1")
+        .arg(&provenance.provider_path)
         .arg(&dump)
         .arg(&ir)
         .status()
@@ -136,7 +140,8 @@ fn enum_variant_mirror_matches_generator() {
     );
 
     // Step 2 — the generator must accept the provider's kept set without a collision/reject.
-    let status = pyo3_bindgen_command(&root)
+    let status = provenance
+        .generator_command()
         .arg("--ir")
         .arg(&ir)
         .arg("-o")

@@ -82,12 +82,38 @@ impl<'a> RollbackRunner<'a> {
             } else {
                 primary
             };
+        // Structured primary/rollback diagnostics: the runner is the only seam that knows the
+        // plan shape, so it reports the primary error and per-action rollback failures here.
+        // The combined error below still carries every diagnostic for the caller; warn level is
+        // reserved for the rollback-action failures this seam owns.
+        tracing::debug!(
+            operation = self.operation,
+            completed_steps = self.completed_steps,
+            irreversible_steps = self.irreversible_steps,
+            rollback_action_count = self.rollback_actions.len(),
+            primary_error = %primary,
+            "mutation rollback started"
+        );
         let mut cleanup_errors = Vec::new();
+        // Index in rollback execution order (actions run in reverse registration order).
+        let mut rollback_action_index = 0_usize;
         while let Some(rollback) = self.rollback_actions.pop() {
             if let Err(error) = rollback() {
+                tracing::warn!(
+                    operation = self.operation,
+                    rollback_action_index,
+                    cleanup_error = %error,
+                    "rollback action failed"
+                );
                 cleanup_errors.push(error);
             }
+            rollback_action_index += 1;
         }
+        tracing::debug!(
+            operation = self.operation,
+            failed_rollback_count = cleanup_errors.len(),
+            "mutation rollback completed"
+        );
 
         match combine_diagnostics(cleanup_errors) {
             Some(cleanup) => BlError::PrimaryAndCleanup {
@@ -424,5 +450,115 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn rollback_emits_structured_primary_and_rollback_diagnostics() {
+        use crate::utils::test_tracing::with_capture;
+        use tracing::Level;
+
+        let graph = Rc::new(RefCell::new(RecordingGraph {
+            fail_step: Some(2),
+            fail_rollbacks: vec!["input", "output"],
+            ..RecordingGraph::default()
+        }));
+        let (result, log) = with_capture(|| {
+            run("recording zone", |runner| {
+                runner.non_restorable_step(|| graph.borrow_mut().apply_node("input"))?;
+                let graph_for_rollback = Rc::clone(&graph);
+                runner.register_rollback(move || {
+                    graph_for_rollback.borrow_mut().rollback_node("input")
+                });
+                runner.non_restorable_step(|| graph.borrow_mut().apply_node("output"))?;
+                let graph_for_rollback = Rc::clone(&graph);
+                runner.register_rollback(move || {
+                    graph_for_rollback.borrow_mut().rollback_node("output")
+                });
+                runner.non_restorable_step(|| graph.borrow_mut().apply_pair())?;
+                Ok(())
+            })
+        });
+        result.expect_err("pair failure must be returned");
+
+        assert_eq!(
+            log.event_messages(),
+            [
+                "mutation rollback started",
+                "rollback action failed",
+                "rollback action failed",
+                "mutation rollback completed",
+            ]
+        );
+
+        let started = log.events_named("mutation rollback started")[0];
+        assert_eq!(started.level, Level::DEBUG);
+        assert_eq!(
+            started.field_keys(),
+            [
+                "operation",
+                "completed_steps",
+                "irreversible_steps",
+                "rollback_action_count",
+                "primary_error",
+            ]
+        );
+        assert_eq!(started.field("operation"), Some("recording zone"));
+        assert_eq!(started.field("completed_steps"), Some("2"));
+        assert_eq!(started.field("irreversible_steps"), Some("0"));
+        assert_eq!(started.field("rollback_action_count"), Some("2"));
+        assert!(started
+            .field("primary_error")
+            .expect("primary_error field")
+            .contains("step pair failed"));
+
+        let failures = log.events_named("rollback action failed");
+        assert_eq!(failures.len(), 2, "one warning per failed rollback action");
+        for (index, (event, expected)) in failures
+            .iter()
+            .zip(["rollback output failed", "rollback input failed"])
+            .enumerate()
+        {
+            assert_eq!(event.level, Level::WARN);
+            assert_eq!(
+                event.field_keys(),
+                ["operation", "rollback_action_index", "cleanup_error"]
+            );
+            assert_eq!(event.field("operation"), Some("recording zone"));
+            assert_eq!(
+                event.field("rollback_action_index"),
+                Some(index.to_string().as_str()),
+                "rollback actions are indexed in execution (reverse registration) order"
+            );
+            assert!(event
+                .field("cleanup_error")
+                .expect("cleanup_error field")
+                .contains(expected));
+        }
+
+        let completed = log.events_named("mutation rollback completed")[0];
+        assert_eq!(completed.level, Level::DEBUG);
+        assert_eq!(
+            completed.field_keys(),
+            ["operation", "failed_rollback_count"]
+        );
+        assert_eq!(completed.field("failed_rollback_count"), Some("2"));
+    }
+
+    #[test]
+    fn successful_plan_emits_no_rollback_events() {
+        use crate::utils::test_tracing::with_capture;
+
+        let (result, log) = with_capture(|| {
+            run("quiet plan", |runner| {
+                runner.step(|| Ok(()))?;
+                runner.register_rollback(|| Ok(()));
+                Ok(())
+            })
+        });
+        result.expect("successful plan must succeed");
+        assert!(
+            log.events.is_empty() && log.spans.is_empty(),
+            "a committed plan must not emit rollback diagnostics: {log:?}"
+        );
     }
 }
