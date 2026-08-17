@@ -23,14 +23,15 @@ ignore = []
 [licenses]
 version = 2
 confidence-threshold = 0.925
+# Policy: allow ONLY licenses the current dependency graph actually uses. cargo-deny
+# warns on unmatched allowances (`license-not-encountered`), and the goal is a
+# warning-free clean run so any new warning stands out. When a new dependency
+# introduces another license, the check fails and the license is reviewed + added here
+# explicitly — never pre-allowed.
 allow = [
     "Apache-2.0 WITH LLVM-exception", # https://spdx.org/licenses/LLVM-exception.html
     "Apache-2.0",                     # https://spdx.org/licenses/Apache-2.0.html
-    "BSD-3-Clause",                   # https://spdx.org/licenses/BSD-3-Clause.html
-    "ISC",                            # https://spdx.org/licenses/ISC.html
     "MIT",                            # https://spdx.org/licenses/MIT.html
-    "MPL-2.0",                        # https://spdx.org/licenses/MPL-2.0.html
-    "Unicode-3.0",                    # https://spdx.org/licenses/Unicode-3.0.html
     "Unicode-DFS-2016",               # https://spdx.org/licenses/Unicode-DFS-2016.html
 ]
 exceptions = []
@@ -42,14 +43,21 @@ private = { ignore = true }
 multiple-versions = "warn"
 wildcards = "allow"
 deny = []
-skip = []
+skip = [
+    # Deliberate, documented duplicate: the proc-macro ecosystem (pyo3-macros, darling,
+    # derive_builder, nalgebra-macros, this workspace's dev-dependency) still emits
+    # against syn 2 while thiserror >= 2.0.19 pulls syn 3. Converges upstream; skipping
+    # the legacy major keeps the clean run warning-free, and cargo-deny's
+    # `unmatched-skip` warning resurfaces this entry the moment syn 2 leaves the graph.
+    { crate = "syn@2", reason = "proc-macro ecosystem still on syn 2; thiserror pulls syn 3 — transitional duplicate" },
+]
 skip-tree = []
 
 # Considered when running `cargo deny check sources`
 # https://embarkstudios.github.io/cargo-deny/checks/sources/cfg.html
+# No git/organization allowances: the dependency graph is registry-only (pyo3_bindgen is
+# a build-time PROCESS dependency, not a Cargo dependency). Adding a git dependency
+# fails `unknown-git` and forces an explicit allowance review here.
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
-
-[sources.allow-org]
-github = ["AndrejOrsula"]

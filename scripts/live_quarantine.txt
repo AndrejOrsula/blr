@@ -1,0 +1,31 @@
+# Live-suite quarantine (versioned).
+#
+# One test-binary name per line (the `<name>` of `crates/blr/tests/<name>.rs` or
+# `crates/blr_sys/tests/<name>.rs`). Lines starting with `#` and blank lines are
+# ignored; a trailing `# comment` after an entry is ignored too.
+#
+# Consumed by BOTH live runners through `scripts/live_quarantine.lib.sh`:
+#   - scripts/run_live_tests.sh      (fail-fast gate; used by the Docker test stage)
+#   - scripts/collect_live_tests.sh  (non-fail-fast triage)
+# The path can be overridden with BLR_LIVE_QUARANTINE=<file> (used by the negative
+# regression run for the staleness guard; never commit an override).
+#
+# STALENESS GUARD: an entry that matches no existing test file is a HARD ERROR in
+# both runners, so a renamed or deleted
+# test cannot leave a silent stale quarantine behind.
+#
+# Every entry MUST carry a block with: Entry, Reason, Date, Upstream (reference or
+# in-repo reproduction).
+#
+# ---------------------------------------------------------------------------------
+# Entry: physics_fluid
+# Reason: Blender 5.2's bundled mantaflow Python binding is broken in this release
+#         ("'LevelsetGrid' object has no attribute 'setConst'"); evaluating a Fluid
+#         Domain modifier hard-crashes the embedding process (segfault, exit 139).
+#         Reproduced with pure `bpy` and no blr code involved — upstream Blender
+#         bug, not a blr defect. Re-enable when the mantaflow binding is fixed.
+# Date: quarantined 2026-08-02 (P0 live wave); versioned file 2026-08-14 (P2-CI)
+# Upstream: scripts/quarantine/mantaflow_fluid_crash.py (minimal bpy-only repro;
+#           runs only under the repository's Docker bpy image, crashes upstream)
+# ---------------------------------------------------------------------------------
+physics_fluid

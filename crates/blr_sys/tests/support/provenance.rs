@@ -304,5 +304,23 @@ impl Provenance {
              mutates the checkout).\n{fix}\n--- git status --porcelain ---\n{dirt}",
             checkout.display()
         );
+
+        // The revision/clean checks above interrogate whichever repository encloses the
+        // manifest path, so an UNTRACKED Cargo.toml planted inside a pinned checkout
+        // (e.g. under target/) would pass them while `cargo run` executed an arbitrary
+        // package. Require the manifest itself to be tracked at the pin.
+        let tracked = Command::new("git")
+            .arg("-C")
+            .arg(checkout)
+            .args(["ls-files", "--error-unmatch", "Cargo.toml"])
+            .output()
+            .expect("failed to spawn git to verify the generator manifest is tracked");
+        assert!(
+            tracked.status.success(),
+            "the generator manifest {}/Cargo.toml is not tracked by the checkout's \
+             repository at pinned revision {pinned}; refusing to run an arbitrary \
+             untracked package as the generator.\n{fix}",
+            checkout.display()
+        );
     }
 }

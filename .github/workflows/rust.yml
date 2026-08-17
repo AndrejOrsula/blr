@@ -23,6 +23,13 @@ env:
   PYTHON_VERSION: "3.13"
   CARGO_TERM_COLOR: always
   LIB_PACKAGE_NAME: blr
+  # Repository pin for cargo-deny: the single source of truth for BOTH the CI
+  # `deny` job (taiki-e/install-action below) and local runs (scripts/check_deny.sh
+  # asserts the installed version against this value). 0.20.2 is the version verified to
+  # parse the current RustSec database (2026-08-13); never float `cargo-deny-action@v2`'s
+  # bundled tool again — an old parser can reject the database before evaluation, and
+  # advisories must not be reported green off a parser failure.
+  CARGO_DENY_VERSION: "0.20.2"
 
 jobs:
   rustfmt:
@@ -128,14 +135,55 @@ jobs:
           files: lcov.info
           fail_ci_if_error: false
 
+      ## Distinct host outcome: one summary row per matrix
+      ## leg, never conflatable with the live (docker.yml), drift, or advisory gates. A
+      ## green host job proves neither generated freshness nor live Blender behavior.
+      - name: Host outcome → step summary
+        if: ${{ always() }}
+        run: |
+          echo "host (${{ matrix.toolchain }}): **${{ job.status == 'success' && 'PASS' || 'FAIL' }}** — fmt/check/test/doc on the host toolchain; live bpy, generated drift, and advisories are separate gates" >> "$GITHUB_STEP_SUMMARY"
+
+  # Decide whether the drift verification can run at all, and make the tokenless case
+  # render as an explicit SKIP instead of a plain green job.
+  # pyo3_bindgen is a separate private repository, so drift needs the
+  # `PYO3_BINDGEN_PAT` read token; job-level `if:` cannot read secrets, so this gate
+  # probes the secret and exposes it as an output — the `drift` job below is then
+  # SKIPPED (grey, `if:` false) on tokenless runs (fork/dependabot), with a workflow
+  # warning + a `drift: SKIP` step-summary row emitted here so the skip can never be
+  # mistaken for a verified pass. At release time an absent secret fails THIS gate
+  # closed instead: `drift` is skipped, and `publish` (which `needs` a successful
+  # `drift`) is withheld — a release never publishes generated code that was not
+  # verified against the pinned schema.
+  drift-gate:
+    runs-on: ubuntu-latest
+    env:
+      PYO3_BINDGEN_PAT: ${{ secrets.PYO3_BINDGEN_PAT }}
+    outputs:
+      has_token: ${{ steps.probe.outputs.has_token }}
+    steps:
+      - name: Probe for the drift token
+        id: probe
+        run: |
+          if [ -n "${PYO3_BINDGEN_PAT}" ]; then
+            echo "has_token=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_token=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Require drift secret at release time (fail closed)
+        if: ${{ github.event_name == 'release' && env.PYO3_BINDGEN_PAT == '' }}
+        run: |
+          echo "Release requires PYO3_BINDGEN_PAT to verify generated bindings against the pinned schema." >&2
+          exit 1
+      - name: Render tokenless drift as an explicit SKIP
+        if: ${{ env.PYO3_BINDGEN_PAT == '' && github.event_name != 'release' }}
+        run: |
+          echo "::warning title=drift skipped::PYO3_BINDGEN_PAT unavailable (fork or dependabot run); generated bindings were NOT verified against the schema in this run."
+          echo "drift: **SKIP** — no \`PYO3_BINDGEN_PAT\`; generated bindings NOT verified against the pinned schema in this run" >> "$GITHUB_STEP_SUMMARY"
+
   # Verify the committed generated bindings still match the pinned RNA schema by
   # regenerating them through pyo3_bindgen and diffing (the `BLR_CHECK_GENERATED`
-  # gate in crates/blr_sys/tests/generated_drift.rs). pyo3_bindgen is a separate private
-  # repository, so this job only runs when a read token is provided via the
-  # `PYO3_BINDGEN_PAT` secret; without it every step is skipped and the job is NOT a
-  # silent no-op — the skip is annotated with a workflow warning + step summary (see
-  # "Warn when drift is skipped" below), except at release time, where a missing
-  # secret fails the job closed instead. The generator IS pinned: the committed
+  # gate in crates/blr_sys/tests/generated_drift.rs, one-test-per-process via
+  # `--test-threads=1`). The generator IS pinned: the committed
   # crates/blr_sys/generated/provenance.json manifest records the exact pyo3_bindgen
   # revision (plus schema/provider/output hashes, PyO3 version, and flags), the
   # checkout below is fixed to that revision, and the drift test itself fails closed
@@ -144,29 +192,14 @@ jobs:
   # deliberate change: regenerate at the new revision, update provenance.json, and
   # update the `ref` below to match it.
   drift:
-    needs: rustfmt
+    needs: [rustfmt, drift-gate]
+    if: ${{ needs.drift-gate.outputs.has_token == 'true' }}
     runs-on: ubuntu-latest
-    env:
-      PYO3_BINDGEN_PAT: ${{ secrets.PYO3_BINDGEN_PAT }}
     steps:
-      # A release must not publish generated code that was never verified against the
-      # pinned schema. Outside of releases (push/PR/fork) the drift job stays a green
-      # no-op when the secret is absent; at release time an absent secret fails closed.
-      - name: Require drift secret at release time
-        if: ${{ github.event_name == 'release' && env.PYO3_BINDGEN_PAT == '' }}
-        run: |
-          echo "Release requires PYO3_BINDGEN_PAT to verify generated bindings against the pinned schema." >&2
-          exit 1
-      - name: Warn when drift is skipped (no PYO3_BINDGEN_PAT)
-        if: ${{ env.PYO3_BINDGEN_PAT == '' && github.event_name != 'release' }}
-        run: |
-          echo "::warning title=drift skipped::PYO3_BINDGEN_PAT unavailable (fork or dependabot run); generated bindings were NOT verified against the schema in this run."
-          echo "**drift skipped** — no \`PYO3_BINDGEN_PAT\`; generated bindings not verified." >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/checkout@v7
         with:
           path: blr
       - name: Check out pyo3_bindgen (drift source of truth)
-        if: ${{ env.PYO3_BINDGEN_PAT != '' }}
         uses: actions/checkout@v7
         with:
           repository: AndrejOrsula/pyo3_bindgen
@@ -177,35 +210,53 @@ jobs:
           token: ${{ secrets.PYO3_BINDGEN_PAT }}
           path: pyo3_bindgen
       - uses: dtolnay/rust-toolchain@stable
-        if: ${{ env.PYO3_BINDGEN_PAT != '' }}
       - uses: Swatinem/rust-cache@v2
-        if: ${{ env.PYO3_BINDGEN_PAT != '' }}
         with:
           workspaces: |
             blr
             pyo3_bindgen
       - uses: actions/setup-python@v7
-        if: ${{ env.PYO3_BINDGEN_PAT != '' }}
         with:
           python-version: ${{ env.PYTHON_VERSION }}
 
       ## Regenerate from schema/rna_5_2.json and diff against generated/blr.rs.
       - name: Verify generated bindings match the pinned schema
-        if: ${{ env.PYO3_BINDGEN_PAT != '' }}
         working-directory: blr
         env:
           BLR_CHECK_GENERATED: "1"
           PYO3_BINDGEN_MANIFEST_DIR: ${{ github.workspace }}/pyo3_bindgen/Cargo.toml
         run: cargo test -p blr_sys --test generated_drift -- --test-threads=1 --nocapture
 
+      ## Distinct drift outcome: this row only ever renders when the job ran
+      ## (the tokenless SKIP row comes from drift-gate instead).
+      - name: Drift outcome → step summary
+        if: ${{ always() }}
+        run: |
+          echo "drift: **${{ job.status == 'success' && 'PASS' || 'FAIL' }}** — regenerated at the provenance-pinned pyo3_bindgen revision and diffed against the committed bindings (--test-threads=1)" >> "$GITHUB_STEP_SUMMARY"
+
+  # Advisory gate: repository-pinned cargo-deny — the exact version local runs
+  # assert against (env.CARGO_DENY_VERSION) — behind an oracle that cannot render a
+  # parser/database failure as green: scripts/check_deny.sh requires exit 0 PLUS all
+  # four per-check `ok` verdicts PLUS the absence of parse/fetch error text, and writes
+  # a distinct `advisory: PASS/FAIL` step-summary row.
   deny:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: EmbarkStudios/cargo-deny-action@v2
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install pinned cargo-deny
+        uses: taiki-e/install-action@v2
         with:
-          command: check advisories bans licenses sources
+          tool: cargo-deny@${{ env.CARGO_DENY_VERSION }}
+      - name: Advisory gate (pinned cargo-deny, parse-failure-distinct oracle)
+        run: bash scripts/check_deny.sh
+      - name: Advisory oracle negative self-test (parse failure must not read green)
+        run: bash scripts/check_deny.sh --expect-parse-failure
 
+  # Publishing requires every gate: host (cargo), advisories (deny), and generated
+  # drift (drift) via `needs`, plus the live-suite Docker gate below. A skipped `drift`
+  # (tokenless release — drift-gate already failed red) leaves `needs` unsatisfied and
+  # withholds publish entirely.
   publish:
     if: ${{ github.event_name == 'release' }}
     needs:

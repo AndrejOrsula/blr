@@ -29,7 +29,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::Command,
     sync::OnceLock,
 };
@@ -421,6 +421,30 @@ fn context_members() -> Vec<CtxMember> {
 
 /// Collect the self-type idents of every top-level `impl <Trait> for <Type>` in `rel`.
 /// Only top-level items are scanned, which excludes the `#[cfg(test)] mod tests` fixtures.
+/// Every `.rs` file under the given crate-relative directory, recursively.
+fn source_files(rel_dir: &str) -> Vec<String> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut pending = vec![root.join(rel_dir)];
+    let mut found = Vec::new();
+    while let Some(dir) = pending.pop() {
+        for entry in std::fs::read_dir(&dir).expect("readable source dir") {
+            let path = entry.expect("readable source entry").path();
+            if path.is_dir() {
+                pending.push(path);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                found.push(
+                    path.strip_prefix(root)
+                        .expect("source path under crate root")
+                        .to_string_lossy()
+                        .into_owned(),
+                );
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
 fn trait_impl_types(rel: &str, trait_name: &str) -> BTreeSet<String> {
     let file = parse_source(rel);
     let mut found = BTreeSet::new();
@@ -452,8 +476,13 @@ fn trait_impl_types(rel: &str, trait_name: &str) -> BTreeSet<String> {
 /// sources — a newly added format that skips the parity gate is itself a failure.
 #[test]
 fn import_export_inventory_is_complete() {
-    let mut in_source = trait_impl_types("src/import.rs", "BlendImport");
-    in_source.extend(trait_impl_types("src/export.rs", "BlendExport"));
+    // The traits are unsealed and public, so an impl anywhere in the crate must be
+    // caught — walk every source file, not just import.rs/export.rs.
+    let mut in_source = BTreeSet::new();
+    for rel in source_files("src") {
+        in_source.extend(trait_impl_types(&rel, "BlendImport"));
+        in_source.extend(trait_impl_types(&rel, "BlendExport"));
+    }
     let in_inventory: BTreeSet<String> = curated_io()
         .iter()
         .map(|io| io.rust_type.to_string())

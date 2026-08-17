@@ -23,6 +23,11 @@ enforce it; treat every identity claim below as a human-readable echo of that ma
 - Artifact: `blr.rs`, 6,500,460 bytes and 156,436 lines at the pinned generator revision.
 - Emitted report: 215 classes, 427 enums, zero free/operator functions, two root `bpy` property
   anchors, and zero diagnostics.
+- Navigation: `INDEX.md` is a committed compact index of the artifact (every generated public
+  struct/enum/trait with module path and line anchor). It is derived metadata, not an authority;
+  the unconditional host test `tests/generated_index.rs` fails when it is stale, and
+  `BLR_REGEN_INDEX=1 cargo test -p blr_sys --test generated_index` refreshes it after a
+  regeneration.
 
 The schema itself is full: 1,865 RNA types and 2,491 operators. The artifact is intentionally
 reduced to the surface reached by the hand-written `blr` crate:

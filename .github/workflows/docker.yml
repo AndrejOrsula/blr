@@ -51,11 +51,31 @@ jobs:
             name=ghcr.io/${{ github.repository }},enable=true
             name=${{ github.repository }},enable=${{ steps.login-dockerhub.outcome == 'success' }}
 
-      ## Build and push if the workflow was triggered by a release
+      ## Build and push if the workflow was triggered by a release. The image build IS
+      ## the live gate: the Dockerfile test stage runs the host suite and then the
+      ## quarantine-aware live bpy suite (scripts/run_live_tests.sh, unfiltered), so a
+      ## red build means a compile or live-test failure inside the image.
       - name: Build (and push on release)
+        id: build
         uses: docker/build-push-action@v7
         with:
           context: .
           push: ${{ github.event_name == 'release' }}
           tags: ${{ steps.metadata.outputs.tags }}
           labels: ${{ steps.metadata.outputs.labels }}
+
+      ## Distinct live outcome: pass/fail/skip row that
+      ## cannot be confused with the host/drift/advisory gates in rust.yml. Per-test
+      ## timing and the per-binary category breakdown live in the build log
+      ## (run_live_tests.sh) and in scripts/collect_live_tests.sh triage runs.
+      - name: Live suite outcome → step summary
+        if: ${{ always() }}
+        run: |
+          case "${{ steps.build.outcome }}" in
+            success)
+              echo "live: **PASS** — Docker test stage ran the host suite + the quarantine-aware live bpy suite (scripts/run_live_tests.sh; quarantine: scripts/live_quarantine.txt)" >> "$GITHUB_STEP_SUMMARY" ;;
+            failure)
+              echo "live: **FAIL** — Docker build red; a compile step or the live bpy suite failed inside the image (see the build log for the failing stage)" >> "$GITHUB_STEP_SUMMARY" ;;
+            *)
+              echo "live: **SKIP** — Docker build step did not run (outcome: ${{ steps.build.outcome }}); the live suite was NOT exercised" >> "$GITHUB_STEP_SUMMARY" ;;
+          esac

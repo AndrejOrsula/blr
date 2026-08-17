@@ -1,6 +1,14 @@
 # Toolchain container for building Blender 5.2 bpy module (host gcc 11.4 < required 14).
 # Ubuntu 24.04 + gcc-14 + Blender's authoritative Debian build-dep list
 # (from build_files/build_environment/install_linux_packages.py).
+#
+# NOTE: The root `Dockerfile`'s `bpy-build` stage mirrors this toolchain (same base
+# image, gcc-14 pin, and package list). The two stay separate on purpose — this file
+# must remain a standalone entrypoint for the offline RNA re-dump procedure
+# (tools/README.md), and the root Dockerfile must build without a locally pre-built
+# image. Keep them in sync when editing either; the host test
+# `crates/blr/tests/tooling_contract.rs::docker_toolchain_recipes_stay_in_sync`
+# enforces the shared base/compiler/package subset.
 FROM ubuntu:24.04
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \

@@ -65,7 +65,10 @@ mod tests {
             );
 
             // Base-color texture: adds a TexImage node and links it to Base Color.
-            let png = std::env::temp_dir().join("blr_shader_seed.png");
+            // Per-test unique temporary directory: parallel or leftover runs must not
+            // collide on a fixed file name (auto-cleaned when `tmp` drops).
+            let tmp = tempfile::tempdir().expect("temp dir");
+            let png = tmp.path().join("seed.png");
             let png = png.to_str().expect("temp path is UTF-8");
             seed_png(py, png)?;
             let images = py
@@ -159,9 +162,11 @@ mod tests {
             let session = BlenderSession::from_attached(py)?;
             let access = session.access(py)?;
             let _blend = BlendProject::empty(&session)?;
-            let color_png = std::env::temp_dir().join("blr_shader_color.png");
+            // Per-test unique temporary directory (see shader_material_and_world_on_core).
+            let tmp = tempfile::tempdir().expect("temp dir");
+            let color_png = tmp.path().join("color.png");
             let color_png = color_png.to_str().expect("temp path is UTF-8");
-            let rough_png = std::env::temp_dir().join("blr_shader_rough.png");
+            let rough_png = tmp.path().join("rough.png");
             let rough_png = rough_png.to_str().expect("temp path is UTF-8");
             seed_png(py, color_png)?;
             seed_png(py, rough_png)?;

@@ -1,4 +1,11 @@
 #!/usr/bin/env bash
+#
+# Open this repository as a VS Code Dev Container.
+# Usage: open.bash [WORKSPACE_FOLDER]
+#
+# The workspace-folder argument is forwarded with its boundaries preserved verbatim.
+# Env: BLR_WRAPPER_DRY_RUN=true prints the assembled `code --remote` argv (one argument
+#      per line) and exits instead of executing it.
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" &>/dev/null && pwd)"
@@ -23,6 +30,10 @@ CODE_REMOTE_CMD=(
     "dev-container+$(printf "%s" "${REPOSITORY_DIR}" | xxd -p | tr -d "[:space:]")"
     "${WORKSPACE_FOLDER}"
 )
-echo -e "\033[1;90m${CODE_REMOTE_CMD[*]}\033[0m" | xargs
-# shellcheck disable=SC2048
-exec ${CODE_REMOTE_CMD[*]}
+echo -e "\033[1;90m${CODE_REMOTE_CMD[*]}\033[0m"
+# Dry-run (regression-probe seam): print the exact argv, one element per line, and exit
+if [[ "${BLR_WRAPPER_DRY_RUN,,}" = true ]]; then
+    printf "%s\n" "${CODE_REMOTE_CMD[@]}"
+    exit 0
+fi
+exec "${CODE_REMOTE_CMD[@]}"

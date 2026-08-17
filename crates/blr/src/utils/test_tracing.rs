@@ -228,6 +228,17 @@ impl Subscriber for CaptureSubscriber {
 /// Runs `f` with a fresh capture subscriber installed as this thread's default subscriber and
 /// returns the closure result together with everything captured.
 pub(crate) fn with_capture<R>(f: impl FnOnce() -> R) -> (R, CaptureLog) {
+    // Serialize every capture test: `with_default` is thread-scoped, but tracing's
+    // per-callsite interest cache is GLOBAL and is recomputed as scoped dispatchers
+    // come and go — two concurrent capture tests can transiently disable each
+    // other's callsites and silently drop events (observed once as a lost pair of
+    // warn events under a full parallel workspace run). One choke point here keeps
+    // every capture deterministic; the Python lock nests outside this one.
+    static CAPTURE_LOCK: Mutex<()> = Mutex::new(());
+    let _serialized = match CAPTURE_LOCK.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    };
     let state = Arc::new(Mutex::new(CaptureState::default()));
     let subscriber = CaptureSubscriber {
         state: Arc::clone(&state),

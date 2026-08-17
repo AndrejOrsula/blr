@@ -8,7 +8,7 @@ All notable changes to this project are documented here. The format is based on
 
 ### Changed
 
-- **Breaking for subscribers:** generated `PyCollection::get` now converts only Python
+- **Breaking:** generated `PyCollection::get` now converts only Python
   `IndexError` to `None` (was `IndexError`/`KeyError`) and `get_by_key` only `KeyError` (was
   `KeyError`/`IndexError`/`TypeError`); other Python errors propagate instead of being
   swallowed. Regenerated from pinned `pyo3_bindgen`
