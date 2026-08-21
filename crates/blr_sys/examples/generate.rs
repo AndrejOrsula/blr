@@ -46,11 +46,13 @@ fn main() -> Result<(), Box<dyn Error>> {
     let provenance = provenance::load(&root);
 
     // Step 1 — RNA -> generic SchemaIr envelope (always runs; deterministic transform).
-    let status = Command::new("python3")
-        .arg(&provider)
-        .arg(&dump)
-        .arg(&ir_out)
-        .status()?;
+    let status = Command::new(
+        std::env::var_os("PYO3_PYTHON").unwrap_or_else(|| std::ffi::OsString::from("python3")),
+    )
+    .arg(&provider)
+    .arg(&dump)
+    .arg(&ir_out)
+    .status()?;
     if !status.success() {
         let _ = std::fs::remove_file(&ir_out);
         return Err("RNA -> SchemaIr provider (tools/build_schema_ir.py) failed".into());

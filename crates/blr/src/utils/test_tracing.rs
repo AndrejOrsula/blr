@@ -2,9 +2,27 @@
 //!
 //! Implements [`tracing::Subscriber`] directly (the workspace `tracing` has
 //! `default-features = false, features = ["std"]`; `tracing-subscriber` is deliberately not a
-//! dev-dependency) and is installed per test with [`tracing::subscriber::with_default`], which
-//! scopes the capture to the current thread. Production code never installs any subscriber.
+//! dev-dependency). Production code never installs any subscriber; this harness exists only under
+//! `#[cfg(test)]`.
+//!
+//! # Why one global subscriber instead of `with_default`
+//!
+//! `tracing::subscriber::with_default` is thread-scoped, but the per-callsite interest cache it
+//! feeds is process-global and is rebuilt whenever a scoped dispatcher is registered or dropped.
+//! Under a full parallel test run that churn can leave a callsite cached as disabled while a
+//! capture on another thread still needs it, and the capture silently loses events. That was
+//! observed twice — a lost pair of rollback warnings, then a lost session-release event — and
+//! serializing captures against each other did not fix it, because the churn also races against
+//! ordinary un-captured emissions on other threads.
+//!
+//! So the harness installs exactly one process-wide subscriber, once, and never registers or drops
+//! another. Interest is computed a single time and is always `always`, so there is nothing left to
+//! invalidate. Routing stays thread-scoped through a thread-local sink: only the thread inside
+//! [`with_capture`] records, everyone else's events are dropped, which preserves the previous
+//! semantics. Captures on different threads are therefore independent and need no lock.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::sync::{
     atomic::{AtomicU64, Ordering},
     Arc, Mutex, MutexGuard,
@@ -13,6 +31,7 @@ use std::sync::{
 use tracing::{
     field::{Field, Visit},
     span::{Attributes, Id, Record},
+    subscriber::Interest,
     Event, Level, Metadata, Subscriber,
 };
 
@@ -103,8 +122,9 @@ struct CaptureState {
     events: Vec<CapturedEvent>,
     /// Indices into `spans` for currently entered spans (innermost last).
     stack: Vec<usize>,
-    /// Span index by tracing span id (ids are handed out sequentially, starting at 1).
-    by_id: Vec<usize>,
+    /// Span index by tracing span id. Ids come from one process-wide counter, so they are not
+    /// dense per capture and cannot index a `Vec`.
+    by_id: HashMap<u64, usize>,
 }
 
 /// Renders every field into a `(key, value)` string pair.
@@ -153,47 +173,69 @@ impl Visit for FieldRenderer {
     }
 }
 
-/// A [`Subscriber`] that records spans and events into a shared [`CaptureState`].
-struct CaptureSubscriber {
-    state: Arc<Mutex<CaptureState>>,
-    next_id: AtomicU64,
+/// Span ids are handed out process-wide so an id is never ambiguous across captures. Starts at 1
+/// because `tracing` forbids a zero id.
+static NEXT_SPAN_ID: AtomicU64 = AtomicU64::new(1);
+
+thread_local! {
+    /// The capture this thread is recording into, if any.
+    static SINK: RefCell<Option<Arc<Mutex<CaptureState>>>> = const { RefCell::new(None) };
 }
 
-impl CaptureSubscriber {
-    fn state(&self) -> MutexGuard<'_, CaptureState> {
-        match self.state.lock() {
+/// Runs `f` against this thread's capture state, or does nothing when the thread is not capturing.
+fn with_sink<R>(f: impl FnOnce(&mut CaptureState) -> R) -> Option<R> {
+    SINK.with(|sink| {
+        let sink = sink.borrow();
+        let state = sink.as_ref()?;
+        let mut state = match state.lock() {
             Ok(guard) => guard,
             Err(poisoned) => poisoned.into_inner(),
-        }
-    }
+        };
+        Some(f(&mut state))
+    })
 }
 
-impl Subscriber for CaptureSubscriber {
+/// The one subscriber installed for the whole test process; it records into the calling thread's
+/// [`SINK`] and drops everything else.
+struct RouterSubscriber;
+
+impl Subscriber for RouterSubscriber {
+    fn register_callsite(&self, _metadata: &'static Metadata<'static>) -> Interest {
+        // Constant interest: nothing this subscriber does depends on the callsite, so the global
+        // cache is filled once and never needs rebuilding.
+        Interest::always()
+    }
+
     fn enabled(&self, _metadata: &Metadata<'_>) -> bool {
         true
     }
 
     fn new_span(&self, attributes: &Attributes<'_>) -> Id {
+        let id = NEXT_SPAN_ID.fetch_add(1, Ordering::Relaxed);
         let mut renderer = FieldRenderer::default();
         attributes.record(&mut renderer);
         let metadata = attributes.metadata();
-        let mut state = self.state();
-        state.spans.push(CapturedSpan {
-            name: metadata.name().to_owned(),
-            level: *metadata.level(),
-            fields: renderer.fields,
+        with_sink(|state| {
+            state.spans.push(CapturedSpan {
+                name: metadata.name().to_owned(),
+                level: *metadata.level(),
+                fields: renderer.fields,
+            });
+            let index = state.spans.len() - 1;
+            state.by_id.insert(id, index);
         });
-        let index = state.spans.len() - 1;
-        state.by_id.push(index);
-        Id::from_u64(self.next_id.fetch_add(1, Ordering::Relaxed))
+        Id::from_u64(id)
     }
 
     fn record(&self, span: &Id, values: &Record<'_>) {
         let mut renderer = FieldRenderer::default();
         values.record(&mut renderer);
-        let mut state = self.state();
-        let index = state.by_id[usize::try_from(span.into_u64()).expect("span id fits usize") - 1];
-        state.spans[index].fields.extend(renderer.fields);
+        with_sink(|state| {
+            // A span opened before this capture started has no entry; ignore it rather than panic.
+            if let Some(&index) = state.by_id.get(&span.into_u64()) {
+                state.spans[index].fields.extend(renderer.fields);
+            }
+        });
     }
 
     fn record_follows_from(&self, _span: &Id, _follows: &Id) {}
@@ -201,50 +243,51 @@ impl Subscriber for CaptureSubscriber {
     fn event(&self, event: &Event<'_>) {
         let mut renderer = FieldRenderer::default();
         event.record(&mut renderer);
-        let mut state = self.state();
-        let span = state
-            .stack
-            .last()
-            .map(|&index| state.spans[index].name.clone());
-        state.events.push(CapturedEvent {
-            level: *event.metadata().level(),
-            message: renderer.message.unwrap_or_default(),
-            fields: renderer.fields,
-            span,
+        with_sink(|state| {
+            let span = state
+                .stack
+                .last()
+                .map(|&index| state.spans[index].name.clone());
+            state.events.push(CapturedEvent {
+                level: *event.metadata().level(),
+                message: renderer.message.unwrap_or_default(),
+                fields: renderer.fields,
+                span,
+            });
         });
     }
 
     fn enter(&self, span: &Id) {
-        let mut state = self.state();
-        let index = state.by_id[usize::try_from(span.into_u64()).expect("span id fits usize") - 1];
-        state.stack.push(index);
+        with_sink(|state| {
+            if let Some(&index) = state.by_id.get(&span.into_u64()) {
+                state.stack.push(index);
+            }
+        });
     }
 
     fn exit(&self, _span: &Id) {
-        self.state().stack.pop();
+        with_sink(|state| {
+            state.stack.pop();
+        });
     }
 }
 
 /// Runs `f` with a fresh capture subscriber installed as this thread's default subscriber and
 /// returns the closure result together with everything captured.
 pub(crate) fn with_capture<R>(f: impl FnOnce() -> R) -> (R, CaptureLog) {
-    // Serialize every capture test: `with_default` is thread-scoped, but tracing's
-    // per-callsite interest cache is GLOBAL and is recomputed as scoped dispatchers
-    // come and go — two concurrent capture tests can transiently disable each
-    // other's callsites and silently drop events (observed once as a lost pair of
-    // warn events under a full parallel workspace run). One choke point here keeps
-    // every capture deterministic; the Python lock nests outside this one.
-    static CAPTURE_LOCK: Mutex<()> = Mutex::new(());
-    let _serialized = match CAPTURE_LOCK.lock() {
-        Ok(guard) => guard,
-        Err(poisoned) => poisoned.into_inner(),
-    };
+    install_router();
+
+    // Nested captures would silently steal each other's events; the harness has no such use.
     let state = Arc::new(Mutex::new(CaptureState::default()));
-    let subscriber = CaptureSubscriber {
-        state: Arc::clone(&state),
-        next_id: AtomicU64::new(1),
-    };
-    let value = tracing::subscriber::with_default(subscriber, f);
+    let previous = SINK.with(|sink| sink.replace(Some(Arc::clone(&state))));
+    assert!(previous.is_none(), "captures must not nest on one thread");
+
+    // Restore the sink even if `f` unwinds, so one failing assertion cannot leave this thread
+    // recording into a dead capture for the rest of the test binary.
+    let restore = SinkGuard;
+    let value = f();
+    drop(restore);
+
     let state = match state.lock() {
         Ok(guard) => guard,
         Err(poisoned) => poisoned.into_inner(),
@@ -256,6 +299,26 @@ pub(crate) fn with_capture<R>(f: impl FnOnce() -> R) -> (R, CaptureLog) {
             events: state.events.clone(),
         },
     )
+}
+
+/// Clears this thread's sink on drop, including during an unwind.
+struct SinkGuard;
+
+impl Drop for SinkGuard {
+    fn drop(&mut self) {
+        SINK.with(|sink| sink.replace(None));
+    }
+}
+
+/// Installs the process-wide subscriber exactly once.
+///
+/// A failure means something else already claimed the global default; the capture then records
+/// nothing, which surfaces as an empty log rather than as silent partial data.
+fn install_router() {
+    static INSTALLED: std::sync::Once = std::sync::Once::new();
+    INSTALLED.call_once(|| {
+        let _ = tracing::subscriber::set_global_default(RouterSubscriber);
+    });
 }
 
 /// Serializes host tests that mutate the shared embedded Python interpreter state

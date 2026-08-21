@@ -81,15 +81,24 @@ impl MeshExt for Mesh {
             // free the data-block we just created via `from_pydata` (best-effort dynamic
             // `bpy.data.meshes.remove`) rather than orphaning it in `bpy.data.meshes`, and report
             // accurately (the geometry was repairable, not unusable).
-            let _ = py
+            let discarded = py
                 .import(intern!(py, "bpy"))
                 .and_then(|b| b.getattr(intern!(py, "data")))
                 .and_then(|d| d.getattr(intern!(py, "meshes")))
                 .and_then(|m| m.call_method1(intern!(py, "remove"), (&bound,)));
-            return Err(BlError::ValueError(format!(
-                "Mesh '{name}' contained invalid geometry that Blender had to repair; the input \
-                 was malformed and has been discarded"
-            )));
+            return Err(BlError::ValueError(match discarded {
+                Ok(_) => format!(
+                    "Mesh '{name}' contained invalid geometry that Blender had to repair; the \
+                     input was malformed and the data-block has been discarded"
+                ),
+                // Report what actually happened: the data-block outlived the failed removal and is
+                // still reachable through `bpy.data.meshes`.
+                Err(error) => format!(
+                    "Mesh '{name}' contained invalid geometry that Blender had to repair; the \
+                     input was malformed, and the repaired data-block could not be removed from \
+                     `bpy.data.meshes`: {error}"
+                ),
+            }));
         }
         Ok(self)
     }

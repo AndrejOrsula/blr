@@ -50,12 +50,12 @@ fn committed_blr_rs_matches_pinned_schema() {
     let ir_out = env::temp_dir().join(format!("blr_sys_drift_ir_{}.json", std::process::id()));
 
     // Step 1 — RNA dump -> generic SchemaIr envelope (deterministic data transform).
-    let step1 = Command::new("python3")
+    let step1 = Command::new(provenance::python_interpreter())
         .arg(&provenance.provider_path)
         .arg(&provenance.schema_path)
         .arg(&ir_out)
         .status()
-        .expect("failed to spawn python3 for build_schema_ir.py");
+        .expect("failed to spawn the provider interpreter for build_schema_ir.py");
     assert!(step1.success(), "RNA -> SchemaIr provider failed");
 
     // Step 2 — generic SchemaIr -> Rust, in `--check` mode (diff, do not write).
@@ -127,13 +127,13 @@ fn enum_variant_mirror_matches_generator() {
     // USED_TYPES entry is absent — which the provider hard-rejects by default. This
     // fixture is exactly what the documented escape hatch exists for; the drift gate
     // above still runs the provider strict against the real schema.
-    let step1 = Command::new("python3")
+    let step1 = Command::new(provenance::python_interpreter())
         .env("BLR_SCHEMA_IR_ALLOW_ABSENT_USED_TYPES", "1")
         .arg(&provenance.provider_path)
         .arg(&dump)
         .arg(&ir)
         .status()
-        .expect("failed to spawn python3 for build_schema_ir.py");
+        .expect("failed to spawn the provider interpreter for build_schema_ir.py");
     assert!(
         step1.success(),
         "provider failed on the synthetic enum dump"

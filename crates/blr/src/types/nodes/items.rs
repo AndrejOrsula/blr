@@ -485,6 +485,12 @@ fn collection_generation(identity: CollectionIdentity) -> Arc<CollectionGenerati
         return generation;
     }
 
+    // Reclaim entries whose collections are gone. Without this the map keeps one entry per distinct
+    // (node pointer, attribute) pair for the process lifetime. Dropping them is safe: an address can
+    // only be reused once every key holding that node has been released, and a reused address then
+    // starts from a fresh generation either way. Only a miss pays for the sweep.
+    generations.retain(|_, weak| weak.strong_count() > 0);
+
     let generation = Arc::new(CollectionGeneration::default());
     generations.insert(identity, Arc::downgrade(&generation));
     generation
@@ -929,6 +935,36 @@ mod tests {
         assert_eq!(same_generation.current(), 1);
         assert_eq!(input_generation.current(), 0);
         assert_eq!(other_generation.current(), 0);
+    }
+
+    #[test]
+    fn dropped_collections_do_not_accumulate_generation_entries() {
+        // Distinct synthetic owners, far from any real pointer, released before the next lookup.
+        for owner in 0..32_usize {
+            let identity = CollectionIdentity {
+                owner: usize::MAX - 1_000 - owner,
+                attribute: CollectionAttribute::State,
+            };
+            drop(collection_generation(identity));
+        }
+
+        // The sweep runs on the next miss, so take one more identity and then measure.
+        let live = collection_generation(CollectionIdentity {
+            owner: usize::MAX - 2_000,
+            attribute: CollectionAttribute::State,
+        });
+        let generations = COLLECTION_GENERATIONS
+            .get()
+            .expect("the map exists after the lookups above");
+        let dead = generations
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .values()
+            .filter(|weak| weak.strong_count() == 0)
+            .count();
+
+        assert_eq!(dead, 0, "released collections must not retain map entries");
+        assert_eq!(live.current(), 0);
     }
 
     #[test]

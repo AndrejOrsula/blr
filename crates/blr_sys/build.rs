@@ -20,6 +20,14 @@ fn main() {
     configure_embedded_python_link();
 }
 
+/// Whether the generated bindings are part of this build.
+///
+/// `src/generated.rs` — the only consumer of the staged artifact — is `#[cfg(feature = "python")]`,
+/// so without the feature the 6.5 MB copy below is pure build-time cost.
+fn python_feature_enabled() -> bool {
+    env::var_os("CARGO_FEATURE_PYTHON").is_some()
+}
+
 /// Link configuration for *embedding* a relocated, statically-built CPython (e.g.
 /// Blender's bundled `python3.13`, where `libpython3.13.a` is compiled **without**
 /// `-fPIC` and ships at a path unrelated to the stale `sysconfig` `LIBDIR`).
@@ -40,7 +48,7 @@ fn configure_embedded_python_link() {
     println!("cargo:rerun-if-env-changed=BLR_SYS_PYLIB_DIR");
     println!("cargo:rerun-if-env-changed=BLR_SYS_EMBED_NOPIE");
 
-    if env::var_os("CARGO_FEATURE_PYTHON").is_none() {
+    if !python_feature_enabled() {
         return;
     }
 
@@ -73,7 +81,12 @@ fn configure_embedded_python_link() {
 }
 
 fn copy_generated_artifact(source: &Path, destination: &Path) {
+    // Always declared, so enabling the feature later still re-runs this script when the committed
+    // artifact changes.
     println!("cargo:rerun-if-changed={}", source.display());
+    if !python_feature_enabled() {
+        return;
+    }
     let bytes = fs::read(source).unwrap_or_else(|error| {
         panic!(
             "failed to read generated blr_sys artifact '{}': {error}",

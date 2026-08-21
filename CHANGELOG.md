@@ -74,6 +74,9 @@ All notable changes to this project are documented here. The format is based on
 
 ### Added
 
+- `PlyImporterBuilder::build` and `SvgImporterBuilder::build`. Both formats expose no
+  operator-level options in Blender 5.2, so their configurations are empty; the builders now match
+  every other format instead of leaving the type without a public `build`.
 - Wire-neutral `domain::OperatorRequest` values plus the object-safe `runtime::OperatorExecutor`
   seam. Import/export configurations can now be planned and tested without Python, while
   `BlenderOperatorExecutor` preserves the existing live `bpy.ops` path.
@@ -127,6 +130,9 @@ All notable changes to this project are documented here. The format is based on
   prevalidated complete armature graphs before mutation.
 - Narrowed Python exception suppression, checked geometry/index arithmetic, rejected invalid
   axis-angle inputs, and preserved primary plus cleanup/partial-mutation failures structurally.
+- `MeshExt::from_data` no longer claims the repaired data-block "has been discarded" when the
+  best-effort `bpy.data.meshes.remove` fails; the returned error now states which of the two
+  outcomes actually happened.
 
 ## blr_sys \[0.1.0\] - unreleased
 

@@ -63,6 +63,11 @@ pub fn quat_to_wxyz(q: &UnitQuaternion<f64>) -> [f64; 4] {
 // ---------------------------------------------------------------------------------------------
 
 /// Blender `[angle, x, y, z]` -> `(angle, normalized axis)`.
+///
+/// This is a raw layout conversion and does not validate its input: a zero or non-finite axis
+/// normalizes to `NaN` components, exactly as `Unit::new_normalize` defines. The safe hand-layer
+/// path ([`crate::PoseBoneExt`]) rejects those inputs before conversion; validate yourself when
+/// calling this directly with values that did not come from Blender.
 #[must_use]
 pub fn axis_angle_from(aa: [f64; 4]) -> (f64, Unit<Vector3<f64>>) {
     let [angle, x, y, z] = aa;

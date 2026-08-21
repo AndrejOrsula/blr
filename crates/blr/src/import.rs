@@ -581,6 +581,16 @@ operator_config! {
 pub struct PlyImporter {}
 }
 
+impl PlyImporterBuilder {
+    /// Builds a [`PlyImporter`] from the current builder state.
+    ///
+    /// Blender 5.2's PLY importer exposes no operator-level options, so the configuration is
+    /// empty; the builder exists for parity with the other formats.
+    pub fn build(&self) -> Result<PlyImporter> {
+        self.fallible_build()
+    }
+}
+
 impl BlendImport for PlyImporter {
     const EXTENSIONS: &'static [&'static str] = &["ply"];
 
@@ -651,6 +661,16 @@ operator_config! {
 #[derive(Debug, Clone, Builder, IntoBuilder, Default)]
 #[builder(default, build_fn(private, name = "fallible_build", error = "BlError"))]
 pub struct SvgImporter {}
+}
+
+impl SvgImporterBuilder {
+    /// Builds an [`SvgImporter`] from the current builder state.
+    ///
+    /// Blender 5.2's SVG importer exposes no operator-level options, so the configuration is
+    /// empty; the builder exists for parity with the other formats.
+    pub fn build(&self) -> Result<SvgImporter> {
+        self.fallible_build()
+    }
 }
 
 impl BlendImport for SvgImporter {

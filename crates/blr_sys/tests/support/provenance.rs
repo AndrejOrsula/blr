@@ -77,7 +77,7 @@ for key, value in [
 ]:
     print("%s\t%s" % (key, value))
 "#;
-    let out = Command::new("python3")
+    let out = Command::new(python_interpreter())
         .arg("-c")
         .arg(flatten)
         .arg(&manifest)
@@ -130,9 +130,19 @@ for key, value in [
     }
 }
 
+/// The interpreter used by the provenance helpers.
+///
+/// `PYO3_PYTHON` first: the Blender container deliberately ships no `python3` on `PATH` (it embeds
+/// Blender's bundled CPython and points `PYO3_PYTHON` at it), so a hardcoded `python3` cannot spawn
+/// there. These helpers only need stdlib `json` and `hashlib`, so any 3.x satisfies them; `python3`
+/// remains the fallback for ordinary host runs.
+pub fn python_interpreter() -> std::ffi::OsString {
+    env::var_os("PYO3_PYTHON").unwrap_or_else(|| std::ffi::OsString::from("python3"))
+}
+
 /// SHA-256 of a file, via python3's stdlib `hashlib` (lowercase hex).
 pub fn sha256_file(path: &Path) -> String {
-    let out = Command::new("python3")
+    let out = Command::new(python_interpreter())
         .arg("-c")
         .arg("import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], 'rb').read()).hexdigest())")
         .arg(path)

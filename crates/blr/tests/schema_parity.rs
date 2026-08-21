@@ -157,6 +157,17 @@ fn schema_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../blr_sys/schema/rna_5_2.json")
 }
 
+/// The interpreter that runs [`PROJECTOR`].
+///
+/// `PYO3_PYTHON` first, because the Blender container deliberately ships no `python3` on `PATH` —
+/// it embeds Blender's bundled CPython at `/opt/python` and points `PYO3_PYTHON` at it, so a
+/// hardcoded `python3` cannot spawn there and every projection-backed gate dies inside the image.
+/// The projector only needs stdlib `json` and `ast`, so any 3.x satisfies it; `python3` remains the
+/// fallback for ordinary host runs.
+fn python_interpreter() -> std::ffi::OsString {
+    std::env::var_os("PYO3_PYTHON").unwrap_or_else(|| std::ffi::OsString::from("python3"))
+}
+
 fn projection() -> &'static Projection {
     static PROJECTION: OnceLock<Projection> = OnceLock::new();
     PROJECTION.get_or_init(|| {
@@ -171,13 +182,18 @@ fn projection() -> &'static Projection {
             "pinned schema {} is missing; the parity gate has no evidence to check against",
             schema.display()
         );
-        let out = Command::new("python3")
+        let out = Command::new(python_interpreter())
             .arg("-c")
             .arg(PROJECTOR)
             .arg(&schema)
             .args(&wanted)
             .output()
-            .expect("failed to spawn python3 to project the pinned RNA schema");
+            .unwrap_or_else(|error| {
+                panic!(
+                    "failed to spawn {:?} to project the pinned RNA schema: {error}",
+                    python_interpreter()
+                )
+            });
         assert!(
             out.status.success(),
             "schema projector failed on {}:\n{}",
@@ -746,4 +762,134 @@ fn import_export_extensions_match_pinned_schema() {
     for (dotted, extensions) in uncurated {
         println!("extension parity: {dotted}: schema glob also lists uncurated {extensions:?}");
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Dynamic operator identities
+// ---------------------------------------------------------------------------------------------
+
+/// Every literal `bpy.ops` identity written in the hand layer, as `module.name` -> source files.
+///
+/// Two shapes carry them: the direct dispatch helpers (`ops_call`/`ops_call_neutral`, whose second
+/// and third arguments are the module and operator) and `OperatorId::new`, whose two arguments are
+/// the same pair. Call sites that pass variables instead of literals — the generic creation helper,
+/// the production executor, and the `ops_call` wrapper itself — forward identities that were
+/// already literal somewhere else, so they need no separate check.
+fn literal_operator_ids() -> BTreeMap<String, BTreeSet<String>> {
+    #[derive(Default)]
+    struct Collector {
+        file: String,
+        found: BTreeMap<String, BTreeSet<String>>,
+    }
+
+    fn string_literal(expr: &syn::Expr) -> Option<String> {
+        match expr {
+            syn::Expr::Lit(syn::ExprLit {
+                lit: syn::Lit::Str(value),
+                ..
+            }) => Some(value.value()),
+            _ => None,
+        }
+    }
+
+    fn is_test_gated(attrs: &[syn::Attribute]) -> bool {
+        attrs.iter().any(|attr| {
+            attr.path().is_ident("cfg")
+                && attr
+                    .parse_args::<syn::Path>()
+                    .is_ok_and(|path| path.is_ident("test"))
+        })
+    }
+
+    impl<'ast> syn::visit::Visit<'ast> for Collector {
+        fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
+            // Test modules install fake `bpy.ops` operators (`test.finished`,
+            // `wm.scripted_import`, ...) that deliberately do not exist in Blender. Only
+            // production dispatch is under contract here.
+            if is_test_gated(&item.attrs) {
+                return;
+            }
+            syn::visit::visit_item_mod(self, item);
+        }
+
+        fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
+            if let syn::Expr::Path(path) = call.func.as_ref() {
+                let segments: Vec<String> = path
+                    .path
+                    .segments
+                    .iter()
+                    .map(|segment| segment.ident.to_string())
+                    .collect();
+                let last = segments.last().map(String::as_str).unwrap_or_default();
+                let pair = match (last, segments.len()) {
+                    ("ops_call" | "ops_call_neutral", _) => {
+                        call.args.iter().nth(1).zip(call.args.iter().nth(2))
+                    }
+                    ("new", 2) if segments[0] == "OperatorId" => {
+                        call.args.first().zip(call.args.iter().nth(1))
+                    }
+                    _ => None,
+                };
+                if let Some((module, name)) = pair {
+                    if let (Some(module), Some(name)) =
+                        (string_literal(module), string_literal(name))
+                    {
+                        self.found
+                            .entry(format!("{module}.{name}"))
+                            .or_default()
+                            .insert(self.file.clone());
+                    }
+                }
+            }
+            syn::visit::visit_expr_call(self, call);
+        }
+    }
+
+    let mut collector = Collector::default();
+    for relative in source_files("src") {
+        let file = parse_source(&relative);
+        collector.file = relative;
+        syn::visit::Visit::visit_file(&mut collector, &file);
+    }
+    collector.found
+}
+
+/// Guards the operator identities the generated surface deliberately does not carry.
+///
+/// Operators are omitted from the binding on purpose, so a typo, a rename, or an operator Blender
+/// removed cannot be caught by the compiler — only by running it against Blender, and only for the
+/// paths a live test happens to exercise. Discovery checked these identities once, by hand, in
+/// 2026-08; this pins the check permanently against the same pinned dump that drives codegen.
+#[test]
+fn dynamic_operator_identities_exist_in_the_pinned_schema() {
+    let found = literal_operator_ids();
+    assert!(
+        found.len() >= 20,
+        "found only {} literal operator identities; the scanner probably stopped matching the \
+         call shapes it is supposed to cover",
+        found.len()
+    );
+
+    let known = &projection().ops;
+    let missing: Vec<String> = found
+        .iter()
+        .filter(|(dotted, _)| !known.contains(*dotted))
+        .map(|(dotted, files)| {
+            format!(
+                "{dotted} (used in {})",
+                files.iter().cloned().collect::<Vec<_>>().join(", ")
+            )
+        })
+        .collect();
+
+    assert!(
+        missing.is_empty(),
+        "operator identities absent from the pinned schema ({} operators):\n  - {}",
+        projection().op_count,
+        missing.join("\n  - ")
+    );
+    println!(
+        "dynamic operator parity: {} literal identities, all present in the pinned schema",
+        found.len()
+    );
 }

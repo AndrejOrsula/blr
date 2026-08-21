@@ -81,7 +81,12 @@ ENV PYO3_PYTHON="/opt/python/bin/python3.13" \
     LD_LIBRARY_PATH="/opt/python/lib" \
     BLR_SYS_PYLIB_DIR="/opt/python/lib" \
     BLR_SYS_EMBED_NOPIE="1" \
-    RUSTFLAGS="-L native=/opt/python/lib"
+    RUSTFLAGS="-L native=/opt/python/lib" \
+    # Debug info for the 6.5 MB generated crate dominates the target directory and has cost a
+    # hosted CI runner its remaining disk (`ld terminated with signal 7 [Bus error]`, Docker
+    # workflow run 30690882618). Nothing in the image debugs Rust; the suites only need to run.
+    CARGO_PROFILE_DEV_DEBUG="0" \
+    CARGO_PROFILE_TEST_DEBUG="0"
 
 WORKDIR /ws
 COPY . /ws

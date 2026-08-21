@@ -371,16 +371,16 @@ mod tests {
 
             let modifier = cube.add_geometry_nodes(access, &tree)?;
 
-            // Bake to disk in a fresh temp directory.
-            let dir = std::env::temp_dir().join("blr_bake_static");
-            let _ = std::fs::remove_dir_all(&dir);
-            std::fs::create_dir_all(&dir).expect("create bake dir");
+            // Bake to disk in a per-test temp directory (removed when `tmp` drops), so two bake
+            // tests can never share or clobber a fixed global path.
+            let tmp = tempfile::tempdir().expect("temp dir");
+            let dir = tmp.path();
             let dir_str = dir.to_str().expect("bake dir is UTF-8");
             modifier.set_bake_target(py, &NodesModifier_bake_target::Disk)?;
             modifier.set_bake_directory(py, dir_str)?;
 
             modifier.bake(access)?;
-            let written = std::fs::read_dir(&dir).expect("read bake dir").count();
+            let written = std::fs::read_dir(dir).expect("read bake dir").count();
             assert!(written > 0, "bake wrote artifacts to the bake directory");
 
             // bake_single: re-bake one entry by its bake_id (the single-entry path).
@@ -392,7 +392,7 @@ mod tests {
                 .bake_id(py)?;
             modifier.bake_single(access, first_bake_id)?;
             assert!(
-                std::fs::read_dir(&dir).expect("read bake dir").count() > 0,
+                std::fs::read_dir(dir).expect("read bake dir").count() > 0,
                 "bake_single kept the bake artifacts"
             );
 
@@ -457,16 +457,15 @@ mod tests {
 
             // Bake the simulation cache to disk so it produces observable artifacts, mirroring
             // modifier_static_bake (the modifier's bake_target/bake_directory govern both).
-            let dir = std::env::temp_dir().join("blr_bake_sim");
-            let _ = std::fs::remove_dir_all(&dir);
-            std::fs::create_dir_all(&dir).expect("create sim bake dir");
+            let tmp = tempfile::tempdir().expect("temp dir");
+            let dir = tmp.path();
             modifier.set_bake_target(py, &NodesModifier_bake_target::Disk)?;
             modifier.set_bake_directory(py, dir.to_str().expect("bake dir is UTF-8"))?;
 
             // Full-range simulation cache bake must succeed headless.
             modifier.bake_simulations(access)?;
             assert!(
-                std::fs::read_dir(&dir).expect("read sim bake dir").count() > 0,
+                std::fs::read_dir(dir).expect("read sim bake dir").count() > 0,
                 "bake_simulations wrote cache artifacts to the bake directory"
             );
             // ...and it must not corrupt the modifier state: the node group is still wired.

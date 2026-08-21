@@ -10,6 +10,18 @@ readme.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 version = "0.2.0"
+# Repository gates, not consumer tests. They assert the state of the workflows, the Dockerfile and
+# tooling scripts, the pinned RNA schema next door, and the workspace manifest — none of which
+# exists in a published crate. `schema_parity` and `tracing_contract` would fail outright there
+# (they read `../blr_sys/schema/rna_5_2.json` and `../../Cargo.toml`), and the other two would only
+# skip. They keep running unconditionally inside the repository; packaging simply does not ship
+# them.
+exclude = [
+    "tests/ci_contract.rs",
+    "tests/schema_parity.rs",
+    "tests/tooling_contract.rs",
+    "tests/tracing_contract.rs",
+]
 
 [dependencies]
 blr_sys = { path = "../blr_sys", version = "0.1.0", features = ["python"] }

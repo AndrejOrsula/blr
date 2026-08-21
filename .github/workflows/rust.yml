@@ -264,6 +264,14 @@ jobs:
       - deny
       - drift
     runs-on: ubuntu-latest
+    # Least privilege, stated explicitly because the repository's default workflow token is
+    # "read repository contents and packages" — which grants `actions: none`, and the Docker-gate
+    # step below queries the Actions API through `gh run list`. Without this it would fail with
+    # HTTP 403 on the first real release. Crate uploads authenticate with CARGO_REGISTRY_TOKEN,
+    # not with the GitHub token, so nothing here needs write access.
+    permissions:
+      contents: read
+      actions: read
     env:
       CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
     steps:
@@ -322,14 +330,25 @@ jobs:
         run: cargo publish --no-verify --package blr_sys --token ${{ secrets.CARGO_REGISTRY_TOKEN }}
 
       ## Wait for the index to expose blr_sys so `blr` can resolve it.
+      ##
+      ## Query the sparse index for the EXACT version, exactly as the pending-version probe
+      ## above does. `cargo search` is unusable here for two independent reasons: this
+      ## workflow sets CARGO_TERM_COLOR=always, so its output arrives as
+      ## `\e[1m\e[92mblr_sys\e[0m = "..."` and a `^blr_sys ` match can never succeed; and it
+      ## only proves the crate exists at all, so on every release after the first it would
+      ## return immediately on the PREVIOUS version while `blr` still cannot resolve the new
+      ## one.
       - name: Wait for blr_sys to index
         if: ${{ env.CARGO_REGISTRY_TOKEN != '' && steps.pending.outputs.sys == 'yes' }}
         run: |
+          SYS_V=$(cargo pkgid --package blr_sys | sed 's/.*[@#]//')
           for i in $(seq 1 30); do
-            if cargo search blr_sys | grep -q '^blr_sys '; then echo "indexed"; exit 0; fi
-            echo "waiting for blr_sys on the index ($i)..."; sleep 10
+            if curl -fsSL "https://index.crates.io/bl/r_/blr_sys" | grep -q "\"vers\":\"${SYS_V}\""; then
+              echo "blr_sys ${SYS_V} indexed"; exit 0
+            fi
+            echo "waiting for blr_sys ${SYS_V} on the index ($i)..."; sleep 10
           done
-          echo "blr_sys did not appear on the index in time" >&2; exit 1
+          echo "blr_sys ${SYS_V} did not appear on the index in time" >&2; exit 1
 
       ## Publish the hand layer.
       - name: Publish crate (library)

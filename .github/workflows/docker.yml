@@ -23,6 +23,21 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      ## The image builds Blender 5.2 from source and then compiles the workspace inside it.
+      ## That overflowed the hosted runner's disk on 2026-08-01 (run 30690882618 died with
+      ## `collect2: fatal error: ld terminated with signal 7 [Bus error]` while linking), so
+      ## reclaim the preinstalled toolchains this repository never uses before building. The
+      ## image itself also drops Rust debug info (see the `test` stage in the Dockerfile).
+      - name: Free runner disk space
+        run: |
+          set -euo pipefail
+          echo "before:"; df -h / | tail -1
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /usr/local/share/boost /usr/local/share/powershell /usr/share/swift \
+            /usr/local/.ghcup "${AGENT_TOOLSDIRECTORY:-/opt/hostedtoolcache}" || true
+          sudo docker image prune --all --force || true
+          echo "after:"; df -h / | tail -1
+
       ## Login to Docker Hub and/or GitHub container registry
       - name: Login to GitHub container registry
         if: ${{ github.event_name == 'release' }}
