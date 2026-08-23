@@ -28,9 +28,6 @@ The public facade has three deliberate tiers:
 - **Raw:** `blr::raw::{blr_sys, pyo3, bpy}` for generated RNA, PyO3, or dynamic Blender access.
   The older root-level `blr_sys` and `pyo3` aliases remain available for compatibility.
 
-The project audit, purge, scale, discovery, and phase execution reports are evidence snapshots, not
-independent backlogs.
-
 ## Instructions
 
 ### <a href="#-rust"><img src="https://rustacean.net/assets/rustacean-flat-noshadow.svg" width="16" height="16"></a> Rust
@@ -67,7 +64,7 @@ remain responsible for choosing a `tracing` subscriber and any metrics/OpenTelem
 
 Callers may write `use blr::pyo3;` (or `blr::pyo3::prelude::*`) instead of declaring a direct `pyo3` dependency, inheriting the pinned version and the abi3/no-auto-initialize contract automatically.
 
-```rust
+```rust,no_run
 use blr::export::GltfExporter;
 use blr::prelude::*;
 use blr::types::Object;

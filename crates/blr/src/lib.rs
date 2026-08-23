@@ -181,3 +181,10 @@ pub use utils::{
     result::{self, BlResult},
     thread_safety,
 };
+
+// Compile-gates the root README's `rust,no_run` example: the item exists only while rustdoc
+// collects doctests, so the README never appears in rendered documentation or normal builds,
+// but `cargo test --doc` fails if the example stops compiling.
+#[cfg(doctest)]
+#[doc = include_str!("../../../README.md")]
+struct ReadmeDoctests;
