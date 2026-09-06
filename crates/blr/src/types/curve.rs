@@ -42,23 +42,25 @@ fn object_from_data<'py>(
         .getattr(intern!(py, "objects"))?;
     transaction::run("create linked curve object", |runner| {
         let object: Object = runner.non_restorable_step(|| {
-            Ok(objects
-                .call_method1(intern!(py, "new"), (name, data))?
-                .extract()?)
+            let result = objects.call_method1(intern!(py, "new"), (name, data));
+            let result = crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+            Ok(result.extract()?)
         })?;
         let rollback_object = object.clone_ref(py);
         runner.register_rollback(move || {
             let kwargs = PyDict::new(py);
             kwargs.set_item(intern!(py, "do_unlink"), true)?;
-            objects.call_method(
+            let result = objects.call_method(
                 intern!(py, "remove"),
                 (rollback_object.bind(py),),
                 Some(&kwargs),
-            )?;
+            );
+            crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
             Ok(())
         });
         runner.non_restorable_step(|| {
-            scene_objects.call_method1(intern!(py, "link"), (object.bind(py),))?;
+            let result = scene_objects.call_method1(intern!(py, "link"), (object.bind(py),));
+            crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
             Ok(())
         })?;
         Ok(object)
@@ -305,12 +307,13 @@ impl SplineMutationBackend for BlenderSplineBackend<'_, '_> {
     type Spline = Py<PyAny>;
 
     fn create(&self, kind: &str) -> Result<Self::Spline> {
-        Ok(self
+        let result = self
             .curve
             .bind(self.py)
             .getattr(intern!(self.py, "splines"))?
-            .call_method1(intern!(self.py, "new"), (kind,))?
-            .unbind())
+            .call_method1(intern!(self.py, "new"), (kind,));
+        let result = crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+        Ok(result.unbind())
     }
 
     fn clone_spline(&self, spline: &Self::Spline) -> Self::Spline {
@@ -318,10 +321,12 @@ impl SplineMutationBackend for BlenderSplineBackend<'_, '_> {
     }
 
     fn remove(&self, spline: &Self::Spline) -> Result<()> {
-        self.curve
+        let result = self
+            .curve
             .bind(self.py)
             .getattr(intern!(self.py, "splines"))?
-            .call_method1(intern!(self.py, "remove"), (spline.bind(self.py),))?;
+            .call_method1(intern!(self.py, "remove"), (spline.bind(self.py),));
+        crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
         Ok(())
     }
 
@@ -334,36 +339,52 @@ impl SplineMutationBackend for BlenderSplineBackend<'_, '_> {
         let spline = spline.bind(self.py);
         match step {
             SplineStep::AddPoints(count) => {
-                spline
+                let result = spline
                     .getattr(points_collection)?
-                    .call_method1(intern!(self.py, "add"), (*count,))?;
+                    .call_method1(intern!(self.py, "add"), (*count,));
+                crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
             }
             SplineStep::PointString {
                 index,
                 field,
                 value,
-            } => spline
-                .getattr(points_collection)?
-                .get_item(*index)?
-                .setattr(*field, *value)?,
+            } => {
+                let result = spline
+                    .getattr(points_collection)?
+                    .get_item(*index)?
+                    .setattr(*field, *value);
+                crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+            }
             SplineStep::PointVec3 {
                 index,
                 field,
                 value,
-            } => spline
-                .getattr(points_collection)?
-                .get_item(*index)?
-                .setattr(*field, *value)?,
+            } => {
+                let result = spline
+                    .getattr(points_collection)?
+                    .get_item(*index)?
+                    .setattr(*field, *value);
+                crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+            }
             SplineStep::PointVec4 {
                 index,
                 field,
                 value,
-            } => spline
-                .getattr(points_collection)?
-                .get_item(*index)?
-                .setattr(*field, *value)?,
-            SplineStep::SplineBool { field, value } => spline.setattr(*field, *value)?,
-            SplineStep::SplineI32 { field, value } => spline.setattr(*field, *value)?,
+            } => {
+                let result = spline
+                    .getattr(points_collection)?
+                    .get_item(*index)?
+                    .setattr(*field, *value);
+                crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+            }
+            SplineStep::SplineBool { field, value } => {
+                let result = spline.setattr(*field, *value);
+                crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+            }
+            SplineStep::SplineI32 { field, value } => {
+                let result = spline.setattr(*field, *value);
+                crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+            }
         }
         Ok(())
     }
@@ -440,12 +461,14 @@ impl CurveExt for Curve {
         let py = access.raw_python();
         transaction::run("create curve datablock", |runner| {
             runner.non_restorable_step(|| {
-                Ok(py
+                let result = py
                     .import(intern!(py, "bpy"))?
                     .getattr(intern!(py, "data"))?
                     .getattr(intern!(py, "curves"))?
-                    .call_method1(intern!(py, "new"), (name, "CURVE"))?
-                    .extract()?)
+                    .call_method1(intern!(py, "new"), (name, "CURVE"));
+                let result =
+                    crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+                Ok(result.extract()?)
             })
         })
     }
@@ -543,12 +566,14 @@ impl TextCurveExt for TextCurve {
         let py = access.raw_python();
         transaction::run("create text datablock", |runner| {
             runner.non_restorable_step(|| {
-                Ok(py
+                let result = py
                     .import(intern!(py, "bpy"))?
                     .getattr(intern!(py, "data"))?
                     .getattr(intern!(py, "curves"))?
-                    .call_method1(intern!(py, "new"), (name, "FONT"))?
-                    .extract()?)
+                    .call_method1(intern!(py, "new"), (name, "FONT"));
+                let result =
+                    crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+                Ok(result.extract()?)
             })
         })
     }

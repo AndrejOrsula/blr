@@ -9,9 +9,9 @@ these bindings in an idiomatic, hand-written layer. Depend on `blr_sys` directly
 you need the raw generated surface.
 
 The pinned schema is a full Blender 5.2 RNA dump, but the packaged artifact is deliberately
-reduced to the closure reached by `blr`: currently 215 classes, 427 enums, and no generated
-operators. `blr` calls operators dynamically. This crate is therefore not a complete standalone
-mirror of every `bpy.types` class or `bpy.ops` function.
+reduced to the closure reached by `blr`'s hand-written layer and committed tests: currently 215
+classes, 427 enums, and no generated operators. `blr` calls operators dynamically. This crate is
+therefore not a complete standalone mirror of every `bpy.types` class or `bpy.ops` function.
 
 ## Features
 
@@ -27,6 +27,14 @@ recorded in the canonical [`generated/provenance.json`](generated/provenance.jso
 The committed artifact is verified against the pinned schema and the pinned generator revision
 by an opt-in, fail-closed drift check (`BLR_CHECK_GENERATED`). Because that check is opt-in, a
 normal host test alone does not prove freshness.
+
+## Published package boundary
+
+The published archive contains the committed generated binding and runtime-facing compile tests.
+The repository-only RNA schema, provider tools, generator example, and provenance-backed drift
+target are excluded: regeneration and drift verification require the repository checkout and its
+pinned generator. The release package gate extracts both crates and runs locked builds, tests, and
+docs in each advertised feature mode before publication.
 
 ## License
 

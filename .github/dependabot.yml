@@ -4,6 +4,10 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    # Action references are full commit SHAs with trailing release comments. Dependabot
+    # recognizes that form and updates both pieces in one reviewable pull request;
+    # scripts/check_supply_chain.sh rejects a tag/branch fallback.
+    open-pull-requests-limit: 10
 
   - package-ecosystem: "cargo"
     directory: "/"

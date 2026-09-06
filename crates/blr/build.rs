@@ -16,9 +16,19 @@
 //!   `--export-dynamic` (the static `libpython.a` carries absolute `R_X86_64_32`
 //!   relocations, and the embedded interpreter's C extensions resolve Python C-API
 //!   symbols from the host executable).
-use std::{env, path::Path};
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+};
 
 fn main() {
+    let manifest_dir = PathBuf::from(
+        env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR should be set by Cargo"),
+    );
+    let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR should be set by Cargo"));
+
+    stage_readme(&readme_source(&manifest_dir), &out_dir.join("README.md"));
+
     println!("cargo:rerun-if-env-changed=BLR_SYS_PYLIB_DIR");
     println!("cargo:rerun-if-env-changed=BLR_SYS_EMBED_NOPIE");
 
@@ -26,7 +36,7 @@ fn main() {
     // `python` feature gates linkage), `blr` ALWAYS links libpython — through its
     // `blr_sys = { features = ["python"] }` dependency and its non-optional `pyo3` dep —
     // so there is no feature to gate on; the env knob is the switch.
-    if env::var_os("BLR_SYS_EMBED_NOPIE").is_none() {
+    if !embed_nopie_enabled() {
         return;
     }
 
@@ -50,5 +60,63 @@ fn main() {
     // except -lm on modern Linux; listing all is harmless + order-robust.
     for lib in ["pthread", "dl", "util", "m"] {
         println!("cargo:rustc-link-lib=dylib={lib}");
+    }
+}
+
+fn readme_source(manifest_dir: &Path) -> PathBuf {
+    let packaged = manifest_dir.join("README.md");
+    if packaged.is_file() {
+        packaged
+    } else {
+        manifest_dir.join("../../README.md")
+    }
+}
+
+fn stage_readme(source: &Path, destination: &Path) {
+    println!("cargo:rerun-if-changed={}", source.display());
+    let bytes = fs::read(source).unwrap_or_else(|error| {
+        panic!(
+            "failed to read root README for doctests '{}': {error}",
+            source.display()
+        )
+    });
+    fs::write(destination, bytes).unwrap_or_else(|error| {
+        panic!(
+            "failed to stage root README for doctests '{}': {error}",
+            destination.display()
+        )
+    });
+}
+
+fn embed_nopie_enabled() -> bool {
+    match env::var("BLR_SYS_EMBED_NOPIE") {
+        Ok(value) => parse_embed_nopie(Some(&value)).unwrap_or_else(|error| panic!("{}", error)),
+        Err(env::VarError::NotPresent) => parse_embed_nopie(None).expect("unset is valid"),
+        Err(env::VarError::NotUnicode(_)) => {
+            panic!("BLR_SYS_EMBED_NOPIE must be `0` or `1`, not non-Unicode data")
+        }
+    }
+}
+
+fn parse_embed_nopie(value: Option<&str>) -> Result<bool, String> {
+    match value {
+        None | Some("0") => Ok(false),
+        Some("1") => Ok(true),
+        Some(other) => Err(format!(
+            "BLR_SYS_EMBED_NOPIE must be `0` or `1`, got {other:?}"
+        )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_embed_nopie;
+
+    #[test]
+    fn embed_nopie_values_are_explicit() {
+        assert_eq!(parse_embed_nopie(None), Ok(false));
+        assert_eq!(parse_embed_nopie(Some("0")), Ok(false));
+        assert_eq!(parse_embed_nopie(Some("1")), Ok(true));
+        assert!(parse_embed_nopie(Some("true")).is_err());
     }
 }

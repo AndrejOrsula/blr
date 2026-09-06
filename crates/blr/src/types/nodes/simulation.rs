@@ -86,9 +86,9 @@ impl<T: NodeTreeMethods> NodeTreeSimulationExt for T {
             runner.register_rollback(move || self.remove_node(access, rollback_output.as_ref()));
 
             let paired = runner.non_restorable_step(|| {
-                input
-                    .pair_with_output(py, output.as_ref())
-                    .map_err(Into::into)
+                let result = input.pair_with_output(py, output.as_ref());
+                crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
+                result.map_err(Into::into)
             })?;
             if !paired {
                 return Err(BlError::ValueError(
@@ -203,12 +203,23 @@ impl<T: GeometryNodeSimulationOutputMethods> GeometryNodeSimulationOutputExt for
 
     fn remove_state_item_at(&self, access: SessionAccess<'_, '_>, index: usize) -> Result<()> {
         let py = access.raw_python();
-        items_remove_at(self.__pyo3_obj().bind(py), py, "state_items", index)
+        items_remove_at(
+            self.__pyo3_obj().bind(py),
+            py,
+            "state_items",
+            index,
+            ItemKind::SimulationState,
+        )
     }
 
     fn clear_state_items(&self, access: SessionAccess<'_, '_>) -> Result<()> {
         let py = access.raw_python();
-        items_clear(self.__pyo3_obj().bind(py), py, "state_items")
+        items_clear(
+            self.__pyo3_obj().bind(py),
+            py,
+            "state_items",
+            ItemKind::SimulationState,
+        )
     }
 
     fn move_state_item(
@@ -224,6 +235,7 @@ impl<T: GeometryNodeSimulationOutputMethods> GeometryNodeSimulationOutputExt for
             "state_items",
             from_index,
             to_index,
+            ItemKind::SimulationState,
         )
     }
 }

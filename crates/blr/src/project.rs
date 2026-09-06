@@ -5,12 +5,12 @@ use crate::{
     export::{BlendExport, BlendExporter},
     import::{BlendImport, BlendImporter},
     result::Result,
-    runtime::BlenderSession,
+    runtime::{BlenderSession, SessionAccess},
     utils::observability::redacted_path,
 };
 use pyo3::{
     intern,
-    types::{PyDict, PyDictMethods},
+    types::{PyAnyMethods, PyDict, PyDictMethods},
 };
 use std::path::{Path, PathBuf};
 
@@ -21,6 +21,28 @@ fn log_lifecycle_result<T>(result: &Result<T>) {
         // the high-level lifecycle outcome without emitting a duplicate warning.
         Err(error) => tracing::debug!(error = %error, "project lifecycle operation failed"),
     }
+}
+
+/// Resolves and polls a load operator before the document becomes transitioning.
+///
+/// Attribute lookup and Blender's context poll are pre-dispatch checks: neither invokes the
+/// operator body, so an error here can leave the current ready document usable. The call itself
+/// is intentionally repeated by [`bpy::ops_call`] after the transition starts; anything that
+/// changes between these checks and dispatch is an ambiguous load and therefore invalidates the
+/// old project.
+fn preflight_load_operator(py: pyo3::Python<'_>, module: &str, operator: &str) -> Result<()> {
+    let function = py
+        .import(intern!(py, "bpy"))?
+        .getattr(intern!(py, "ops"))?
+        .getattr(module)?
+        .getattr(operator)?;
+    let poll = function.getattr(intern!(py, "poll"))?;
+    if !poll.call0()?.extract::<bool>()? {
+        return Err(BlError::ValueError(format!(
+            "Blender operator {module}.{operator} poll failed before dispatch"
+        )));
+    }
+    Ok(())
 }
 
 /// Blender project using the Python API of Blender.
@@ -40,6 +62,9 @@ fn log_lifecycle_result<T>(result: &Result<T>) {
 /// The Python API of Blender is not thread-safe. Therefore, this type is neither `Send` nor `Sync`,
 /// and every instance is pinned to the owner thread recorded by its [`BlenderSession`]. There is
 /// no single-instance limit — multiple sessions and `BlendProject`s may coexist on that thread.
+/// A project captures the document epoch at construction. Every facade operation validates that
+/// epoch before entering Blender, so a handle from a replaced or failed document returns
+/// [`BlError::StaleDocument`] instead of touching the new document.
 ///
 /// Therefore, the following examples fail to compile:
 ///
@@ -59,9 +84,18 @@ fn log_lifecycle_result<T>(result: &Result<T>) {
 #[derive(Clone, Debug)]
 pub struct BlendProject {
     session: BlenderSession,
+    epoch: u64,
 }
 
 impl BlendProject {
+    #[cfg(test)]
+    pub(crate) fn from_session_epoch_for_test(session: &BlenderSession, epoch: u64) -> Self {
+        Self {
+            session: session.clone(),
+            epoch,
+        }
+    }
+
     /// Returns a new empty `BlendProject` loaded from Blender's factory settings.
     ///
     /// # Errors
@@ -72,16 +106,28 @@ impl BlendProject {
         let span = tracing::info_span!("blr.project.lifecycle", operation = "empty");
         let _entered = span.enter();
         let result: Result<Self> = (|| {
-            session.with_python(|access| {
+            let mut transition = session.document_transition_guard();
+            session.with_python_runtime(|access| {
+                let py = access.raw_python();
+                preflight_load_operator(py, "wm", "read_factory_settings")
+            })?;
+            transition.begin()?;
+            let operation = session.with_python_transition(|access| {
                 let py = access.raw_python();
                 let kwargs = PyDict::new(py);
                 kwargs.set_item(intern!(py, "use_empty"), true)?;
                 bpy::ops_call(py, "wm", "read_factory_settings", &kwargs)?;
                 Ok(())
-            })?;
+            });
+            if let Err(error) = operation {
+                transition.fail();
+                return Err(error);
+            }
+            transition.finish()?;
 
             Ok(Self {
                 session: session.clone(),
+                epoch: session.current_document_epoch()?,
             })
         })();
         log_lifecycle_result(&result);
@@ -115,16 +161,29 @@ impl BlendProject {
                 )));
             }
 
-            session.with_python(|access| {
+            let mut transition = session.document_transition_guard();
+            session.with_python_runtime(|access| {
+                let py = access.raw_python();
+                bpy::filepath_arg(filepath)?;
+                preflight_load_operator(py, "wm", "open_mainfile")
+            })?;
+            transition.begin()?;
+            let operation = session.with_python_transition(|access| {
                 let py = access.raw_python();
                 let kwargs = PyDict::new(py);
                 kwargs.set_item(intern!(py, "filepath"), bpy::filepath_arg(filepath)?)?;
                 bpy::ops_call(py, "wm", "open_mainfile", &kwargs)?;
                 Ok(())
-            })?;
+            });
+            if let Err(error) = operation {
+                transition.fail();
+                return Err(error);
+            }
+            transition.finish()?;
 
             Ok(Self {
                 session: session.clone(),
+                epoch: session.current_document_epoch()?,
             })
         })();
         log_lifecycle_result(&result);
@@ -137,11 +196,17 @@ impl BlendProject {
     ///
     /// * `filepath` - The path to the Blender project file.
     ///
+    /// An existing `.blend` extension is preserved exactly, including its casing. A lone filename
+    /// exactly `.blend` (case-insensitively) is also preserved exactly, even though Rust reports
+    /// no extension. Other missing extensions receive lowercase `.blend`; every other extension,
+    /// including the empty extension in a trailing-dot path, is rejected.
+    ///
     /// # Errors
     ///
     /// Returns an error if the given `filepath` is not valid or if Blender rejects the save
     /// operation. Exceptions from the Python API of Blender are propagated.
     pub fn save(&self, filepath: impl AsRef<Path>) -> Result<PathBuf> {
+        self.ensure_current()?;
         let span = tracing::info_span!(
             "blr.project.lifecycle",
             operation = "save",
@@ -149,9 +214,10 @@ impl BlendProject {
         );
         let _entered = span.enter();
         let result: Result<PathBuf> = (|| {
+            self.ensure_current()?;
             let filepath = Self::check_save_filepath(filepath)?;
 
-            self.session.with_python(|access| {
+            self.with_python(|access| {
                 let py = access.raw_python();
                 let kwargs = PyDict::new(py);
                 kwargs.set_item(
@@ -181,9 +247,9 @@ impl BlendProject {
     /// Furthermore, exceptions from the Python API of Blender are propagated. The importer is
     /// invoked only after this project's session has accepted the owner-thread access.
     pub fn import<E: BlendImport>(&self, importer: E, filepath: impl AsRef<Path>) -> Result<()> {
+        self.ensure_current()?;
         let filepath = filepath.as_ref();
-        self.session
-            .with_python(|access| importer.import(access, filepath))
+        self.with_python(|access| importer.import(access, filepath))
     }
 
     /// Imports an asset into the current Blender project from a given `filepath`. The importer is
@@ -199,10 +265,10 @@ impl BlendProject {
     /// supported importer.
     /// Furthermore, exceptions from the Python API of Blender are propagated.
     pub fn import_default(&self, filepath: impl AsRef<Path>) -> Result<()> {
+        self.ensure_current()?;
         let importer = BlendImporter::from_filepath_extension(&filepath)?;
         let filepath = filepath.as_ref();
-        self.session
-            .with_python(|access| importer.import(access, filepath))
+        self.with_python(|access| importer.import(access, filepath))
     }
 
     /// Exports the current Blender project to a given `filepath` using a given `exporter`.
@@ -221,9 +287,9 @@ impl BlendProject {
         exporter: E,
         filepath: impl AsRef<Path>,
     ) -> Result<PathBuf> {
+        self.ensure_current()?;
         let filepath = filepath.as_ref();
-        self.session
-            .with_python(|access| exporter.export(access, filepath))
+        self.with_python(|access| exporter.export(access, filepath))
     }
 
     /// Exports the current Blender project to a given `filepath`. The exporter is determined
@@ -239,14 +305,45 @@ impl BlendProject {
     /// supported exporter.
     /// Furthermore, exceptions from the Python API of Blender are propagated.
     pub fn export_default(&self, filepath: impl AsRef<Path>) -> Result<PathBuf> {
+        self.ensure_current()?;
         let exporter = BlendExporter::from_filepath_extension(&filepath)?;
         let filepath = filepath.as_ref();
-        self.session
-            .with_python(|access| exporter.export(access, filepath))
+        self.with_python(|access| exporter.export(access, filepath))
     }
 
-    pub(crate) fn session(&self) -> &BlenderSession {
-        &self.session
+    /// Attaches a safe project handle to the document currently exposed by Blender.
+    ///
+    /// This is the explicit recovery path after an ambiguous load failure, `load_post_fail`, or a
+    /// successful raw/external load whose persistent callbacks advanced the document without a
+    /// safe project owner. An externally advanced ready epoch is claimed exactly once; a ready
+    /// epoch already owned by a safe project rejects duplicate attachment. The session-owned
+    /// initial activation epoch is not evidence for this recovery path, including when activation
+    /// raced an external load. It never resets the Python runtime. The runtime and persistent load
+    /// handlers must still be valid; callers using raw Python remain responsible for liveness after
+    /// removing them. A raw remove/load/exact-reinsert sequence cannot be certified after the fact
+    /// and requires a fresh process before safe use resumes.
+    pub fn attach_current(session: &BlenderSession) -> Result<Self> {
+        let epoch = session.attach_current_document()?;
+        Ok(Self {
+            session: session.clone(),
+            epoch,
+        })
+    }
+
+    fn ensure_current(&self) -> Result<()> {
+        self.session.ensure_document(self.epoch)
+    }
+
+    fn with_python<R>(
+        &self,
+        f: impl for<'py> FnOnce(SessionAccess<'_, 'py>) -> Result<R>,
+    ) -> Result<R> {
+        self.ensure_current()?;
+        self.session.with_python_runtime(f)
+    }
+
+    pub(crate) fn session(&self) -> ProjectSession<'_> {
+        ProjectSession { project: self }
     }
 
     fn check_save_filepath(filepath: impl AsRef<Path>) -> Result<PathBuf> {
@@ -263,6 +360,14 @@ impl BlendProject {
             )));
         }
 
+        if filepath
+            .file_name()
+            .and_then(|file_name| file_name.to_str())
+            .is_some_and(|file_name| file_name.eq_ignore_ascii_case(".blend"))
+        {
+            return Ok(filepath.to_path_buf());
+        }
+
         match filepath.extension() {
             Some(invalid_ext) if !invalid_ext.eq_ignore_ascii_case("blend") => {
                 Err(BlError::ValueError(format!(
@@ -270,8 +375,23 @@ impl BlendProject {
                     invalid_ext = invalid_ext.to_string_lossy()
                 )))
             }
-            _ => Ok(filepath.with_extension("blend")),
+            Some(_) => Ok(filepath.to_path_buf()),
+            None => Ok(filepath.with_extension("blend")),
         }
+    }
+}
+
+/// Project-bound session view used by the library loading extensions.
+pub(crate) struct ProjectSession<'project> {
+    project: &'project BlendProject,
+}
+
+impl ProjectSession<'_> {
+    pub(crate) fn with_python<R>(
+        &self,
+        f: impl for<'py> FnOnce(SessionAccess<'_, 'py>) -> Result<R>,
+    ) -> Result<R> {
+        self.project.with_python(f)
     }
 }
 
@@ -287,5 +407,133 @@ mod tests {
 
         // Act (successful compilation serves as the assertion)
         trait_impls_noop::<BlendProject>();
+    }
+
+    #[test]
+    fn save_filepath_preserves_case_insensitive_blend_extension() {
+        for path in ["scene.BLEND", "scene.BlEnD"] {
+            assert_eq!(
+                BlendProject::check_save_filepath(path).expect("valid blend filepath"),
+                PathBuf::from(path)
+            );
+        }
+    }
+
+    #[test]
+    fn save_filepath_appends_lowercase_blend_extension_when_absent() {
+        // `save` returns this same normalized path after Blender accepts the operation; this
+        // helper seam keeps the exact path contract testable without a live bpy runtime.
+        assert_eq!(
+            BlendProject::check_save_filepath("scene").expect("extensionless filepath"),
+            PathBuf::from("scene.blend")
+        );
+    }
+
+    #[test]
+    fn save_filepath_preserves_lone_blend_filename_case_insensitively() {
+        for path in [".blend", ".BLEND", "nested/.bLeNd"] {
+            assert!(Path::new(path).extension().is_none());
+            assert_eq!(
+                BlendProject::check_save_filepath(path).expect("lone blend filename is valid"),
+                PathBuf::from(path)
+            );
+        }
+    }
+
+    #[test]
+    fn save_filepath_preserves_multi_suffix_path_and_extension_case() {
+        assert_eq!(
+            BlendProject::check_save_filepath("scene.backup.BlEnD")
+                .expect("valid multi-suffix blend filepath"),
+            PathBuf::from("scene.backup.BlEnD")
+        );
+    }
+
+    #[test]
+    fn save_filepath_rejects_trailing_dot_as_empty_extension() {
+        // A trailing dot has a present, empty extension; it is not treated as an extensionless
+        // path and therefore does not receive `.blend`.
+        assert!(matches!(
+            BlendProject::check_save_filepath("scene."),
+            Err(BlError::ValueError(message))
+                if message == "Invalid file extension (expected: 'blend', actual: '')"
+        ));
+    }
+
+    #[test]
+    fn save_filepath_rejects_non_blend_extension() {
+        assert!(matches!(
+            BlendProject::check_save_filepath("scene.blend1"),
+            Err(BlError::ValueError(message))
+                if message == "Invalid file extension (expected: 'blend', actual: 'blend1')"
+        ));
+    }
+
+    #[test]
+    fn save_filepath_rejects_directories() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let expected = format!(
+            "Filepath cannot be a directory: '{}'",
+            directory.path().display()
+        );
+
+        assert!(matches!(
+            BlendProject::check_save_filepath(directory.path()),
+            Err(BlError::ValueError(message)) if message == expected
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn save_filepath_rejects_non_utf8_extension() {
+        use std::{ffi::OsString, os::unix::ffi::OsStringExt};
+
+        let filepath = PathBuf::from(OsString::from_vec(vec![
+            b's', b'c', b'e', b'n', b'e', b'.', 0xff,
+        ]));
+
+        assert!(matches!(
+            BlendProject::check_save_filepath(filepath),
+            Err(BlError::ValueError(message))
+                if message == "Invalid file extension (expected: 'blend', actual: '�')"
+        ));
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run in the Blender 5.2 container"]
+    fn live_empty_open_epoch_and_stale_project() -> Result<()> {
+        pyo3::Python::initialize();
+        pyo3::Python::attach(|py| {
+            let session = BlenderSession::from_attached(py)?;
+            let first = BlendProject::empty(&session)?;
+            let directory = tempfile::tempdir()?;
+            let saved = directory.path().join("epoch-source.blend");
+            first.save(&saved)?;
+
+            let second = BlendProject::open(&session, &saved)?;
+            let stale_save = directory.path().join("stale.blend");
+            assert!(matches!(
+                first.save(&stale_save),
+                Err(BlError::StaleDocument { .. })
+            ));
+
+            let current_save = directory.path().join("epoch-current.blend");
+            second.save(&current_save)?;
+            assert!(current_save.is_file());
+
+            let invalid_blend = directory.path().join("invalid.blend");
+            std::fs::write(&invalid_blend, b"not a Blender file")?;
+            assert!(BlendProject::open(&session, &invalid_blend).is_err());
+            assert!(matches!(
+                second.save(&current_save),
+                Err(BlError::StaleDocument { .. })
+            ));
+
+            let recovered = BlendProject::attach_current(&session)?;
+            let recovered_save = directory.path().join("epoch-recovered.blend");
+            recovered.save(&recovered_save)?;
+            assert!(recovered_save.is_file());
+            Ok(())
+        })
     }
 }

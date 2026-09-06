@@ -1,8 +1,7 @@
 ## Docker
 Dockerfile
 .dockerignore
-.docker/host/
-.docker/*.bash
+.docker/
 
 ## Docker Compose
 docker-compose.yml
@@ -10,11 +9,9 @@ docker-compose.yml
 ## Dev Container
 .devcontainer/
 
-## Git
+## Git and hosted automation
 .git/
 .gitignore
-
-## GitHub
 .github/
 
 ## Pre-commit
@@ -26,8 +23,8 @@ docker-compose.yml
 target/
 **/*.rs.bk
 **/*.pdb
-**/.cargo/config.toml
-!.cargo/config.toml
+**/.cargo/
+**/.cargo/**
 
 ## Python
 **/__pycache__/
@@ -41,13 +38,129 @@ target/
 **/*.so
 
 ## Virtual environments
-.env/
+.[eE][nN][vV]/
+**/.[eE][nN][vV]/
 .venv/
+**/.venv/
 
-## VS Code
-.vscode/*
-!.vscode/extensions.json
-!.vscode/launch.json
-!.vscode/settings.json
-!.vscode/tasks.json
-!.vscode/*.code-snippets
+## VS Code and editor metadata
+.vscode/
+**/.vscode/
+
+## Credentials, cloud configuration, and secret material
+# Docker patterns are case-sensitive on Linux. Character classes cover mixed-case
+# spellings at every depth; there are intentionally no negations below.
+.[eE][nN][vV]*
+**/.[eE][nN][vV]*
+*.[eE][nN][vV]*
+**/*.[eE][nN][vV]*
+.[eE][nN][vV][rR][cC]
+**/.[eE][nN][vV][rR][cC]
+
+.[sS][sS][hH]/
+**/.[sS][sS][hH]/
+.[aA][wW][sS]/
+**/.[aA][wW][sS]/
+.[aA][zZ][uU][rR][eE]/
+**/.[aA][zZ][uU][rR][eE]/
+.[cC][oO][nN][fF][iI][gG]/
+**/.[cC][oO][nN][fF][iI][gG]/
+.[kK][uU][bB][eE]/
+**/.[kK][uU][bB][eE]/
+.[dD][oO][cC][kK][eE][rR]/
+**/.[dD][oO][cC][kK][eE][rR]/
+
+# Nested VCS metadata and developer credential stores must not cross a recursive
+# allowlisted COPY boundary. Keep both directory and contents rules so this remains
+# explicit if Docker's directory-pruning behavior changes.
+.[gG][iI][tT]/
+**/.[gG][iI][tT]/
+**/.[gG][iI][tT]/**
+.[mM]2/
+**/.[mM]2/
+**/.[mM]2/**
+.[gG][rR][aA][dD][lL][eE]/
+**/.[gG][rR][aA][dD][lL][eE]/
+**/.[gG][rR][aA][dD][lL][eE]/**
+.[cC][oO][mM][pP][oO][sS][eE][rR]/
+**/.[cC][oO][mM][pP][oO][sS][eE][rR]/
+**/.[cC][oO][mM][pP][oO][sS][eE][rR]/**
+.[nN][pP][mM]/
+**/.[nN][pP][mM]/
+**/.[nN][pP][mM]/**
+.[bB][uU][nN][dD][lL][eE]/
+**/.[bB][uU][nN][dD][lL][eE]/
+**/.[bB][uU][nN][dD][lL][eE]/**
+
+.[gG][iI][tT][cC][oO][nN][fF][iI][gG]*
+.[bB][aA][sS][hH]_[hH][iI][sS][tT][oO][rR][yY]*
+*.[jJ][wW][kK]
+.[zZ][sS][hH]_[hH][iI][sS][tT][oO][rR][yY]*
+.[fF][iI][sS][hH]_[hH][iI][sS][tT][oO][rR][yY]*
+.[pP][gG][pP][aA][sS][sS]*
+.[mM][yY].[cC][nN][fF]*
+.[yY][aA][rR][nN][rR][cC].[yY][mM][lL]
+[sS][eE][rR][vV][iI][cC][eE]_[aA][cC][cC][oO][uU][nN][tT]*.[jJ][sS][oO][nN]
+.[nN][uU][gG][eE][tT]/
+**/.[nN][uU][gG][eE][tT]/
+**/.[nN][uU][gG][eE][tT]/**
+**/[nN][uU][gG][eE][tT].[cC][oO][nN][fF][iI][gG]
+**/.[gG][iI][tT][cC][oO][nN][fF][iI][gG]*
+**/.[bB][aA][sS][hH]_[hH][iI][sS][tT][oO][rR][yY]*
+**/*.[jJ][wW][kK]
+**/.[zZ][sS][hH]_[hH][iI][sS][tT][oO][rR][yY]*
+**/.[fF][iI][sS][hH]_[hH][iI][sS][tT][oO][rR][yY]*
+**/.[pP][gG][pP][aA][sS][sS]*
+**/.[mM][yY].[cC][nN][fF]*
+**/.[yY][aA][rR][nN][rR][cC].[yY][mM][lL]
+**/[sS][eE][rR][vV][iI][cC][eE]_[aA][cC][cC][oO][uU][nN][tT]*.[jJ][sS][oO][nN]
+
+# The Dockerfile creates this proof after COPY. A source checkout cannot provide
+# or override it, and the contract tests verify its root ownership and read-only mode.
+.blr-repository-meta-excluded
+**/.blr-repository-meta-excluded
+
+**/[iI][dD]_[eE][dD]25519*
+**/[iI][dD]_[rR][sS][aA]*
+**/[iI][dD]_[eE][cC][dD][sS][aA]*
+**/[iI][dD]_[dD][sS][aA]*
+**/[iI][dD]_[eE][dD]448*
+**/[iI][dD]_[xX][mM][sS][sS]*
+**/*[pP][rR][iI][vV][aA][tT][eE]*[kK][eE][yY]*
+**/*.[pP][eE][mM]
+**/*.[kK][eE][yY]
+**/*.[pP][1][2]
+**/*.[pP][fF][xX]
+**/*.[jJ][kK][sS]
+**/*.[kK][eE][yY][sS][tT][oO][rR][eE]
+**/*.[pP]8
+**/*.[aA][sS][cC]
+**/.[pP]8
+**/.[aA][sS][cC]
+
+.[pP][iI][pP]/
+**/.[pP][iI][pP]/
+.[tT][eE][rR][rR][aA][fF][oO][rR][mM][rR][cC]
+**/.[tT][eE][rR][rR][aA][fF][oO][rR][mM][rR][cC]
+.[oO][cC][iI]/
+**/.[oO][cC][iI]/
+**/[kK][uU][bB][eE][cC][oO][nN][fF][iI][gG]
+**/[kK][uU][bB][eE][cC][oO][nN][fF][iI][gG].*
+**/.[kK][uU][bB][eE][cC][oO][nN][fF][iI][gG]
+**/.[kK][uU][bB][eE][cC][oO][nN][fF][iI][gG].*
+
+**/*.[nN][eE][tT][rR][cC]
+**/*.[nN][pP][mM][rR][cC]
+**/*.[pP][yY][pP][iI][rR][cC]
+**/*.[gG][iI][tT]-[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS]
+**/*[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL]*
+**/*[sS][eE][cC][rR][eE][tT]*
+**/*[pP][aA][sS][sS][wW][oO][rR][dD]*
+**/*[pP][aA][sS][sS][wW][dD]*
+**/*[tT][oO][kK][eE][nN]*
+**/*[aA][pP][iI][kK][eE][yY]*
+**/*[aA][pP][iI]_[kK][eE][yY]*
+
+**/[sS][eE][rR][vV][iI][cC][eE]-[aA][cC][cC][oO][uU][nN][tT]*.[jJ][sS][oO][nN]
+**/*.[tT][fF][vV][aA][rR][sS]*
+**/*.[tT][fF][sS][tT][aA][tT][eE]*

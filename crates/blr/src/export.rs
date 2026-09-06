@@ -22,6 +22,74 @@ use std::{
     path::{Path, PathBuf},
 };
 
+const GLTF_LIGHTING_MODES: &[&str] = &["SPEC", "COMPAT", "RAW"];
+const GLTF_UI_TABS: &[&str] = &["GENERAL", "MESHES", "OBJECTS", "ANIMATION"];
+const GLTF_EXPORT_FORMATS: &[&str] = &["GLB", "GLTF_SEPARATE"];
+const GLTF_IMAGE_FORMATS: &[&str] = &["AUTO", "JPEG", "WEBP", "NONE"];
+const GLTF_MATERIAL_MODES: &[&str] = &["EXPORT", "PLACEHOLDER", "VIEWPORT", "NONE"];
+const GLTF_VERTEX_COLOR_MODES: &[&str] = &["MATERIAL", "ACTIVE", "NAME", "NONE"];
+const GLTF_ANIMATION_MODES: &[&str] = &[
+    "ACTIONS",
+    "ACTIVE_ACTIONS",
+    "BROADCAST",
+    "NLA_TRACKS",
+    "SCENE",
+];
+const GLTF_NEGATIVE_FRAME_MODES: &[&str] = &["SLIDE", "CROP"];
+const USD_EVALUATION_MODES: &[&str] = &["RENDER", "VIEWPORT"];
+const USD_TEXTURE_MODES: &[&str] = &["KEEP", "PRESERVE", "NEW"];
+const ABC_QUAD_METHODS: &[&str] = &[
+    "BEAUTY",
+    "FIXED",
+    "FIXED_ALTERNATE",
+    "SHORTEST_DIAGONAL",
+    "LONGEST_DIAGONAL",
+];
+const ABC_NGON_METHODS: &[&str] = &["BEAUTY", "CLIP"];
+const ABC_EVALUATION_MODES: &[&str] = &["RENDER", "VIEWPORT"];
+const FBX_APPLY_SCALE_OPTIONS: &[&str] = &[
+    "FBX_SCALE_NONE",
+    "FBX_SCALE_UNITS",
+    "FBX_SCALE_CUSTOM",
+    "FBX_SCALE_ALL",
+];
+const FBX_OBJECT_TYPES: &[&str] = &["EMPTY", "CAMERA", "LIGHT", "ARMATURE", "MESH", "OTHER"];
+const FBX_MESH_SMOOTH_TYPES: &[&str] = &["OFF", "FACE", "EDGE", "SMOOTH_GROUP"];
+const FBX_COLORS_TYPES: &[&str] = &["NONE", "SRGB", "LINEAR"];
+const FBX_ARMATURE_NODETYPES: &[&str] = &["NULL", "ROOT", "LIMBNODE"];
+const EXPORT_PATH_MODES: &[&str] = &["AUTO", "ABSOLUTE", "RELATIVE", "MATCH", "STRIP", "COPY"];
+const FBX_BATCH_MODES: &[&str] = &[
+    "OFF",
+    "SCENE",
+    "COLLECTION",
+    "SCENE_COLLECTION",
+    "ACTIVE_SCENE_COLLECTION",
+];
+const OBJ_EVALUATION_MODES: &[&str] = &["DAG_EVAL_RENDER", "DAG_EVAL_VIEWPORT"];
+const PLY_COLOR_MODES: &[&str] = &["NONE", "SRGB", "LINEAR"];
+const STL_EVALUATION_MODES: &[&str] = &["DAG_EVAL_RENDER", "DAG_EVAL_VIEWPORT"];
+
+fn validate_enum_token(field: &str, value: &str, accepted: &[&str]) -> Result<()> {
+    if accepted.contains(&value) {
+        Ok(())
+    } else {
+        Err(BlError::ValueError(format!(
+            "Invalid {field} token `{value}` (expected one of: {accepted:?})"
+        )))
+    }
+}
+
+fn validate_enum_set(
+    field: &str,
+    values: &std::collections::HashSet<String>,
+    accepted: &[&str],
+) -> Result<()> {
+    for value in values {
+        validate_enum_token(field, value, accepted)?;
+    }
+    Ok(())
+}
+
 /// Common interface for all Blender export formats.
 ///
 /// Each concrete exporter implements this trait, which is then used by [`BlendExporter`] and
@@ -45,18 +113,29 @@ pub trait BlendExport: Sized {
     /// by [`operator_request`](Self::operator_request)).
     fn operator_arguments(&self) -> OperatorArguments;
 
+    /// Validates public string-backed enum fields before an operator request is dispatched.
+    ///
+    /// The default accepts configurations without string-backed enum validation. Concrete
+    /// exporters with Blender enum arguments override this method; builders call the same check
+    /// so direct struct literals cannot bypass it at the runtime request seam.
+    fn validate(&self) -> Result<()> {
+        Ok(())
+    }
+
     /// Converts this configuration to raw Python kwargs using the production wire adapter.
     ///
     /// Prefer [`operator_arguments`](Self::operator_arguments) or
     /// [`operator_request`](Self::operator_request) in domain and test code. This compatibility
     /// bridge keeps direct kwargs inspection available at the explicitly raw PyO3 edge.
     fn to_kwargs_raw<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
+        self.validate()?;
         arguments_to_kwargs(py, &self.operator_arguments())
     }
 
     /// Validates and normalizes `filepath`, returning its effective path and an inspectable,
     /// wire-neutral operator request.
     fn operator_request(&self, filepath: impl AsRef<Path>) -> Result<(PathBuf, OperatorRequest)> {
+        self.validate()?;
         let filepath = self.check_export_filepath(filepath)?;
         let mut arguments = self.operator_arguments();
         let _ = arguments.insert("filepath", filepath.clone());
@@ -197,7 +276,7 @@ impl BlendExporter {
                             _ => {
                                 return Err(BlError::ValueError(format!(
                                     "Invalid glTF export extension: '{ext}'"
-                                )))
+                                )));
                             }
                         };
                         Ok(Self::Gltf(exporter))
@@ -319,10 +398,11 @@ pub struct AbcExporter {
     pub global_scale: f32,
     /// Triangulate meshes before export.
     pub triangulate: bool,
-    /// Quad triangulation method (matches `bmesh.ops.triangulate quad_method` values).
+    /// Quad triangulation method (`"BEAUTY"`, `"FIXED"`, `"FIXED_ALTERNATE"`,
+    /// `"SHORTEST_DIAGONAL"`, or `"LONGEST_DIAGONAL"`).
     #[builder(setter(into))]
     pub quad_method: String,
-    /// N-gon triangulation method (matches `bmesh.ops.triangulate ngon_method` values).
+    /// N-gon triangulation method (`"BEAUTY"` or `"CLIP"`).
     #[builder(setter(into))]
     pub ngon_method: String,
     /// Export hair particle systems.
@@ -344,7 +424,9 @@ pub struct AbcExporter {
 impl AbcExporterBuilder {
     /// Builds an [`AbcExporter`] from the current builder state.
     pub fn build(&self) -> Result<AbcExporter> {
-        self.fallible_build()
+        let exporter = self.fallible_build()?;
+        exporter.validate()?;
+        Ok(exporter)
     }
 }
 
@@ -396,6 +478,16 @@ impl BlendExport for AbcExporter {
 
     fn operator_arguments(&self) -> OperatorArguments {
         self.build_arguments()
+    }
+
+    fn validate(&self) -> Result<()> {
+        validate_enum_token("quad_method", &self.quad_method, ABC_QUAD_METHODS)?;
+        validate_enum_token("ngon_method", &self.ngon_method, ABC_NGON_METHODS)?;
+        validate_enum_token(
+            "evaluation_mode",
+            &self.evaluation_mode,
+            ABC_EVALUATION_MODES,
+        )
     }
 }
 
@@ -559,24 +651,26 @@ pub struct FbxExporter {
     pub global_scale: f32,
     /// Apply the scene unit scale to exported geometry.
     pub apply_unit_scale: bool,
-    /// Scale options (`"FBX_SCALE_NONE"`, `"FBX_SCALE_UNITS"`, etc.).
+    /// Scale options (`"FBX_SCALE_NONE"`, `"FBX_SCALE_UNITS"`, `"FBX_SCALE_CUSTOM"`,
+    /// or `"FBX_SCALE_ALL"`).
     #[builder(setter(into))]
     pub apply_scale_options: String,
     /// Apply a space transform to make the FBX axis match Blender.
     pub use_space_transform: bool,
     /// Bake the space transform into the FBX data.
     pub bake_space_transform: bool,
-    /// Object types to export (`"MESH"`, `"ARMATURE"`, `"CAMERA"`, etc.).
+    /// Object types to export (`"EMPTY"`, `"CAMERA"`, `"LIGHT"`, `"ARMATURE"`, `"MESH"`,
+    /// or `"OTHER"`).
     #[builder(setter(into))]
     pub object_types: std::collections::HashSet<String>,
     /// Apply mesh modifiers before export.
     pub use_mesh_modifiers: bool,
     /// Use render-level modifier settings.
     pub use_mesh_modifiers_render: bool,
-    /// Mesh smoothing export mode (`"OFF"`, `"FACE"`, `"EDGE"`).
+    /// Mesh smoothing export mode (`"OFF"`, `"FACE"`, `"EDGE"`, or `"SMOOTH_GROUP"`).
     #[builder(setter(into))]
     pub mesh_smooth_type: String,
-    /// Vertex-color layer type to export (`"SRGB"`, `"LINEAR"`).
+    /// Vertex-color layer type to export (`"NONE"`, `"SRGB"`, or `"LINEAR"`).
     #[builder(setter(into))]
     pub colors_type: String,
     /// Export the active vertex-color layer first.
@@ -599,7 +693,7 @@ pub struct FbxExporter {
     pub secondary_bone_axis: DirectionXYZ,
     /// Export only deform bones.
     pub use_armature_deform_only: bool,
-    /// FBX node type for armatures (`"NULL"`, `"ROOT"`, `"LIMBNODE"`).
+    /// FBX node type for armatures (`"NULL"`, `"ROOT"`, or `"LIMBNODE"`).
     #[builder(setter(into))]
     pub armature_nodetype: String,
     /// Bake (sample) animations on export.
@@ -616,12 +710,14 @@ pub struct FbxExporter {
     pub bake_anim_step: f32,
     /// Simplification factor for baked animation curves (0 = none, 1 = max).
     pub bake_anim_simplify_factor: f32,
-    /// How to write paths in the file (`"AUTO"`, `"ABSOLUTE"`, etc.).
+    /// How to write paths in the file (`"AUTO"`, `"ABSOLUTE"`, `"RELATIVE"`, `"MATCH"`,
+    /// `"STRIP"`, or `"COPY"`).
     #[builder(setter(into))]
     pub path_mode: String,
     /// Copy and embed textures into the FBX file.
     pub embed_textures: bool,
-    /// Batch export mode (`"OFF"`, `"SCENE"`, `"COLLECTION"`, etc.).
+    /// Batch export mode (`"OFF"`, `"SCENE"`, `"COLLECTION"`, `"SCENE_COLLECTION"`, or
+    /// `"ACTIVE_SCENE_COLLECTION"`).
     #[builder(setter(into))]
     pub batch_mode: String,
     /// Write each batch item into its own directory.
@@ -638,7 +734,9 @@ pub struct FbxExporter {
 impl FbxExporterBuilder {
     /// Builds an [`FbxExporter`] from the current builder state.
     pub fn build(&self) -> Result<FbxExporter> {
-        self.fallible_build()
+        let exporter = self.fallible_build()?;
+        exporter.validate()?;
+        Ok(exporter)
     }
 }
 
@@ -708,6 +806,28 @@ impl BlendExport for FbxExporter {
     fn operator_arguments(&self) -> OperatorArguments {
         self.build_arguments()
     }
+
+    fn validate(&self) -> Result<()> {
+        validate_enum_token(
+            "apply_scale_options",
+            &self.apply_scale_options,
+            FBX_APPLY_SCALE_OPTIONS,
+        )?;
+        validate_enum_set("object_types", &self.object_types, FBX_OBJECT_TYPES)?;
+        validate_enum_token(
+            "mesh_smooth_type",
+            &self.mesh_smooth_type,
+            FBX_MESH_SMOOTH_TYPES,
+        )?;
+        validate_enum_token("colors_type", &self.colors_type, FBX_COLORS_TYPES)?;
+        validate_enum_token(
+            "armature_nodetype",
+            &self.armature_nodetype,
+            FBX_ARMATURE_NODETYPES,
+        )?;
+        validate_enum_token("path_mode", &self.path_mode, EXPORT_PATH_MODES)?;
+        validate_enum_token("batch_mode", &self.batch_mode, FBX_BATCH_MODES)
+    }
 }
 
 operator_config! {
@@ -725,13 +845,14 @@ pub struct GltfExporter {
     /// Output format: `"GLB"` (binary) or `"GLTF_SEPARATE"` (JSON with separate resources).
     #[builder(setter(into))]
     pub export_format: String,
-    /// Active UI tab at export time (internal; no effect on output).
+    /// Active UI tab at export time: `"GENERAL"`, `"MESHES"`, `"OBJECTS"`, or `"ANIMATION"`
+    /// (internal; no effect on output).
     #[builder(setter(into))]
     pub ui_tab: String,
     /// Copyright string embedded in the glTF asset metadata.
     #[builder(setter(into))]
     pub export_copyright: String,
-    /// Texture image format (`"AUTO"`, `"JPEG"`, `"WEBP"`, `"PNG"`).
+    /// Texture image format (`"AUTO"`, `"JPEG"`, `"WEBP"`, `"NONE"`).
     #[builder(setter(into))]
     pub export_image_format: String,
     /// Subdirectory (relative to the export path) for texture files.
@@ -761,12 +882,12 @@ pub struct GltfExporter {
     pub export_draco_generic_quantization: u32,
     /// Export tangent vectors.
     pub export_tangents: bool,
-    /// Material export mode (`"EXPORT"`, `"PLACEHOLDER"`, `"NONE"`).
+    /// Material export mode (`"EXPORT"`, `"PLACEHOLDER"`, `"VIEWPORT"`, `"NONE"`).
     #[builder(setter(into))]
     pub export_materials: String,
     /// Export original PBR specular instead of converting to metallic-roughness.
     pub export_original_specular: bool,
-    /// Vertex-color export mode (`"MATERIAL"`, `"ACTIVE"`, `"NONE"`).
+    /// Vertex-color export mode (`"MATERIAL"`, `"ACTIVE"`, `"NAME"`, `"NONE"`).
     #[builder(setter(into))]
     pub export_vertex_color: String,
     /// Export mesh attributes.
@@ -803,7 +924,8 @@ pub struct GltfExporter {
     pub export_frame_step: u32,
     /// Force sampling of all animated values even if keyframed.
     pub export_force_sampling: bool,
-    /// Animation export mode (`"ACTIONS"`, `"ACTIVE_ACTIONS"`, `"NLA_TRACKS"`, `"SCENE"`).
+    /// Animation export mode (`"ACTIONS"`, `"ACTIVE_ACTIONS"`, `"BROADCAST"`, `"NLA_TRACKS"`,
+    /// `"SCENE"`).
     #[builder(setter(into))]
     pub export_animation_mode: String,
     /// Name for the merged animation when exporting NLA strips.
@@ -819,7 +941,7 @@ pub struct GltfExporter {
     pub export_optimize_animation_keep_anim_armature: bool,
     /// Keep object animation even after optimisation.
     pub export_optimize_animation_keep_anim_object: bool,
-    /// Behaviour for negative frames (`"SLIDE"` shifts to frame 0, `"CLIP"` drops them).
+    /// Behaviour for negative frames (`"SLIDE"` shifts to frame 0, `"CROP"` drops them).
     #[builder(setter(into))]
     pub export_negative_frame: String,
     /// Slide the animation start to frame 0.
@@ -862,7 +984,9 @@ pub struct GltfExporter {
 impl GltfExporterBuilder {
     /// Builds a [`GltfExporter`] from the current builder state.
     pub fn build(&self) -> Result<GltfExporter> {
-        self.fallible_build()
+        let exporter = self.fallible_build()?;
+        exporter.validate()?;
+        Ok(exporter)
     }
 }
 
@@ -941,9 +1065,10 @@ impl BlendExport for GltfExporter {
     const EXTENSIONS: &'static [&'static str] = &["gltf", "glb"];
 
     fn extension(&self) -> &str {
-        match self.export_format.to_uppercase().as_str() {
+        match self.export_format.as_str() {
             "GLB" => "glb",
-            _ => "gltf",
+            "GLTF_SEPARATE" => "gltf",
+            _ => "",
         }
     }
 
@@ -953,6 +1078,7 @@ impl BlendExport for GltfExporter {
     /// GLB-configured exporter handed `model.gltf` yields — and writes — `model.glb`, instead of
     /// returning `model.gltf` while Blender writes `model.glb`.
     fn check_export_filepath(&self, filepath: impl AsRef<Path>) -> Result<PathBuf> {
+        self.validate()?;
         let filepath = filepath.as_ref();
         if filepath.as_os_str().is_empty() {
             return Err(BlError::ValueError("Filepath cannot be empty".to_string()));
@@ -982,6 +1108,41 @@ impl BlendExport for GltfExporter {
 
     fn operator(&self) -> Result<OperatorId> {
         Ok(OperatorId::new("export_scene", "gltf"))
+    }
+
+    fn validate(&self) -> Result<()> {
+        validate_enum_token("export_format", &self.export_format, GLTF_EXPORT_FORMATS)?;
+        validate_enum_token(
+            "export_import_convert_lighting_mode",
+            &self.export_import_convert_lighting_mode,
+            GLTF_LIGHTING_MODES,
+        )?;
+        validate_enum_token("ui_tab", &self.ui_tab, GLTF_UI_TABS)?;
+        validate_enum_token(
+            "export_image_format",
+            &self.export_image_format,
+            GLTF_IMAGE_FORMATS,
+        )?;
+        validate_enum_token(
+            "export_materials",
+            &self.export_materials,
+            GLTF_MATERIAL_MODES,
+        )?;
+        validate_enum_token(
+            "export_vertex_color",
+            &self.export_vertex_color,
+            GLTF_VERTEX_COLOR_MODES,
+        )?;
+        validate_enum_token(
+            "export_animation_mode",
+            &self.export_animation_mode,
+            GLTF_ANIMATION_MODES,
+        )?;
+        validate_enum_token(
+            "export_negative_frame",
+            &self.export_negative_frame,
+            GLTF_NEGATIVE_FRAME_MODES,
+        )
     }
 
     fn operator_arguments(&self) -> OperatorArguments {
@@ -1020,7 +1181,8 @@ pub struct ObjExporter {
     pub export_materials: bool,
     /// Write PBR extension properties to the `.mtl` file.
     pub export_pbr_extensions: bool,
-    /// How to write texture paths in the `.mtl` file.
+    /// How to write texture paths in the `.mtl` file (`"AUTO"`, `"ABSOLUTE"`, `"RELATIVE"`,
+    /// `"MATCH"`, `"STRIP"`, or `"COPY"`).
     #[builder(setter(into))]
     pub path_mode: String,
     /// Triangulate meshes before export.
@@ -1051,7 +1213,9 @@ pub struct ObjExporter {
 impl ObjExporterBuilder {
     /// Builds an [`ObjExporter`] from the current builder state.
     pub fn build(&self) -> Result<ObjExporter> {
-        self.fallible_build()
+        let exporter = self.fallible_build()?;
+        exporter.validate()?;
+        Ok(exporter)
     }
 }
 
@@ -1099,6 +1263,15 @@ impl BlendExport for ObjExporter {
     fn operator_arguments(&self) -> OperatorArguments {
         self.build_arguments()
     }
+
+    fn validate(&self) -> Result<()> {
+        validate_enum_token(
+            "export_eval_mode",
+            &self.export_eval_mode,
+            OBJ_EVALUATION_MODES,
+        )?;
+        validate_enum_token("path_mode", &self.path_mode, EXPORT_PATH_MODES)
+    }
 }
 
 operator_config! {
@@ -1138,7 +1311,9 @@ pub struct PlyExporter {
 impl PlyExporterBuilder {
     /// Builds a [`PlyExporter`] from the current builder state.
     pub fn build(&self) -> Result<PlyExporter> {
-        self.fallible_build()
+        let exporter = self.fallible_build()?;
+        exporter.validate()?;
+        Ok(exporter)
     }
 }
 
@@ -1173,6 +1348,10 @@ impl BlendExport for PlyExporter {
 
     fn operator_arguments(&self) -> OperatorArguments {
         self.build_arguments()
+    }
+
+    fn validate(&self) -> Result<()> {
+        validate_enum_token("export_colors", &self.export_colors, PLY_COLOR_MODES)
     }
 }
 
@@ -1209,7 +1388,9 @@ pub struct StlExporter {
 impl StlExporterBuilder {
     /// Builds an [`StlExporter`] from the current builder state.
     pub fn build(&self) -> Result<StlExporter> {
-        self.fallible_build()
+        let exporter = self.fallible_build()?;
+        exporter.validate()?;
+        Ok(exporter)
     }
 }
 
@@ -1243,6 +1424,14 @@ impl BlendExport for StlExporter {
     fn operator_arguments(&self) -> OperatorArguments {
         self.build_arguments()
     }
+
+    fn validate(&self) -> Result<()> {
+        validate_enum_token(
+            "evaluation_mode",
+            &self.evaluation_mode,
+            STL_EVALUATION_MODES,
+        )
+    }
 }
 
 operator_config! {
@@ -1270,7 +1459,7 @@ pub struct UsdExporter {
     pub evaluation_mode: String,
     /// Generate a `UsdPreviewSurface` from each material.
     pub generate_preview_surface: bool,
-    /// Texture export mode (`"NEW"`, `"COPY"`, `"REFERENCE"`).
+    /// Texture export mode (`"KEEP"`, `"PRESERVE"`, `"NEW"`).
     #[builder(setter(into))]
     pub export_textures_mode: String,
     /// Overwrite existing texture files.
@@ -1284,7 +1473,9 @@ pub struct UsdExporter {
 impl UsdExporterBuilder {
     /// Builds a [`UsdExporter`] from the current builder state.
     pub fn build(&self) -> Result<UsdExporter> {
-        self.fallible_build()
+        let exporter = self.fallible_build()?;
+        exporter.validate()?;
+        Ok(exporter)
     }
 }
 
@@ -1316,6 +1507,19 @@ impl BlendExport for UsdExporter {
 
     fn operator(&self) -> Result<OperatorId> {
         Ok(OperatorId::new("wm", "usd_export"))
+    }
+
+    fn validate(&self) -> Result<()> {
+        validate_enum_token(
+            "evaluation_mode",
+            &self.evaluation_mode,
+            USD_EVALUATION_MODES,
+        )?;
+        validate_enum_token(
+            "export_textures_mode",
+            &self.export_textures_mode,
+            USD_TEXTURE_MODES,
+        )
     }
 
     fn operator_arguments(&self) -> OperatorArguments {

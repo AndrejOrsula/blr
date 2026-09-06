@@ -14,8 +14,8 @@
 # both runners, so a renamed or deleted
 # test cannot leave a silent stale quarantine behind.
 #
-# Every entry MUST carry a block with: Entry, Reason, Date, Upstream (reference or
-# in-repo reproduction).
+# Every entry MUST carry a block with: Entry, Reason, Date, Upstream (a concrete
+# http(s) URL or an existing repository-relative reproduction path).
 #
 # ---------------------------------------------------------------------------------
 # Entry: physics_fluid
@@ -24,7 +24,8 @@
 #         Domain modifier hard-crashes the embedding process (segfault, exit 139).
 #         Reproduced with pure `bpy` and no blr code involved — upstream Blender
 #         bug, not a blr defect. Re-enable when the mantaflow binding is fixed.
-# Date: quarantined 2026-08-02 (P0 live wave); versioned file 2026-08-14 (P2-CI)
+#         Quarantined 2026-08-02 during the P0 live wave; file versioned 2026-08-14 (P2-CI).
+# Date: 2026-08-02
 # Upstream: scripts/quarantine/mantaflow_fluid_crash.py (minimal bpy-only repro;
 #           runs only under the repository's Docker bpy image, crashes upstream)
 # ---------------------------------------------------------------------------------

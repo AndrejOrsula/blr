@@ -1,0 +1,6 @@
+# Versioned lower bound for the unfiltered live evidence gate.
+#
+# This is a count, not a second test inventory. New ignored tests increase the
+# observed count naturally. Removing tests or adding a quarantine requires a
+# reviewed change to this baseline and its evidence.
+MIN_RUNNABLE_TESTS=127

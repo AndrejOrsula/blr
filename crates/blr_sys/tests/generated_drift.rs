@@ -22,8 +22,8 @@
 //! It deliberately mirrors the two-step pipeline of `examples/generate.rs` instead
 //! of shelling `cargo run -p blr_sys --example generate`: a nested `cargo` against
 //! THIS workspace's target dir would deadlock on the build lock the test runner
-//! already holds. Nesting only into `pyo3_bindgen`'s separate target dir is safe
-//! (same approach the gymnasium generator uses).
+//! already holds. Nesting into a private temporary Cargo target dir is safe and
+//! leaves the pinned generator checkout free of ignored build products.
 
 #[path = "support/provenance.rs"]
 mod provenance;
@@ -45,35 +45,38 @@ fn committed_blr_rs_matches_pinned_schema() {
     provenance.assert_inputs_fresh();
     provenance.assert_output_bound();
 
-    let generated = root.join("generated/blr.rs");
-    let report = root.join("generated/blr.report.json");
-    let ir_out = env::temp_dir().join(format!("blr_sys_drift_ir_{}.json", std::process::id()));
+    let temp = provenance::SecureTempDir::new("blr_sys_drift");
+    let generated = &provenance.output_path;
+    let report = temp.path("report.json");
+    let ir_out = temp.create_file("schema_ir.json");
 
     // Step 1 — RNA dump -> generic SchemaIr envelope (deterministic data transform).
     let step1 = Command::new(provenance::python_interpreter())
+        .env_remove("BLR_SCHEMA_IR_ALLOW_ABSENT_USED_TYPES")
         .arg(&provenance.provider_path)
         .arg(&provenance.schema_path)
-        .arg(&ir_out)
+        .arg(ir_out.path())
         .status()
         .expect("failed to spawn the provider interpreter for build_schema_ir.py");
     assert!(step1.success(), "RNA -> SchemaIr provider failed");
+    ir_out.assert_path_identity();
+    provenance.assert_ir_bound(ir_out.path());
 
     // Step 2 — generic SchemaIr -> Rust, in `--check` mode (diff, do not write).
     // `-o` doubles as the existing-file comparison target the CLI's `--check` needs.
     let mut cmd = provenance.generator_command();
+    cmd.env("CARGO_TARGET_DIR", temp.path("generator-target"));
     cmd.arg("--ir")
-        .arg(&ir_out)
+        .arg(ir_out.path())
         .arg("-o")
-        .arg(&generated)
+        .arg(generated)
         .arg("--report")
         .arg(&report)
         // Must mirror examples/generate.rs exactly (including this flag), or `--check`
         // would regenerate a different surface and spuriously report drift.
-        .arg("--no-inherent-forwarders")
+        .args(provenance.emit_flags())
         .arg("--check");
     let status = cmd.status().expect("failed to spawn pyo3_bindgen CLI");
-    let _ = std::fs::remove_file(&ir_out);
-
     assert!(
         status.success(),
         "committed {} regeneration failed or drifted from the pinned schema \
@@ -110,51 +113,53 @@ fn enum_variant_mirror_matches_generator() {
     let provenance = provenance::load(&root);
     provenance.assert_inputs_fresh();
 
-    let pid = std::process::id();
-    let dump = env::temp_dir().join(format!("blr_enum_mirror_rna_{pid}.json"));
-    let ir = env::temp_dir().join(format!("blr_enum_mirror_ir_{pid}.json"));
-    let out = env::temp_dir().join(format!("blr_enum_mirror_out_{pid}.rs"));
-    let report = env::temp_dir().join(format!("blr_enum_mirror_rep_{pid}.json"));
+    let temp = provenance::SecureTempDir::new("blr_enum_mirror");
+    let dump = temp.create_file("rna.json");
+    let ir = temp.create_file("schema_ir.json");
+    let out = temp.path("output.rs");
+    let report = temp.path("report.json");
 
     // Minimal RNA-shaped dump: one kept USED_TYPE ("Camera") with a single enum property.
     // enum_items are RNA-style [identifier, name, description, icon, value]; the provider reads
     // item[0] as the Python member name.
-    let rna = r#"{"types":{"Camera":{"bases":[],"properties":[{"identifier":"test_enum","type":"enum","is_enum_flag":false,"is_readonly":false,"enum_items":[["ALPHA","Alpha","",0,0],["BETA","Beta","",0,0],["AL_PHA","Al pha","",0,0],["al_pha","al pha","",0,0],["3GAMMA","3 gamma","",0,0],["!!!","","",0,0],["@#$","","",0,0]]}],"functions":[]}},"operators":{}}"#;
+    let rna = r#"{"blender_version":[5,2,0],"blender_version_string":"5.2.0 LTS","counts":{"types":1,"operators":0,"functions":0,"functions_on_types":0,"function_args_total":0,"operator_args_total":0,"properties_total":1,"enum_properties":1,"typed_pointer_props":0,"max_inheritance_depth":0},"types":{"Camera":{"module":"bpy.types","base":null,"bases":[],"nested":null,"n_functions":0,"functions":[],"properties":[{"identifier":"test_enum","type":"enum","subtype":"","is_array":false,"array_length":0,"array_dimensions":[],"is_readonly":false,"is_required":false,"is_never_none":false,"is_argument_optional":false,"default_str":"","fixed_type":null,"collection_srna":null,"is_enum_flag":false,"enum_items":[["ALPHA","Alpha","",0,0],["BETA","Beta","",0,0],["AL_PHA","Al pha","",0,0],["al_pha","al pha","",0,0],["3GAMMA","3 gamma","",0,0],["!!!","","",0,0],["@#$","","",0,0]]}] }},"operators":{}}"#;
     std::fs::write(&dump, rna).expect("write synthetic RNA dump");
+    dump.assert_path_identity();
 
     // Step 1 — the REAL provider (this is where sanitize_variant dedups/drops).
     // The synthetic dump deliberately contains only "Camera", so every other real
     // USED_TYPES entry is absent — which the provider hard-rejects by default. This
-    // fixture is exactly what the documented escape hatch exists for; the drift gate
-    // above still runs the provider strict against the real schema.
+    // fixture passes the explicit test-only escape hatch; the drift gate above still
+    // runs the provider strict against the real schema.
     let step1 = Command::new(provenance::python_interpreter())
-        .env("BLR_SCHEMA_IR_ALLOW_ABSENT_USED_TYPES", "1")
         .arg(&provenance.provider_path)
-        .arg(&dump)
-        .arg(&ir)
+        .arg("--allow-absent-used-types")
+        .arg(dump.path())
+        .arg(ir.path())
         .status()
         .expect("failed to spawn the provider interpreter for build_schema_ir.py");
     assert!(
         step1.success(),
         "provider failed on the synthetic enum dump"
     );
+    dump.assert_path_identity();
+    ir.assert_path_identity();
+    provenance.assert_ir_bound(ir.path());
 
     // Step 2 — the generator must accept the provider's kept set without a collision/reject.
-    let status = provenance
-        .generator_command()
+    let mut command = provenance.generator_command();
+    command.env("CARGO_TARGET_DIR", temp.path("generator-target"));
+    let status = command
         .arg("--ir")
-        .arg(&ir)
+        .arg(ir.path())
         .arg("-o")
         .arg(&out)
         .arg("--report")
         .arg(&report)
-        .arg("--no-inherent-forwarders")
+        .args(provenance.emit_flags())
         .status()
         .expect("failed to spawn pyo3_bindgen CLI");
     let emitted = std::fs::read_to_string(&out).unwrap_or_default();
-    for p in [&dump, &ir, &out, &report] {
-        let _ = std::fs::remove_file(p);
-    }
     assert!(
         status.success(),
         "generator rejected the provider's deduped enum ({status}); sanitize_variant diverged from \

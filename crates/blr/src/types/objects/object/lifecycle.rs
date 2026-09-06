@@ -1,7 +1,8 @@
 //! Object construction, lookup, deletion, and typed data access.
 
 use blr_sys::bpy::types::{
-    BlendDataMethods, Camera, Collection, Light, Light_type, Object, ObjectMethods, Object_type,
+    BlendDataMethods, Camera, Collection, IDMethods, Light, Light_type, Object, ObjectMethods,
+    Object_type,
 };
 use blr_sys::PyObjectBase;
 use pyo3::{intern, prelude::*, types::PyDict};
@@ -10,7 +11,13 @@ use crate::runtime::SessionAccess;
 use crate::types::objects::creation::{
     armature_object, collection_instance, operator_created_object,
 };
-use crate::{bpy, enums::Alignment, error::BlError, result::Result};
+use crate::{
+    bpy,
+    enums::Alignment,
+    error::BlError,
+    result::Result,
+    utils::{pyx::rna_pointer, transaction},
+};
 
 use super::context;
 
@@ -25,6 +32,22 @@ fn transform_kwargs<'py>(
     kwargs.set_item(intern!(py, "rotation"), rotation)?;
     kwargs.set_item(intern!(py, "scale"), [1.0_f64, 1.0, 1.0])?;
     Ok(kwargs)
+}
+
+fn data_contains_object(
+    objects: &blr_sys::PyCollection<Object>,
+    py: Python<'_>,
+    requested_pointer: usize,
+    requested_uid: i64,
+) -> Result<bool> {
+    for candidate in objects.iter(py)? {
+        if rna_pointer(candidate.bind(py).as_any())? == requested_pointer
+            && candidate.session_uid(py)? == requested_uid
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 pub(super) fn new_camera(
@@ -129,14 +152,50 @@ pub(super) fn try_from_active(access: SessionAccess<'_, '_>) -> Result<Option<Ob
 }
 
 pub(super) fn delete(object: Object, access: SessionAccess<'_, '_>) -> Result<()> {
+    let token = context::token_for_access(&object, access)?;
     let py = access.raw_python();
     let objects = bpy::data(py)?.objects(py)?;
+    let requested_pointer = rna_pointer(object.bind(py).as_any())?;
+    // Reject a stale/foreign wrapper before touching any deferred context or evaluated cache. The
+    // collection scan uses RNA identity, not the mutable object name.
+    if !data_contains_object(&objects, py, requested_pointer, token.session_uid)? {
+        return Err(BlError::ValueError(
+            "cannot delete object: it is not present in bpy.data.objects".to_owned(),
+        ));
+    }
     let kwargs = PyDict::new(py);
     kwargs.set_item(intern!(py, "do_unlink"), true)?;
-    objects
-        .bind(py)
-        .call_method(intern!(py, "remove"), (object.bind(py),), Some(&kwargs))?;
-    Ok(())
+    // `remove(do_unlink=True)` is irreversible. A Python error can arrive after Blender has
+    // removed the ID, so classify both dispatch and postcondition failures structurally.
+    let removal = transaction::run("object.delete", |runner| {
+        runner.irreversible_step(|| {
+            let result = objects.bind(py).call_method(
+                intern!(py, "remove"),
+                (object.bind(py),),
+                Some(&kwargs),
+            );
+            crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)
+                .map(|_| ())
+                .map_err(Into::into)
+        })?;
+        if data_contains_object(&objects, py, requested_pointer, token.session_uid)? {
+            return Err(BlError::ValueError(
+                "object.remove reported success but the object remains in bpy.data.objects"
+                    .to_owned(),
+            ));
+        }
+        Ok(())
+    });
+
+    // The removal dispatch was attempted after a successful membership proof. Consume every
+    // snapshot referencing the deleted identity; evaluated reservations were poisoned immediately
+    // after dispatch, before the postcondition readback above.
+    context::clear_mode_context_for_object(token);
+    crate::types::objects::physics::invalidate_surface_modifier_owner_for_object(
+        token.document_epoch,
+        token.session_uid,
+    );
+    removal
 }
 
 pub(super) fn object_type(object: &Object, access: SessionAccess<'_, '_>) -> Result<Object_type> {

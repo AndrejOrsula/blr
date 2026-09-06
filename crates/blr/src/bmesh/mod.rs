@@ -8,7 +8,12 @@
 //! `free()`, which happens in [`Drop`]. Build geometry incrementally with [`BMesh::add_vert`],
 //! [`BMesh::add_edge`] and [`BMesh::add_face`] (each vertex handed back as an opaque [`BmVert`]
 //! token), then write it into an existing [`Mesh`] data-block with [`BMesh::to_mesh`].
-use crate::{error::BlError, result::Result, runtime::SessionAccess, utils::thread_safety};
+use crate::{
+    error::BlError,
+    result::Result,
+    runtime::SessionAccess,
+    utils::{pyx::finish_with_cleanup, thread_safety},
+};
 use blr_sys::bpy::types::Mesh;
 use blr_sys::PyObjectBase;
 use pyo3::{
@@ -128,6 +133,7 @@ pub struct BMesh {
     /// The live object returned by `bmesh.new()`, or `None` after [`BMesh::close`].
     obj: Option<Py<PyAny>>,
     /// The `BMVert` Python handles created so far; a [`BmVert`] is an index into this vector.
+    /// Cleared when the bmesh is explicitly closed.
     verts: Vec<Py<PyAny>>,
     /// Unique identity of this bmesh (see [`NEXT_BMESH_ID`]); stamped onto every [`BmGeom`] it
     /// produces so a snapshot cannot be used against a different bmesh.
@@ -146,14 +152,18 @@ impl BMesh {
         ensure_access_thread(access)?;
         let py = access.raw_python();
         let obj = import_bmesh(py)?.call_method0(intern!(py, "new"))?.unbind();
-        Ok(BMesh {
+        Ok(Self::from_owned(access, obj))
+    }
+
+    fn from_owned(access: SessionAccess<'_, '_>, obj: Py<PyAny>) -> Self {
+        BMesh {
             owner_thread: access.owner_thread(),
             obj: Some(obj),
             verts: Vec::new(),
             id: NEXT_BMESH_ID.fetch_add(1, Ordering::Relaxed),
             generation: 0,
             _not_send_sync: PhantomData,
-        })
+        }
     }
 
     /// Adds a vertex at `co` and returns its handle (`bm.verts.new(co)`).
@@ -240,8 +250,10 @@ impl BMesh {
     /// is needed for basic construction.
     pub fn to_mesh(&self, access: SessionAccess<'_, '_>, mesh: &Mesh) -> Result<()> {
         let py = self.checked_python(access)?;
-        self.live_object(py)?
-            .call_method1(intern!(py, "to_mesh"), (mesh.bind(py),))?;
+        let result = self
+            .live_object(py)?
+            .call_method1(intern!(py, "to_mesh"), (mesh.bind(py),));
+        crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
         Ok(())
     }
 
@@ -253,27 +265,35 @@ impl BMesh {
     pub fn from_mesh(access: SessionAccess<'_, '_>, mesh: &Mesh) -> Result<BMesh> {
         ensure_access_thread(access)?;
         let py = access.raw_python();
-        let obj = import_bmesh(py)?.call_method0(intern!(py, "new"))?;
-        obj.call_method1(intern!(py, "from_mesh"), (mesh.bind(py),))?;
-        Ok(BMesh {
-            owner_thread: access.owner_thread(),
-            obj: Some(obj.unbind()),
-            verts: Vec::new(),
-            id: NEXT_BMESH_ID.fetch_add(1, Ordering::Relaxed),
-            generation: 0,
-            _not_send_sync: PhantomData,
-        })
+        // Move the result of `bmesh.new()` into the owner before any fallible population call. If
+        // `from_mesh` fails, the guard below can still free the allocator-owned object and preserve
+        // both the population and cleanup diagnostics.
+        let obj = import_bmesh(py)?.call_method0(intern!(py, "new"))?.unbind();
+        let mut bmesh = Self::from_owned(access, obj);
+        let primary = (|| -> Result<()> {
+            bmesh
+                .live_object(py)?
+                .call_method1(intern!(py, "from_mesh"), (mesh.bind(py),))?;
+            Ok(())
+        })();
+
+        match primary {
+            Ok(()) => Ok(bmesh),
+            Err(primary) => finish_with_cleanup::<BMesh>(Err(primary), bmesh.close(access)),
+        }
     }
 
     /// Frees the live bmesh object using an owner-checked session access.
     ///
     /// The operation is idempotent: calling `close` after the first successful or failed free
     /// returns `Ok(())`. The handle is marked closed before Python's `free()` call, so a cleanup
-    /// error cannot leave a resource which safe Rust might try to use again. A wrong owner thread,
-    /// a session access for a different owner, or a Python free failure is returned as a
-    /// [`BlError`].
+    /// error cannot leave a resource which safe Rust might try to use again; cached vertex handles
+    /// are released as part of that same transition. While the handle is live, a wrong owner
+    /// thread, a session access for a different owner, or a Python free failure is returned as a
+    /// [`BlError`]. Repeated close calls return before validating the supplied access.
     pub fn close(&mut self, access: SessionAccess<'_, '_>) -> Result<()> {
         if self.obj.is_none() {
+            self.verts.clear();
             return Ok(());
         }
 
@@ -281,6 +301,10 @@ impl BMesh {
         let Some(obj) = self.obj.take() else {
             return Ok(());
         };
+        // Release every cached BMVert as part of the same state transition as the owning bmesh.
+        // This also runs when Python's free() reports an error; the object is intentionally not
+        // retained for a retry, so Drop cannot repeat the explicit cleanup attempt.
+        self.verts.clear();
 
         let result = catch_unwind(AssertUnwindSafe(|| -> PyResult<()> {
             obj.bind(py).call_method0(intern!(py, "free"))?;
@@ -695,4 +719,182 @@ fn panic_payload_message(payload: &(dyn Any + Send)) -> String {
     }
 
     "unknown panic payload".to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BMesh, Mesh};
+    use crate::{error::BlError, result::Result, runtime::BlenderSession};
+    use pyo3::{
+        exceptions::PyReferenceError,
+        types::{PyAnyMethods, PyDict, PyDictMethods},
+        Bound, Python,
+    };
+    use std::{ffi::CString, process::Command};
+
+    fn run_child(test_name: &str, variable: &str) {
+        let status = Command::new(std::env::current_exe().expect("test binary path"))
+            .arg(test_name)
+            .arg("--nocapture")
+            .env(variable, "1")
+            .status()
+            .expect("child test process should start");
+        assert!(status.success(), "child test process failed: {status}");
+    }
+
+    fn install_fake_bmesh(py: Python<'_>) -> Result<Bound<'_, PyDict>> {
+        let globals = PyDict::new(py);
+        let code = CString::new(concat!(
+            "import sys, types\n",
+            "stats = {'new': 0, 'from_mesh': 0, 'free': 0, 'free_error': False, 'vertex_dropped': 0}\n",
+            "class Mesh: pass\n",
+            "class TrackedVertex:\n",
+            "    def __del__(self):\n",
+            "        stats['vertex_dropped'] += 1\n",
+            "class VertCollection:\n",
+            "    def new(self, co):\n",
+            "        return TrackedVertex()\n",
+            "class FakeBMesh:\n",
+            "    def __init__(self):\n",
+            "        self.verts = VertCollection()\n",
+            "    def from_mesh(self, mesh):\n",
+            "        stats['from_mesh'] += 1\n",
+            "        raise RuntimeError('from_mesh failure')\n",
+            "    def free(self):\n",
+            "        stats['free'] += 1\n",
+            "        if stats['free_error']:\n",
+            "            raise RuntimeError('free failure')\n",
+            "def new():\n",
+            "    stats['new'] += 1\n",
+            "    return FakeBMesh()\n",
+            "fake_types = types.ModuleType('bpy.types')\n",
+            "fake_types.Mesh = Mesh\n",
+            "fake_bpy = types.ModuleType('bpy')\n",
+            "fake_handlers = types.SimpleNamespace(\n",
+            "    load_pre=[], load_post=[], load_post_fail=[],\n",
+            ")\n",
+            "def persistent(callback):\n",
+            "    callback._bpy_persistent = None\n",
+            "    return callback\n",
+            "fake_handlers.persistent = persistent\n",
+            "fake_bpy.app = types.SimpleNamespace(version=(5, 2, 0), handlers=fake_handlers)\n",
+            "fake_bpy.types = fake_types\n",
+            "fake_bmesh = types.ModuleType('bmesh')\n",
+            "fake_bmesh.new = new\n",
+            "sys.modules['bpy'] = fake_bpy\n",
+            "sys.modules['bpy.types'] = fake_types\n",
+            "sys.modules['bmesh'] = fake_bmesh\n",
+        ))
+        .expect("fake bmesh source has no interior NUL");
+        py.run(code.as_c_str(), Some(&globals), None)?;
+        let stats = globals
+            .get_item("stats")?
+            .ok_or_else(|| BlError::ValueError("fake bmesh stats were not created".to_string()))?;
+        Ok(stats
+            .cast::<PyDict>()
+            .map_err(|error| BlError::TypeError(error.to_string()))?
+            .clone())
+    }
+
+    fn stat(stats: &Bound<'_, PyDict>, key: &str) -> Result<usize> {
+        Ok(stats
+            .get_item(key)?
+            .ok_or_else(|| BlError::ValueError(format!("missing fake bmesh stat {key}")))?
+            .extract()?)
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run alone (one process per test) inside the bpy container"]
+    fn drop_releases_real_bmesh_handle_without_gc() -> Result<()> {
+        let session = BlenderSession::initialize()?;
+        session.with_python(|access| -> Result<()> {
+            let py = access.raw_python();
+
+            // Keep a Python reference after Rust drops BMesh. This makes Blender's deterministic
+            // use-after-free guard observable without depending on Python garbage collection.
+            let mut bmesh = BMesh::new(access)?;
+            let raw = bmesh
+                .obj
+                .as_ref()
+                .expect("new BMesh must retain its Python object")
+                .clone_ref(py);
+            bmesh.add_vert(access, [0.0, 0.0, 0.0])?;
+            drop(bmesh);
+
+            let released = raw.bind(py).getattr("verts");
+            match released {
+                Err(error) => assert!(
+                    error.is_instance_of::<PyReferenceError>(py),
+                    "dropped BMesh must report ReferenceError, got {error}"
+                ),
+                Ok(_) => panic!("BMesh::Drop did not release the real Blender handle"),
+            }
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn acquisition_guard_and_close_release_contract() {
+        const CHILD: &str = "BLR_BMESH_ACQUISITION_GUARD_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            run_child(
+                "bmesh::tests::acquisition_guard_and_close_release_contract",
+                CHILD,
+            );
+            return;
+        }
+
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            let stats = install_fake_bmesh(py)?;
+            let session = BlenderSession::from_attached(py)?;
+            session.with_python(|access| -> Result<()> {
+                let mesh_obj = py.import("bpy.types")?.getattr("Mesh")?.call0()?;
+                let mesh = Mesh::from_py_any(mesh_obj)?;
+
+                let first = BMesh::from_mesh(access, &mesh);
+                assert!(matches!(first, Err(BlError::PyError(_))));
+                assert_eq!(stat(&stats, "new")?, 1);
+                assert_eq!(stat(&stats, "from_mesh")?, 1);
+                assert_eq!(stat(&stats, "free")?, 1);
+
+                stats.set_item("free_error", true)?;
+                let second = BMesh::from_mesh(access, &mesh);
+                match second {
+                    Err(BlError::PrimaryAndCleanup { primary, cleanup }) => {
+                        assert!(primary.to_string().contains("from_mesh failure"));
+                        assert!(cleanup.to_string().contains("free failure"));
+                    }
+                    _ => panic!("from_mesh and free failures must both be preserved"),
+                }
+                assert_eq!(stat(&stats, "new")?, 2);
+                assert_eq!(stat(&stats, "from_mesh")?, 2);
+                assert_eq!(stat(&stats, "free")?, 2);
+
+                stats.set_item("free_error", false)?;
+                let mut closed = BMesh::new(access)?;
+                let _ = closed.add_vert(access, [0.0, 0.0, 0.0])?;
+                closed.close(access)?;
+                py.import("gc")?.call_method0("collect")?;
+                assert_eq!(stat(&stats, "free")?, 3);
+                assert_eq!(stat(&stats, "vertex_dropped")?, 1);
+                closed.close(access)?;
+                drop(closed);
+                assert_eq!(stat(&stats, "free")?, 3);
+
+                stats.set_item("free_error", true)?;
+                let mut failed_close = BMesh::new(access)?;
+                let _ = failed_close.add_vert(access, [0.0, 0.0, 0.0])?;
+                assert!(failed_close.close(access).is_err());
+                py.import("gc")?.call_method0("collect")?;
+                assert_eq!(stat(&stats, "free")?, 4);
+                assert_eq!(stat(&stats, "vertex_dropped")?, 2);
+                assert!(failed_close.close(access).is_ok());
+                drop(failed_close);
+                assert_eq!(stat(&stats, "free")?, 4);
+                Ok(())
+            })
+        })
+        .expect("BMesh guard test child must complete");
+    }
 }

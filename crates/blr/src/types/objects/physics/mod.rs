@@ -18,6 +18,29 @@ pub use particles::ParticleSpec;
 pub use rigid_body::{RigidBodyConstraintSpec, RigidBodySpec};
 pub use sim::{ClothSpec, CollisionSpec, SoftBodySpec};
 
+pub(crate) fn clear_document_cache() {
+    force_field::clear_document_cache();
+}
+
+pub(crate) fn invalidate_surface_modifier_owner(
+    document_epoch: u64,
+    object_session_uid: i64,
+    modifier_pointer: usize,
+) {
+    force_field::invalidate_surface_modifier_owner(
+        document_epoch,
+        object_session_uid,
+        modifier_pointer,
+    );
+}
+
+pub(crate) fn invalidate_surface_modifier_owner_for_object(
+    document_epoch: u64,
+    object_session_uid: i64,
+) {
+    force_field::invalidate_surface_modifier_owner_for_object(document_epoch, object_session_uid);
+}
+
 use crate::{result::Result, runtime::SessionAccess};
 use blr_sys::bpy::types::{
     ClothSettings, CollisionSettings, FieldSettings, FluidDomainSettings, FluidEffectorSettings,
@@ -73,9 +96,31 @@ pub trait ObjectPhysicsExt {
     ) -> Result<Option<RigidBodyConstraint>>;
     /// Removes the rigid-body constraint from this object.
     fn remove_rigid_body_constraint(&self, access: SessionAccess<'_, '_>) -> Result<()>;
-    /// Enables a force field on this object and applies `spec`. Calls
-    /// `bpy.ops.object.forcefield_toggle` (via a `TempOverride`) if the field is not yet
-    /// active, then writes every setting from `spec`.
+    /// Enables a force field on this object and applies `spec`.
+    ///
+    /// Calls `bpy.ops.object.forcefield_toggle` (via a `TempOverride`) only when Blender has not
+    /// allocated the shared `Object.pd` settings yet. A retained, inactive field is reactivated
+    /// through its existing settings so a failed reconfiguration can restore its prior role and
+    /// values. The receiver-scoped override leaves the caller's selected and active objects
+    /// unchanged when its `TempOverride` cleanup succeeds. If Blender's `__exit__` cleanup fails,
+    /// that cleanup error is returned or preserved alongside the primary error, and context
+    /// restoration is not claimed. Every dispatched allocation failure is a
+    /// [`crate::BlError::PartialMutation`], because the operator may have changed Blender state
+    /// before returning. If `pd` appears, or a later step fails, the returned error is likewise
+    /// partial because Blender retains `Object.pd` after the role is cleared. A transition that
+    /// could remove a pre-existing `Surface` modifier is rejected before mutation. Existing
+    /// settings, including a texture pointer and empty-display type, are restored on a failed
+    /// reconfiguration where Blender permits restoration. A `Surface` shape creates a Blender
+    /// `Surface` modifier; the facade records that exact modifier by document epoch and object
+    /// `session_uid`, so clear/change may remove only a modifier this facade created. Foreign or
+    /// ambiguous `Surface` modifiers are rejected before mutation, and the ownership record is
+    /// invalidated on document, object deletion, and safe modifier removal. Direct generated or
+    /// Python writes to field settings or modifier collections bypass this record; after such a raw
+    /// mutation, re-enter only after a document transition and fresh attachment/recovery, or keep
+    /// the affected object in the raw tier. Same-epoch pointer reuse is outside the safe guarantee.
+    ///
+    /// `ForceFieldSpec` with [`crate::types::FieldSettings_type::None`] is rejected before mutation; use
+    /// [`ObjectPhysicsExt::clear_force_field`] to disable an existing field.
     fn set_force_field(
         &self,
         access: SessionAccess<'_, '_>,
@@ -86,7 +131,10 @@ pub trait ObjectPhysicsExt {
     /// Disables the force field by setting its type to `None`.
     ///
     /// The `FieldSettings` object itself remains attached to the object (Blender keeps it)
-    /// but the field has no effect until re-enabled.
+    /// but the field has no effect until re-enabled. A transition that could remove a foreign or
+    /// ambiguous `Surface` modifier is rejected before mutation; a modifier created by this
+    /// facade is removed as part of the clear. Setter or post-write status failures are reported
+    /// as [`crate::BlError::PartialMutation`].
     fn clear_force_field(&self, access: SessionAccess<'_, '_>) -> Result<()>;
     /// Adds a cloth modifier to this object and applies `spec`.
     fn enable_cloth(
@@ -97,6 +145,10 @@ pub trait ObjectPhysicsExt {
     /// Returns the cloth settings from the first cloth modifier, or `None` if none exists.
     fn cloth_settings(&self, access: SessionAccess<'_, '_>) -> Result<Option<ClothSettings>>;
     /// Adds a collision modifier to this object and applies `spec`.
+    ///
+    /// If this creates Blender's first shared `Object.pd` allocation, every dispatched allocator
+    /// or settings failure is [`crate::BlError::PartialMutation`]. Removing the modifier retains
+    /// an allocated `pd`.
     fn enable_collision(
         &self,
         access: SessionAccess<'_, '_>,
@@ -114,6 +166,9 @@ pub trait ObjectPhysicsExt {
         spec: &SoftBodySpec,
     ) -> Result<SoftBodySettings>;
     /// Returns this object's soft-body settings, or `None` if no soft-body modifier exists.
+    ///
+    /// Blender stores soft-body settings in the separate `Object.soft` allocation, not the
+    /// shared `Object.pd` used by force fields and collision.
     fn soft_body_settings(&self, access: SessionAccess<'_, '_>)
         -> Result<Option<SoftBodySettings>>;
     /// Adds a fluid modifier to this object, sets it as a domain, and applies `spec`.
@@ -167,8 +222,9 @@ pub trait ObjectPhysicsExt {
     ) -> Result<Option<ParticleSystem>>;
     /// Removes a particle system from this object.
     ///
-    /// The system is located by name and made active before calling
-    /// `bpy.ops.object.particle_system_remove`.
+    /// The exact system and its `ParticleSettings` identity must belong to this object. Blender's
+    /// active-index selector is then set to that proven system before calling
+    /// `bpy.ops.object.particle_system_remove`; names are not used as removal identities.
     fn remove_particle_system(
         &self,
         access: SessionAccess<'_, '_>,

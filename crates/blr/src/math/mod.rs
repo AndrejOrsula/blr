@@ -8,7 +8,8 @@
 //! - **Vectors**: `[f64; 3]` (location, scale, dimensions, euler-as-vector, rgb).
 //! - **Quaternions**: Blender stores quaternions as **WXYZ** (`rotation_quaternion`), whereas
 //!   `nalgebra::Quaternion::new` takes `(w, i, j, k)` and `glam::DQuat` is **XYZW**. The reorder
-//!   is performed explicitly here — see [`quat_from_wxyz`] / [`quat_to_wxyz`].
+//!   is performed explicitly here — see [`quat_from_wxyz`] / [`quat_to_wxyz`]. Finite, non-zero
+//!   inputs are normalized by both backends; zero or non-finite input returns the identity.
 //! - **Axis-angle**: Blender stores `rotation_axis_angle` as `[angle, x, y, z]`.
 //! - **Matrices**: RNA / `blr_sys` yields `[[f64; 4]; 4]` in **row-major** order (outer index =
 //!   first RNA dimension = row). `nalgebra::Matrix4` is **column-major**, so [`mat4_from_rows`]
@@ -20,7 +21,16 @@
 //! - **Colors**: `rgb = [f64; 3]`, `rgba = [f64; 4]`.
 //!
 //! `nalgebra` is the always-on default backend; `glam` conversions live behind the optional
-//! `glam` feature in [`glam_conv`].
+//! `glam` feature.
+
+#![cfg_attr(
+    feature = "glam",
+    doc = "The optional [`glam_conv`] module provides the glam backend."
+)]
+#![cfg_attr(
+    not(feature = "glam"),
+    doc = "The optional `glam_conv` module provides the glam backend when the `glam` feature is enabled."
+)]
 
 use nalgebra::{Matrix4, Quaternion, Rotation3, Unit, UnitQuaternion, Vector3, Vector4};
 
@@ -44,11 +54,39 @@ pub fn vec3_to(v: &Vector3<f64>) -> [f64; 3] {
 // Quaternions (Blender WXYZ)
 // ---------------------------------------------------------------------------------------------
 
+fn normalized_quaternion(wxyz: [f64; 4]) -> Option<[f64; 4]> {
+    if wxyz.iter().any(|component| !component.is_finite()) {
+        return None;
+    }
+
+    // Scale before measuring the length so finite values do not overflow their squared norm (or
+    // underflow it to zero) merely because the source uses a large or tiny unit system.
+    let scale = wxyz
+        .iter()
+        .map(|component| component.abs())
+        .fold(0.0_f64, f64::max);
+    if scale == 0.0 {
+        return None;
+    }
+    let scaled = wxyz.map(|component| component / scale);
+    let length = scaled[0].hypot(scaled[1]).hypot(scaled[2]).hypot(scaled[3]);
+    if !length.is_finite() || length == 0.0 {
+        return None;
+    }
+    Some(scaled.map(|component| component / length))
+}
+
 /// Blender `[w, x, y, z]` -> unit quaternion (normalizing).
+///
+/// Finite, non-zero inputs are normalized. Zero or non-finite input returns the identity because
+/// this compatibility-preserving, infallible conversion cannot report invalid source data.
 #[must_use]
 pub fn quat_from_wxyz(wxyz: [f64; 4]) -> UnitQuaternion<f64> {
-    let [w, x, y, z] = wxyz;
-    UnitQuaternion::from_quaternion(Quaternion::new(w, x, y, z))
+    if let Some([w, x, y, z]) = normalized_quaternion(wxyz) {
+        UnitQuaternion::from_quaternion(Quaternion::new(w, x, y, z))
+    } else {
+        UnitQuaternion::identity()
+    }
 }
 
 /// Unit quaternion -> Blender `[w, x, y, z]`.
@@ -158,11 +196,18 @@ pub mod glam_conv {
         v.to_array()
     }
 
-    /// Blender `[w, x, y, z]` -> `DQuat` (glam stores XYZW).
+    /// Blender `[w, x, y, z]` -> normalized `DQuat` (glam stores XYZW).
+    ///
+    /// Finite, non-zero inputs are normalized to match [`crate::math::quat_from_wxyz`]. Zero or
+    /// non-finite input returns [`DQuat::IDENTITY`]; the infallible compatibility API has no error
+    /// channel for invalid source data.
     #[must_use]
     pub fn dquat_from_wxyz(wxyz: [f64; 4]) -> DQuat {
-        let [w, x, y, z] = wxyz;
-        DQuat::from_xyzw(x, y, z, w)
+        if let Some([w, x, y, z]) = super::normalized_quaternion(wxyz) {
+            DQuat::from_xyzw(x, y, z, w).normalize()
+        } else {
+            DQuat::IDENTITY
+        }
     }
 
     /// `DQuat` -> Blender `[w, x, y, z]`.
@@ -219,6 +264,15 @@ mod tests {
         // Identity.
         assert_eq!(
             quat_to_wxyz(&quat_from_wxyz([1.0, 0.0, 0.0, 0.0])),
+            [1.0, 0.0, 0.0, 0.0]
+        );
+        // The infallible conversion has an explicit identity fallback for invalid source data.
+        assert_eq!(
+            quat_to_wxyz(&quat_from_wxyz([0.0; 4])),
+            [1.0, 0.0, 0.0, 0.0]
+        );
+        assert_eq!(
+            quat_to_wxyz(&quat_from_wxyz([f64::NAN, 0.0, 0.0, 0.0])),
             [1.0, 0.0, 0.0, 0.0]
         );
     }
@@ -309,6 +363,51 @@ mod tests {
             approx(wxyz[1], 1.0);
             approx(wxyz[2], 0.0);
             approx(wxyz[3], 0.0);
+        }
+
+        #[test]
+        fn glam_quat_normalization_matches_nalgebra_for_finite_nonzero_inputs() {
+            for wxyz in [
+                [2.0, -1.0, 3.0, 4.0],
+                [0.25, 2.0, -0.5, 1.5],
+                [f64::MAX, -f64::MAX, 0.0, 0.0],
+            ] {
+                let na = super::super::quat_from_wxyz(wxyz);
+                let gl = dquat_from_wxyz(wxyz);
+                let gl_wxyz = dquat_to_wxyz(gl);
+                let na_wxyz = super::super::quat_to_wxyz(&na);
+                for i in 0..4 {
+                    approx(gl_wxyz[i], na_wxyz[i]);
+                }
+                assert!(gl.is_normalized(), "glam quaternion must be unit length");
+            }
+        }
+
+        #[test]
+        fn glam_quat_min_subnormal_all_components_matches_nalgebra() {
+            let wxyz = [f64::from_bits(1); 4];
+            let na = super::super::quat_from_wxyz(wxyz);
+            let gl = dquat_from_wxyz(wxyz);
+            let gl_wxyz = dquat_to_wxyz(gl);
+            let na_wxyz = super::super::quat_to_wxyz(&na);
+            for i in 0..4 {
+                approx(gl_wxyz[i], na_wxyz[i]);
+                approx(na_wxyz[i], 0.5);
+            }
+            assert!(gl.is_normalized(), "glam quaternion must be unit length");
+        }
+
+        #[test]
+        fn glam_quat_invalid_inputs_use_identity_policy() {
+            assert_eq!(dquat_from_wxyz([0.0; 4]), glam::DQuat::IDENTITY);
+            assert_eq!(
+                dquat_from_wxyz([f64::NAN, 0.0, 0.0, 0.0]),
+                glam::DQuat::IDENTITY
+            );
+            assert_eq!(
+                dquat_from_wxyz([f64::INFINITY, 0.0, 0.0, 0.0]),
+                glam::DQuat::IDENTITY
+            );
         }
 
         #[test]

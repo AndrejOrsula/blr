@@ -15,6 +15,10 @@ mod tests {
         TrackToConstraint_up_axis, ViewLayer,
     };
     use pyo3::{intern, prelude::*, types::PyDict};
+    use std::{
+        ffi::CString,
+        panic::{catch_unwind, AssertUnwindSafe},
+    };
 
     fn rna_pointer(value: &Bound<'_, PyAny>) -> BlResult<usize> {
         Ok(value
@@ -35,6 +39,124 @@ mod tests {
             .bind(py)
             .call_method(intern!(py, "select_set"), (), Some(&kwargs))?;
         Ok(())
+    }
+
+    fn install_failing_modifier_ops<'py>(py: Python<'py>) -> BlResult<Bound<'py, PyAny>> {
+        let bpy = py.import(intern!(py, "bpy"))?;
+        let original_ops = bpy.getattr(intern!(py, "ops"))?;
+        let globals = PyDict::new(py);
+        globals.set_item(intern!(py, "bpy"), &bpy)?;
+        globals.set_item(intern!(py, "_original_ops"), &original_ops)?;
+        let code = CString::new(concat!(
+            "class FailingObjectOps:\n",
+            "    def __init__(self, original):\n",
+            "        self.original = original\n",
+            "    def modifier_add(self, **kwargs):\n",
+            "        self.original.modifier_add(**kwargs)\n",
+            "        raise RuntimeError('injected modifier_add failure')\n",
+            "    def __getattr__(self, name):\n",
+            "        return getattr(self.original, name)\n",
+            "class FailingOps:\n",
+            "    def __init__(self, original):\n",
+            "        self.original = original\n",
+            "        self.object = FailingObjectOps(original.object)\n",
+            "    def __getattr__(self, name):\n",
+            "        return getattr(self.original, name)\n",
+            "bpy.ops = FailingOps(_original_ops)\n",
+        ))
+        .expect("failing modifier operator source has no interior NUL");
+        py.run(code.as_c_str(), Some(&globals), None)?;
+        Ok(original_ops)
+    }
+
+    fn restore_ops(py: Python<'_>, original_ops: &Bound<'_, PyAny>) -> BlResult<()> {
+        py.import(intern!(py, "bpy"))?
+            .setattr(intern!(py, "ops"), original_ops)?;
+        Ok(())
+    }
+
+    fn install_modifier_add_mutator<'py>(
+        py: Python<'py>,
+        mode: &str,
+    ) -> BlResult<Bound<'py, PyAny>> {
+        let bpy = py.import(intern!(py, "bpy"))?;
+        let original_ops = bpy.getattr(intern!(py, "ops"))?;
+        let globals = PyDict::new(py);
+        globals.set_item(intern!(py, "bpy"), &bpy)?;
+        globals.set_item(intern!(py, "_original_ops"), &original_ops)?;
+        globals.set_item(intern!(py, "_mode"), mode)?;
+        let code = CString::new(concat!(
+            "class MutatingObjectOps:\n",
+            "    def __init__(self, original):\n",
+            "        self.original = original\n",
+            "    def modifier_add(self, **kwargs):\n",
+            "        if _mode == 'wrong_type':\n",
+            "            kwargs['type'] = 'BEVEL'\n",
+            "            return self.original.modifier_add(**kwargs)\n",
+            "        result = self.original.modifier_add(**kwargs)\n",
+            "        obj = bpy.context.object\n",
+            "        if _mode == 'mixed':\n",
+            "            obj.modifiers.remove(obj.modifiers[0])\n",
+            "            raise RuntimeError('injected mixed modifier_add failure')\n",
+            "        if _mode == 'reorder':\n",
+            "            obj.modifiers.move(len(obj.modifiers) - 1, 0)\n",
+            "            raise RuntimeError('injected reordered modifier_add failure')\n",
+            "        return result\n",
+            "    def __getattr__(self, name):\n",
+            "        return getattr(self.original, name)\n",
+            "class MutatingOps:\n",
+            "    def __init__(self, original):\n",
+            "        self.original = original\n",
+            "        self.object = MutatingObjectOps(original.object)\n",
+            "    def __getattr__(self, name):\n",
+            "        return getattr(self.original, name)\n",
+            "bpy.ops = MutatingOps(_original_ops)\n",
+        ))
+        .expect("modifier mutation source has no interior NUL");
+        py.run(code.as_c_str(), Some(&globals), None)?;
+        Ok(original_ops)
+    }
+
+    fn install_overmutating_modifier_remove_ops<'py>(
+        py: Python<'py>,
+    ) -> BlResult<Bound<'py, PyAny>> {
+        let bpy = py.import(intern!(py, "bpy"))?;
+        let original_ops = bpy.getattr(intern!(py, "ops"))?;
+        let globals = PyDict::new(py);
+        globals.set_item(intern!(py, "bpy"), &bpy)?;
+        globals.set_item(intern!(py, "_original_ops"), &original_ops)?;
+        let code = CString::new(concat!(
+            "class OvermutatingObjectOps:\n",
+            "    def __init__(self, original):\n",
+            "        self.original = original\n",
+            "    def modifier_remove(self, **kwargs):\n",
+            "        result = self.original.modifier_remove(**kwargs)\n",
+            "        obj = bpy.context.object\n",
+            "        if len(obj.modifiers):\n",
+            "            obj.modifiers.remove(obj.modifiers[0])\n",
+            "        return result\n",
+            "    def __getattr__(self, name):\n",
+            "        return getattr(self.original, name)\n",
+            "class OvermutatingOps:\n",
+            "    def __init__(self, original):\n",
+            "        self.original = original\n",
+            "        self.object = OvermutatingObjectOps(original.object)\n",
+            "    def __getattr__(self, name):\n",
+            "        return getattr(self.original, name)\n",
+            "bpy.ops = OvermutatingOps(_original_ops)\n",
+        ))
+        .expect("overmutating modifier operator source has no interior NUL");
+        py.run(code.as_c_str(), Some(&globals), None)?;
+        Ok(original_ops)
+    }
+
+    fn modifier_pointers(object: &Object, py: Python<'_>) -> BlResult<Vec<usize>> {
+        object
+            .modifiers(py)?
+            .iter(py)?
+            .into_iter()
+            .map(|modifier| rna_pointer(modifier.bind(py).as_any()))
+            .collect()
     }
 
     #[test]
@@ -101,6 +223,231 @@ mod tests {
 
     #[test]
     #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
+    fn foreign_constraint_handle_is_rejected_without_mutating_owner() -> BlResult<()> {
+        Python::initialize();
+        Python::attach(|py| -> BlResult<()> {
+            let session = BlenderSession::from_attached(py)?;
+            let _blend = BlendProject::empty(&session)?;
+            let access = session.access(py)?;
+            let owner = Object::new_mesh(access, [0.0; 3], [0.0; 3])?;
+            let foreign_owner = Object::new_mesh(access, [3.0, 0.0, 0.0], [0.0; 3])?;
+            let local = owner.add_constraint(access, Constraint_type::TrackTo)?;
+            let foreign = foreign_owner.add_constraint(access, Constraint_type::TrackTo)?;
+            local.bind(py).setattr(intern!(py, "name"), "Shared")?;
+            foreign.bind(py).setattr(intern!(py, "name"), "Shared")?;
+            assert_eq!(local.name(py)?, foreign.name(py)?);
+
+            let local_pointer = rna_pointer(local.bind(py).as_any())?;
+            let foreign_pointer = rna_pointer(foreign.bind(py).as_any())?;
+            let owner_constraints = owner.bind(py).getattr(intern!(py, "constraints"))?;
+            let foreign_constraints = foreign_owner.bind(py).getattr(intern!(py, "constraints"))?;
+            let owner_before: Vec<usize> = owner_constraints
+                .try_iter()?
+                .map(|constraint| rna_pointer(constraint?.as_any()))
+                .collect::<BlResult<_>>()?;
+            let foreign_before: Vec<usize> = foreign_constraints
+                .try_iter()?
+                .map(|constraint| rna_pointer(constraint?.as_any()))
+                .collect::<BlResult<_>>()?;
+            assert_eq!(owner_before, vec![local_pointer]);
+            assert_eq!(foreign_before, vec![foreign_pointer]);
+
+            let rejected = owner.remove_constraint(access, &foreign);
+            assert!(
+                matches!(rejected, Err(BlError::ValueError(ref message)) if message.contains("constraint does not belong")),
+                "foreign constraint must be rejected before collection mutation: {rejected:?}"
+            );
+            let owner_after_rejection: Vec<usize> = owner
+                .bind(py)
+                .getattr(intern!(py, "constraints"))?
+                .try_iter()?
+                .map(|constraint| rna_pointer(constraint?.as_any()))
+                .collect::<BlResult<_>>()?;
+            assert_eq!(owner_after_rejection, owner_before);
+            let foreign_after_rejection: Vec<usize> = foreign_owner
+                .bind(py)
+                .getattr(intern!(py, "constraints"))?
+                .try_iter()?
+                .map(|constraint| rna_pointer(constraint?.as_any()))
+                .collect::<BlResult<_>>()?;
+            assert_eq!(foreign_after_rejection, foreign_before);
+
+            owner.remove_constraint(access, &local)?;
+            assert!(owner
+                .bind(py)
+                .getattr(intern!(py, "constraints"))?
+                .try_iter()?
+                .next()
+                .is_none());
+            let foreign_after_local_remove: Vec<usize> = foreign_owner
+                .bind(py)
+                .getattr(intern!(py, "constraints"))?
+                .try_iter()?
+                .map(|constraint| rna_pointer(constraint?.as_any()))
+                .collect::<BlResult<_>>()?;
+            assert_eq!(foreign_after_local_remove, foreign_before);
+            Ok(())
+        })
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
+    fn failed_modifier_add_cleans_only_the_exact_new_identity() -> BlResult<()> {
+        Python::initialize();
+        Python::attach(|py| -> BlResult<()> {
+            let session = BlenderSession::from_attached(py)?;
+            let _blend = BlendProject::empty(&session)?;
+            let access = session.access(py)?;
+            let receiver = Object::new_mesh(access, [0.0; 3], [0.0; 3])?;
+            let foreign = Object::new_mesh(access, [3.0, 0.0, 0.0], [0.0; 3])?;
+            let receiver_modifier = receiver.add_modifier(access, Modifier_type::Bevel)?;
+            let foreign_modifier = foreign.add_modifier(access, Modifier_type::Bevel)?;
+            let receiver_pointer = rna_pointer(receiver_modifier.bind(py).as_any())?;
+            let foreign_pointer = rna_pointer(foreign_modifier.bind(py).as_any())?;
+
+            let original_ops = install_failing_modifier_ops(py)?;
+            let result = receiver.add_modifier(access, Modifier_type::Cast);
+            restore_ops(py, &original_ops)?;
+            let error = result.expect_err("injected modifier operator must fail");
+            assert!(
+                matches!(
+                    &error,
+                    BlError::PartialMutation { .. } | BlError::PrimaryAndCleanup { .. }
+                ),
+                "a post-dispatch modifier failure must be structural: {error}"
+            );
+            assert!(error.to_string().contains("injected modifier_add failure"));
+
+            let receiver_modifiers = receiver.modifiers(py)?.iter(py)?;
+            assert_eq!(receiver_modifiers.len(), 1);
+            assert_eq!(
+                rna_pointer(receiver_modifiers[0].bind(py).as_any())?,
+                receiver_pointer
+            );
+            let foreign_modifiers = foreign.modifiers(py)?.iter(py)?;
+            assert_eq!(foreign_modifiers.len(), 1);
+            assert_eq!(
+                rna_pointer(foreign_modifiers[0].bind(py).as_any())?,
+                foreign_pointer
+            );
+            Ok(())
+        })
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run alone (one process per test) inside the bpy container"]
+    fn malformed_modifier_add_deltas_are_structural_and_do_not_clean_collateral() -> BlResult<()> {
+        Python::initialize();
+        Python::attach(|py| -> BlResult<()> {
+            let session = BlenderSession::from_attached(py)?;
+            let _blend = BlendProject::empty(&session)?;
+            let access = session.access(py)?;
+
+            let mixed = Object::new_mesh(access, [0.0; 3], [0.0; 3])?;
+            let mixed_before = mixed.add_modifier(access, Modifier_type::Bevel)?;
+            let mixed_before_pointer = rna_pointer(mixed_before.bind(py).as_any())?;
+            let original_ops = install_modifier_add_mutator(py, "mixed")?;
+            let mixed_result = mixed.add_modifier(access, Modifier_type::Cast);
+            restore_ops(py, &original_ops)?;
+            let mixed_error = mixed_result.expect_err("mixed modifier delta must fail");
+            assert!(
+                matches!(mixed_error, BlError::PartialMutation { .. }),
+                "mixed modifier delta must be structural: {mixed_error}"
+            );
+            let mixed_after = modifier_pointers(&mixed, py)?;
+            assert_eq!(mixed_after.len(), 1);
+            assert_ne!(
+                mixed_after[0], mixed_before_pointer,
+                "the exact new modifier remains when the old one was also removed"
+            );
+
+            let reordered = Object::new_mesh(access, [3.0, 0.0, 0.0], [0.0; 3])?;
+            let reordered_before = reordered.add_modifier(access, Modifier_type::Bevel)?;
+            let reordered_before_pointer = rna_pointer(reordered_before.bind(py).as_any())?;
+            let original_ops = install_modifier_add_mutator(py, "reorder")?;
+            let reordered_result = reordered.add_modifier(access, Modifier_type::Cast);
+            restore_ops(py, &original_ops)?;
+            let reordered_error = reordered_result.expect_err("reordered modifier delta must fail");
+            assert!(
+                matches!(reordered_error, BlError::PartialMutation { .. }),
+                "reordered modifier delta must be structural: {reordered_error}"
+            );
+            let reordered_after = modifier_pointers(&reordered, py)?;
+            assert_eq!(reordered_after.len(), 2);
+            assert_eq!(reordered_after[1], reordered_before_pointer);
+            assert_ne!(
+                reordered_after[0], reordered_before_pointer,
+                "the exact new modifier remains when the old order changed"
+            );
+
+            let wrong_type = Object::new_mesh(access, [6.0, 0.0, 0.0], [0.0; 3])?;
+            let wrong_type_before = wrong_type.add_modifier(access, Modifier_type::Bevel)?;
+            let wrong_type_before_pointer = rna_pointer(wrong_type_before.bind(py).as_any())?;
+            let original_ops = install_modifier_add_mutator(py, "wrong_type")?;
+            let wrong_type_result = wrong_type.add_modifier(access, Modifier_type::Cast);
+            restore_ops(py, &original_ops)?;
+            let wrong_type_error =
+                wrong_type_result.expect_err("wrong modifier type readback must fail");
+            assert!(
+                matches!(wrong_type_error, BlError::PartialMutation { .. }),
+                "wrong modifier type must be structural: {wrong_type_error}"
+            );
+            assert!(
+                wrong_type_error.to_string().contains("unexpected RNA type"),
+                "wrong type diagnostic should identify the readback mismatch: {wrong_type_error}"
+            );
+            assert_eq!(
+                modifier_pointers(&wrong_type, py)?,
+                vec![wrong_type_before_pointer]
+            );
+            Ok(())
+        })
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
+    fn overmutating_modifier_remove_is_partial_without_panic() -> BlResult<()> {
+        Python::initialize();
+        Python::attach(|py| -> BlResult<()> {
+            let session = BlenderSession::from_attached(py)?;
+            let _blend = BlendProject::empty(&session)?;
+            let access = session.access(py)?;
+            let object = Object::new_mesh(access, [0.0; 3], [0.0; 3])?;
+            let first = object.add_modifier(access, Modifier_type::Bevel)?;
+            let second = object.add_modifier(access, Modifier_type::Cast)?;
+            let first_pointer = rna_pointer(first.bind(py).as_any())?;
+            let second_pointer = rna_pointer(second.bind(py).as_any())?;
+
+            let original_ops = install_overmutating_modifier_remove_ops(py)?;
+            let result = catch_unwind(AssertUnwindSafe(|| object.remove_modifier(access, &second)));
+            restore_ops(py, &original_ops)?;
+            let result = result.expect("overmutating modifier removal must not panic");
+            let error = result.expect_err("overmutating modifier removal must fail");
+            assert!(
+                matches!(
+                    &error,
+                    BlError::PartialMutation { .. } | BlError::PrimaryAndCleanup { .. }
+                ),
+                "overmutating modifier removal must be structural: {error}"
+            );
+            assert!(
+                error
+                    .to_string()
+                    .contains("unexpected ordered RNA identity"),
+                "overmutation diagnostic should identify the unexpected stack: {error}"
+            );
+            assert_eq!(
+                modifier_pointers(&object, py)?,
+                Vec::<usize>::new(),
+                "the injected operator removed both modifiers; no panic may hide the partial outcome"
+            );
+            assert_ne!(first_pointer, second_pointer);
+            Ok(())
+        })
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run alone (one process per test) inside the bpy container"]
     fn modifier_subtype_batch2() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
@@ -589,6 +936,24 @@ mod tests {
                 .objects(py)?
                 .bind(py)
                 .setattr(intern!(py, "active"), other.bind(py))?;
+
+            let rejected_mode = receiver.set_mode(access, Object_mode::Pose);
+            assert!(rejected_mode.is_err(), "a mesh cannot enter Pose mode");
+            let active_after_rejection =
+                bpy::context_manifest::active_object(py)?.ok_or_else(|| {
+                    BlError::ValueError(
+                        "active object was lost after rejected mode operation".to_owned(),
+                    )
+                })?;
+            assert!(active_after_rejection.bind(py).is(other.bind(py).as_any()));
+            let selected_after_rejection = bpy::context_manifest::selected_objects(py)?;
+            assert_eq!(selected_after_rejection.len(), 2);
+            assert!(selected_after_rejection
+                .iter()
+                .any(|object| object.bind(py).is(receiver.bind(py).as_any())));
+            assert!(selected_after_rejection
+                .iter()
+                .any(|object| object.bind(py).is(other.bind(py).as_any())));
 
             receiver.set_mode(access, Object_mode::Edit)?;
             let receiver_mode: String =

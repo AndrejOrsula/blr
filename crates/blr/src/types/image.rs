@@ -70,6 +70,54 @@ pub trait ImageExt: Sized {
     fn resize(&self, access: SessionAccess<'_, '_>, width: u32, height: u32) -> Result<()>;
 }
 
+/// Measurement seam for the `BLR-PERF-01` write path.
+///
+/// Compiled only under `--cfg blr_perf_probe`. Image pixels are the largest bulk write the crate
+/// performs, so this is where the `foreach_set` argument shape is cheapest to compare honestly.
+#[cfg(blr_perf_probe)]
+#[doc(hidden)]
+pub mod perf_probe {
+    use super::{BlError, Image, ImageExt, Result, SessionAccess};
+    use blr_sys::PyObjectBase;
+    use pyo3::intern;
+    use pyo3::prelude::*;
+
+    /// The production write, reached through its real entry point.
+    pub fn production_write_pixels(
+        image: &Image,
+        access: SessionAccess<'_, '_>,
+        pixels: &[f32],
+    ) -> Result<()> {
+        image.write_pixels(access, pixels)
+    }
+
+    /// Candidate: hand `foreach_set` a native `array.array` instead of a Python list.
+    ///
+    /// The length precondition and error text are the production ones; only the argument shape
+    /// differs, so a measured difference is attributable to that shape alone.
+    /// The list-argument shape production used before the 2026-09-03 baseline replaced it.
+    ///
+    /// The length precondition and error text are the production ones; only the argument shape
+    /// differs, so a measured difference is attributable to that shape alone.
+    pub fn prior_list_write_pixels(
+        image: &Image,
+        access: SessionAccess<'_, '_>,
+        pixels: &[f32],
+    ) -> Result<()> {
+        let py = access.raw_python();
+        let pixel_array = image.bind(py).getattr(intern!(py, "pixels"))?;
+        let expected = pixel_array.len()?;
+        if pixels.len() != expected {
+            return Err(BlError::ValueError(format!(
+                "expected {expected} pixel value(s) (width*height*channels), got {}",
+                pixels.len()
+            )));
+        }
+        pixel_array.call_method1(intern!(py, "foreach_set"), (pixels,))?;
+        Ok(())
+    }
+}
+
 impl ImageExt for Image {
     fn new(access: SessionAccess<'_, '_>, name: &str, width: u32, height: u32) -> Result<Image> {
         let py = access.raw_python();
@@ -135,7 +183,8 @@ impl ImageExt for Image {
                 pixels.len()
             )));
         }
-        pixel_array.call_method1(intern!(py, "foreach_set"), (pixels,))?;
+        let values = crate::utils::pyx::native_f32_array(py, pixels)?;
+        pixel_array.call_method1(intern!(py, "foreach_set"), (values,))?;
         Ok(())
     }
 

@@ -54,8 +54,37 @@ use blr_sys::PyObjectBase;
 use pyo3::{intern, prelude::*, types::PyDict};
 
 use crate::runtime::SessionAccess;
-use crate::utils::pyx::flatten;
+use crate::utils::transaction::RollbackRunner;
+use crate::utils::{
+    pyx::{flatten, foreach_get_f32, rna_pointer},
+    transaction,
+};
 use crate::{error::BlError, result::Result};
+
+/// Blender stores attribute and UV floating-point components as 32-bit values. Accept the exact
+/// stored value and the small tolerance used by the schema-facing float tests, while rejecting
+/// non-finite values and silent normalization outside that tolerance.
+const F32_READBACK_TOLERANCE: f32 = 1.0e-6;
+
+enum ForeachReadback<'a> {
+    F32(&'a [f32]),
+    I32(&'a [i32]),
+    Bool(&'a [bool]),
+}
+
+/// Rejects non-finite components before a setter enters a transaction or accesses Blender. Blender
+/// may partially commit a `foreach_set` before reporting an error, so this check is intentionally
+/// performed on the caller-owned Rust slice first.
+fn validate_finite_components(what: &str, values: impl IntoIterator<Item = f32>) -> Result<()> {
+    for (index, value) in values.into_iter().enumerate() {
+        if !value.is_finite() {
+            return Err(BlError::ValueError(format!(
+                "{what} component {index} must be finite, got {value}"
+            )));
+        }
+    }
+    Ok(())
+}
 
 /// Number of elements in `domain` for this mesh (`mesh.attributes.domain_size(domain)`), e.g.
 /// vertices for `POINT`, loops for `CORNER`.
@@ -112,23 +141,35 @@ fn ensure_domain_len(
 /// `data_type`/`domain` match `data_type`/`domain`), otherwise creates it there. `group_attr` is
 /// `"attributes"` or `"color_attributes"`. Returns [`BlError::ValueError`] when an existing
 /// attribute of that name has a different type or domain (never clobbers).
-fn upsert_in_group(
+fn upsert_in_group<'py>(
     mesh: &Mesh,
-    py: Python,
+    py: Python<'py>,
     group_attr: &str,
     name: &str,
     data_type: Attribute_data_type,
     domain: Attribute_domain,
+    runner: &mut RollbackRunner<'py>,
 ) -> Result<Attribute> {
     let group = mesh.bind(py).getattr(group_attr)?;
     let existing = group.call_method1(intern!(py, "get"), (name,))?;
     if existing.is_none() {
-        Ok(group
-            .call_method1(
+        // Keep the raw return value until its exact inverse is registered. Extracting the
+        // generated `Attribute` wrapper is fallible, while the raw RNA handle is enough to
+        // remove this specific attribute if extraction or a later write fails.
+        let created = runner.non_restorable_step(|| {
+            let result = group.call_method1(
                 intern!(py, "new"),
                 (name, data_type.as_py_name(), domain.as_py_name()),
-            )?
-            .extract()?)
+            );
+            Ok(crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?)
+        })?;
+        let rollback_attribute = created.clone().unbind();
+        runner.register_rollback(move || {
+            let result = group.call_method1(intern!(py, "remove"), (rollback_attribute.bind(py),));
+            crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+            Ok(())
+        });
+        Ok(runner.non_restorable_step(|| Ok(created.extract()?))?)
     } else {
         let got_type: String = existing.getattr(intern!(py, "data_type"))?.extract()?;
         let got_domain: String = existing.getattr(intern!(py, "domain"))?.extract()?;
@@ -144,18 +185,644 @@ fn upsert_in_group(
     }
 }
 
-/// Writes `flat` into `attr.data` via the non-RNA `foreach_set(elem, flat)` Python method.
-fn write_foreach<'py, V>(attr: &Attribute, py: Python<'py>, elem: &str, flat: V) -> Result<()>
-where
-    V: IntoPyObject<'py>,
-{
-    attr.bind(py)
-        .getattr(intern!(py, "data"))?
-        .call_method1(intern!(py, "foreach_set"), (elem, flat))?;
+/// Blender's color-attribute collection supports only point and corner domains. Check this before
+/// `attributes.new` so a rejected domain cannot leave a newly-created collection member.
+fn ensure_color_domain(domain: Attribute_domain) -> Result<()> {
+    if matches!(domain, Attribute_domain::Point | Attribute_domain::Corner) {
+        Ok(())
+    } else {
+        Err(BlError::ValueError(format!(
+            "color attributes require POINT or CORNER domain, got {}",
+            domain.as_py_name()
+        )))
+    }
+}
+
+/// Reads an integer attribute component buffer through Blender's typed `foreach_get` API.
+fn foreach_get_i32<'py>(
+    data: &Bound<'py, PyAny>,
+    py: Python<'py>,
+    elem: &str,
+    len: usize,
+) -> Result<Vec<i32>> {
+    let buffer = py
+        .import(intern!(py, "array"))?
+        .call_method1(intern!(py, "array"), ("i", vec![0_i32; len]))?;
+    data.call_method1(intern!(py, "foreach_get"), (elem, &buffer))?;
+    Ok(buffer.extract()?)
+}
+
+/// Reads a boolean component buffer through Blender's typed `foreach_get` API.
+fn foreach_get_bool<'py>(
+    data: &Bound<'py, PyAny>,
+    py: Python<'py>,
+    elem: &str,
+    len: usize,
+) -> Result<Vec<bool>> {
+    // Byte-buffer plumbing, matching `foreach_get_f32`/`foreach_get_i32`: a Python list of `len`
+    // integers costs one object per element in each direction. `b` items are single signed bytes,
+    // so the raw buffer is already the value sequence.
+    let buffer = crate::utils::pyx::new_zeroed_i8_array(py, len)?;
+    data.call_method1(intern!(py, "foreach_get"), (elem, &buffer))?;
+    let raw: Vec<u8> = buffer.call_method0(intern!(py, "tobytes"))?.extract()?;
+    raw.into_iter()
+        .map(|byte| i8::from_ne_bytes([byte]))
+        .enumerate()
+        .map(|(index, value)| match value {
+            0 => Ok(false),
+            1 => Ok(true),
+            value => Err(BlError::ValueError(format!(
+                "{elem} boolean readback at index {index} returned {value}, expected 0 or 1"
+            ))),
+        })
+        .collect()
+}
+
+fn validate_readback_len(elem: &str, expected: usize, actual: usize) -> Result<()> {
+    if expected == actual {
+        Ok(())
+    } else {
+        Err(BlError::ValueError(format!(
+            "{elem} readback returned {actual} value(s), expected exactly {expected}"
+        )))
+    }
+}
+
+fn validate_f32_readback(elem: &str, expected: &[f32], actual: &[f32]) -> Result<()> {
+    validate_readback_len(elem, expected.len(), actual.len())?;
+    for (index, (&expected, &actual)) in expected.iter().zip(actual).enumerate() {
+        let matches = expected.is_finite()
+            && actual.is_finite()
+            && (expected == actual || (expected - actual).abs() <= F32_READBACK_TOLERANCE);
+        if !matches {
+            return Err(BlError::ValueError(format!(
+                "{elem} float readback mismatch at index {index}: expected {expected}, got {actual}"
+            )));
+        }
+    }
     Ok(())
 }
 
+fn validate_i32_readback(elem: &str, expected: &[i32], actual: &[i32]) -> Result<()> {
+    validate_readback_len(elem, expected.len(), actual.len())?;
+    for (index, (&expected, &actual)) in expected.iter().zip(actual).enumerate() {
+        if expected != actual {
+            return Err(BlError::ValueError(format!(
+                "{elem} integer readback mismatch at index {index}: expected {expected}, got {actual}"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn validate_bool_readback(elem: &str, expected: &[bool], actual: &[bool]) -> Result<()> {
+    validate_readback_len(elem, expected.len(), actual.len())?;
+    for (index, (&expected, &actual)) in expected.iter().zip(actual).enumerate() {
+        if expected != actual {
+            return Err(BlError::ValueError(format!(
+                "{elem} boolean readback mismatch at index {index}: expected {expected}, got {actual}"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn collection_index_by_pointer(
+    collection: &Bound<'_, PyAny>,
+    expected_pointer: usize,
+    what: &str,
+) -> Result<usize> {
+    for (index, item) in collection.try_iter()?.enumerate() {
+        let item = item?;
+        if rna_pointer(item.as_any())? == expected_pointer {
+            return Ok(index);
+        }
+    }
+    Err(BlError::ValueError(format!(
+        "{what} is not present in its collection"
+    )))
+}
+
+/// Writes `flat` into `attr.data` via the non-RNA `foreach_set(elem, flat)` Python method, then
+/// reads the same typed component buffer back. A write or readback error is returned to the caller
+/// so its surrounding [`RollbackRunner`] can classify it as a partial mutation and run any exact
+/// inverse for a newly-created attribute.
+fn write_foreach<'py, V>(
+    attr: &Attribute,
+    py: Python<'py>,
+    elem: &str,
+    flat: V,
+    readback: ForeachReadback<'_>,
+) -> Result<()>
+where
+    V: IntoPyObject<'py>,
+{
+    let data = attr.bind(py).getattr(intern!(py, "data"))?;
+    write_foreach_data(&data, py, elem, flat, readback)
+}
+
+fn write_foreach_data<'py, V>(
+    data: &Bound<'py, PyAny>,
+    py: Python<'py>,
+    elem: &str,
+    flat: V,
+    readback: ForeachReadback<'_>,
+) -> Result<()>
+where
+    V: IntoPyObject<'py>,
+{
+    let result = data.call_method1(intern!(py, "foreach_set"), (elem, flat));
+    crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+    match readback {
+        ForeachReadback::F32(expected) => {
+            let actual = foreach_get_f32(data, py, Some(elem), expected.len())?;
+            validate_f32_readback(elem, expected, &actual)
+        }
+        ForeachReadback::I32(expected) => {
+            let actual = foreach_get_i32(data, py, elem, expected.len())?;
+            validate_i32_readback(elem, expected, &actual)
+        }
+        ForeachReadback::Bool(expected) => {
+            let actual = foreach_get_bool(data, py, elem, expected.len())?;
+            validate_bool_readback(elem, expected, &actual)
+        }
+    }
+}
+
+/// Combines every cleanup error in execution order instead of stopping at the first failed
+/// restoration. The transaction runner preserves the returned diagnostic alongside the primary
+/// mutation error.
+fn combine_cleanup_errors(errors: Vec<BlError>) -> Option<BlError> {
+    errors
+        .into_iter()
+        .reduce(|primary, cleanup| BlError::PrimaryAndCleanup {
+            primary: Box::new(primary),
+            cleanup: Box::new(cleanup),
+        })
+}
+
+struct UvLayerSnapshot {
+    layer: Py<PyAny>,
+    active: bool,
+    active_render: bool,
+}
+
+struct UvStateSnapshot {
+    layers: Vec<UvLayerSnapshot>,
+    active: Option<Py<PyAny>>,
+    active_index: i64,
+    active_render: Option<Py<PyAny>>,
+    active_render_index: i64,
+}
+
+fn optional_pointer(value: &Bound<'_, PyAny>) -> Result<Option<usize>> {
+    if value.is_none() {
+        Ok(None)
+    } else {
+        Ok(Some(rna_pointer(value)?))
+    }
+}
+
+/// Registers the snapshot restore before the optional created-layer inverse. Rollback runs actions
+/// in reverse registration order, so a created UV layer is removed before prior active flags are
+/// restored.
+fn register_uv_restore<'a>(
+    runner: &mut RollbackRunner<'a>,
+    restore: impl FnOnce() -> Result<()> + 'a,
+) {
+    runner.register_rollback(restore);
+}
+
+fn register_uv_remove<'a>(
+    runner: &mut RollbackRunner<'a>,
+    remove: impl FnOnce() -> Result<()> + 'a,
+) {
+    runner.register_rollback(remove);
+}
+
+fn restore_uv_state(
+    py: Python<'_>,
+    uv_layers: &Bound<'_, PyAny>,
+    previous: UvStateSnapshot,
+) -> Result<()> {
+    let mut errors = Vec::new();
+    for layer in &previous.layers {
+        if let Err(error) = layer
+            .layer
+            .bind(py)
+            .setattr(intern!(py, "active"), layer.active)
+        {
+            errors.push(error.into());
+        }
+        if let Err(error) = layer
+            .layer
+            .bind(py)
+            .setattr(intern!(py, "active_render"), layer.active_render)
+        {
+            errors.push(error.into());
+        }
+    }
+
+    // Restore exact collection selections after the per-layer flags. These handles are from the
+    // pre-call collection and the created layer inverse has already run by this point.
+    let restore_active = match &previous.active {
+        Some(layer) => uv_layers.setattr(intern!(py, "active"), layer.bind(py)),
+        None => uv_layers.setattr(intern!(py, "active"), py.None()),
+    };
+    if let Err(error) = restore_active {
+        errors.push(error.into());
+    }
+    if let Err(error) = uv_layers.setattr(intern!(py, "active_index"), previous.active_index) {
+        errors.push(error.into());
+    }
+    let restore_active_render = match &previous.active_render {
+        Some(layer) => uv_layers.setattr(intern!(py, "active_render"), layer.bind(py)),
+        None => uv_layers.setattr(intern!(py, "active_render"), py.None()),
+    };
+    if let Err(error) = restore_active_render {
+        errors.push(error.into());
+    }
+    if let Err(error) = uv_layers.setattr(
+        intern!(py, "active_render_index"),
+        previous.active_render_index,
+    ) {
+        errors.push(error.into());
+    }
+
+    // Rollback itself is a fallible boundary. Verify the exact collection shape and identities so
+    // a successful-looking cleanup cannot hide a foreign or stale active handle.
+    let current_count = match uv_layers.len() {
+        Ok(count) => Some(count),
+        Err(error) => {
+            errors.push(error.into());
+            None
+        }
+    };
+    if current_count != Some(previous.layers.len()) {
+        errors.push(BlError::ValueError(format!(
+            "UV rollback restored {} layer(s), expected {}",
+            current_count.unwrap_or_default(),
+            previous.layers.len()
+        )));
+    }
+    let actual_active = match uv_layers.getattr(intern!(py, "active")) {
+        Ok(value) => match optional_pointer(value.as_any()) {
+            Ok(pointer) => pointer,
+            Err(error) => {
+                errors.push(error);
+                None
+            }
+        },
+        Err(error) => {
+            errors.push(error.into());
+            None
+        }
+    };
+    let expected_active = match &previous.active {
+        Some(layer) => match rna_pointer(layer.bind(py).as_any()) {
+            Ok(pointer) => Some(pointer),
+            Err(error) => {
+                errors.push(error);
+                None
+            }
+        },
+        None => None,
+    };
+    if actual_active != expected_active {
+        errors.push(BlError::ValueError(format!(
+            "UV rollback restored active identity {actual_active:?}, expected {expected_active:?}"
+        )));
+    }
+    let actual_active_render = match uv_layers.getattr(intern!(py, "active_render")) {
+        Ok(value) => match optional_pointer(value.as_any()) {
+            Ok(pointer) => pointer,
+            Err(error) => {
+                errors.push(error);
+                None
+            }
+        },
+        Err(error) => {
+            errors.push(error.into());
+            None
+        }
+    };
+    let expected_active_render = match &previous.active_render {
+        Some(layer) => match rna_pointer(layer.bind(py).as_any()) {
+            Ok(pointer) => Some(pointer),
+            Err(error) => {
+                errors.push(error);
+                None
+            }
+        },
+        None => None,
+    };
+    if actual_active_render != expected_active_render {
+        errors.push(BlError::ValueError(format!(
+            "UV rollback restored render identity {actual_active_render:?}, expected {expected_active_render:?}"
+        )));
+    }
+    let actual_active_render_index = match uv_layers.getattr(intern!(py, "active_render_index")) {
+        Ok(value) => match value.extract::<i64>() {
+            Ok(index) => Some(index),
+            Err(error) => {
+                errors.push(error.into());
+                None
+            }
+        },
+        Err(error) => {
+            errors.push(error.into());
+            None
+        }
+    };
+    if actual_active_render_index != Some(previous.active_render_index) {
+        errors.push(BlError::ValueError(format!(
+            "UV rollback restored active render index {actual_active_render_index:?}, expected {}",
+            previous.active_render_index
+        )));
+    }
+    let actual_active_index = match uv_layers.getattr(intern!(py, "active_index")) {
+        Ok(value) => match value.extract::<i64>() {
+            Ok(index) => Some(index),
+            Err(error) => {
+                errors.push(error.into());
+                None
+            }
+        },
+        Err(error) => {
+            errors.push(error.into());
+            None
+        }
+    };
+    if actual_active_index != Some(previous.active_index) {
+        errors.push(BlError::ValueError(format!(
+            "UV rollback restored active index {actual_active_index:?}, expected {}",
+            previous.active_index
+        )));
+    }
+
+    match uv_layers.try_iter() {
+        Ok(iter) => {
+            let mut current = Vec::new();
+            for item in iter {
+                match item {
+                    Ok(layer) => current.push(layer),
+                    Err(error) => errors.push(error.into()),
+                }
+            }
+            for (index, expected) in previous.layers.iter().enumerate() {
+                let Some(actual) = current.get(index) else {
+                    break;
+                };
+                match rna_pointer(actual.as_any()) {
+                    Ok(actual_pointer) => match rna_pointer(expected.layer.bind(py).as_any()) {
+                        Ok(expected_pointer) if actual_pointer != expected_pointer => errors.push(
+                            BlError::ValueError(format!(
+                                "UV rollback changed layer identity at index {index}: expected {expected_pointer}, got {actual_pointer}"
+                            )),
+                        ),
+                        Err(error) => errors.push(error),
+                        _ => {}
+                    },
+                    Err(error) => errors.push(error),
+                }
+                for (property, expected_value) in [
+                    ("active", expected.active),
+                    ("active_render", expected.active_render),
+                ] {
+                    match actual.getattr(property) {
+                        Ok(value) => match value.extract::<bool>() {
+                            Ok(actual_value) if actual_value != expected_value => errors.push(
+                                BlError::ValueError(format!(
+                                    "UV rollback restored {property}={actual_value} at index {index}, expected {expected_value}"
+                                )),
+                            ),
+                            Err(error) => errors.push(error.into()),
+                            _ => {}
+                        },
+                        Err(error) => errors.push(error.into()),
+                    }
+                }
+            }
+        }
+        Err(error) => errors.push(error.into()),
+    }
+
+    match combine_cleanup_errors(errors) {
+        Some(error) => Err(error),
+        None => Ok(()),
+    }
+}
+
+struct ColorLayerSnapshot {
+    pointer: usize,
+    name: String,
+    data_type: String,
+    domain: String,
+}
+
+struct ColorStateSnapshot {
+    layers: Vec<ColorLayerSnapshot>,
+    active: Option<Py<PyAny>>,
+    active_index: i64,
+    default_name: String,
+}
+
+fn snapshot_color_state(
+    py: Python<'_>,
+    color_attributes: &Bound<'_, PyAny>,
+) -> Result<ColorStateSnapshot> {
+    let mut layers = Vec::new();
+    for item in color_attributes.try_iter()? {
+        let item = item?;
+        layers.push(ColorLayerSnapshot {
+            pointer: rna_pointer(item.as_any())?,
+            name: item.getattr(intern!(py, "name"))?.extract()?,
+            data_type: item.getattr(intern!(py, "data_type"))?.extract()?,
+            domain: item.getattr(intern!(py, "domain"))?.extract()?,
+        });
+    }
+    let active = color_attributes.getattr(intern!(py, "active_color"))?;
+    let active = if active.is_none() {
+        None
+    } else {
+        Some(active.unbind())
+    };
+    let active_index = color_attributes
+        .getattr(intern!(py, "active_color_index"))?
+        .extract()?;
+    let default_name = color_attributes
+        .getattr(intern!(py, "default_color_name"))?
+        .extract()?;
+    Ok(ColorStateSnapshot {
+        layers,
+        active,
+        active_index,
+        default_name,
+    })
+}
+
+fn restore_color_state(
+    py: Python<'_>,
+    color_attributes: &Bound<'_, PyAny>,
+    previous: ColorStateSnapshot,
+) -> Result<()> {
+    let mut errors = Vec::new();
+    let restore_active = match &previous.active {
+        Some(active) => color_attributes.setattr(intern!(py, "active_color"), active.bind(py)),
+        None => color_attributes.setattr(intern!(py, "active_color"), py.None()),
+    };
+    if let Err(error) = restore_active {
+        errors.push(error.into());
+    }
+    if let Err(error) =
+        color_attributes.setattr(intern!(py, "active_color_index"), previous.active_index)
+    {
+        errors.push(error.into());
+    }
+    if let Err(error) = color_attributes.setattr(
+        intern!(py, "default_color_name"),
+        previous.default_name.as_str(),
+    ) {
+        errors.push(error.into());
+    }
+
+    match color_attributes.len() {
+        Ok(actual) if actual != previous.layers.len() => errors.push(BlError::ValueError(format!(
+            "color rollback restored {actual} attribute(s), expected {}",
+            previous.layers.len()
+        ))),
+        Ok(_) => {}
+        Err(error) => errors.push(error.into()),
+    }
+    let actual_active = match color_attributes.getattr(intern!(py, "active_color")) {
+        Ok(value) => match optional_pointer(value.as_any()) {
+            Ok(pointer) => pointer,
+            Err(error) => {
+                errors.push(error);
+                None
+            }
+        },
+        Err(error) => {
+            errors.push(error.into());
+            None
+        }
+    };
+    let expected_active = match &previous.active {
+        Some(active) => match rna_pointer(active.bind(py).as_any()) {
+            Ok(pointer) => Some(pointer),
+            Err(error) => {
+                errors.push(error);
+                None
+            }
+        },
+        None => None,
+    };
+    if actual_active != expected_active {
+        errors.push(BlError::ValueError(format!(
+            "color rollback restored active identity {actual_active:?}, expected {expected_active:?}"
+        )));
+    }
+    let actual_active_index = match color_attributes.getattr(intern!(py, "active_color_index")) {
+        Ok(value) => match value.extract::<i64>() {
+            Ok(index) => Some(index),
+            Err(error) => {
+                errors.push(error.into());
+                None
+            }
+        },
+        Err(error) => {
+            errors.push(error.into());
+            None
+        }
+    };
+    if actual_active_index != Some(previous.active_index) {
+        errors.push(BlError::ValueError(format!(
+            "color rollback restored active index {actual_active_index:?}, expected {}",
+            previous.active_index
+        )));
+    }
+    match color_attributes.getattr(intern!(py, "default_color_name")) {
+        Ok(value) => match value.extract::<String>() {
+            Ok(actual) if actual != previous.default_name => {
+                errors.push(BlError::ValueError(format!(
+                    "color rollback restored default color {actual:?}, expected {:?}",
+                    previous.default_name
+                )))
+            }
+            Ok(_) => {}
+            Err(error) => errors.push(error.into()),
+        },
+        Err(error) => errors.push(error.into()),
+    }
+
+    // Blender's color-attribute collection does not expose a lossless reorder operation. Verify
+    // every returned pointer and structural descriptor in its original position; if an operator
+    // introduced, removed, or reordered a collateral layer, report that uncertainty instead of
+    // claiming the rollback restored the caller's collection.
+    match color_attributes.try_iter() {
+        Ok(iter) => {
+            let mut current = Vec::new();
+            for item in iter {
+                match item {
+                    Ok(item) => current.push(item),
+                    Err(error) => errors.push(error.into()),
+                }
+            }
+            if current.len() != previous.layers.len() {
+                errors.push(BlError::ValueError(format!(
+                    "color rollback collection shape changed: expected {} layer(s), got {}",
+                    previous.layers.len(),
+                    current.len()
+                )));
+            }
+            for (index, expected) in previous.layers.iter().enumerate() {
+                let Some(actual) = current.get(index) else {
+                    break;
+                };
+                match rna_pointer(actual.as_any()) {
+                    Ok(actual_pointer) if actual_pointer != expected.pointer => {
+                        errors.push(BlError::ValueError(format!(
+                            "color rollback changed layer identity at index {}: expected {}, got {}",
+                            index, expected.pointer, actual_pointer
+                        )));
+                    }
+                    Err(error) => errors.push(error),
+                    Ok(_) => {}
+                }
+                for (property, expected_value) in [
+                    ("name", expected.name.as_str()),
+                    ("data_type", expected.data_type.as_str()),
+                    ("domain", expected.domain.as_str()),
+                ] {
+                    match actual.getattr(property) {
+                        Ok(value) => match value.extract::<String>() {
+                            Ok(actual_value) if actual_value != expected_value => {
+                                errors.push(BlError::ValueError(format!(
+                                    "color rollback changed {property} at index {index}: expected {expected_value:?}, got {actual_value:?}"
+                                )));
+                            }
+                            Err(error) => errors.push(error.into()),
+                            Ok(_) => {}
+                        },
+                        Err(error) => errors.push(error.into()),
+                    }
+                }
+            }
+        }
+        Err(error) => errors.push(error.into()),
+    }
+    match combine_cleanup_errors(errors) {
+        Some(error) => Err(error),
+        None => Ok(()),
+    }
+}
+
 /// Attribute-authoring ergonomics for the generated [`Mesh`] newtype.
+///
+/// Each bulk write is followed by a typed `foreach_get` readback. Integer and boolean values must
+/// match exactly; floating-point values accept Blender's 32-bit storage within the module's schema
+/// tolerance. A write or readback failure is reported as a structural mutation error when the
+/// attribute may already have changed.
 pub trait MeshAttributeExt: Sized {
     /// Adds an empty named attribute (default values) of `data_type` on `domain`
     /// (`mesh.attributes.new(name, type, domain)`), returning it.
@@ -174,7 +841,8 @@ pub trait MeshAttributeExt: Sized {
     /// Upserts a `FLOAT` attribute on `domain` and writes `values` (one float per element).
     ///
     /// A length that does not match the domain's element count returns [`BlError::ValueError`]
-    /// and leaves the mesh unchanged (no attribute is created).
+    /// and leaves the mesh unchanged (no attribute is created). A failed write/readback is
+    /// classified as [`BlError::PartialMutation`] when Blender may have committed the change.
     fn set_float_attribute(
         &self,
         access: SessionAccess<'_, '_>,
@@ -186,7 +854,8 @@ pub trait MeshAttributeExt: Sized {
     /// Upserts an `INT` attribute on `domain` and writes `values` (one int per element).
     ///
     /// A length that does not match the domain's element count returns [`BlError::ValueError`]
-    /// and leaves the mesh unchanged (no attribute is created).
+    /// and leaves the mesh unchanged (no attribute is created). A failed write/readback is
+    /// classified as [`BlError::PartialMutation`] when Blender may have committed the change.
     fn set_int_attribute(
         &self,
         access: SessionAccess<'_, '_>,
@@ -198,7 +867,8 @@ pub trait MeshAttributeExt: Sized {
     /// Upserts a `BOOLEAN` attribute on `domain` and writes `values` (one bool per element).
     ///
     /// A length that does not match the domain's element count returns [`BlError::ValueError`]
-    /// and leaves the mesh unchanged (no attribute is created).
+    /// and leaves the mesh unchanged (no attribute is created). A failed write/readback is
+    /// classified as [`BlError::PartialMutation`] when Blender may have committed the change.
     fn set_bool_attribute(
         &self,
         access: SessionAccess<'_, '_>,
@@ -210,7 +880,8 @@ pub trait MeshAttributeExt: Sized {
     /// Upserts a `FLOAT_VECTOR` attribute on `domain` and writes `values` (3 floats per element).
     ///
     /// A length that does not match the domain's element count returns [`BlError::ValueError`]
-    /// and leaves the mesh unchanged (no attribute is created).
+    /// and leaves the mesh unchanged (no attribute is created). A failed write/readback is
+    /// classified as [`BlError::PartialMutation`] when Blender may have committed the change.
     fn set_vector_attribute(
         &self,
         access: SessionAccess<'_, '_>,
@@ -221,10 +892,12 @@ pub trait MeshAttributeExt: Sized {
 
     /// Upserts a `FLOAT_COLOR` color attribute on `domain` (`POINT` or `CORNER`) via
     /// `mesh.color_attributes`, sets it as the active color, and writes `values` (RGBA, 4 floats
-    /// per element).
+    /// per element). Active-color identity and collection index are read back after the write.
     ///
     /// A length that does not match the domain's element count returns [`BlError::ValueError`]
     /// and leaves the mesh unchanged (no attribute is created and the active color is not moved).
+    /// If a later Blender operation fails, the prior active-color identity, exact default-color
+    /// name, and collection count are restored when Blender permits it.
     fn set_color_attribute(
         &self,
         access: SessionAccess<'_, '_>,
@@ -238,6 +911,8 @@ pub trait MeshAttributeExt: Sized {
     ///
     /// A length that does not match the loop count returns [`BlError::ValueError`] and leaves the
     /// mesh unchanged (no UV map is created and the active render UV is not moved).
+    /// If a later Blender operation fails, the prior display-active and active-render identities,
+    /// indices, per-layer flags, and collection count are restored when Blender permits it.
     fn set_uv_map(&self, access: SessionAccess<'_, '_>, name: &str, uvs: &[[f32; 2]])
         -> Result<()>;
 }
@@ -251,14 +926,24 @@ impl MeshAttributeExt for Mesh {
         domain: Attribute_domain,
     ) -> Result<Attribute> {
         let py = access.raw_python();
-        Ok(self
-            .bind(py)
-            .getattr(intern!(py, "attributes"))?
-            .call_method1(
-                intern!(py, "new"),
-                (name, data_type.as_py_name(), domain.as_py_name()),
-            )?
-            .extract()?)
+        let attributes = self.bind(py).getattr(intern!(py, "attributes"))?;
+        transaction::run("add mesh attribute", |runner| {
+            let created = runner.non_restorable_step(|| {
+                let result = attributes.call_method1(
+                    intern!(py, "new"),
+                    (name, data_type.as_py_name(), domain.as_py_name()),
+                );
+                Ok(crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?)
+            })?;
+            let rollback_attribute = created.clone().unbind();
+            runner.register_rollback(move || {
+                let result =
+                    attributes.call_method1(intern!(py, "remove"), (rollback_attribute.bind(py),));
+                crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+                Ok(())
+            });
+            runner.non_restorable_step(|| Ok(created.extract()?))
+        })
     }
 
     fn remove_attribute(&self, access: SessionAccess<'_, '_>, name: &str) -> Result<bool> {
@@ -267,10 +952,19 @@ impl MeshAttributeExt for Mesh {
         match group.get_by_key(py, name)? {
             None => Ok(false),
             Some(existing) => {
-                group
-                    .bind(py)
-                    .call_method1(intern!(py, "remove"), (existing.bind(py),))?;
-                Ok(true)
+                transaction::run("remove mesh attribute", |runner| {
+                    // Attribute removal has no cheap, lossless inverse (the prior element data
+                    // may be arbitrarily large). If Blender reports an error after this call has
+                    // started, preserve that uncertainty as structural PartialMutation.
+                    runner.non_restorable_step(|| {
+                        let result = group
+                            .bind(py)
+                            .call_method1(intern!(py, "remove"), (existing.bind(py),));
+                        crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+                        Ok(())
+                    })?;
+                    Ok(true)
+                })
             }
         }
     }
@@ -282,18 +976,30 @@ impl MeshAttributeExt for Mesh {
         domain: Attribute_domain,
         values: &[f32],
     ) -> Result<Attribute> {
+        validate_finite_components("float attribute", values.iter().copied())?;
         let py = access.raw_python();
         ensure_domain_len(self, py, domain, values.len(), 1)?;
-        let attr = upsert_in_group(
-            self,
-            py,
-            "attributes",
-            name,
-            Attribute_data_type::Float,
-            domain,
-        )?;
-        write_foreach(&attr, py, "value", values.to_vec())?;
-        Ok(attr)
+        transaction::run("set mesh float attribute", |runner| {
+            let attr = upsert_in_group(
+                self,
+                py,
+                "attributes",
+                name,
+                Attribute_data_type::Float,
+                domain,
+                runner,
+            )?;
+            runner.non_restorable_step(|| {
+                write_foreach(
+                    &attr,
+                    py,
+                    "value",
+                    crate::utils::pyx::native_f32_array(py, values)?,
+                    ForeachReadback::F32(values),
+                )
+            })?;
+            Ok(attr)
+        })
     }
 
     fn set_int_attribute(
@@ -305,16 +1011,27 @@ impl MeshAttributeExt for Mesh {
     ) -> Result<Attribute> {
         let py = access.raw_python();
         ensure_domain_len(self, py, domain, values.len(), 1)?;
-        let attr = upsert_in_group(
-            self,
-            py,
-            "attributes",
-            name,
-            Attribute_data_type::Int,
-            domain,
-        )?;
-        write_foreach(&attr, py, "value", values.to_vec())?;
-        Ok(attr)
+        transaction::run("set mesh int attribute", |runner| {
+            let attr = upsert_in_group(
+                self,
+                py,
+                "attributes",
+                name,
+                Attribute_data_type::Int,
+                domain,
+                runner,
+            )?;
+            runner.non_restorable_step(|| {
+                write_foreach(
+                    &attr,
+                    py,
+                    "value",
+                    values.to_vec(),
+                    ForeachReadback::I32(values),
+                )
+            })?;
+            Ok(attr)
+        })
     }
 
     fn set_bool_attribute(
@@ -326,16 +1043,27 @@ impl MeshAttributeExt for Mesh {
     ) -> Result<Attribute> {
         let py = access.raw_python();
         ensure_domain_len(self, py, domain, values.len(), 1)?;
-        let attr = upsert_in_group(
-            self,
-            py,
-            "attributes",
-            name,
-            Attribute_data_type::Boolean,
-            domain,
-        )?;
-        write_foreach(&attr, py, "value", values.to_vec())?;
-        Ok(attr)
+        transaction::run("set mesh boolean attribute", |runner| {
+            let attr = upsert_in_group(
+                self,
+                py,
+                "attributes",
+                name,
+                Attribute_data_type::Boolean,
+                domain,
+                runner,
+            )?;
+            runner.non_restorable_step(|| {
+                write_foreach(
+                    &attr,
+                    py,
+                    "value",
+                    values.to_vec(),
+                    ForeachReadback::Bool(values),
+                )
+            })?;
+            Ok(attr)
+        })
     }
 
     fn set_vector_attribute(
@@ -345,18 +1073,27 @@ impl MeshAttributeExt for Mesh {
         domain: Attribute_domain,
         values: &[[f32; 3]],
     ) -> Result<Attribute> {
+        validate_finite_components("vector attribute", values.iter().flatten().copied())?;
         let py = access.raw_python();
         ensure_domain_len(self, py, domain, values.len(), 3)?;
-        let attr = upsert_in_group(
-            self,
-            py,
-            "attributes",
-            name,
-            Attribute_data_type::FloatVector,
-            domain,
-        )?;
-        write_foreach(&attr, py, "vector", flatten(values))?;
-        Ok(attr)
+        transaction::run("set mesh vector attribute", |runner| {
+            let attr = upsert_in_group(
+                self,
+                py,
+                "attributes",
+                name,
+                Attribute_data_type::FloatVector,
+                domain,
+                runner,
+            )?;
+            let flat = flatten(values);
+            let expected = flat.clone();
+            runner.non_restorable_step(|| {
+                let flat = crate::utils::pyx::native_f32_array(py, &flat)?;
+                write_foreach(&attr, py, "vector", flat, ForeachReadback::F32(&expected))
+            })?;
+            Ok(attr)
+        })
     }
 
     fn set_color_attribute(
@@ -366,22 +1103,72 @@ impl MeshAttributeExt for Mesh {
         domain: Attribute_domain,
         values: &[[f32; 4]],
     ) -> Result<Attribute> {
+        validate_finite_components("color attribute", values.iter().flatten().copied())?;
         let py = access.raw_python();
+        ensure_color_domain(domain)?;
         ensure_domain_len(self, py, domain, values.len(), 4)?;
-        let attr = upsert_in_group(
-            self,
-            py,
-            "color_attributes",
-            name,
-            Attribute_data_type::FloatColor,
-            domain,
-        )?;
-        // Make it the active color (deterministic on both the create and reuse paths).
-        self.bind(py)
-            .getattr(intern!(py, "color_attributes"))?
-            .setattr(intern!(py, "active_color"), attr.bind(py))?;
-        write_foreach(&attr, py, "color", flatten(values))?;
-        Ok(attr)
+        let color_attributes = self.bind(py).getattr(intern!(py, "color_attributes"))?;
+        let previous = snapshot_color_state(py, &color_attributes)?;
+        transaction::run("set mesh color attribute", |runner| {
+            // Collection state is restored before the first mutating call, so a failed create is
+            // covered too. The created-attribute inverse is registered later and therefore runs
+            // first on rollback.
+            let rollback_color_attributes = color_attributes.clone();
+            runner.register_rollback(move || {
+                restore_color_state(py, &rollback_color_attributes, previous)
+            });
+
+            let attr = upsert_in_group(
+                self,
+                py,
+                "color_attributes",
+                name,
+                Attribute_data_type::FloatColor,
+                domain,
+                runner,
+            )?;
+            let expected_pointer =
+                runner.non_restorable_step(|| rna_pointer(attr.bind(py).as_any()))?;
+            let expected_index = runner.non_restorable_step(|| {
+                collection_index_by_pointer(&color_attributes, expected_pointer, "color attribute")
+            })?;
+
+            runner.non_restorable_step(|| {
+                let result = color_attributes.setattr(intern!(py, "active_color"), attr.bind(py));
+                crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+                Ok(())
+            })?;
+            let flat = flatten(values);
+            let expected = flat.clone();
+            runner.non_restorable_step(|| {
+                let flat = crate::utils::pyx::native_f32_array(py, &flat)?;
+                write_foreach(&attr, py, "color", flat, ForeachReadback::F32(&expected))
+            })?;
+            runner.non_restorable_step(|| {
+                let active = color_attributes.getattr(intern!(py, "active_color"))?;
+                let actual = optional_pointer(active.as_any())?;
+                let expected = rna_pointer(attr.bind(py).as_any())?;
+                if actual != Some(expected) {
+                    return Err(BlError::ValueError(
+                        "color attribute write did not retain the requested active identity"
+                            .to_owned(),
+                    ));
+                }
+                let actual_index: i64 = color_attributes
+                    .getattr(intern!(py, "active_color_index"))?
+                    .extract()?;
+                let expected_index = i64::try_from(expected_index).map_err(|_| {
+                    BlError::ValueError("color attribute index does not fit in i64".to_owned())
+                })?;
+                if actual_index != expected_index {
+                    return Err(BlError::ValueError(format!(
+                        "color attribute write did not retain the requested active index: expected {expected_index}, got {actual_index}"
+                    )));
+                }
+                Ok(())
+            })?;
+            Ok(attr)
+        })
     }
 
     fn set_uv_map(
@@ -390,25 +1177,732 @@ impl MeshAttributeExt for Mesh {
         name: &str,
         uvs: &[[f32; 2]],
     ) -> Result<()> {
+        validate_finite_components("UV map", uvs.iter().flatten().copied())?;
         let py = access.raw_python();
         ensure_domain_len(self, py, Attribute_domain::Corner, uvs.len(), 2)?;
         let uv_layers = self.bind(py).getattr(intern!(py, "uv_layers"))?;
         let existing = uv_layers.call_method1(intern!(py, "get"), (name,))?;
-        let layer = if existing.is_none() {
-            // Bypass positional `new`: Blender 5.2 made `name` keyword-only
-            // (`UVLoopLayers.new(name="UVMap", do_init=True)`), so the positional call raises
-            // `TypeError`.
-            let kwargs = PyDict::new(py);
-            kwargs.set_item(intern!(py, "name"), name)?;
-            uv_layers.call_method(intern!(py, "new"), (), Some(&kwargs))?
-        } else {
-            existing
+        // Blender's `MeshUVLoopLayer.active_render` setter changes the mesh's default-render
+        // pointer and therefore every layer's derived flag; it does not change the separate
+        // display-active UV pointer. Capture both collection pointers and every prior flag by
+        // exact RNA handle so a later assignment/write failure can restore the complete state,
+        // including a valid no-default pre-state.
+        let mut previous_layers = Vec::new();
+        for item in uv_layers.try_iter()? {
+            let layer = item?;
+            let active: bool = layer.getattr(intern!(py, "active"))?.extract()?;
+            let active_render: bool = layer.getattr(intern!(py, "active_render"))?.extract()?;
+            previous_layers.push(UvLayerSnapshot {
+                layer: layer.unbind(),
+                active,
+                active_render,
+            });
+        }
+        let previous_active = {
+            let active = uv_layers.getattr(intern!(py, "active"))?;
+            if active.is_none() {
+                None
+            } else {
+                Some(active.unbind())
+            }
         };
-        // Make it the active render UV (deterministic on both the create and reuse paths).
-        layer.setattr(intern!(py, "active_render"), true)?;
-        layer
-            .getattr(intern!(py, "data"))?
-            .call_method1(intern!(py, "foreach_set"), ("uv", flatten(uvs)))?;
-        Ok(())
+        let previous_active_index: i64 =
+            uv_layers.getattr(intern!(py, "active_index"))?.extract()?;
+        let previous_active_render = {
+            let active = uv_layers.getattr(intern!(py, "active_render"))?;
+            if active.is_none() {
+                None
+            } else {
+                Some(active.unbind())
+            }
+        };
+        let previous_active_render_index: i64 = uv_layers
+            .getattr(intern!(py, "active_render_index"))?
+            .extract()?;
+        let previous_count = previous_layers.len();
+        let creating = existing.is_none();
+
+        transaction::run("set mesh UV map", |runner| {
+            let rollback_state = UvStateSnapshot {
+                layers: previous_layers,
+                active: previous_active,
+                active_index: previous_active_index,
+                active_render: previous_active_render,
+                active_render_index: previous_active_render_index,
+            };
+            let rollback_layers = uv_layers.clone();
+            register_uv_restore(runner, move || {
+                restore_uv_state(py, &rollback_layers, rollback_state)
+            });
+
+            let layer = if existing.is_none() {
+                // Bypass positional `new`: Blender 5.2 made `name` keyword-only
+                // (`UVLoopLayers.new(name="UVMap", do_init=True)`), so the positional call raises
+                // `TypeError`.
+                let kwargs = PyDict::new(py);
+                kwargs.set_item(intern!(py, "name"), name)?;
+                let created = runner.non_restorable_step(|| {
+                    let result = uv_layers.call_method(intern!(py, "new"), (), Some(&kwargs));
+                    Ok(crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?)
+                })?;
+                let rollback_layer = created.clone().unbind();
+                let rollback_layers = uv_layers.clone();
+                // Register the inverse from the actual returned layer, not from `name` (which
+                // Blender is free to uniquify).
+                register_uv_remove(runner, move || {
+                    let result = rollback_layers
+                        .call_method1(intern!(py, "remove"), (rollback_layer.bind(py),));
+                    crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+                    Ok(())
+                });
+                created
+            } else {
+                existing.clone()
+            };
+
+            runner.non_restorable_step(|| {
+                let result = layer.setattr(intern!(py, "active_render"), true);
+                crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+                Ok(())
+            })?;
+            let flat = flatten(uvs);
+            let expected = flat.clone();
+            runner.non_restorable_step(|| {
+                let data = layer.getattr(intern!(py, "data"))?;
+                let flat = crate::utils::pyx::native_f32_array(py, &flat)?;
+                write_foreach_data(&data, py, "uv", flat, ForeachReadback::F32(&expected))
+            })?;
+            runner.non_restorable_step(|| {
+                let expected_count = previous_count + usize::from(creating);
+                let actual_count = uv_layers.len()?;
+                if actual_count != expected_count {
+                    return Err(BlError::ValueError(format!(
+                        "UV write changed the collection count to {actual_count}, expected {expected_count}"
+                    )));
+                }
+                let active_render = uv_layers.getattr(intern!(py, "active_render"))?;
+                let actual = optional_pointer(active_render.as_any())?;
+                let expected = rna_pointer(layer.as_any())?;
+                if actual != Some(expected) {
+                    return Err(BlError::ValueError(
+                        "UV write did not retain the requested active-render identity".to_owned(),
+                    ));
+                }
+                let active_render_flag: bool =
+                    layer.getattr(intern!(py, "active_render"))?.extract()?;
+                if !active_render_flag {
+                    return Err(BlError::ValueError(
+                        "UV write did not enable active_render on the requested layer".to_owned(),
+                    ));
+                }
+                let expected_render_index = collection_index_by_pointer(
+                    &uv_layers,
+                    expected,
+                    "requested active-render UV layer",
+                )?;
+                let actual_render_index: i64 = uv_layers
+                    .getattr(intern!(py, "active_render_index"))?
+                    .extract()?;
+                let expected_render_index = i64::try_from(expected_render_index).map_err(|_| {
+                    BlError::ValueError("UV active-render index does not fit in i64".to_owned())
+                })?;
+                if actual_render_index != expected_render_index {
+                    return Err(BlError::ValueError(format!(
+                        "UV write did not retain the requested active-render index: expected {expected_render_index}, got {actual_render_index}"
+                    )));
+                }
+                Ok(())
+            })?;
+            Ok(())
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{cell::RefCell, rc::Rc};
+
+    #[derive(Debug, Default, PartialEq, Eq)]
+    struct FakeUvState {
+        created: bool,
+        active: bool,
+        events: Vec<&'static str>,
+    }
+
+    fn fake_uv_plan(fail_at: Option<usize>) -> Result<Rc<RefCell<FakeUvState>>> {
+        let state = Rc::new(RefCell::new(FakeUvState::default()));
+        let attempts = Rc::new(RefCell::new(0_usize));
+        let step = |state: &Rc<RefCell<FakeUvState>>,
+                    attempts: &Rc<RefCell<usize>>,
+                    name: &'static str,
+                    mutate: fn(&mut FakeUvState)| {
+            let index = *attempts.borrow();
+            *attempts.borrow_mut() += 1;
+            let mut state = state.borrow_mut();
+            state.events.push(name);
+            mutate(&mut state);
+            if fail_at == Some(index) {
+                Err(BlError::ValueError(format!("fake UV step {name} failed")))
+            } else {
+                Ok(())
+            }
+        };
+
+        let result = transaction::run("fake UV map", |runner| {
+            let restore_state = Rc::clone(&state);
+            // The production helper registers this before creation. A newly-created layer's
+            // inverse is registered after the create returns, so reverse execution must remove
+            // the layer before restoring the prior active flags.
+            register_uv_restore(runner, move || {
+                let mut state = restore_state.borrow_mut();
+                state.events.push("restore");
+                state.active = false;
+                Ok(())
+            });
+
+            let create_state = Rc::clone(&state);
+            runner.non_restorable_step(|| {
+                step(&create_state, &attempts, "create", |state| {
+                    state.created = true
+                })
+            })?;
+            let remove_state = Rc::clone(&state);
+            register_uv_remove(runner, move || {
+                let mut state = remove_state.borrow_mut();
+                state.events.push("remove");
+                state.created = false;
+                Ok(())
+            });
+
+            let active_state = Rc::clone(&state);
+            runner.non_restorable_step(|| {
+                step(&active_state, &attempts, "active", |state| {
+                    state.active = true
+                })
+            })?;
+            let write_state = Rc::clone(&state);
+            runner.non_restorable_step(|| step(&write_state, &attempts, "write", |_| {}))?;
+            Ok(())
+        });
+
+        if fail_at.is_some() {
+            assert!(result.is_err());
+        } else {
+            result?;
+        }
+        Ok(state)
+    }
+
+    #[test]
+    fn uv_rollback_removes_created_layer_before_restoring_flags_at_each_later_failure() {
+        for fail_at in 0..=2 {
+            let state = fake_uv_plan(Some(fail_at)).expect("fake plan returns state");
+            let state = state.borrow();
+            match fail_at {
+                0 => {
+                    assert_eq!(state.events, ["create", "restore"]);
+                    assert!(
+                        state.created,
+                        "failed creation has no exact returned inverse"
+                    );
+                }
+                1 => {
+                    assert_eq!(state.events, ["create", "active", "remove", "restore"]);
+                    assert!(!state.created);
+                    assert!(!state.active);
+                }
+                2 => {
+                    assert_eq!(
+                        state.events,
+                        ["create", "active", "write", "remove", "restore"]
+                    );
+                    assert!(!state.created);
+                    assert!(!state.active);
+                }
+                _ => unreachable!(),
+            }
+        }
+    }
+
+    #[test]
+    fn uv_cleanup_aggregation_retains_every_restore_error() {
+        let error = combine_cleanup_errors(vec![
+            BlError::ValueError("first restore failed".to_owned()),
+            BlError::ValueError("second restore failed".to_owned()),
+        ])
+        .expect("two cleanup errors must combine");
+        let rendered = error.to_string();
+        assert!(rendered.contains("first restore failed"));
+        assert!(rendered.contains("second restore failed"));
+    }
+
+    #[test]
+    fn uv_restore_recovers_display_identity_index_and_render_flags_after_removal() -> Result<()> {
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            let module = pyo3::types::PyModule::from_code(
+                py,
+                c"class Layer:\n    def __init__(self, token, active=False, active_render=False):\n        self.token = token\n        self.active = active\n        self.active_render = active_render\n    def as_pointer(self):\n        return self.token\n\nclass Layers:\n    def __init__(self, items):\n        self.items = items\n        self.active = items[0] if items else None\n        self.active_index = 0\n        self.active_render = items[0] if items else None\n        self.active_render_index = 0\n    def __iter__(self):\n        return iter(self.items)\n    def __len__(self):\n        return len(self.items)\n",
+                c"uv_restore_state_test.py",
+                c"uv_restore_state_test",
+            )?;
+            let uv_layer_class = module.getattr(intern!(py, "Layer"))?;
+            let first = uv_layer_class.call1((11_u64, false, true))?;
+            let second = uv_layer_class.call1((22_u64, true, false))?;
+            let uv_collection_class = module.getattr(intern!(py, "Layers"))?;
+            let layers = uv_collection_class.call1(([first.clone(), second.clone()],))?;
+
+            // Model the post-remove state: the newly-created layer is already gone, while the
+            // two pre-existing layers retain their exact RNA identities.
+            let snapshot = UvStateSnapshot {
+                layers: vec![
+                    UvLayerSnapshot {
+                        layer: first.clone().unbind(),
+                        active: false,
+                        active_render: true,
+                    },
+                    UvLayerSnapshot {
+                        layer: second.clone().unbind(),
+                        active: true,
+                        active_render: false,
+                    },
+                ],
+                active: Some(second.clone().unbind()),
+                active_index: 1,
+                active_render: Some(first.clone().unbind()),
+                active_render_index: 0,
+            };
+            layers.setattr(intern!(py, "active"), first.clone())?;
+            layers.setattr(intern!(py, "active_index"), 0_i64)?;
+            layers.setattr(intern!(py, "active_render"), second.clone())?;
+            layers.setattr(intern!(py, "active_render_index"), 1_i64)?;
+            first.setattr(intern!(py, "active"), true)?;
+            first.setattr(intern!(py, "active_render"), false)?;
+            second.setattr(intern!(py, "active"), false)?;
+            second.setattr(intern!(py, "active_render"), true)?;
+
+            restore_uv_state(py, &layers, snapshot)?;
+
+            assert_eq!(layers.len()?, 2);
+            assert_eq!(
+                layers
+                    .getattr(intern!(py, "active_index"))?
+                    .extract::<i64>()?,
+                1
+            );
+            assert_eq!(
+                rna_pointer(layers.getattr(intern!(py, "active"))?.as_any())?,
+                22
+            );
+            assert_eq!(
+                rna_pointer(layers.getattr(intern!(py, "active_render"))?.as_any())?,
+                11
+            );
+            assert_eq!(
+                layers
+                    .getattr(intern!(py, "active_render_index"))?
+                    .extract::<i64>()?,
+                0
+            );
+            assert!(!first.getattr(intern!(py, "active"))?.extract::<bool>()?);
+            assert!(first
+                .getattr(intern!(py, "active_render"))?
+                .extract::<bool>()?);
+            assert!(second.getattr(intern!(py, "active"))?.extract::<bool>()?);
+            assert!(!second
+                .getattr(intern!(py, "active_render"))?
+                .extract::<bool>()?);
+            Ok(())
+        })
+    }
+
+    #[derive(Debug, Default, PartialEq, Eq)]
+    struct FakeAttributeState {
+        generic: Vec<(usize, String)>,
+        colors: Vec<(usize, String)>,
+        active_color: Option<usize>,
+        default_color_name: String,
+        next: usize,
+        step: usize,
+        fail_at: usize,
+        events: Vec<&'static str>,
+    }
+
+    fn fake_attribute_step(
+        state: &Rc<RefCell<FakeAttributeState>>,
+        name: &'static str,
+        mutate: impl FnOnce(&mut FakeAttributeState),
+    ) -> Result<()> {
+        let mut state = state.borrow_mut();
+        let step = state.step;
+        state.step += 1;
+        state.events.push(name);
+        mutate(&mut state);
+        if step == state.fail_at {
+            Err(BlError::ValueError(format!(
+                "fake attribute step {name} failed"
+            )))
+        } else {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn generic_attribute_failure_removes_exact_uniquified_identity() {
+        for fail_at in 0..=2 {
+            let state = Rc::new(RefCell::new(FakeAttributeState {
+                generic: vec![(10, "Attr".to_owned())],
+                next: 20,
+                fail_at,
+                ..FakeAttributeState::default()
+            }));
+            let result = transaction::run("fake generic attribute", |runner| {
+                let create_state = Rc::clone(&state);
+                let created = runner.non_restorable_step(|| {
+                    fake_attribute_step(&create_state, "create", |state| {
+                        let id = state.next;
+                        state.next += 1;
+                        state.generic.push((id, "Attr.001".to_owned()));
+                    })?;
+                    Ok(20_usize)
+                })?;
+                let remove_state = Rc::clone(&state);
+                runner.register_rollback(move || {
+                    let mut state = remove_state.borrow_mut();
+                    state.events.push("remove");
+                    state.generic.retain(|(id, _)| *id != created);
+                    Ok(())
+                });
+                let extract_state = Rc::clone(&state);
+                runner.non_restorable_step(|| {
+                    fake_attribute_step(&extract_state, "extract", |_| {})
+                })?;
+                let write_state = Rc::clone(&state);
+                runner
+                    .non_restorable_step(|| fake_attribute_step(&write_state, "write", |_| {}))?;
+                Ok(created)
+            });
+            let error = result.expect_err("injected generic failure must fail");
+            assert!(matches!(error, BlError::PartialMutation { .. }));
+            let state = state.borrow();
+            if fail_at == 0 {
+                assert_eq!(
+                    state.generic,
+                    [(10, "Attr".to_owned()), (20, "Attr.001".to_owned())]
+                );
+                assert_eq!(state.events, ["create"]);
+            } else {
+                assert_eq!(state.generic, [(10, "Attr".to_owned())]);
+                assert_eq!(state.events.last(), Some(&"remove"));
+            }
+        }
+    }
+
+    #[test]
+    fn color_attribute_failure_restores_active_identity_and_empty_default() {
+        let state = Rc::new(RefCell::new(FakeAttributeState {
+            colors: vec![(30, "Old".to_owned())],
+            active_color: Some(30),
+            next: 40,
+            fail_at: 2,
+            ..FakeAttributeState::default()
+        }));
+        let previous_active = state.borrow().active_color;
+        let previous_default = state.borrow().default_color_name.clone();
+        let result = transaction::run("fake color attribute", |runner| {
+            let restore_state = Rc::clone(&state);
+            let restore_default = previous_default.clone();
+            runner.register_rollback(move || {
+                let mut state = restore_state.borrow_mut();
+                state.events.push("restore");
+                state.active_color = previous_active;
+                state.default_color_name = restore_default;
+                Ok(())
+            });
+            let create_state = Rc::clone(&state);
+            let created = runner.non_restorable_step(|| {
+                fake_attribute_step(&create_state, "create", |state| {
+                    let id = state.next;
+                    state.next += 1;
+                    state.colors.push((id, "Col.001".to_owned()));
+                })?;
+                Ok(40_usize)
+            })?;
+            let remove_state = Rc::clone(&state);
+            runner.register_rollback(move || {
+                let mut state = remove_state.borrow_mut();
+                state.events.push("remove");
+                state.colors.retain(|(id, _)| *id != created);
+                Ok(())
+            });
+            let active_state = Rc::clone(&state);
+            runner.non_restorable_step(|| {
+                fake_attribute_step(&active_state, "active", |state| {
+                    state.active_color = Some(created)
+                })
+            })?;
+            let write_state = Rc::clone(&state);
+            runner.non_restorable_step(|| fake_attribute_step(&write_state, "write", |_| {}))?;
+            Ok(created)
+        });
+        let error = result.expect_err("injected color write failure must fail");
+        assert!(matches!(error, BlError::PartialMutation { .. }));
+        let state = state.borrow();
+        assert_eq!(state.colors, [(30, "Old".to_owned())]);
+        assert_eq!(state.active_color, Some(30));
+        assert_eq!(state.default_color_name, "");
+        assert_eq!(
+            state.events,
+            ["create", "active", "write", "remove", "restore"]
+        );
+    }
+
+    #[test]
+    fn color_restore_recovers_active_identity_and_empty_default_name() -> Result<()> {
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            let module = pyo3::types::PyModule::from_code(
+                py,
+                c"class Color:\n    def __init__(self, token, name):\n        self.token = token\n        self.name = name\n        self.data_type = 'FLOAT_COLOR'\n        self.domain = 'CORNER'\n    def as_pointer(self):\n        return self.token\n\nclass Colors:\n    def __init__(self, items):\n        self.items = items\n        self.active_color = items[0] if items else None\n        self.active_color_index = 0 if items else -1\n        self.default_color_name = ''\n    def __iter__(self):\n        return iter(self.items)\n    def __len__(self):\n        return len(self.items)\n",
+                c"color_restore_state_test.py",
+                c"color_restore_state_test",
+            )?;
+            let color_class = module.getattr(intern!(py, "Color"))?;
+            let first = color_class.call1((31_u64, "first"))?;
+            let second = color_class.call1((42_u64, "second"))?;
+            let colors = module
+                .getattr(intern!(py, "Colors"))?
+                .call1(([first.clone(), second.clone()],))?;
+            let snapshot = snapshot_color_state(py, &colors)?;
+            colors.setattr(intern!(py, "active_color"), second.clone())?;
+            colors.setattr(intern!(py, "active_color_index"), 1_i64)?;
+            colors.setattr(intern!(py, "default_color_name"), "changed")?;
+            restore_color_state(py, &colors, snapshot)?;
+            assert_eq!(
+                rna_pointer(colors.getattr(intern!(py, "active_color"))?.as_any())?,
+                31
+            );
+            assert_eq!(
+                colors
+                    .getattr(intern!(py, "active_color_index"))?
+                    .extract::<i64>()?,
+                0
+            );
+            assert_eq!(
+                colors
+                    .getattr(intern!(py, "default_color_name"))?
+                    .extract::<String>()?,
+                ""
+            );
+
+            let order_snapshot = snapshot_color_state(py, &colors)?;
+            colors.setattr(intern!(py, "items"), [second, first.clone()])?;
+            let error = restore_color_state(py, &colors, order_snapshot)
+                .expect_err("collateral color-layer reorder must be reported");
+            assert!(error.to_string().contains("changed layer identity"));
+
+            let empty_colors = module
+                .getattr(intern!(py, "Colors"))?
+                .call1((Vec::<Py<PyAny>>::new(),))?;
+            let empty_snapshot = snapshot_color_state(py, &empty_colors)?;
+            empty_colors.setattr(intern!(py, "default_color_name"), "changed")?;
+            restore_color_state(py, &empty_colors, empty_snapshot)?;
+            assert!(empty_colors.getattr(intern!(py, "active_color"))?.is_none());
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn finite_attribute_preflight_rejects_every_float_family_before_mutation() {
+        let cases = [
+            ("float attribute", 1_usize),
+            ("vector attribute", 3_usize),
+            ("color attribute", 4_usize),
+            ("UV map", 2_usize),
+        ];
+        let mut mutation_count = 0_usize;
+        for (family, width) in cases {
+            for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+                let mut values = vec![0.25_f32; width * 2];
+                let bad_index = width + width / 2;
+                values[bad_index] = bad;
+                let before = mutation_count;
+                let result = (|| {
+                    validate_finite_components(family, values.iter().copied())?;
+                    mutation_count += 1;
+                    Ok::<(), BlError>(())
+                })();
+                assert!(
+                    matches!(result, Err(BlError::ValueError(message)) if message.contains(family)
+                        && message.contains("must be finite")),
+                    "{family} must reject {bad:?}"
+                );
+                assert_eq!(
+                    mutation_count, before,
+                    "{family} non-finite preflight must leave the mutation seam untouched"
+                );
+            }
+        }
+
+        validate_finite_components("finite", [0.0_f32, 1.0, -2.0]).expect("finite values pass");
+        mutation_count += 1;
+        assert_eq!(mutation_count, 1);
+    }
+
+    #[test]
+    fn uv_restore_attempts_every_layer_and_collection_error() -> Result<()> {
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            let module = pyo3::types::PyModule::from_code(
+                py,
+                c"class Failing:\n    def __init__(self, message):\n        object.__setattr__(self, '_message', message)\n    def __setattr__(self, key, value):\n        raise RuntimeError(self._message)\n",
+                c"uv_restore_test.py",
+                c"uv_restore_test",
+            )?;
+            let failing = module.getattr(intern!(py, "Failing"))?;
+            let first = failing.call1(("first layer restore failed",))?;
+            let second = failing.call1(("second layer restore failed",))?;
+            let collection = failing.call1(("collection restore failed",))?;
+            let error = restore_uv_state(
+                py,
+                &collection,
+                UvStateSnapshot {
+                    layers: vec![
+                        UvLayerSnapshot {
+                            layer: first.unbind(),
+                            active: false,
+                            active_render: false,
+                        },
+                        UvLayerSnapshot {
+                            layer: second.unbind(),
+                            active: false,
+                            active_render: false,
+                        },
+                    ],
+                    active: None,
+                    active_index: 0,
+                    active_render: None,
+                    active_render_index: 0,
+                },
+            )
+            .expect_err("all injected restoration calls must fail");
+            let rendered = error.to_string();
+            assert!(rendered.contains("first layer restore failed"));
+            assert!(rendered.contains("second layer restore failed"));
+            assert!(rendered.contains("collection restore failed"));
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn typed_foreach_readback_accepts_float_storage_and_exact_integer_values() -> Result<()> {
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            let module = pyo3::types::PyModule::from_code(
+                py,
+                c"class Data:
+    def __init__(self, values):
+        self.values = list(values)
+        self.mismatch = False
+    def foreach_set(self, _elem, values): self.values = list(values)
+    def foreach_get(self, _elem, out):
+        for index, value in enumerate(self.values):
+            out[index] = value + 2.0e-6 if self.mismatch else value
+",
+                c"foreach_readback_test.py",
+                c"foreach_readback_test",
+            )?;
+            let data_class = module.getattr(intern!(py, "Data"))?;
+
+            let float_data = data_class.call1(([0.0_f32, 0.0_f32],))?;
+            let expected_float = [0.25_f32, 0.75_f32];
+            write_foreach_data(
+                &float_data,
+                py,
+                "value",
+                expected_float.to_vec(),
+                ForeachReadback::F32(&expected_float),
+            )?;
+
+            let int_data = data_class.call1(([0_i32, 0_i32],))?;
+            let expected_int = [-4_i32, 9_i32];
+            write_foreach_data(
+                &int_data,
+                py,
+                "value",
+                expected_int.to_vec(),
+                ForeachReadback::I32(&expected_int),
+            )?;
+
+            let bool_data = data_class.call1(([false, false],))?;
+            let expected_bool = [true, false];
+            write_foreach_data(
+                &bool_data,
+                py,
+                "value",
+                expected_bool.to_vec(),
+                ForeachReadback::Bool(&expected_bool),
+            )?;
+
+            let mismatch_data = data_class.call1(([0.0_f32],))?;
+            mismatch_data.setattr(intern!(py, "mismatch"), true)?;
+            let mismatch_expected = [0.5_f32];
+            let restored = Rc::new(RefCell::new(false));
+            let restore = Rc::clone(&restored);
+            let result = transaction::run("fake attribute readback", |runner| {
+                runner.non_restorable_step(|| Ok(()))?;
+                runner.register_rollback(move || {
+                    *restore.borrow_mut() = true;
+                    Ok(())
+                });
+                runner.non_restorable_step(|| {
+                    write_foreach_data(
+                        &mismatch_data,
+                        py,
+                        "value",
+                        vec![0.5_f32],
+                        ForeachReadback::F32(&mismatch_expected),
+                    )
+                })?;
+                Ok(())
+            });
+            let error = result.expect_err("mismatched readback must fail");
+            assert!(matches!(error, BlError::PartialMutation { .. }));
+            assert!(
+                *restored.borrow(),
+                "readback failure must run the exact inverse"
+            );
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn foreach_readback_mismatch_is_partial_and_runs_exact_rollback() {
+        let restored = Rc::new(RefCell::new(false));
+        let result = transaction::run("fake attribute write", |runner| {
+            runner.non_restorable_step(|| Ok(()))?;
+            let rollback = Rc::clone(&restored);
+            runner.register_rollback(move || {
+                *rollback.borrow_mut() = true;
+                Ok(())
+            });
+            runner
+                .non_restorable_step(|| validate_f32_readback("value", &[0.5], &[0.5 + 2.0e-6]))?;
+            Ok(())
+        });
+        let error = result.expect_err("a silent foreach mismatch must fail");
+        assert!(matches!(error, BlError::PartialMutation { .. }));
+        assert!(*restored.borrow(), "readback failure must run the inverse");
+    }
+
+    #[test]
+    fn typed_attribute_readback_comparators_keep_exact_and_tolerant_boundaries() {
+        assert!(validate_f32_readback("value", &[0.5], &[0.5 + 0.5e-6]).is_ok());
+        assert!(validate_f32_readback("value", &[0.5], &[0.5 + 2.0e-6]).is_err());
+        assert!(validate_i32_readback("value", &[1, -2], &[1, -2]).is_ok());
+        assert!(validate_i32_readback("value", &[1], &[2]).is_err());
+        assert!(validate_bool_readback("value", &[true, false], &[true, false]).is_ok());
+        assert!(validate_bool_readback("value", &[true], &[false]).is_err());
     }
 }

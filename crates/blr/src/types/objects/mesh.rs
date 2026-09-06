@@ -2,14 +2,233 @@
 //!
 //! Property/method accessors come from the generated `MeshMethods`/`IDMethods` traits; only the
 //! workflow ergonomics survive here. `from_pydata` is a non-RNA Python convenience method (absent
-//! from `MeshMethods`), so it is reached via `getattr` + call.
+//! from `MeshMethods`), so it is reached via `getattr` + call. `from_data` explicitly clears the
+//! receiver's old geometry first because Blender's `from_pydata` appends to existing collections.
 use crate::runtime::SessionAccess;
-use crate::{bpy, error::BlError, result::Result, types::objects::object::ObjectExt};
+use crate::{
+    bpy,
+    error::BlError,
+    result::Result,
+    types::objects::object::ObjectExt,
+    utils::{pyx::rna_pointer, transaction},
+};
 use blr_sys::bpy::types::{
     BlendDataMethods, IDMethods, Mesh, Object, ObjectMethods, Object_mode, Object_type,
+    ViewLayerMethods,
 };
-use blr_sys::PyObjectBase;
-use pyo3::{intern, prelude::*};
+use blr_sys::{PyObjectBase, PyTypeMarker};
+use pyo3::{intern, prelude::*, types::PyDict};
+use std::collections::HashSet;
+
+/// Rejects mesh input facts that are completely knowable before entering Blender.
+///
+/// Only cheap structural checks with deterministic Rust semantics belong here: coordinate
+/// finiteness, conversion to Blender's finite `f32` coordinate storage, edge/face arity, index
+/// bounds, and face-simple-cycle uniqueness. Blender's `from_pydata` deliberately accepts topology
+/// that needs Blender-specific canonicalization and leaves duplicate edges/faces for
+/// `Mesh.validate` to repair. Those topology outcomes intentionally cross the mutation boundary
+/// and become [`BlError::PartialMutation`] when validation reports a repair.
+fn validate_mesh_input(
+    vertices: &[[f64; 3]],
+    edges: &[[usize; 2]],
+    faces: &[Vec<usize>],
+) -> Result<()> {
+    for (vertex_index, vertex) in vertices.iter().enumerate() {
+        for (coordinate_index, value) in vertex.iter().copied().enumerate() {
+            if !value.is_finite() {
+                return Err(BlError::ValueError(format!(
+                    "vertex {vertex_index} has non-finite coordinate {coordinate_index}"
+                )));
+            }
+            if !(value as f32).is_finite() {
+                return Err(BlError::ValueError(format!(
+                    "vertex {vertex_index} coordinate {coordinate_index} does not fit in finite Blender f32 storage"
+                )));
+            }
+        }
+    }
+
+    let vertex_count = vertices.len();
+    for (edge_index, [first, second]) in edges.iter().copied().enumerate() {
+        if first >= vertex_count {
+            return Err(BlError::ValueError(format!(
+                "edge {edge_index} references vertex index {first}, but mesh has {vertex_count} vertices"
+            )));
+        }
+        if second >= vertex_count {
+            return Err(BlError::ValueError(format!(
+                "edge {edge_index} references vertex index {second}, but mesh has {vertex_count} vertices"
+            )));
+        }
+        if first == second {
+            return Err(BlError::ValueError(format!(
+                "edge {edge_index} has identical endpoint index {first}"
+            )));
+        }
+    }
+
+    for (face_index, face) in faces.iter().enumerate() {
+        if face.len() < 3 {
+            return Err(BlError::ValueError(format!(
+                "face {face_index} has {} corner(s); faces require at least 3 corners",
+                face.len()
+            )));
+        }
+        let mut seen_vertex_indices = HashSet::with_capacity(face.len());
+        for (corner_index, &vertex_index) in face.iter().enumerate() {
+            if vertex_index >= vertex_count {
+                return Err(BlError::ValueError(format!(
+                    "face {face_index} corner {corner_index} references vertex index {vertex_index}, but mesh has {vertex_count} vertices"
+                )));
+            }
+            if !seen_vertex_indices.insert(vertex_index) {
+                return Err(BlError::ValueError(format!(
+                    "face {face_index} repeats vertex index {vertex_index} at corner {corner_index}; face corners must form a simple cycle"
+                )));
+            }
+        }
+    }
+
+    Ok(())
+}
+
+#[derive(Clone, Copy, Debug)]
+struct MeshReceiverFacts {
+    is_editable: bool,
+    is_library_indirect: bool,
+    has_shape_keys: bool,
+    has_animation_data: bool,
+}
+
+/// Rejects receiver state that `clear_geometry` cannot safely preserve.
+///
+/// `ID.is_editable` alone is not sufficient: Blender reports local library overrides as editable,
+/// even though `clear_geometry` may leave their override geometry incomplete. `library` and
+/// `override_library` are the authoritative RNA ownership markers for those cases. Shape-key and
+/// mesh animation data are also rejected because the geometry replacement invalidates their
+/// vertex-indexed state. All checks happen before the first irreversible call.
+fn preflight_mesh_receiver(
+    py: Python<'_>,
+    bound: &Bound<'_, PyAny>,
+    name: &str,
+    facts: MeshReceiverFacts,
+) -> Result<()> {
+    let library = bound.getattr(intern!(py, "library"))?;
+    let override_library = bound.getattr(intern!(py, "override_library"))?;
+
+    if !facts.is_editable {
+        let reason = if !library.is_none() || facts.is_library_indirect {
+            "linked and not editable"
+        } else {
+            "not editable"
+        };
+        return Err(BlError::ValueError(format!(
+            "Mesh '{name}' is {reason} (ID.is_editable is false)"
+        )));
+    }
+    if !override_library.is_none() {
+        return Err(BlError::ValueError(format!(
+            "Mesh '{name}' is a library override (ID.override_library is not None); from_data cannot safely replace its geometry"
+        )));
+    }
+    if !library.is_none() {
+        return Err(BlError::ValueError(format!(
+            "Mesh '{name}' is library-linked (ID.library is not None); from_data cannot safely replace its geometry"
+        )));
+    }
+    if facts.is_library_indirect {
+        return Err(BlError::ValueError(format!(
+            "Mesh '{name}' is indirectly linked (ID.is_library_indirect is true); from_data cannot safely replace its geometry"
+        )));
+    }
+    if facts.has_shape_keys {
+        return Err(BlError::ValueError(format!(
+            "Mesh '{name}' has shape-key data; from_data cannot safely replace geometry without invalidating shape keys"
+        )));
+    }
+    if facts.has_animation_data {
+        return Err(BlError::ValueError(format!(
+            "Mesh '{name}' has mesh animation data; from_data cannot safely replace geometry without invalidating animation"
+        )));
+    }
+    Ok(())
+}
+
+/// Runs the non-transactional Blender replacement/validation boundary for an already-bound mesh.
+///
+/// Kept separate from the generated `Mesh` wrapper so unit tests can exercise injected Python
+/// failures without mutating a real Blender datablock. Clearing the receiver and the two following
+/// calls are all irreversible: an exception may follow a partial write, so the runner reports
+/// structural `PartialMutation`.
+fn populate_mesh_from_data(
+    py: Python<'_>,
+    bound: &Bound<'_, PyAny>,
+    name: &str,
+    vertices: Vec<[f64; 3]>,
+    edges: Vec<[usize; 2]>,
+    faces: Vec<Vec<usize>>,
+) -> Result<()> {
+    // Blender's Mesh.from_pydata appends to vertices/edges/loops/polygons. Clear the borrowed
+    // receiver's geometry first; this preserves the data-block identity but can discard
+    // geometry-derived state. `from_pydata` is a non-RNA Python convenience method, hence the
+    // dynamic call.
+    transaction::run("populate mesh from data", |runner| {
+        runner.irreversible_step(|| {
+            bound
+                .call_method0(intern!(py, "clear_geometry"))
+                .map(|_| ())
+                .map_err(Into::into)
+        })?;
+
+        runner.irreversible_step(|| {
+            bound
+                .call_method1(intern!(py, "from_pydata"), (vertices, edges, faces))
+                .map(|_| ())
+                .map_err(Into::into)
+        })?;
+
+        let kwargs = PyDict::new(py);
+        kwargs.set_item(intern!(py, "verbose"), false)?;
+        kwargs.set_item(intern!(py, "clean_customdata"), true)?;
+        // Duplicate edges/faces remain Blender topology concerns, not cheap portable preflight
+        // facts. If Blender repairs one, `validate` returns `true` after mutation and the runner
+        // preserves that uncertainty as `PartialMutation`. Repeated face corners are rejected by
+        // `validate_mesh_input` before this boundary.
+        let had_invalid_geometry: bool = runner.irreversible_step(|| {
+            bound
+                .call_method(intern!(py, "validate"), (), Some(&kwargs))?
+                .extract()
+                .map_err(Into::into)
+        })?;
+        if had_invalid_geometry {
+            // The borrowed receiver is deliberately retained. It now contains Blender's
+            // repaired geometry, and deleting it would violate the caller's ownership.
+            return Err(BlError::ValueError(format!(
+                "Mesh '{name}' contained invalid geometry that Blender had to repair; the input was malformed and the borrowed receiver was left with Blender's repaired geometry"
+            )));
+        }
+        Ok(())
+    })
+}
+
+/// Runs receiver preflight before entering the irreversible replacement boundary.
+fn populate_mesh_from_data_with_preflight(
+    py: Python<'_>,
+    bound: &Bound<'_, PyAny>,
+    name: &str,
+    receiver_facts: MeshReceiverFacts,
+    vertices: Vec<[f64; 3]>,
+    edges: Vec<[usize; 2]>,
+    faces: Vec<Vec<usize>>,
+) -> Result<()> {
+    preflight_mesh_receiver(py, bound, name, receiver_facts)?;
+    // The first clear is the replacement boundary. Invalidate immediately after all preflight
+    // checks and before entering Blender, so a clear/from_pydata/validate exception cannot leave
+    // an evaluated temporary available for a stale read. Rejected receivers return above without
+    // touching unrelated reservations.
+    crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
+    populate_mesh_from_data(py, bound, name, vertices, edges, faces)
+}
 
 // Re-exported so callers get the generated RNA accessors (vertices, polygons, ...) in scope.
 pub use blr_sys::bpy::types::MeshMethods;
@@ -20,13 +239,30 @@ pub trait MeshExt: Sized {
     fn from_name(access: SessionAccess<'_, '_>, name: &str) -> Result<Mesh>;
     /// Returns the mesh data-block of the active object.
     fn from_active(access: SessionAccess<'_, '_>) -> Result<Mesh>;
-    /// Fills this mesh from raw vertex/edge/face data and validates it.
+    /// Replaces this existing mesh's geometry from raw vertex/edge/face data and validates it.
     ///
-    /// Consumes and returns `self`; mirrors bpy's `Mesh.from_pydata`, hence the `from_`
-    /// prefix on a method that takes `self`.
+    /// The receiver is borrowed because this is a mutator, not an ownership-taking constructor.
+    /// Existing vertices, edges, loops, polygons, and geometry-derived state such as UV layers,
+    /// attributes, and vertex-group weights are cleared before `from_pydata` runs; the borrowed
+    /// mesh data-block itself is never deleted or replaced. Library-linked, library-override,
+    /// shape-key, mesh-animation, and non-editable-ID receivers are rejected before Blender
+    /// mutation because this method cannot preserve those states across a replacement. Repeated
+    /// vertex indices in any face are also rejected before mutation because each face must be a
+    /// simple cycle. Other ID metadata is not replaced by this method. Blender mutation is
+    /// inherently non-transactional;
+    /// if `from_pydata` or `validate` fails, or if validation repairs malformed topology, the
+    /// error is [`BlError::PartialMutation`] and the receiver remains in whatever state Blender
+    /// reports after the uncertain call. A clear failure is also partial because Blender may have
+    /// cleared part of the old geometry; a clear that succeeds is an irreversible step, so every
+    /// later failure is structurally partial even if Blender reports no newly populated geometry.
+    /// Rejected input or receiver preflight leaves existing evaluated-mesh reservations usable.
+    /// Once the replacement boundary starts, every evaluated-mesh reservation is invalidated,
+    /// including when Blender reports an error after replacement may have started.
+    // `from_data` is the historical public name for this mutator; retain it while borrowing the
+    // receiver rather than renaming the API solely to satisfy this lint.
     #[allow(clippy::wrong_self_convention)]
     fn from_data(
-        self,
+        &self,
         access: SessionAccess<'_, '_>,
         name: &str,
         vertices: Vec<[f64; 3]>,
@@ -35,7 +271,9 @@ pub trait MeshExt: Sized {
     ) -> Result<Mesh>;
     /// Returns every mesh-type object that uses this mesh as its data block.
     fn parent_objects(&self, access: SessionAccess<'_, '_>) -> Result<Vec<Object>>;
-    /// Returns the first mesh-type object that uses this mesh as its data block, if any.
+    /// Returns the first current-view-layer-visible mesh-type object that uses this mesh as its
+    /// data block, if any. An object that exists only in `bpy.data.objects` is not a suitable
+    /// receiver for a mode operation.
     fn find_parent_object(&self, access: SessionAccess<'_, '_>) -> Result<Option<Object>>;
     /// Activates the parent object and switches it to edit mode.
     fn set_edit_mode(&self, access: SessionAccess<'_, '_>) -> Result<()>;
@@ -60,57 +298,49 @@ impl MeshExt for Mesh {
             .extract::<Mesh>()?)
     }
 
+    // Keep the implementation's lint suppression adjacent to the trait suppression: the
+    // `from_` prefix is retained for source compatibility with the mutator's historical name.
+    #[allow(clippy::wrong_self_convention)]
     fn from_data(
-        self,
+        &self,
         access: SessionAccess<'_, '_>,
         name: &str,
         vertices: Vec<[f64; 3]>,
         edges: Vec<[usize; 2]>,
         faces: Vec<Vec<usize>>,
     ) -> Result<Mesh> {
+        validate_mesh_input(&vertices, &edges, &faces)?;
+
         let py = access.raw_python();
         let bound = self.bind(py);
-        // `from_pydata` is a non-RNA Python convenience method, hence the dynamic call.
-        bound.call_method1(intern!(py, "from_pydata"), (vertices, edges, faces))?;
-        let had_invalid_geometry: bool = bound
-            .call_method1(intern!(py, "validate"), (false, true))?
-            .extract()?;
-        if had_invalid_geometry {
-            // `validate` returns true when it found and *repaired* invalid geometry (degenerate or
-            // duplicate faces, out-of-range indices, …). This constructor rejects malformed input;
-            // free the data-block we just created via `from_pydata` (best-effort dynamic
-            // `bpy.data.meshes.remove`) rather than orphaning it in `bpy.data.meshes`, and report
-            // accurately (the geometry was repairable, not unusable).
-            let discarded = py
-                .import(intern!(py, "bpy"))
-                .and_then(|b| b.getattr(intern!(py, "data")))
-                .and_then(|d| d.getattr(intern!(py, "meshes")))
-                .and_then(|m| m.call_method1(intern!(py, "remove"), (&bound,)));
-            return Err(BlError::ValueError(match discarded {
-                Ok(_) => format!(
-                    "Mesh '{name}' contained invalid geometry that Blender had to repair; the \
-                     input was malformed and the data-block has been discarded"
-                ),
-                // Report what actually happened: the data-block outlived the failed removal and is
-                // still reachable through `bpy.data.meshes`.
-                Err(error) => format!(
-                    "Mesh '{name}' contained invalid geometry that Blender had to repair; the \
-                     input was malformed, and the repaired data-block could not be removed from \
-                     `bpy.data.meshes`: {error}"
-                ),
-            }));
-        }
-        Ok(self)
+        let receiver_facts = MeshReceiverFacts {
+            is_editable: self.is_editable(py)?,
+            is_library_indirect: self.is_library_indirect(py)?,
+            has_shape_keys: self.shape_keys(py)?.is_some(),
+            has_animation_data: !self.animation_data(py)?.is_none(),
+        };
+        populate_mesh_from_data_with_preflight(
+            py,
+            bound,
+            name,
+            receiver_facts,
+            vertices,
+            edges,
+            faces,
+        )?;
+
+        Ok(self.clone_ref(py))
     }
 
     fn parent_objects(&self, access: SessionAccess<'_, '_>) -> Result<Vec<Object>> {
         let py = access.raw_python();
         let self_bound = self.bind(py);
+        let requested_pointer = rna_pointer(self_bound)?;
         let mut parents = Vec::new();
         for object in bpy::data(py)?.objects(py)?.iter(py)? {
             if matches!(object.r#type(py)?, Object_type::Mesh) {
                 let data = object.bind(py).getattr(intern!(py, "data"))?;
-                if data.is(self_bound) {
+                if rna_pointer(&data)? == requested_pointer {
                     parents.push(object);
                 }
             }
@@ -120,12 +350,19 @@ impl MeshExt for Mesh {
 
     fn find_parent_object(&self, access: SessionAccess<'_, '_>) -> Result<Option<Object>> {
         let py = access.raw_python();
-        let self_bound = self.bind(py);
-        for object in bpy::data(py)?.objects(py)?.iter(py)? {
-            if matches!(object.r#type(py)?, Object_type::Mesh) {
-                let data = object.bind(py).getattr(intern!(py, "data"))?;
-                if data.is(self_bound) {
-                    return Ok(Some(object));
+        let parents = self.parent_objects(access)?;
+        let Some(view_layer) = bpy::context::view_layer(py)? else {
+            return Ok(None);
+        };
+        let visible_objects = view_layer.objects(py)?;
+        // Search parents by RNA identity against the current view layer. This intentionally does
+        // not return the first bpy.data object: an earlier shared-mesh user may be unlinked or
+        // excluded while a later parent is the only valid mode receiver.
+        for parent in parents {
+            let parent_pointer = rna_pointer(parent.bind(py).as_any())?;
+            for visible in visible_objects.iter(py)? {
+                if rna_pointer(visible.bind(py).as_any())? == parent_pointer {
+                    return Ok(Some(parent));
                 }
             }
         }
@@ -136,13 +373,386 @@ impl MeshExt for Mesh {
         let py = access.raw_python();
         match self.find_parent_object(access)? {
             None => Err(BlError::ValueError(format!(
-                "Mesh '{}' has no parent object",
+                "Mesh '{}' has no current-view-layer-visible parent object",
                 self.name(py)?
             ))),
-            Some(object) => {
-                object.set_active(access)?;
-                object.set_mode(access, Object_mode::Edit)
+            Some(object) => object.set_mode(access, Object_mode::Edit),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        populate_mesh_from_data, populate_mesh_from_data_with_preflight, validate_mesh_input,
+        MeshReceiverFacts,
+    };
+    use crate::error::BlError;
+    use pyo3::{intern, prelude::*};
+
+    #[test]
+    fn mesh_input_validation_accepts_well_shaped_geometry() {
+        validate_mesh_input(
+            &[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            &[[0, 1]],
+            &[vec![0, 1, 2]],
+        )
+        .expect("valid mesh data");
+    }
+
+    #[test]
+    fn mesh_input_validation_rejects_out_of_range_indices_before_mutation() {
+        let edge = validate_mesh_input(&[[0.0, 0.0, 0.0]], &[[0, 1]], &[])
+            .expect_err("out-of-range edge must be rejected");
+        assert!(matches!(edge, BlError::ValueError(message) if message.contains("edge 0")));
+
+        let face = validate_mesh_input(&[[0.0, 0.0, 0.0]], &[], &[vec![0, 1, 0]])
+            .expect_err("out-of-range face must be rejected");
+        assert!(matches!(face, BlError::ValueError(message) if message.contains("face 0")));
+    }
+
+    #[test]
+    fn mesh_input_validation_rejects_invalid_shapes_before_mutation() {
+        let edge = validate_mesh_input(&[[0.0, 0.0, 0.0]], &[[0, 0]], &[])
+            .expect_err("zero-length edge must be rejected");
+        assert!(matches!(edge, BlError::ValueError(message) if message.contains("edge 0")));
+
+        let face = validate_mesh_input(&[[0.0, 0.0, 0.0]], &[], &[vec![0, 0]])
+            .expect_err("face with fewer than three corners must be rejected");
+        assert!(matches!(face, BlError::ValueError(message) if message.contains("face 0")));
+    }
+
+    #[test]
+    fn mesh_input_validation_rejects_non_finite_vertices_before_mutation() {
+        let error = validate_mesh_input(&[[f64::NAN, 0.0, 0.0]], &[], &[])
+            .expect_err("non-finite coordinates must be rejected");
+        assert!(matches!(error, BlError::ValueError(message) if message.contains("vertex 0")));
+    }
+
+    #[test]
+    fn mesh_input_validation_rejects_finite_coordinates_that_overflow_f32() {
+        let oversized = 1e308_f64;
+        assert!(oversized.is_finite());
+        let error = validate_mesh_input(&[[oversized, 0.0, 0.0]], &[], &[])
+            .expect_err("coordinates that overflow Blender f32 must be rejected");
+        assert!(matches!(error, BlError::ValueError(message) if message.contains("f32")));
+    }
+
+    #[test]
+    fn mesh_input_validation_leaves_duplicate_edges_and_faces_to_runtime_validation() {
+        validate_mesh_input(
+            &[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            &[[0, 1], [0, 1]],
+            &[vec![0, 1, 2], vec![0, 1, 2]],
+        )
+        .expect("duplicate topology is Blender-specific validation work");
+    }
+
+    #[test]
+    fn mesh_input_validation_rejects_repeated_face_vertex_indices() {
+        let adjacent = validate_mesh_input(
+            &[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            &[],
+            &[vec![0, 0, 1]],
+        )
+        .expect_err("adjacent repeated face corner must be rejected");
+        assert!(matches!(
+            adjacent,
+            BlError::ValueError(message)
+                if message == "face 0 repeats vertex index 0 at corner 1; face corners must form a simple cycle"
+        ));
+
+        let non_adjacent = validate_mesh_input(
+            &[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0]],
+            &[],
+            &[vec![0, 1, 2, 1]],
+        )
+        .expect_err("non-adjacent repeated face corner must be rejected");
+        assert!(matches!(
+            non_adjacent,
+            BlError::ValueError(message)
+                if message == "face 0 repeats vertex index 1 at corner 3; face corners must form a simple cycle"
+        ));
+
+        let repeated_closing_corner = validate_mesh_input(
+            &[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0]],
+            &[],
+            &[vec![0, 1, 2, 0]],
+        )
+        .expect_err("an explicit closing corner must be rejected");
+        assert!(matches!(
+            repeated_closing_corner,
+            BlError::ValueError(message)
+                if message == "face 0 repeats vertex index 0 at corner 3; face corners must form a simple cycle"
+        ));
+    }
+
+    #[test]
+    fn mesh_population_preserves_partial_errors_and_validation_keywords(
+    ) -> crate::result::Result<()> {
+        Python::initialize();
+        Python::attach(|py| -> crate::result::Result<()> {
+            let module = PyModule::from_code(
+                py,
+                c"class FakeMesh:
+    def __init__(self, mode):
+        self.mode = mode
+        self.clear_calls = 0
+        self.from_calls = 0
+        self.calls = []
+        self.validate_kwargs = None
+        self.is_editable = True
+        self.is_library_indirect = False
+        self.library = None
+        self.override_library = None
+        self.shape_keys = None
+        self.animation_data = None
+
+    def clear_geometry(self):
+        self.clear_calls += 1
+        self.calls.append('clear_geometry')
+        if self.mode == 'clear':
+            raise RuntimeError('injected clear_geometry failure')
+
+    def from_pydata(self, vertices, edges, faces):
+        self.from_calls += 1
+        self.calls.append('from_pydata')
+        if self.mode == 'from':
+            raise RuntimeError('injected from_pydata failure')
+
+    def validate(self, **kwargs):
+        self.calls.append('validate')
+        self.validate_kwargs = kwargs
+        if self.mode == 'validate':
+            raise RuntimeError('injected validate failure')
+        if self.mode == 'repair':
+            return True
+        return False
+",
+                c"mesh_receiver_unit_failures.py",
+                c"mesh_receiver_unit_failures",
+            )?;
+            let mesh_type = module.getattr(intern!(py, "FakeMesh"))?;
+            let vertices = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+            let edges = Vec::new();
+            let faces = vec![vec![0, 1, 2]];
+
+            let clear_mesh = mesh_type.call1(("clear",))?;
+            let error = populate_mesh_from_data(
+                py,
+                &clear_mesh,
+                "injected-clear",
+                vertices.clone(),
+                edges.clone(),
+                faces.clone(),
+            )
+            .expect_err("injected clear_geometry failure");
+            assert_partial_python_error(error, 0, "injected clear_geometry failure");
+            assert_eq!(
+                clear_mesh
+                    .getattr(intern!(py, "calls"))?
+                    .extract::<Vec<String>>()?,
+                vec!["clear_geometry"]
+            );
+
+            let from_mesh = mesh_type.call1(("from",))?;
+            let error = populate_mesh_from_data(
+                py,
+                &from_mesh,
+                "injected-from-pydata",
+                vertices.clone(),
+                edges.clone(),
+                faces.clone(),
+            )
+            .expect_err("injected from_pydata failure");
+            assert_partial_python_error(error, 1, "injected from_pydata failure");
+            assert_eq!(
+                from_mesh
+                    .getattr(intern!(py, "from_calls"))?
+                    .extract::<usize>()?,
+                1
+            );
+            assert_eq!(
+                from_mesh
+                    .getattr(intern!(py, "calls"))?
+                    .extract::<Vec<String>>()?,
+                vec!["clear_geometry", "from_pydata"]
+            );
+
+            let validate_mesh = mesh_type.call1(("validate",))?;
+            let error = populate_mesh_from_data(
+                py,
+                &validate_mesh,
+                "injected-validate",
+                vertices.clone(),
+                edges.clone(),
+                faces.clone(),
+            )
+            .expect_err("injected validate failure");
+            assert_partial_python_error(error, 2, "injected validate failure");
+            assert_eq!(
+                validate_mesh
+                    .getattr(intern!(py, "calls"))?
+                    .extract::<Vec<String>>()?,
+                vec!["clear_geometry", "from_pydata", "validate"]
+            );
+            let kwargs = validate_mesh.getattr(intern!(py, "validate_kwargs"))?;
+            assert!(!kwargs.get_item(intern!(py, "verbose"))?.extract::<bool>()?);
+            assert!(kwargs
+                .get_item(intern!(py, "clean_customdata"))?
+                .extract::<bool>()?);
+
+            let repair_mesh = mesh_type.call1(("repair",))?;
+            let error = populate_mesh_from_data(
+                py,
+                &repair_mesh,
+                "injected-repair",
+                vertices,
+                edges,
+                faces,
+            )
+            .expect_err("reported Blender repair");
+            assert!(matches!(
+                error,
+                BlError::PartialMutation {
+                    operation: "populate mesh from data",
+                    completed_steps: 3,
+                    source,
+                } if matches!(&*source, BlError::ValueError(message) if message.contains("injected-repair"))
+            ));
+            assert_eq!(
+                repair_mesh
+                    .getattr(intern!(py, "calls"))?
+                    .extract::<Vec<String>>()?,
+                vec!["clear_geometry", "from_pydata", "validate"]
+            );
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn mesh_receiver_preflight_rejects_unsafe_state_before_clear() -> crate::result::Result<()> {
+        Python::initialize();
+        Python::attach(|py| -> crate::result::Result<()> {
+            let module = PyModule::from_code(
+                py,
+                c"class FakeMesh:
+    def __init__(self):
+        self.library = None
+        self.override_library = None
+        self.clear_calls = 0
+
+    def clear_geometry(self):
+        self.clear_calls += 1
+",
+                c"mesh_receiver_unit_preflight.py",
+                c"mesh_receiver_unit_preflight",
+            )?;
+            let mesh_type = module.getattr(intern!(py, "FakeMesh"))?;
+            let vertices = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+            let edges = Vec::new();
+            let faces = vec![vec![0, 1, 2]];
+            let cases = [
+                (
+                    "linked",
+                    MeshReceiverFacts {
+                        is_editable: false,
+                        is_library_indirect: false,
+                        has_shape_keys: false,
+                        has_animation_data: false,
+                    },
+                    "linked",
+                ),
+                (
+                    "library override",
+                    MeshReceiverFacts {
+                        is_editable: true,
+                        is_library_indirect: false,
+                        has_shape_keys: false,
+                        has_animation_data: false,
+                    },
+                    "override_library",
+                ),
+                (
+                    "indirect",
+                    MeshReceiverFacts {
+                        is_editable: true,
+                        is_library_indirect: true,
+                        has_shape_keys: false,
+                        has_animation_data: false,
+                    },
+                    "indirectly linked",
+                ),
+                (
+                    "shape-key",
+                    MeshReceiverFacts {
+                        is_editable: true,
+                        is_library_indirect: false,
+                        has_shape_keys: true,
+                        has_animation_data: false,
+                    },
+                    "shape-key",
+                ),
+                (
+                    "mesh animation",
+                    MeshReceiverFacts {
+                        is_editable: true,
+                        is_library_indirect: false,
+                        has_shape_keys: false,
+                        has_animation_data: true,
+                    },
+                    "animation",
+                ),
+            ];
+
+            for (label, facts, expected_message) in cases {
+                let fake = mesh_type.call0()?;
+                match label {
+                    "linked" => fake.setattr(intern!(py, "library"), true)?,
+                    "library override" => fake.setattr(intern!(py, "override_library"), true)?,
+                    _ => {}
+                }
+                let error = populate_mesh_from_data_with_preflight(
+                    py,
+                    &fake,
+                    "preflight",
+                    facts,
+                    vertices.clone(),
+                    edges.clone(),
+                    faces.clone(),
+                )
+                .expect_err("unsafe receiver state must be rejected before clear_geometry");
+                assert!(
+                    matches!(error, BlError::ValueError(message) if message.contains(expected_message))
+                );
+                assert_eq!(
+                    fake.getattr(intern!(py, "clear_calls"))?
+                        .extract::<usize>()?,
+                    0,
+                    "{label} rejection must happen before clear_geometry"
+                );
             }
+
+            Ok(())
+        })
+    }
+
+    fn assert_partial_python_error(error: BlError, steps: usize, message: &str) {
+        match error {
+            BlError::PartialMutation {
+                operation: "populate mesh from data",
+                completed_steps,
+                source,
+            } => {
+                assert_eq!(completed_steps, steps);
+                match *source {
+                    BlError::PyError(error) => {
+                        assert!(error.to_string().contains(message), "{error}");
+                    }
+                    source => panic!("expected Python source error, got {source:?}"),
+                }
+            }
+            error => panic!("expected PartialMutation, got {error:?}"),
         }
     }
 }

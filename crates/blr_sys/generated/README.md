@@ -10,14 +10,21 @@ The file is generated and must never be hand-edited.
 records the Blender version, schema and provider SHA-256 hashes, the exact `pyo3_bindgen`
 repository revision, the PyO3 version, the emit flags, the IR envelope version, and the output
 path/SHA-256/bytes/counts. The drift gate, the regeneration example, and the CI drift job all
-enforce it; treat every identity claim below as a human-readable echo of that manifest.
+enforce it; treat every identity claim below as a human-readable echo of that manifest. The host
+contract type-checks every field, rejects unknown fields, requires the three paths to remain the
+expected crate-relative files whose canonical targets stay inside `blr_sys`, recomputes the RNA
+schema counts and version, and recomputes the generated source counts plus bytes and SHA-256. A
+malformed, stale, or path-redirected manifest fails before any generator process starts.
 
 - Source: `../schema/rna_5_2.json`, dumped from Blender **5.2.0 LTS** tag `v5.2.0` with
   `_rna_info.BuildRNAInfo()`.
-- Provider: `../tools/build_schema_ir.py`, which converts Blender RNA to generic
-  `pyo3_bindgen` `SchemaIr` wrapped in the versioned external-IR envelope
-  (`{"schema_version": 1, "schema": {...}}`, validated by the pinned generator's checked-in
-  `schemas/schema_ir.v1.json`).
+- Provider: `../tools/build_schema_ir.py`, which validates every non-null `fixed_type`,
+  `collection_srna`, and `nested` reference against the full set of declared RNA type identities
+  before converting Blender RNA to generic `pyo3_bindgen` `SchemaIr` wrapped in the versioned
+  external-IR envelope (`{"schema_version": 1, "schema": {...}}`, validated by the pinned
+  generator's checked-in `schemas/schema_ir.v1.json`). The pinned schema has no external or builtin
+  targets for these fields. A declared target may still be omitted by reachability reduction and
+  then lowers to `Any`/`list[Any]` in the emitted annotations.
 - Emitter: `pyo3_bindgen` at the revision pinned in `provenance.json`, through its external
   `--ir` seam, targeting PyO3 0.29 and `--no-inherent-forwarders`.
 - Artifact: `blr.rs`, 6,500,460 bytes and 156,436 lines at the pinned generator revision.
@@ -26,13 +33,14 @@ enforce it; treat every identity claim below as a human-readable echo of that ma
 - Navigation: `INDEX.md` is a committed compact index of the artifact (every generated public
   struct/enum/trait with module path and line anchor). It is derived metadata, not an authority;
   the unconditional host test `tests/generated_index.rs` fails when it is stale, and
-  `BLR_REGEN_INDEX=1 cargo test -p blr_sys --test generated_index` refreshes it after a
+  `BLR_REGEN_INDEX=1 cargo test --locked -p blr_sys --test generated_index` refreshes it after a
   regeneration.
 
 The schema itself is full: 1,865 RNA types and 2,491 operators. The artifact is intentionally
-reduced to the surface reached by the hand-written `blr` crate:
+reduced to the surface reached by the hand-written `blr` layer and committed tests:
 
-- `USED_TYPES` in `../tools/build_schema_ir.py`, plus its transitive ancestor closure;
+- manually audited `USED_TYPES` in `../tools/build_schema_ir.py`, based on `crates/blr/src`,
+  `crates/blr/tests`, and committed `crates/blr_sys/tests`, plus its transitive ancestor closure;
 - enum and property/method surface attached to those retained classes;
 - `bpy.data` and `bpy.context` root anchors;
 - no `bpy.ops` functions. The hand layer invokes operators dynamically through keyword
@@ -50,8 +58,10 @@ uses `--no-inherent-forwarders`.
 
 The generator is **pinned**: `provenance.json` records the exact `pyo3_bindgen` revision, and both
 the drift gate (`tests/generated_drift.rs`) and the regeneration example (`examples/generate.rs`)
-refuse to run unless the resolved checkout is at exactly that revision with a clean tree (they
-never mutate the checkout — a mismatch fails with the fix commands). The same `blr` commit
+refuse to run unless the resolved checkout is at exactly that revision with a clean tree, a tracked
+repository-root `Cargo.toml`, and a lockfile resolving the recorded PyO3 version (they never mutate
+the checkout — a mismatch fails with the fix commands). Cargo builds into a private temporary
+target directory, so ignored build products cannot affect the pinned checkout. The same `blr` commit
 therefore always regenerates the same bytes.
 
 `PYO3_BINDGEN_MANIFEST_DIR` selects the checkout's `Cargo.toml` path (its name is legacy and it
@@ -70,24 +80,19 @@ only works together with the explicit acknowledgment `PYO3_BINDGEN_BIN_UNPINNED_
 the tooling fails closed. The child process's `PYO3_BINDGEN_PYO3_VERSION` is set from the manifest,
 and the checkout's `cargo run` uses `--locked`.
 
-**Re-pinning** (an owner-level decision) is a single deliberate change: update
-`provenance.json` (`generator.revision`), regenerate at that revision, update the manifest's
-provider/output hashes and counts, update the `ref` in `.github/workflows/rust.yml`'s drift job to
-the same revision, and run the enforced drift gate plus the live suite before adopting.
-
 ## Regenerate and check
 
 With `PYO3_BINDGEN_MANIFEST_DIR` pointing at a clean checkout at the pinned revision (see above;
 `PYO3_BINDGEN_PYO3_VERSION` is supplied to the generator from `provenance.json` automatically):
 
 ```bash
-PYO3_PYTHON=/usr/bin/python3 cargo run -p blr_sys --example generate
+PYO3_PYTHON="${PYO3_PYTHON:-python3}" cargo run --locked -p blr_sys --example generate
 
-PYO3_PYTHON=/usr/bin/python3 cargo run -p blr_sys --example generate -- --check
+PYO3_PYTHON="${PYO3_PYTHON:-python3}" cargo run --locked -p blr_sys --example generate -- --check
 
 BLR_CHECK_GENERATED=1 \
-PYO3_PYTHON=/usr/bin/python3 \
-  cargo test -p blr_sys --test generated_drift -- --test-threads=1
+PYO3_PYTHON="${PYO3_PYTHON:-python3}" \
+  cargo test --locked -p blr_sys --test generated_drift -- --test-threads=1
 ```
 
 Any regeneration that changes bytes must update `provenance.json` in the same change: the drift
@@ -98,11 +103,13 @@ An emission-changing generator update requires all-target compilation and the li
 suite, not only byte drift:
 
 ```bash
-cargo check --workspace --all-targets --all-features
-cargo test --workspace --all-targets --all-features
+cargo check --locked --workspace --all-targets --all-features
+cargo test --locked --workspace --all-targets --all-features
 bash scripts/run_live_tests.sh  # inside the repository's Blender 5.2 environment
 ```
 
-`../schema/schema_ir.json` and `blr.report.json` are ignored scratch outputs. They may outlive the
-command that created them and may represent an older full-surface pipeline. Do not use either as
-current-state evidence; regenerate to a temporary path and remove it after inspection.
+The provider IR and generator report are created below an exclusive, mode-0700 temporary directory
+and removed when the caller exits. `../schema/schema_ir.json` and `blr.report.json` are legacy
+ignored scratch outputs; they may outlive an older command and may represent an older full-surface
+pipeline. Do not use either as current-state evidence; regenerate to a temporary path and remove it
+after inspection.

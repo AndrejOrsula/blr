@@ -10,7 +10,61 @@ mod tests {
     use blr::prelude::*;
     use blr::{Collection, GeometryNodeTree, Material, Object};
     use pyo3::{intern, prelude::*};
+    use std::collections::{BTreeMap, BTreeSet};
     use tempfile::tempdir;
+
+    type DataSnapshot = BTreeMap<String, BTreeSet<usize>>;
+
+    fn snapshot_data(py: Python<'_>) -> BlResult<DataSnapshot> {
+        let data = py
+            .import(intern!(py, "bpy"))?
+            .getattr(intern!(py, "data"))?;
+        let names: Vec<String> = py
+            .import(intern!(py, "builtins"))?
+            .getattr(intern!(py, "dir"))?
+            .call1((&data,))?
+            .extract()?;
+        let mut snapshot = BTreeMap::new();
+        for name in names {
+            let collection = data.getattr(name.as_str())?;
+            let type_object = collection.get_type();
+            let type_name = type_object.name()?.to_string_lossy().into_owned();
+            if !type_name.starts_with("bpy_prop_collection") || name == "all_ids" {
+                continue;
+            }
+            let mut ids = BTreeSet::new();
+            for item in collection.try_iter()? {
+                let item = item?;
+                ids.insert(
+                    item.call_method0(intern!(py, "as_pointer"))?
+                        .extract::<usize>()?,
+                );
+            }
+            snapshot.insert(name, ids);
+        }
+        Ok(snapshot)
+    }
+
+    fn snapshot_delta(before: &DataSnapshot, after: &DataSnapshot) -> DataSnapshot {
+        assert_eq!(
+            before.keys().collect::<Vec<_>>(),
+            after.keys().collect::<Vec<_>>()
+        );
+        before
+            .iter()
+            .map(|(name, before_ids)| {
+                let after_ids = &after[name];
+                assert!(
+                    before_ids.is_subset(after_ids),
+                    "library load removed pre-existing {name} datablocks"
+                );
+                (
+                    name.clone(),
+                    after_ids.difference(before_ids).copied().collect(),
+                )
+            })
+            .collect()
+    }
 
     #[test]
     #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
@@ -132,6 +186,88 @@ mod tests {
                 "link_materials: element must be a real Material datablock, not a name-string"
             );
 
+            Ok(())
+        })
+    }
+
+    /// A library load may add dependencies beyond the requested collection.  Compare every
+    /// `bpy.data` RNA identity set so the public result proves the exact object/mesh/library (and
+    /// material/library) delta rather than checking only the requested return vector.
+    #[test]
+    #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
+    fn library_load_reports_exact_bpy_data_identity_deltas() -> BlResult<()> {
+        Python::initialize();
+        Python::attach(|py| -> BlResult<()> {
+            let dir = tempdir()?;
+            let src = dir.path().join("identity-deltas.blend");
+
+            {
+                let session = BlenderSession::from_attached(py)?;
+                let access = session.access(py)?;
+                let project = BlendProject::empty(&session)?;
+                let object = Object::new_mesh(access, [0.0; 3], [0.0; 3])?;
+                object
+                    .bind(py)
+                    .setattr(intern!(py, "name"), "DeltaObject")?;
+                let material = Material::new(access, "DeltaMaterial")?;
+                material
+                    .bind(py)
+                    .setattr(intern!(py, "use_fake_user"), true)?;
+                project.save(&src)?;
+            }
+
+            let session = BlenderSession::from_attached(py)?;
+            let project = BlendProject::empty(&session)?;
+
+            let before_objects = snapshot_data(py)?;
+            let objects = project.append_objects(&src, &["DeltaObject"])?;
+            assert_eq!(objects.len(), 1);
+            let object_pointer = objects[0]
+                .bind(py)
+                .call_method0(intern!(py, "as_pointer"))?
+                .extract::<usize>()?;
+            let mesh_pointer = objects[0]
+                .bind(py)
+                .getattr(intern!(py, "data"))?
+                .call_method0(intern!(py, "as_pointer"))?
+                .extract::<usize>()?;
+            let after_objects = snapshot_data(py)?;
+            let object_delta = snapshot_delta(&before_objects, &after_objects);
+            assert_eq!(object_delta["objects"], BTreeSet::from([object_pointer]));
+            assert_eq!(object_delta["meshes"], BTreeSet::from([mesh_pointer]));
+            assert_eq!(object_delta["libraries"].len(), 1);
+            for (name, ids) in &object_delta {
+                if name != "objects" && name != "meshes" && name != "libraries" {
+                    assert!(ids.is_empty(), "unexpected {name} delta: {ids:?}");
+                }
+            }
+
+            let before_materials = after_objects;
+            let materials = project.link_materials(&src, &["DeltaMaterial"])?;
+            assert_eq!(materials.len(), 1);
+            let material_pointer = materials[0]
+                .bind(py)
+                .call_method0(intern!(py, "as_pointer"))?
+                .extract::<usize>()?;
+            let after_materials = snapshot_data(py)?;
+            let material_delta = snapshot_delta(&before_materials, &after_materials);
+            assert_eq!(
+                material_delta["materials"],
+                BTreeSet::from([material_pointer])
+            );
+            for (name, ids) in &material_delta {
+                if name != "materials" {
+                    assert!(ids.is_empty(), "unexpected {name} delta: {ids:?}");
+                }
+            }
+
+            let before_missing = after_materials;
+            assert!(matches!(
+                project.append_objects(&src, &["MissingDeltaObject"]),
+                Err(BlError::ValueError(_))
+            ));
+            let after_missing = snapshot_data(py)?;
+            assert_eq!(before_missing, after_missing);
             Ok(())
         })
     }

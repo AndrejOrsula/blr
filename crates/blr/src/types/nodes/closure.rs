@@ -86,9 +86,9 @@ impl<T: NodeTreeMethods> NodeTreeClosureExt for T {
             runner.register_rollback(move || self.remove_node(access, rollback_output.as_ref()));
 
             let paired = runner.non_restorable_step(|| {
-                input
-                    .pair_with_output(py, output.as_ref())
-                    .map_err(Into::into)
+                let result = input.pair_with_output(py, output.as_ref());
+                crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
+                result.map_err(Into::into)
             })?;
             if !paired {
                 return Err(BlError::ValueError(
@@ -257,22 +257,44 @@ impl<T: NodeClosureOutputMethods> NodeClosureOutputExt for T {
 
     fn remove_input_item_at(&self, access: SessionAccess<'_, '_>, index: usize) -> Result<()> {
         let py = access.raw_python();
-        items_remove_at(self.__pyo3_obj().bind(py), py, "input_items", index)
+        items_remove_at(
+            self.__pyo3_obj().bind(py),
+            py,
+            "input_items",
+            index,
+            ItemKind::NodeClosureInput,
+        )
     }
 
     fn remove_output_item_at(&self, access: SessionAccess<'_, '_>, index: usize) -> Result<()> {
         let py = access.raw_python();
-        items_remove_at(self.__pyo3_obj().bind(py), py, "output_items", index)
+        items_remove_at(
+            self.__pyo3_obj().bind(py),
+            py,
+            "output_items",
+            index,
+            ItemKind::NodeClosureOutput,
+        )
     }
 
     fn clear_input_items(&self, access: SessionAccess<'_, '_>) -> Result<()> {
         let py = access.raw_python();
-        items_clear(self.__pyo3_obj().bind(py), py, "input_items")
+        items_clear(
+            self.__pyo3_obj().bind(py),
+            py,
+            "input_items",
+            ItemKind::NodeClosureInput,
+        )
     }
 
     fn clear_output_items(&self, access: SessionAccess<'_, '_>) -> Result<()> {
         let py = access.raw_python();
-        items_clear(self.__pyo3_obj().bind(py), py, "output_items")
+        items_clear(
+            self.__pyo3_obj().bind(py),
+            py,
+            "output_items",
+            ItemKind::NodeClosureOutput,
+        )
     }
 
     fn move_input_item(
@@ -288,6 +310,7 @@ impl<T: NodeClosureOutputMethods> NodeClosureOutputExt for T {
             "input_items",
             from_index,
             to_index,
+            ItemKind::NodeClosureInput,
         )
     }
 
@@ -304,6 +327,7 @@ impl<T: NodeClosureOutputMethods> NodeClosureOutputExt for T {
             "output_items",
             from_index,
             to_index,
+            ItemKind::NodeClosureOutput,
         )
     }
 }
@@ -443,22 +467,44 @@ impl<T: NodeEvaluateClosureMethods> NodeEvaluateClosureExt for T {
 
     fn remove_input_item_at(&self, access: SessionAccess<'_, '_>, index: usize) -> Result<()> {
         let py = access.raw_python();
-        items_remove_at(self.__pyo3_obj().bind(py), py, "input_items", index)
+        items_remove_at(
+            self.__pyo3_obj().bind(py),
+            py,
+            "input_items",
+            index,
+            ItemKind::NodeEvaluateClosureInput,
+        )
     }
 
     fn remove_output_item_at(&self, access: SessionAccess<'_, '_>, index: usize) -> Result<()> {
         let py = access.raw_python();
-        items_remove_at(self.__pyo3_obj().bind(py), py, "output_items", index)
+        items_remove_at(
+            self.__pyo3_obj().bind(py),
+            py,
+            "output_items",
+            index,
+            ItemKind::NodeEvaluateClosureOutput,
+        )
     }
 
     fn clear_input_items(&self, access: SessionAccess<'_, '_>) -> Result<()> {
         let py = access.raw_python();
-        items_clear(self.__pyo3_obj().bind(py), py, "input_items")
+        items_clear(
+            self.__pyo3_obj().bind(py),
+            py,
+            "input_items",
+            ItemKind::NodeEvaluateClosureInput,
+        )
     }
 
     fn clear_output_items(&self, access: SessionAccess<'_, '_>) -> Result<()> {
         let py = access.raw_python();
-        items_clear(self.__pyo3_obj().bind(py), py, "output_items")
+        items_clear(
+            self.__pyo3_obj().bind(py),
+            py,
+            "output_items",
+            ItemKind::NodeEvaluateClosureOutput,
+        )
     }
 
     fn move_input_item(
@@ -474,6 +520,7 @@ impl<T: NodeEvaluateClosureMethods> NodeEvaluateClosureExt for T {
             "input_items",
             from_index,
             to_index,
+            ItemKind::NodeEvaluateClosureInput,
         )
     }
 
@@ -490,6 +537,7 @@ impl<T: NodeEvaluateClosureMethods> NodeEvaluateClosureExt for T {
             "output_items",
             from_index,
             to_index,
+            ItemKind::NodeEvaluateClosureOutput,
         )
     }
 }
@@ -565,12 +613,23 @@ impl<T: GeometryNodeClosureToListMethods> GeometryNodeClosureToListExt for T {
 
     fn remove_list_item_at(&self, access: SessionAccess<'_, '_>, index: usize) -> Result<()> {
         let py = access.raw_python();
-        items_remove_at(self.__pyo3_obj().bind(py), py, "list_items", index)
+        items_remove_at(
+            self.__pyo3_obj().bind(py),
+            py,
+            "list_items",
+            index,
+            ItemKind::GeometryNodeClosureToList,
+        )
     }
 
     fn clear_list_items(&self, access: SessionAccess<'_, '_>) -> Result<()> {
         let py = access.raw_python();
-        items_clear(self.__pyo3_obj().bind(py), py, "list_items")
+        items_clear(
+            self.__pyo3_obj().bind(py),
+            py,
+            "list_items",
+            ItemKind::GeometryNodeClosureToList,
+        )
     }
 
     fn move_list_item(
@@ -586,6 +645,7 @@ impl<T: GeometryNodeClosureToListMethods> GeometryNodeClosureToListExt for T {
             "list_items",
             from_index,
             to_index,
+            ItemKind::GeometryNodeClosureToList,
         )
     }
 }

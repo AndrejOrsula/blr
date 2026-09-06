@@ -1,6 +1,50 @@
 //! Shared transaction shapes for newly-created and pre-existing physics resources.
 
-use crate::{result::Result, utils::transaction::RollbackRunner};
+use crate::{error::BlError, result::Result, utils::transaction::RollbackRunner};
+
+/// Runs an already-dispatched allocation whose outcome may leave Blender's shared `Object.pd`
+/// behind.
+///
+/// The post-attempt probe distinguishes a successful first allocation (which is irreversible
+/// because Blender retains `Object.pd`) from an allocator result that did not expose `pd`. The
+/// allocation call itself is still partial on every error: once the operator has been dispatched,
+/// Blender may have changed state even when no pointer is observable. The supplied cleanup is
+/// registered before the uncertain allocator, so callers can clear any retained role or perform
+/// an exact before/after state-delta cleanup on every failure.
+pub(super) fn run_first_shared_pd_allocation<'a, T, Allocate, Probe, Clear>(
+    runner: &mut RollbackRunner<'a>,
+    allocate: Allocate,
+    probe: Probe,
+    clear_role: Clear,
+) -> Result<T>
+where
+    Allocate: FnOnce() -> Result<T>,
+    Probe: FnOnce() -> Result<bool>,
+    Clear: FnOnce() -> Result<()> + 'a,
+{
+    runner.register_rollback(clear_role);
+    match allocate() {
+        Ok(value) => match probe() {
+            Ok(true) => runner.irreversible_step(|| Ok(value)),
+            Ok(false) => runner.non_restorable_step(|| {
+                Err(BlError::ValueError(
+                    "shared Object.pd allocation was not observable after a successful dispatch"
+                        .to_owned(),
+                ))
+            }),
+            Err(error) => runner.non_restorable_step(|| Err(error)),
+        },
+        Err(source) => match probe() {
+            Ok(_) => runner.non_restorable_step(|| Err(source)),
+            Err(probe_error) => runner.non_restorable_step(|| {
+                Err(BlError::PrimaryAndCleanup {
+                    primary: Box::new(source),
+                    cleanup: Box::new(probe_error),
+                })
+            }),
+        },
+    }
+}
 
 pub(super) fn configure_created<'a, T, R, Create, CloneResource, Remove, Configure>(
     operation: &'static str,
@@ -155,5 +199,33 @@ mod tests {
             expected.rollback_order.push("restore");
             assert_eq!(*state.borrow(), expected);
         }
+    }
+
+    #[test]
+    fn shared_pd_success_without_post_probe_is_partial() {
+        let cleaned = Rc::new(RefCell::new(false));
+        let rollback = Rc::clone(&cleaned);
+        let result = crate::utils::transaction::run("record shared pd", |runner| {
+            run_first_shared_pd_allocation(
+                runner,
+                || Ok(()),
+                || Ok(false),
+                move || {
+                    *rollback.borrow_mut() = true;
+                    Ok(())
+                },
+            )
+        });
+
+        assert!(matches!(
+            result,
+            Err(BlError::PartialMutation {
+                operation: "record shared pd",
+                completed_steps: 0,
+                source,
+            }) if matches!(&*source, BlError::ValueError(message)
+                if message == "shared Object.pd allocation was not observable after a successful dispatch")
+        ));
+        assert!(*cleaned.borrow());
     }
 }

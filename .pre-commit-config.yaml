@@ -8,8 +8,17 @@
 # commits such fixes automatically.
 exclude: ^(Cargo\.lock|crates/blr_sys/schema/rna_5_2\.json|crates/blr_sys/generated/blr\.rs)$
 repos:
+  - repo: local
+    hooks:
+      - id: supply-chain-policy
+        name: supply-chain policy
+        entry: bash scripts/check_supply_chain.sh
+        language: system
+        pass_filenames: false
+        always_run: true
+
   - repo: https://github.com/pre-commit/pre-commit-hooks
-    rev: v4.6.0
+    rev: 2c9f875913ee60ca25ce70243dc24d5b6415598c # v4.6.0
     hooks:
       - id: check-ast
       - id: check-builtin-literals
@@ -42,17 +51,17 @@ repos:
   # mismatch` on (it writes them anyway). Shell scripts are linted by `shellcheck` below instead,
   # which catches defects rather than indentation.
   - repo: https://github.com/shellcheck-py/shellcheck-py
-    rev: v0.11.0.1
+    rev: 745eface02aef23e168a8afb6b5737818efbea95 # v0.11.0.1
     hooks:
       - id: shellcheck
 
   - repo: https://github.com/psf/black
-    rev: 24.4.1
+    rev: e7fb048281a83733f0b162fc7fa85e48044ea9ec # 24.4.1
     hooks:
       - id: black
 
   - repo: https://github.com/codespell-project/codespell
-    rev: v2.2.6
+    rev: 6e41aba91fb32e9feb741a6258eefeb9c6e4a482 # v2.2.6
     hooks:
       - id: codespell
         # `unparseable` is the spelling used throughout the drift/provenance docs and messages;
@@ -61,7 +70,7 @@ repos:
         args: ["--ignore-words-list", "crate,unparseable"]
 
   - repo: https://github.com/hadolint/hadolint
-    rev: v2.13.0-beta
+    rev: 742b76e3b9b4d45d6716771b0f1fae2fa0069104 # v2.13.0-beta
     hooks:
       - id: hadolint-docker
         # DL3008 (pin apt versions) is waived for the Blender build toolchain. DL3059
@@ -71,29 +80,30 @@ repos:
         args: [--ignore, DL3008, --ignore, DL3059, --ignore, SC1091]
 
   - repo: https://github.com/pycqa/isort
-    rev: 5.13.2
+    rev: c655831799765e9593989ee12faba13b6ca391a5 # 5.13.2
     hooks:
       - id: isort
         args: ["--profile", "black"]
 
   - repo: https://github.com/executablebooks/mdformat
-    rev: 0.7.17
+    rev: 6c1288142f351100fb24babd44aedd20e1599e99 # 0.7.17
     hooks:
       - id: mdformat
 
   - repo: https://github.com/AndrejOrsula/pre-commit-cargo
-    rev: 0.3.0
+    rev: 67040d6a664d4431d07bea87683a1f916f8a8437 # 0.3.0
     hooks:
       - id: cargo-fmt
       - id: cargo-update
+        args: ["--locked", "--workspace"]
       - id: cargo-clippy
-        args: ["--workspace", "--all-targets", "--all-features", "--", "--deny=warnings"]
+        args: ["--locked", "--workspace", "--all-targets", "--all-features", "--", "--deny=warnings"]
       - id: cargo-check
-        args: ["--workspace", "--all-targets", "--all-features"]
+        args: ["--locked", "--workspace", "--all-targets", "--all-features"]
       - id: cargo-test
-        args: ["--workspace", "--all-targets", "--all-features"]
+        args: ["--locked", "--workspace", "--all-targets", "--all-features"]
       - id: cargo-test-doc
-        args: ["--workspace", "--all-features"]
+        args: ["--locked", "--workspace", "--all-features"]
       - id: cargo-doc
-        args: ["--workspace", "--all-features", "--no-deps", "--document-private-items"]
+        args: ["--locked", "--workspace", "--all-features", "--no-deps", "--document-private-items"]
       - id: cargo-deny-check

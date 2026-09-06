@@ -13,9 +13,11 @@ use blr::{
     },
     export::{
         AbcExporter, BlendExport, BlendExporter, DaeExporter, FbxExporter, GltfExporter,
-        ObjExporter, UsdExporter, X3dExporter,
+        ObjExporter, PlyExporter, StlExporter, UsdExporter, X3dExporter,
     },
-    import::{BlendImport, BlendImporter, DaeImporter, ObjImporter, SvgImporter, X3dImporter},
+    import::{
+        BlendImport, BlendImporter, DaeImporter, ObjImporter, PlyImporter, SvgImporter, X3dImporter,
+    },
     prelude::*,
     runtime::{OperatorExecutionError, OperatorExecutor, OperatorResult},
     types::{Mesh, Object},
@@ -51,6 +53,33 @@ impl OperatorExecutor for RecordingOperatorExecutor {
         }
         Ok(self.outcome.clone())
     }
+}
+
+fn assert_valid_export<E: BlendExport>(exporter: E, extension: &str) {
+    let mut executor = RecordingOperatorExecutor::default();
+    let path = exporter
+        .export_with(&mut executor, format!("scene.{extension}"))
+        .expect("valid exporter configuration must dispatch");
+    assert_eq!(
+        path.extension().and_then(|value| value.to_str()),
+        Some(extension)
+    );
+    assert_eq!(executor.requests.len(), 1);
+}
+
+fn assert_invalid_export_token<E: BlendExport>(exporter: E, field: &str, extension: &str) {
+    let mut executor = RecordingOperatorExecutor::default();
+    let error = exporter
+        .export_with(&mut executor, format!("scene.{extension}"))
+        .expect_err("invalid enum token must fail before dispatch");
+    assert!(matches!(
+        error,
+        BlError::ValueError(message) if message.contains(field)
+    ));
+    assert!(
+        executor.requests.is_empty(),
+        "invalid {field} token must fail before executor dispatch"
+    );
 }
 
 struct CustomExporter;
@@ -186,6 +215,186 @@ fn gltf_format_string_selects_extension() {
 }
 
 #[test]
+fn gltf_export_format_accepts_only_blender_tokens_at_builder_and_request() {
+    for token in ["GLB", "GLTF_SEPARATE"] {
+        let exporter = GltfExporter::builder()
+            .export_format(token)
+            .build()
+            .expect("Blender's glTF export_format tokens must build");
+        let (path, request) = exporter
+            .operator_request("scene.gltf")
+            .expect("valid glTF export_format must produce a request");
+        assert_eq!(
+            request.arguments().get("export_format"),
+            Some(&OperatorValue::String(token.to_owned()))
+        );
+        assert_eq!(
+            path.extension().and_then(|ext| ext.to_str()),
+            Some(exporter.extension())
+        );
+    }
+
+    for token in ["", "glb", "gltf", "INVALID"] {
+        assert!(GltfExporter::builder()
+            .export_format(token)
+            .build()
+            .is_err());
+
+        let exporter = GltfExporter {
+            export_format: token.to_owned(),
+            ..GltfExporter::default()
+        };
+        assert!(exporter.check_export_filepath("scene.gltf").is_err());
+        assert!(exporter.operator_request("scene.gltf").is_err());
+
+        let mut executor = RecordingOperatorExecutor::default();
+        assert!(exporter
+            .clone()
+            .export_with(&mut executor, "scene.gltf")
+            .is_err());
+        assert!(
+            executor.requests.is_empty(),
+            "invalid glTF export_format must fail before executor dispatch"
+        );
+    }
+}
+
+#[test]
+fn gltf_export_format_is_validated_before_raw_kwargs_conversion() {
+    Python::initialize();
+    Python::attach(|py| {
+        for token in ["GLB", "GLTF_SEPARATE"] {
+            let exporter = GltfExporter::builder()
+                .export_format(token)
+                .build()
+                .expect("valid glTF export_format token must build");
+            let kwargs = exporter
+                .to_kwargs_raw(py)
+                .expect("valid glTF export_format token must convert to kwargs");
+            let actual: String = kwargs
+                .get_item("export_format")
+                .expect("kwargs lookup must not fail")
+                .expect("export_format must be present")
+                .extract()
+                .expect("export_format must be a string");
+            assert_eq!(actual, token);
+        }
+
+        let exporter = GltfExporter {
+            export_format: "INVALID".to_owned(),
+            ..GltfExporter::default()
+        };
+        assert!(exporter.to_kwargs_raw(py).is_err());
+    });
+}
+
+#[test]
+fn legacy_exporters_validate_every_string_enum_before_dispatch() {
+    assert_valid_export(AbcExporter::default(), "abc");
+    assert_valid_export(FbxExporter::default(), "fbx");
+    assert_valid_export(ObjExporter::default(), "obj");
+    assert_valid_export(PlyExporter::default(), "ply");
+    assert_valid_export(StlExporter::default(), "stl");
+
+    let abc = AbcExporter {
+        quad_method: "INVALID".to_owned(),
+        ..AbcExporter::default()
+    };
+    assert_invalid_export_token(abc, "quad_method", "abc");
+    let abc = AbcExporter {
+        ngon_method: "INVALID".to_owned(),
+        ..AbcExporter::default()
+    };
+    assert_invalid_export_token(abc, "ngon_method", "abc");
+    let abc = AbcExporter {
+        evaluation_mode: "INVALID".to_owned(),
+        ..AbcExporter::default()
+    };
+    assert_invalid_export_token(abc, "evaluation_mode", "abc");
+
+    let fbx = FbxExporter {
+        apply_scale_options: "INVALID".to_owned(),
+        ..FbxExporter::default()
+    };
+    assert_invalid_export_token(fbx, "apply_scale_options", "fbx");
+    let mut fbx = FbxExporter::default();
+    fbx.object_types.insert("INVALID".to_owned());
+    assert_invalid_export_token(fbx, "object_types", "fbx");
+    let fbx = FbxExporter {
+        mesh_smooth_type: "INVALID".to_owned(),
+        ..FbxExporter::default()
+    };
+    assert_invalid_export_token(fbx, "mesh_smooth_type", "fbx");
+    let fbx = FbxExporter {
+        colors_type: "INVALID".to_owned(),
+        ..FbxExporter::default()
+    };
+    assert_invalid_export_token(fbx, "colors_type", "fbx");
+    let fbx = FbxExporter {
+        armature_nodetype: "INVALID".to_owned(),
+        ..FbxExporter::default()
+    };
+    assert_invalid_export_token(fbx, "armature_nodetype", "fbx");
+    let fbx = FbxExporter {
+        path_mode: "INVALID".to_owned(),
+        ..FbxExporter::default()
+    };
+    assert_invalid_export_token(fbx, "path_mode", "fbx");
+    let fbx = FbxExporter {
+        batch_mode: "INVALID".to_owned(),
+        ..FbxExporter::default()
+    };
+    assert_invalid_export_token(fbx, "batch_mode", "fbx");
+
+    let obj = ObjExporter {
+        export_eval_mode: "INVALID".to_owned(),
+        ..ObjExporter::default()
+    };
+    assert_invalid_export_token(obj, "export_eval_mode", "obj");
+    let obj = ObjExporter {
+        path_mode: "INVALID".to_owned(),
+        ..ObjExporter::default()
+    };
+    assert_invalid_export_token(obj, "path_mode", "obj");
+
+    let ply = PlyExporter {
+        export_colors: "INVALID".to_owned(),
+        ..PlyExporter::default()
+    };
+    assert_invalid_export_token(ply, "export_colors", "ply");
+
+    let stl = StlExporter {
+        evaluation_mode: "INVALID".to_owned(),
+        ..StlExporter::default()
+    };
+    assert_invalid_export_token(stl, "evaluation_mode", "stl");
+}
+
+#[test]
+fn legacy_exporter_builders_validate_enum_fields() {
+    assert!(AbcExporter::builder()
+        .quad_method("INVALID")
+        .build()
+        .is_err());
+    assert!(FbxExporter::builder()
+        .apply_scale_options("INVALID")
+        .build()
+        .is_err());
+    assert!(ObjExporter::builder()
+        .export_eval_mode("INVALID")
+        .build()
+        .is_err());
+    assert!(PlyExporter::builder()
+        .export_colors("INVALID")
+        .build()
+        .is_err());
+    assert!(StlExporter::builder()
+        .evaluation_mode("INVALID")
+        .build()
+        .is_err());
+}
+
+#[test]
 fn unknown_and_missing_extensions_error() {
     assert!(BlendExporter::from_filepath_extension("model.xyz").is_err());
     assert!(BlendExporter::from_filepath_extension("noext").is_err());
@@ -196,6 +405,8 @@ fn unknown_and_missing_extensions_error() {
 fn io_builder_facades_return_results_without_panicking() {
     let importer = std::panic::catch_unwind(|| ObjImporter::builder().build());
     assert!(matches!(importer, Ok(Ok(_))));
+    let ply_importer = std::panic::catch_unwind(|| PlyImporter::builder().build());
+    assert!(matches!(ply_importer, Ok(Ok(_))));
 
     let exporter =
         std::panic::catch_unwind(|| GltfExporter::builder().export_format("GLB").build());
@@ -606,6 +817,284 @@ fn operator_arguments_preserve_config_fields_and_wire_values() {
             .get("object_types"),
         Some(OperatorValue::StringSet(values)) if !values.is_empty()
     ));
+}
+
+#[test]
+fn ply_importer_exposes_blender_52_options_and_wire_values() {
+    let importer = PlyImporter::builder()
+        .global_scale(2.5)
+        .use_scene_unit(true)
+        .forward_axis(blr::enums::AxisEnum::from(blr::enums::DirectionXYZ::NegX))
+        .up_axis(blr::enums::AxisEnum::from(blr::enums::DirectionXYZ::NegY))
+        .merge_verts(true)
+        .import_colors(blr::enums::PlyImportColors::None)
+        .import_attributes(false)
+        .build()
+        .expect("defaulted PLY importer builder");
+    let arguments = importer.operator_arguments();
+
+    assert_eq!(
+        arguments.iter().map(|(name, _)| name).collect::<Vec<_>>(),
+        [
+            "global_scale",
+            "use_scene_unit",
+            "forward_axis",
+            "up_axis",
+            "merge_verts",
+            "import_colors",
+            "import_attributes",
+        ]
+    );
+    assert_eq!(
+        arguments.get("global_scale"),
+        Some(&OperatorValue::Float(2.5))
+    );
+    assert_eq!(
+        arguments.get("use_scene_unit"),
+        Some(&OperatorValue::Bool(true))
+    );
+    assert_eq!(
+        arguments.get("forward_axis"),
+        Some(&OperatorValue::String("NEGATIVE_X".to_owned()))
+    );
+    assert_eq!(
+        arguments.get("up_axis"),
+        Some(&OperatorValue::String("NEGATIVE_Y".to_owned()))
+    );
+    assert_eq!(
+        arguments.get("merge_verts"),
+        Some(&OperatorValue::Bool(true))
+    );
+    assert_eq!(
+        arguments.get("import_colors"),
+        Some(&OperatorValue::String("NONE".to_owned()))
+    );
+    assert_eq!(
+        arguments.get("import_attributes"),
+        Some(&OperatorValue::Bool(false))
+    );
+
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("configured.ply");
+    std::fs::write(&path, b"ply\n").unwrap();
+    let mut executor = RecordingOperatorExecutor::default();
+    importer
+        .clone()
+        .import_with(&mut executor, &path)
+        .expect("recording executor accepts configured PLY request");
+    let [request] = executor.requests.as_slice() else {
+        panic!("expected exactly one PLY operator request");
+    };
+    assert_eq!(request.operator(), &OperatorId::new("wm", "ply_import"));
+    let mut expected_request_arguments = arguments;
+    let _ = expected_request_arguments.insert("filepath", path.clone());
+    assert_eq!(request.arguments(), &expected_request_arguments);
+}
+
+#[test]
+fn ply_importer_valid_options_convert_to_raw_kwargs() {
+    let importer = PlyImporter::builder()
+        .global_scale(2.5)
+        .use_scene_unit(true)
+        .forward_axis(blr::enums::AxisEnum::from(blr::enums::DirectionXYZ::NegX))
+        .up_axis(blr::enums::AxisEnum::from(blr::enums::DirectionXYZ::NegY))
+        .merge_verts(true)
+        .import_colors(blr::enums::PlyImportColors::Linear)
+        .import_attributes(false)
+        .build()
+        .expect("valid PLY importer options must build");
+
+    Python::initialize();
+    Python::attach(|py| {
+        let kwargs = importer
+            .to_kwargs_raw(py)
+            .expect("valid PLY importer options must convert to raw kwargs");
+        assert_eq!(
+            kwargs
+                .get_item("global_scale")
+                .expect("global_scale lookup must not fail")
+                .expect("global_scale must be present")
+                .extract::<f64>()
+                .expect("global_scale must be a Python float"),
+            2.5
+        );
+        assert!(kwargs
+            .get_item("use_scene_unit")
+            .expect("use_scene_unit lookup must not fail")
+            .expect("use_scene_unit must be present")
+            .extract::<bool>()
+            .expect("use_scene_unit must be a Python bool"));
+        assert_eq!(
+            kwargs
+                .get_item("forward_axis")
+                .expect("forward_axis lookup must not fail")
+                .expect("forward_axis must be present")
+                .extract::<String>()
+                .expect("forward_axis must be a Python string"),
+            "NEGATIVE_X"
+        );
+        assert_eq!(
+            kwargs
+                .get_item("up_axis")
+                .expect("up_axis lookup must not fail")
+                .expect("up_axis must be present")
+                .extract::<String>()
+                .expect("up_axis must be a Python string"),
+            "NEGATIVE_Y"
+        );
+        assert!(kwargs
+            .get_item("merge_verts")
+            .expect("merge_verts lookup must not fail")
+            .expect("merge_verts must be present")
+            .extract::<bool>()
+            .expect("merge_verts must be a Python bool"));
+        assert_eq!(
+            kwargs
+                .get_item("import_colors")
+                .expect("import_colors lookup must not fail")
+                .expect("import_colors must be present")
+                .extract::<String>()
+                .expect("import_colors must be a Python string"),
+            "LINEAR"
+        );
+        assert!(!kwargs
+            .get_item("import_attributes")
+            .expect("import_attributes lookup must not fail")
+            .expect("import_attributes must be present")
+            .extract::<bool>()
+            .expect("import_attributes must be a Python bool"));
+    });
+}
+
+#[test]
+fn ply_importer_rejects_invalid_scale_and_reused_axis_before_dispatch() {
+    let invalid_scales = [
+        f32::NAN,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        -1e-6,
+        0.0,
+        1e-7,
+        1_000_001.0,
+    ];
+    for scale in invalid_scales {
+        assert!(
+            PlyImporter::builder().global_scale(scale).build().is_err(),
+            "invalid global_scale {scale:?} must fail in the builder"
+        );
+    }
+    for scale in [1e-6, 1.0, 1e6] {
+        assert!(
+            PlyImporter::builder().global_scale(scale).build().is_ok(),
+            "RNA-boundary global_scale {scale} must remain valid"
+        );
+    }
+
+    let reused_axis_pairs = [
+        (
+            blr::enums::DirectionXYZ::PosX,
+            blr::enums::DirectionXYZ::NegX,
+        ),
+        (
+            blr::enums::DirectionXYZ::NegX,
+            blr::enums::DirectionXYZ::PosX,
+        ),
+        (
+            blr::enums::DirectionXYZ::PosY,
+            blr::enums::DirectionXYZ::NegY,
+        ),
+        (
+            blr::enums::DirectionXYZ::NegY,
+            blr::enums::DirectionXYZ::PosY,
+        ),
+        (
+            blr::enums::DirectionXYZ::PosZ,
+            blr::enums::DirectionXYZ::NegZ,
+        ),
+        (
+            blr::enums::DirectionXYZ::NegZ,
+            blr::enums::DirectionXYZ::PosZ,
+        ),
+    ];
+    for (forward, up) in reused_axis_pairs {
+        assert!(
+            PlyImporter::builder()
+                .forward_axis(blr::enums::AxisEnum::from(forward))
+                .up_axis(blr::enums::AxisEnum::from(up))
+                .build()
+                .is_err(),
+            "forward/up axes sharing {forward:?} base must fail in the builder"
+        );
+    }
+
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("invalid-options.ply");
+    std::fs::write(&path, b"ply\n").unwrap();
+    let invalid_scale = PlyImporter {
+        global_scale: f32::NAN,
+        ..PlyImporter::default()
+    };
+    assert!(
+        invalid_scale.operator_request(&path).is_err(),
+        "invalid global_scale must fail before an operator request is built"
+    );
+    let invalid_axes = PlyImporter {
+        forward_axis: blr::enums::AxisEnum::from(blr::enums::DirectionXYZ::NegZ),
+        up_axis: blr::enums::AxisEnum::from(blr::enums::DirectionXYZ::PosZ),
+        ..PlyImporter::default()
+    };
+    assert!(
+        invalid_axes.operator_request(&path).is_err(),
+        "reused forward/up base axis must fail before an operator request is built"
+    );
+
+    Python::initialize();
+    Python::attach(|py| {
+        assert!(
+            invalid_scale.to_kwargs_raw(py).is_err(),
+            "invalid global_scale must fail before raw kwargs conversion"
+        );
+        assert!(
+            invalid_axes.to_kwargs_raw(py).is_err(),
+            "reused forward/up base axis must fail before raw kwargs conversion"
+        );
+    });
+}
+
+#[test]
+fn ply_importer_rejects_unknown_color_tokens_at_both_boundaries() {
+    let builder_error = PlyImporter::builder()
+        .import_colors("INVALID")
+        .build()
+        .expect_err("builder must validate PLY color enum tokens");
+    assert!(matches!(
+        builder_error,
+        BlError::ValueError(message) if message.contains("import_colors")
+    ));
+
+    let direct = PlyImporter {
+        import_colors: "INVALID".to_owned(),
+        ..PlyImporter::default()
+    };
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("invalid-color.ply");
+    std::fs::write(&path, b"ply\n").unwrap();
+    let request_error = direct
+        .operator_request(&path)
+        .expect_err("direct struct literals must validate before dispatch");
+    assert!(matches!(
+        request_error,
+        BlError::ValueError(message) if message.contains("import_colors")
+    ));
+
+    Python::initialize();
+    Python::attach(|py| {
+        let raw_error = direct.to_kwargs_raw(py);
+        assert!(matches!(
+            raw_error,
+            Err(BlError::ValueError(message)) if message.contains("import_colors")
+        ));
+    });
 }
 
 #[test]

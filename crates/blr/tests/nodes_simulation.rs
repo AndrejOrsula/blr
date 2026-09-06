@@ -10,7 +10,8 @@ mod tests {
     use blr::blr_sys::bpy::types::GeometryNodeSetPosition;
     use blr::prelude::*;
     use blr::types::{
-        NodeGroupInput, NodeGroupOutput, SimulationStateItem_attribute_domain, SocketItemType,
+        GeometryNodeSimulationOutput, NodeGroupInput, NodeGroupOutput,
+        SimulationStateItem_attribute_domain, SocketItemType,
     };
     use blr::{GeometryNodeTree, Object};
     use pyo3::prelude::*;
@@ -103,6 +104,14 @@ mod tests {
             let access = session.access(py)?;
             let tree = GeometryNodeTree::new(access, "StaleSimulationKeys")?;
             let (_, sim_out) = tree.add_simulation_zone(access)?;
+
+            let cross_wrapper = sim_out.add_state_item(access, SocketItemType::Float, "cross")?;
+            let simulation_name = sim_out.name(access.raw_python())?;
+            let fresh_simulation = tree
+                .find_node(access, &simulation_name)?
+                .downcast::<GeometryNodeSimulationOutput>(access.raw_python())?;
+            fresh_simulation.add_state_item(access, SocketItemType::Float, "fresh")?;
+            assert!(cross_wrapper.name(access).is_err());
 
             let stale_after_add = sim_out.add_state_item(access, SocketItemType::Float, "first")?;
             sim_out.add_state_item(access, SocketItemType::Float, "second")?;

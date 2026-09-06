@@ -113,16 +113,20 @@ impl VertexGroupExt for VertexGroup {
     ) -> Result<()> {
         let py = access.raw_python();
         let index_list: Vec<i64> = indices.iter().map(|&i| i as i64).collect();
-        self.bind(py)
-            .call_method1(intern!(py, "add"), (index_list, weight, mode.as_py_name()))?;
+        let result = self
+            .bind(py)
+            .call_method1(intern!(py, "add"), (index_list, weight, mode.as_py_name()));
+        crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
         Ok(())
     }
 
     fn remove_vertices(&self, access: SessionAccess<'_, '_>, indices: &[u32]) -> Result<()> {
         let py = access.raw_python();
         let index_list: Vec<i64> = indices.iter().map(|&i| i as i64).collect();
-        self.bind(py)
-            .call_method1(intern!(py, "remove"), (index_list,))?;
+        let result = self
+            .bind(py)
+            .call_method1(intern!(py, "remove"), (index_list,));
+        crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
         Ok(())
     }
 

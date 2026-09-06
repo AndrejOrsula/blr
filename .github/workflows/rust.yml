@@ -6,41 +6,55 @@ on:
       - dev
       - main
   pull_request:
-  release:
-    types: [published]
   workflow_dispatch:
 
 concurrency:
   group: "${{ github.workflow }} @ ${{ github.event.pull_request.head.label || github.head_ref || github.ref }}"
   cancel-in-progress: true
 
+# This workflow is intentionally secretless. It is allowed to build and execute
+# pull-request source, so credential-bearing drift and release jobs live in the
+# trusted workflows below.
+permissions:
+  contents: read
+
 env:
   # Minimum supported Rust version. nalgebra 0.35 pulls an edition-2024 dependency,
   # which requires Rust >= 1.85; this is pinned to match the sibling gymnasium_rs.
-  MSRV: "1.92"
+  MSRV: "1.92.0"
+  # Immutable release identifiers. Keep these exact versions in step with the
+  # toolchain evidence; channel names (stable/beta) are intentionally forbidden.
+  STABLE_TOOLCHAIN: "1.98.0"
+  BETA_TOOLCHAIN: "1.99.0-beta.3"
   # Any interpreter >= 3.10 satisfies the pyo3 `abi3-py310` build. 3.13 mirrors the
   # CPython bundled with Blender 5.2.
-  PYTHON_VERSION: "3.13"
+  PYTHON_VERSION: "3.13.15"
   CARGO_TERM_COLOR: always
   LIB_PACKAGE_NAME: blr
-  # Repository pin for cargo-deny: the single source of truth for BOTH the CI
-  # `deny` job (taiki-e/install-action below) and local runs (scripts/check_deny.sh
-  # asserts the installed version against this value). 0.20.2 is the version verified to
-  # parse the current RustSec database (2026-08-13); never float `cargo-deny-action@v2`'s
-  # bundled tool again — an old parser can reject the database before evaluation, and
-  # advisories must not be reported green off a parser failure.
+  # Single source of truth consumed by scripts/check_deny.sh as well as this workflow.
   CARGO_DENY_VERSION: "0.20.2"
 
 jobs:
   rustfmt:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Install pinned strict YAML parser
+        run: |
+          python -m pip install --disable-pip-version-check --no-cache-dir \
+            --require-hashes --only-binary=:all: \
+            --requirement scripts/supply_chain_parser_requirements.txt
+      - name: Supply-chain policy
+        run: bash scripts/check_supply_chain.sh
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # master, pinned 2026-09-03
+        with:
+          toolchain: ${{ env.STABLE_TOOLCHAIN }}
           components: rustfmt
-
-      ## cargo fmt
       - name: cargo fmt
         run: cargo fmt --all --check --verbose
 
@@ -51,306 +65,241 @@ jobs:
       fail-fast: false
       matrix:
         toolchain:
-          - MSRV
-          - stable
-          - beta
+          - "1.92.0"
+          - "1.98.0"
+          - "1.99.0-beta.3"
     steps:
-      - uses: actions/checkout@v7
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          save-if: ${{ github.event_name == 'push'}}
-      - uses: dtolnay/rust-toolchain@master
-        if: ${{ matrix.toolchain != 'MSRV' && matrix.toolchain != 'stable' }}
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
         with:
-          toolchain: ${{ matrix.toolchain }}
-      - uses: dtolnay/rust-toolchain@master
-        if: ${{ matrix.toolchain == 'MSRV' }}
-        with:
-          toolchain: ${{ env.MSRV }}
-      - uses: dtolnay/rust-toolchain@master
-        if: ${{ matrix.toolchain == 'stable' }}
+          save-if: ${{ github.event_name == 'push' }}
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # master, pinned 2026-09-03
         with:
           toolchain: ${{ matrix.toolchain }}
           components: clippy
-
-      # A Python interpreter is required only to satisfy the pyo3 `abi3-py310` build;
-      # `bpy` itself is NOT installed here. Tests that execute against a live `bpy` are
-      # marked `#[ignore]` and run separately inside the repository's pinned Blender 5.2
-      # container (`cargo test -- --ignored`). Everything below only compiles the
-      # generated/hand code and runs the runtime-independent tests.
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
         with:
           python-version: ${{ env.PYTHON_VERSION }}
 
-      ## cargo check
+      # The live bpy tests are ignored here and run in the Docker workflow.
       - name: cargo check
-        run: cargo check --workspace --all-targets --verbose
+        run: cargo check --locked --workspace --all-targets --verbose
       - name: cargo check --no-default-features
-        run: cargo check --workspace --all-targets --no-default-features --verbose
+        run: cargo check --locked --workspace --all-targets --no-default-features --verbose
       - name: cargo check --all-features
-        run: cargo check --workspace --all-targets --all-features --verbose
-
-      ## cargo test (runtime `bpy` tests are `#[ignore]`d; see note above)
+        run: cargo check --locked --workspace --all-targets --all-features --verbose
       - name: cargo test
-        run: cargo test --workspace --all-targets --verbose
+        run: cargo test --locked --workspace --all-targets --verbose
       - name: cargo test --no-default-features
-        run: cargo test --workspace --all-targets --no-default-features --verbose
+        run: cargo test --locked --workspace --all-targets --no-default-features --verbose
       - name: cargo test --all-features
-        run: cargo test --workspace --all-targets --all-features --verbose
-
-      ## cargo test --doc
+        run: cargo test --locked --workspace --all-targets --all-features --verbose
       - name: cargo test --doc
-        run: cargo test --workspace --doc --verbose
+        run: cargo test --locked --workspace --doc --verbose
       - name: cargo test --doc --no-default-features
-        run: cargo test --workspace --doc --no-default-features --verbose
+        run: cargo test --locked --workspace --doc --no-default-features --verbose
       - name: cargo test --doc --all-features
-        run: cargo test --workspace --doc --all-features --verbose
+        run: cargo test --locked --workspace --doc --all-features --verbose
 
-      ## [stable] cargo clippy
       - name: stable | cargo clippy
-        if: ${{ matrix.toolchain == 'stable' }}
-        run: cargo clippy --workspace --all-targets --all-features --no-deps --verbose -- --deny warnings
-
-      ## [stable] cargo doc
+        if: ${{ matrix.toolchain == env.STABLE_TOOLCHAIN }}
+        run: cargo clippy --locked --workspace --all-targets --all-features --no-deps --verbose -- --deny warnings
       - name: stable | cargo doc --document-private-items
-        if: ${{ matrix.toolchain == 'stable' }}
+        if: ${{ matrix.toolchain == env.STABLE_TOOLCHAIN }}
         env:
           RUSTDOCFLAGS: "-D warnings"
-        run: cargo doc --workspace --all-features --no-deps --document-private-items --verbose
+        run: cargo doc --locked --workspace --all-features --no-deps --document-private-items --verbose
 
-      ## [stable] Code coverage
-      - name: stable | Install cargo llvm-cov for code coverage
-        uses: taiki-e/install-action@cargo-llvm-cov
-        if: ${{ matrix.toolchain == 'stable' }}
-      ## [stable] Generate coverage with cargo llvm-cov
-      - name: stable | Generate coverage
-        if: ${{ matrix.toolchain == 'stable' }}
-        run: cargo llvm-cov --workspace --all-features --lcov --output-path lcov.info
-      ## [stable] Upload coverage to codecov.io
-      - name: stable | Upload coverage
-        if: ${{ matrix.toolchain == 'stable' }}
-        uses: codecov/codecov-action@v7
-        with:
-          token: ${{ secrets.CODECOV_TOKEN }}
-          files: lcov.info
-          fail_ci_if_error: false
-
-      ## Distinct host outcome: one summary row per matrix
-      ## leg, never conflatable with the live (docker.yml), drift, or advisory gates. A
-      ## green host job proves neither generated freshness nor live Blender behavior.
       - name: Host outcome → step summary
         if: ${{ always() }}
         run: |
           echo "host (${{ matrix.toolchain }}): **${{ job.status == 'success' && 'PASS' || 'FAIL' }}** — fmt/check/test/doc on the host toolchain; live bpy, generated drift, and advisories are separate gates" >> "$GITHUB_STEP_SUMMARY"
 
-  # Decide whether the drift verification can run at all, and make the tokenless case
-  # render as an explicit SKIP instead of a plain green job.
-  # pyo3_bindgen is a separate private repository, so drift needs the
-  # `PYO3_BINDGEN_PAT` read token; job-level `if:` cannot read secrets, so this gate
-  # probes the secret and exposes it as an output — the `drift` job below is then
-  # SKIPPED (grey, `if:` false) on tokenless runs (fork/dependabot), with a workflow
-  # warning + a `drift: SKIP` step-summary row emitted here so the skip can never be
-  # mistaken for a verified pass. At release time an absent secret fails THIS gate
-  # closed instead: `drift` is skipped, and `publish` (which `needs` a successful
-  # `drift`) is withheld — a release never publishes generated code that was not
-  # verified against the pinned schema.
-  drift-gate:
+  coverage-line:
+    needs: rustfmt
     runs-on: ubuntu-latest
     env:
-      PYO3_BINDGEN_PAT: ${{ secrets.PYO3_BINDGEN_PAT }}
-    outputs:
-      has_token: ${{ steps.probe.outputs.has_token }}
+      CARGO_LLVM_COV_SETUP: "no"
     steps:
-      - name: Probe for the drift token
-        id: probe
-        run: |
-          if [ -n "${PYO3_BINDGEN_PAT}" ]; then
-            echo "has_token=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "has_token=false" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Require drift secret at release time (fail closed)
-        if: ${{ github.event_name == 'release' && env.PYO3_BINDGEN_PAT == '' }}
-        run: |
-          echo "Release requires PYO3_BINDGEN_PAT to verify generated bindings against the pinned schema." >&2
-          exit 1
-      - name: Render tokenless drift as an explicit SKIP
-        if: ${{ env.PYO3_BINDGEN_PAT == '' && github.event_name != 'release' }}
-        run: |
-          echo "::warning title=drift skipped::PYO3_BINDGEN_PAT unavailable (fork or dependabot run); generated bindings were NOT verified against the schema in this run."
-          echo "drift: **SKIP** — no \`PYO3_BINDGEN_PAT\`; generated bindings NOT verified against the pinned schema in this run" >> "$GITHUB_STEP_SUMMARY"
-
-  # Verify the committed generated bindings still match the pinned RNA schema by
-  # regenerating them through pyo3_bindgen and diffing (the `BLR_CHECK_GENERATED`
-  # gate in crates/blr_sys/tests/generated_drift.rs, one-test-per-process via
-  # `--test-threads=1`). The generator IS pinned: the committed
-  # crates/blr_sys/generated/provenance.json manifest records the exact pyo3_bindgen
-  # revision (plus schema/provider/output hashes, PyO3 version, and flags), the
-  # checkout below is fixed to that revision, and the drift test itself fails closed
-  # on a wrong-revision or dirty generator checkout, a stale manifest, or an
-  # unacknowledged PYO3_BINDGEN_BIN override. Re-pinning the generator is a
-  # deliberate change: regenerate at the new revision, update provenance.json, and
-  # update the `ref` below to match it.
-  drift:
-    needs: [rustfmt, drift-gate]
-    if: ${{ needs.drift-gate.outputs.has_token == 'true' }}
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          path: blr
-      - name: Check out pyo3_bindgen (drift source of truth)
-        uses: actions/checkout@v7
-        with:
-          repository: AndrejOrsula/pyo3_bindgen
-          # Pinned generator revision. Source of truth:
-          # crates/blr_sys/generated/provenance.json (generator.revision) — keep this
-          # ref identical to it; the drift test fails closed on any mismatch.
-          ref: e199ed593b576eea754d9ea087f7baf915bd570b
-          token: ${{ secrets.PYO3_BINDGEN_PAT }}
-          path: pyo3_bindgen
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: |
-            blr
-            pyo3_bindgen
-      - uses: actions/setup-python@v7
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
         with:
           python-version: ${{ env.PYTHON_VERSION }}
-
-      ## Regenerate from schema/rna_5_2.json and diff against generated/blr.rs.
-      - name: Verify generated bindings match the pinned schema
-        working-directory: blr
-        env:
-          BLR_CHECK_GENERATED: "1"
-          PYO3_BINDGEN_MANIFEST_DIR: ${{ github.workspace }}/pyo3_bindgen/Cargo.toml
-        run: cargo test -p blr_sys --test generated_drift -- --test-threads=1 --nocapture
-
-      ## Distinct drift outcome: this row only ever renders when the job ran
-      ## (the tokenless SKIP row comes from drift-gate instead).
-      - name: Drift outcome → step summary
-        if: ${{ always() }}
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # master, pinned 2026-09-03
+        with:
+          toolchain: ${{ env.STABLE_TOOLCHAIN }}
+          components: llvm-tools
+      - name: Install pinned cargo llvm-cov
+        uses: taiki-e/install-action@b1d53d4d726d74b5a950a5b3798a3c6ede4e0f64 # v2.87.4, cargo-llvm-cov
+        with:
+          tool: cargo-llvm-cov@0.9.0
+          checksum: true
+          fallback: none
+      - name: Record coverage tool metadata
         run: |
-          echo "drift: **${{ job.status == 'success' && 'PASS' || 'FAIL' }}** — regenerated at the provenance-pinned pyo3_bindgen revision and diffed against the committed bindings (--test-threads=1)" >> "$GITHUB_STEP_SUMMARY"
+          set -euo pipefail
+          test -z "$(git status --porcelain=v1 --untracked-files=all)"
+          mkdir -p coverage
+          printf '%s\n' clean > coverage/git-status
+          git rev-parse HEAD > coverage/git-revision
+          test "$(cat coverage/git-revision)" = "${GITHUB_SHA}"
+          cargo metadata --locked --format-version 1 --no-deps > coverage/cargo-metadata.json
+          cargo pkgid --locked --package blr > coverage/cargo-pkgid
+          cargo llvm-cov --locked --version > coverage/cargo-llvm-cov.version
+          rustc --version --verbose > coverage/rustc.version
+          rustup show active-toolchain > coverage/rust-toolchain.version
+      - name: Run line coverage
+        run: |
+          set -euo pipefail
+          mkdir -p coverage
+          cargo llvm-cov clean --workspace
+          cargo llvm-cov --locked --color never -p blr --all-features --all-targets --no-report
+          cargo llvm-cov report --locked --color never -p blr --json --output-path coverage/line.json
+          cargo llvm-cov report --locked --color never -p blr --lcov --output-path coverage/line.lcov
+          cargo llvm-cov report --locked --color never -p blr > coverage/line.txt
+      - name: Validate line coverage evidence
+        run: |
+          set -euo pipefail
+          test -s coverage/git-revision
+          test -s coverage/git-status
+          test -s coverage/cargo-metadata.json
+          test -s coverage/cargo-pkgid
+          test "$(cat coverage/git-revision)" = "${GITHUB_SHA}"
+          grep -Fxq clean coverage/git-status
+          test -z "$(git status --porcelain=v1 --untracked-files=all | sed '/^?? coverage\//d')"
+          test -s coverage/cargo-llvm-cov.version
+          test -s coverage/rustc.version
+          test -s coverage/rust-toolchain.version
+          grep -Fq 'cargo-llvm-cov 0.9.0' coverage/cargo-llvm-cov.version
+          grep -Fq '1.98.0' coverage/rustc.version
+          test -s coverage/line.json
+          test -s coverage/line.lcov
+          test -s coverage/line.txt
+          python scripts/validate_coverage_json.py line coverage/line.json
+          grep -Fq 'SF:' coverage/line.lcov
+          grep -Fq 'TOTAL' coverage/line.txt
+      - name: Upload line coverage artifacts
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: blr-coverage-line-${{ github.sha }}-${{ github.run_attempt }}
+          path: coverage/
+          if-no-files-found: error
 
-  # Advisory gate: repository-pinned cargo-deny — the exact version local runs
-  # assert against (env.CARGO_DENY_VERSION) — behind an oracle that cannot render a
-  # parser/database failure as green: scripts/check_deny.sh requires exit 0 PLUS all
-  # four per-check `ok` verdicts PLUS the absence of parse/fetch error text, and writes
-  # a distinct `advisory: PASS/FAIL` step-summary row.
+  coverage-branch:
+    needs: rustfmt
+    runs-on: ubuntu-latest
+    env:
+      CARGO_LLVM_COV_SETUP: "no"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # master, pinned 2026-09-03
+        with:
+          toolchain: nightly-2026-07-26
+          components: llvm-tools
+      - name: Install pinned cargo llvm-cov
+        uses: taiki-e/install-action@b1d53d4d726d74b5a950a5b3798a3c6ede4e0f64 # v2.87.4, cargo-llvm-cov
+        with:
+          tool: cargo-llvm-cov@0.9.0
+          checksum: true
+          fallback: none
+      - name: Record coverage tool metadata
+        run: |
+          set -euo pipefail
+          test -z "$(git status --porcelain=v1 --untracked-files=all)"
+          mkdir -p coverage
+          printf '%s\n' clean > coverage/git-status
+          git rev-parse HEAD > coverage/git-revision
+          test "$(cat coverage/git-revision)" = "${GITHUB_SHA}"
+          cargo metadata --locked --format-version 1 --no-deps > coverage/cargo-metadata.json
+          cargo pkgid --locked --package blr > coverage/cargo-pkgid
+          cargo llvm-cov --locked --version > coverage/cargo-llvm-cov.version
+          rustc --version --verbose > coverage/rustc.version
+          rustup show active-toolchain > coverage/rust-toolchain.version
+      - name: Run branch coverage
+        run: |
+          set -euo pipefail
+          mkdir -p coverage
+          cargo llvm-cov clean --workspace
+          cargo llvm-cov --locked --color never -p blr --all-features --all-targets --branch --no-report
+          cargo llvm-cov report --locked --color never -p blr --branch --json --output-path coverage/branch.json
+          cargo llvm-cov report --locked --color never -p blr --branch > coverage/branch.txt
+      - name: Validate branch coverage evidence
+        run: |
+          set -euo pipefail
+          test -s coverage/git-revision
+          test -s coverage/git-status
+          test -s coverage/cargo-metadata.json
+          test -s coverage/cargo-pkgid
+          test "$(cat coverage/git-revision)" = "${GITHUB_SHA}"
+          grep -Fxq clean coverage/git-status
+          test -z "$(git status --porcelain=v1 --untracked-files=all | sed '/^?? coverage\//d')"
+          test -s coverage/cargo-llvm-cov.version
+          test -s coverage/rustc.version
+          test -s coverage/rust-toolchain.version
+          grep -Fq 'cargo-llvm-cov 0.9.0' coverage/cargo-llvm-cov.version
+          grep -Fq 'nightly-2026-07-26' coverage/rust-toolchain.version
+          test -s coverage/branch.json
+          test -s coverage/branch.txt
+          python scripts/validate_coverage_json.py branch coverage/branch.json
+          grep -Fq 'TOTAL' coverage/branch.txt
+      - name: Upload branch coverage artifacts
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: blr-coverage-branch-${{ github.sha }}-${{ github.run_attempt }}
+          path: coverage/
+          if-no-files-found: error
+
+  # PRs intentionally cannot run the credential-bearing drift workflow. Keep the
+  # old evidence shape explicit: this is a visible skip, never a green drift pass.
+  drift-skip:
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Render trusted drift as an explicit skip
+        run: |
+          echo "::warning title=drift skipped::credential-bearing drift runs only on trusted main/dev refs; generated bindings were NOT verified in this PR run"
+          echo "drift: **SKIP** — trusted drift workflow is separate and does not receive PR credentials" >> "$GITHUB_STEP_SUMMARY"
+
+  # Advisory gate: scripts/check_deny.sh requires exit 0, all four
+  # per-check verdicts, and no parser/database failure text.
   deny:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      # `install-action` before `rust-toolchain`, and the order is load-bearing.
+      # `dtolnay/rust-toolchain` exports `CARGO_HOME` into `GITHUB_ENV`, and
+      # `taiki-e/install-action` refuses to run when `CARGO_HOME` is set at all
+      # -- even to `/home/runner/.cargo`, which is the value it would have had
+      # anyway. With the toolchain step first, this job failed every run with
+      #   ERROR: CARGO_HOME override is unsupported; install cargo-deny in the
+      #   default Cargo home
+      # before `cargo-deny` was ever installed. Installing first uses the
+      # runner's preinstalled cargo, and the toolchain step then sets
+      # `CARGO_HOME` to the same directory the binary already lives in, so it
+      # stays on `PATH` for both gate steps below.
       - name: Install pinned cargo-deny
-        uses: taiki-e/install-action@v2
+        uses: taiki-e/install-action@e67fa11c4b9316fa714ddf0abed07a0c3143b95b # v2
         with:
           tool: cargo-deny@${{ env.CARGO_DENY_VERSION }}
+          checksum: true
+          fallback: none
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # master, pinned 2026-09-03
+        with:
+          toolchain: ${{ env.STABLE_TOOLCHAIN }}
       - name: Advisory gate (pinned cargo-deny, parse-failure-distinct oracle)
         run: bash scripts/check_deny.sh
       - name: Advisory oracle negative self-test (parse failure must not read green)
         run: bash scripts/check_deny.sh --expect-parse-failure
-
-  # Publishing requires every gate: host (cargo), advisories (deny), and generated
-  # drift (drift) via `needs`, plus the live-suite Docker gate below. A skipped `drift`
-  # (tokenless release — drift-gate already failed red) leaves `needs` unsatisfied and
-  # withholds publish entirely.
-  publish:
-    if: ${{ github.event_name == 'release' }}
-    needs:
-      - cargo
-      - deny
-      - drift
-    runs-on: ubuntu-latest
-    # Least privilege, stated explicitly because the repository's default workflow token is
-    # "read repository contents and packages" — which grants `actions: none`, and the Docker-gate
-    # step below queries the Actions API through `gh run list`. Without this it would fail with
-    # HTTP 403 on the first real release. Crate uploads authenticate with CARGO_REGISTRY_TOKEN,
-    # not with the GitHub token, so nothing here needs write access.
-    permissions:
-      contents: read
-      actions: read
-    env:
-      CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
-    steps:
-      - uses: actions/checkout@v7
-
-      ## The live bpy suite runs inside the Docker image build (test stage), which lives
-      ## in a separate workflow — and cross-workflow `needs` does not exist. Fail closed:
-      ## no crate uploads unless THIS commit's docker.yml run succeeded. Any successful
-      ## run for this commit counts (a superseded/cancelled rerun does not shadow an
-      ## earlier green one).
-      - name: Require green Docker (live suite) run for this commit
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          for i in $(seq 1 90); do
-            concls=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow docker.yml \
-              --commit "$GITHUB_SHA" --json conclusion --jq '[.[].conclusion] | @csv' | tr -d '"')
-            if printf '%s' ",$concls," | grep -q ',success,'; then
-              echo "docker.yml green for $GITHUB_SHA"; exit 0
-            fi
-            if [ -n "$concls" ] && ! printf '%s' ",$concls," | grep -q ',,'; then
-              # every run has a conclusion (no empty/in-progress slots) and none succeeded
-              echo "docker.yml concluded [$concls] for $GITHUB_SHA with no success — live suite not proven green" >&2
-              exit 1
-            fi
-            echo "waiting for docker.yml on $GITHUB_SHA ($i/90)..."; sleep 60
-          done
-          echo "docker.yml did not complete for $GITHUB_SHA within 90 min" >&2; exit 1
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      ## A re-release with only one crate bumped must not die on the other's
-      ## "version already exists": probe the sparse index and skip published versions.
-      - name: Determine unpublished crate versions
-        id: pending
-        run: |
-          need() { ! curl -fsSL "https://index.crates.io/$1" | grep -q "\"vers\":\"$2\""; }
-          SYS_V=$(cargo pkgid --package blr_sys | sed 's/.*[@#]//')
-          LIB_V=$(cargo pkgid --package "${{ env.LIB_PACKAGE_NAME }}" | sed 's/.*[@#]//')
-          echo "sys=$(need bl/r_/blr_sys "$SYS_V" && echo yes || echo no)" >> "$GITHUB_OUTPUT"
-          echo "lib=$(need 3/b/blr "$LIB_V" && echo yes || echo no)" >> "$GITHUB_OUTPUT"
-          echo "blr_sys $SYS_V pending: $(need bl/r_/blr_sys "$SYS_V" && echo yes || echo no); ${{ env.LIB_PACKAGE_NAME }} $LIB_V pending: $(need 3/b/blr "$LIB_V" && echo yes || echo no)"
-
-      ## Preflight: verify packaging before any upload.
-      - name: "Package preflight: blr_sys (dry run)"
-        if: ${{ env.CARGO_REGISTRY_TOKEN != '' && steps.pending.outputs.sys == 'yes' }}
-        run: cargo publish --dry-run --no-verify --package blr_sys
-
-      - name: "Package preflight: library (package list)"
-        if: ${{ env.CARGO_REGISTRY_TOKEN != '' && steps.pending.outputs.lib == 'yes' }}
-        run: cargo package --list --package ${{ env.LIB_PACKAGE_NAME }} >/dev/null
-
-      ## Publish the generated bindings first; `blr` depends on them by version.
-      - name: Publish crate (blr_sys)
-        if: ${{ env.CARGO_REGISTRY_TOKEN != '' && steps.pending.outputs.sys == 'yes' }}
-        run: cargo publish --no-verify --package blr_sys --token ${{ secrets.CARGO_REGISTRY_TOKEN }}
-
-      ## Wait for the index to expose blr_sys so `blr` can resolve it.
-      ##
-      ## Query the sparse index for the EXACT version, exactly as the pending-version probe
-      ## above does. `cargo search` is unusable here for two independent reasons: this
-      ## workflow sets CARGO_TERM_COLOR=always, so its output arrives as
-      ## `\e[1m\e[92mblr_sys\e[0m = "..."` and a `^blr_sys ` match can never succeed; and it
-      ## only proves the crate exists at all, so on every release after the first it would
-      ## return immediately on the PREVIOUS version while `blr` still cannot resolve the new
-      ## one.
-      - name: Wait for blr_sys to index
-        if: ${{ env.CARGO_REGISTRY_TOKEN != '' && steps.pending.outputs.sys == 'yes' }}
-        run: |
-          SYS_V=$(cargo pkgid --package blr_sys | sed 's/.*[@#]//')
-          for i in $(seq 1 30); do
-            if curl -fsSL "https://index.crates.io/bl/r_/blr_sys" | grep -q "\"vers\":\"${SYS_V}\""; then
-              echo "blr_sys ${SYS_V} indexed"; exit 0
-            fi
-            echo "waiting for blr_sys ${SYS_V} on the index ($i)..."; sleep 10
-          done
-          echo "blr_sys ${SYS_V} did not appear on the index in time" >&2; exit 1
-
-      ## Publish the hand layer.
-      - name: Publish crate (library)
-        if: ${{ env.CARGO_REGISTRY_TOKEN != '' && steps.pending.outputs.lib == 'yes' }}
-        run: cargo publish --no-verify --package ${{ env.LIB_PACKAGE_NAME }} --token ${{ secrets.CARGO_REGISTRY_TOKEN }}

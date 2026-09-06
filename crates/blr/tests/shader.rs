@@ -8,7 +8,8 @@
 mod tests {
     use blr::blr_sys::bpy::types::{
         Material, NodeSocketColor, NodeSocketFloatFactor, NodeSocketFloatFactorMethods,
-        ShaderNodeBackground, ShaderNodeBsdfPrincipled, ShaderNodeTexImage, World,
+        ShaderNodeBackground, ShaderNodeBsdfPrincipled, ShaderNodeTexImage,
+        ShaderNodeTexImageMethods, World,
     };
     use blr::prelude::*;
     use blr::{error::BlError, NodeSocketFloat};
@@ -88,11 +89,20 @@ mod tests {
                 "Base Color input linked after texture"
             );
             // A TexImage node now exists in the tree (find_node_of succeeds).
-            material
+            let base_texture = material
                 .shader_node_tree(access)?
                 .find_node_of::<ShaderNodeTexImage>(access)?;
+            let base_image = base_texture
+                .image(py)?
+                .ok_or_else(|| BlError::ValueError("base texture has no image".to_owned()))?;
+            let base_image_ptr: usize = base_image
+                .bind(py)
+                .call_method0(intern!(py, "as_pointer"))?
+                .extract()?;
 
-            // Normal map: adds TexImage + NormalMap and links to the Normal input.
+            // Normal map uses the exact same path as the base-color texture. The additional image
+            // proves shader texture loads use `check_existing=false`, so each operation owns its
+            // role-specific datablock.
             let image_count = images.len()?;
             let node_count = material_tree.nodes(py)?.len(py)?;
             let link_count = material_tree.links(py)?.len(py)?;
@@ -103,6 +113,43 @@ mod tests {
             assert!(
                 bsdf.input(access, "Normal")?.is_linked(py)?,
                 "Normal input linked after normal map"
+            );
+            let image_ptrs = material_tree
+                .nodes(py)?
+                .iter(py)?
+                .into_iter()
+                .filter_map(|node| {
+                    let is_image = node
+                        .bind(py)
+                        .getattr(intern!(py, "bl_idname"))
+                        .ok()?
+                        .extract::<String>()
+                        .ok()?
+                        == "ShaderNodeTexImage";
+                    if !is_image {
+                        return None;
+                    }
+                    let image = node
+                        .downcast::<ShaderNodeTexImage>(py)
+                        .ok()?
+                        .image(py)
+                        .ok()??;
+                    image
+                        .bind(py)
+                        .call_method0(intern!(py, "as_pointer"))
+                        .ok()?
+                        .extract::<usize>()
+                        .ok()
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(image_ptrs.len(), 2, "both image nodes have an image");
+            assert!(
+                image_ptrs.contains(&base_image_ptr),
+                "base image identity remains attached"
+            );
+            assert!(
+                image_ptrs.iter().any(|pointer| *pointer != base_image_ptr),
+                "same-path normal map owns a distinct image datablock"
             );
 
             // World background via the refactored core path.

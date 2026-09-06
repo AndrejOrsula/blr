@@ -48,6 +48,38 @@ pub(crate) fn filepath_arg(path: &Path) -> crate::result::Result<&str> {
 ///
 /// The generated surface omits operators. Going through `getattr` and a keyword dictionary keeps
 /// sparse/builder-style calls possible and lets Python fill defaults for omitted fields.
+/// Measurement seam for `BLR-PERF-05`.
+///
+/// Compiled only under `--cfg blr_perf_probe`. The row asks whether repeated dynamic resolution is
+/// worth caching; answering that needs the resolve cost separated from the operator body, because
+/// only their ratio decides whether a cache could matter.
+#[cfg(blr_perf_probe)]
+#[doc(hidden)]
+pub mod perf_probe {
+    use super::{ops_call, OperatorOutcome, Result};
+    use pyo3::prelude::*;
+    use pyo3::{intern, types::PyDict, Bound, Python};
+
+    /// Only the dynamic lookup a call performs: `bpy` -> `ops` -> module -> operator.
+    pub fn resolve_only<'py>(py: Python<'py>, module: &str, op: &str) -> Result<Bound<'py, PyAny>> {
+        Ok(py
+            .import(intern!(py, "bpy"))?
+            .getattr(intern!(py, "ops"))?
+            .getattr(module)?
+            .getattr(op)?)
+    }
+
+    /// The whole production dispatch: resolve, call, and parse the status set.
+    pub fn full_call<'py>(
+        py: Python<'py>,
+        module: &str,
+        op: &str,
+        kwargs: &Bound<'py, PyDict>,
+    ) -> Result<OperatorOutcome> {
+        ops_call(py, module, op, kwargs)
+    }
+}
+
 pub(crate) fn ops_call<'py>(
     py: Python<'py>,
     module: &str,

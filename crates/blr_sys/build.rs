@@ -48,6 +48,9 @@ fn configure_embedded_python_link() {
     println!("cargo:rerun-if-env-changed=BLR_SYS_PYLIB_DIR");
     println!("cargo:rerun-if-env-changed=BLR_SYS_EMBED_NOPIE");
 
+    // Parse the knob even for a no-Python build: an invalid process-wide setting must fail
+    // closed instead of being silently accepted merely because linkage is currently disabled.
+    let embed_nopie = embed_nopie_enabled();
     if !python_feature_enabled() {
         return;
     }
@@ -59,7 +62,7 @@ fn configure_embedded_python_link() {
         );
     }
 
-    if env::var_os("BLR_SYS_EMBED_NOPIE").is_some() {
+    if embed_nopie {
         // The `All` form covers BOTH this crate's library unit-test harness
         // (`cargo test --lib`) AND its integration tests; `-arg-tests` alone would leave
         // the lib harness PIE and it would fail to link against the non-PIC static
@@ -77,6 +80,39 @@ fn configure_embedded_python_link() {
         for lib in ["pthread", "dl", "util", "m"] {
             println!("cargo:rustc-link-lib=dylib={lib}");
         }
+    }
+}
+
+fn embed_nopie_enabled() -> bool {
+    match env::var("BLR_SYS_EMBED_NOPIE") {
+        Ok(value) => parse_embed_nopie(Some(&value)).unwrap_or_else(|error| panic!("{}", error)),
+        Err(env::VarError::NotPresent) => parse_embed_nopie(None).expect("unset is valid"),
+        Err(env::VarError::NotUnicode(_)) => {
+            panic!("BLR_SYS_EMBED_NOPIE must be `0` or `1`, not non-Unicode data")
+        }
+    }
+}
+
+fn parse_embed_nopie(value: Option<&str>) -> Result<bool, String> {
+    match value {
+        None | Some("0") => Ok(false),
+        Some("1") => Ok(true),
+        Some(other) => Err(format!(
+            "BLR_SYS_EMBED_NOPIE must be `0` or `1`, got {other:?}"
+        )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_embed_nopie;
+
+    #[test]
+    fn embed_nopie_values_are_explicit() {
+        assert_eq!(parse_embed_nopie(None), Ok(false));
+        assert_eq!(parse_embed_nopie(Some("0")), Ok(false));
+        assert_eq!(parse_embed_nopie(Some("1")), Ok(true));
+        assert!(parse_embed_nopie(Some("true")).is_err());
     }
 }
 

@@ -9,18 +9,462 @@
 //! Loading brings datablocks into `bpy.data` and returns them; **objects are not added to
 //! any scene** — make them visible with the collection API
 //! (e.g. [`CollectionExt::link_object`](crate::CollectionExt::link_object)).
+//!
+//! After a successful `__enter__`, the Rust methods preserve a body failure even if the Python
+//! context manager returns a truthy value from `__exit__`: a `Result<Vec<_>>` has no meaningful
+//! suppressed-load value. The `__exit__` hook still receives the exact Python exception triple,
+//! and any exit failure is retained with the body failure.
 use crate::project::BlendProject;
 use crate::utils::observability::redacted_path;
-use crate::utils::pyx::finish_with_cleanup;
+use crate::utils::pyx::{finish_with_cleanup, rna_pointer};
 use crate::{error::BlError, result::Result};
 use blr_sys::bpy::types::{Collection, Material, NodeTree, Object};
 use pyo3::{intern, prelude::*, types::PyDict};
-use std::path::Path;
+use std::{
+    cell::Cell,
+    collections::{BTreeMap, HashSet},
+    path::Path,
+};
+
+const LIBRARY_OPERATION: &str = "load library datablocks";
+
+/// The `bpy.data` pointer sets captured around one library context.
+///
+/// Blender's library context receives only names in `data_to` and replaces those names with RNA
+/// pointers from `bpy_lib_exit`.  The complete data snapshot includes dependencies (for example,
+/// an object's mesh) and the linked `Library` datablock, so a failed exit or readback cannot be
+/// treated as an ordinary error merely because the requested collection looks unchanged.
+struct LibraryDataSnapshot {
+    collections: BTreeMap<String, LibraryCollectionSnapshot>,
+}
+
+struct LibraryCollectionSnapshot {
+    collection: Py<PyAny>,
+    ids: BTreeMap<usize, Py<PyAny>>,
+}
+
+/// Wraps an error after a library context crossed its assignment/exit boundary.
+fn partial_library_error(source: BlError, completed_steps: usize) -> BlError {
+    if matches!(source, BlError::PartialMutation { .. }) {
+        source
+    } else {
+        BlError::PartialMutation {
+            operation: LIBRARY_OPERATION,
+            completed_steps,
+            source: Box::new(source),
+        }
+    }
+}
+
+/// Nests cleanup diagnostics in execution order without dropping a later failure.
+fn combine_library_diagnostics(errors: impl IntoIterator<Item = BlError>) -> Option<BlError> {
+    errors
+        .into_iter()
+        .reduce(|primary, cleanup| BlError::PrimaryAndCleanup {
+            primary: Box::new(primary),
+            cleanup: Box::new(cleanup),
+        })
+}
+
+/// Returns the requested names that `available` does not contain.
+///
+/// Requested order and duplicates are preserved, and so is the occurrence order used by the
+/// caller's diagnostic. This is a named seam rather than an inline filter so the `BLR-PERF-07`
+/// probe measures the exact production search instead of a re-implementation of it.
+///
+/// One membership set is built per call, replacing a nested scan that was `O(requested x
+/// available)`. The set is bounded by work the caller has already done: `available` was just
+/// extracted from Python into this `Vec<String>`, and the measured 2026-09-03 baseline shows
+/// materializing 16,384 names costs ~410 us against ~168 us to hash them. Where the scan was
+/// quadratic it dominated everything — 29.7 ms versus 73 us at 4,096 requested against 4,096
+/// available.
+pub(crate) fn missing_requested_names<'a>(names: &[&'a str], available: &[String]) -> Vec<&'a str> {
+    let present: HashSet<&str> = available.iter().map(String::as_str).collect();
+    names
+        .iter()
+        .copied()
+        .filter(|name| !present.contains(name))
+        .collect()
+}
+
+fn snapshot_library_collection(
+    collection: &Bound<'_, PyAny>,
+) -> Result<BTreeMap<usize, Py<PyAny>>> {
+    let mut ids = BTreeMap::new();
+    for item in collection.try_iter()? {
+        let item = item?;
+        ids.insert(rna_pointer(&item)?, item.unbind());
+    }
+    Ok(ids)
+}
+
+/// Captures every RNA collection exposed by `bpy.data`.
+///
+/// Blender's `BlendData` exposes ID collections as `bpy_prop_collection` values.  Discovering the
+/// collections through `dir` keeps this list aligned with Blender 5.2's linkable IDs (including
+/// dependencies not named by this facade) and also lets an empty collection become observable in
+/// the post-exit snapshot.
+fn snapshot_library_data(data: &Bound<'_, PyAny>) -> Result<LibraryDataSnapshot> {
+    let py = data.py();
+    let names: Vec<String> = py
+        .import(intern!(py, "builtins"))?
+        .getattr(intern!(py, "dir"))?
+        .call1((data,))?
+        .extract()?;
+    let mut collections = BTreeMap::new();
+    for name in names {
+        let collection = data.getattr(name.as_str())?;
+        let type_object = collection.get_type();
+        let type_name = type_object.name()?.to_string_lossy().into_owned();
+        // Blender 5.2 exposes `BlendData.all_ids` as a read-only aggregate over every concrete
+        // ID collection.  It has the same Python collection type, but is not an owning
+        // datablock collection and has no `remove` method; including it would duplicate every
+        // delta and make an otherwise exact rollback attempt unsafe.
+        if !type_name.starts_with("bpy_prop_collection") || name == "all_ids" {
+            continue;
+        }
+        collections.insert(
+            name,
+            LibraryCollectionSnapshot {
+                ids: snapshot_library_collection(&collection)?,
+                collection: collection.unbind(),
+            },
+        );
+    }
+    Ok(LibraryDataSnapshot { collections })
+}
+
+fn snapshot_keys(snapshot: &LibraryDataSnapshot) -> BTreeMap<&str, Vec<usize>> {
+    snapshot
+        .collections
+        .iter()
+        .map(|(name, collection)| (name.as_str(), collection.ids.keys().copied().collect()))
+        .collect()
+}
+
+fn library_snapshot_delta(
+    before: &LibraryDataSnapshot,
+    after: &LibraryDataSnapshot,
+    py: Python<'_>,
+) -> Result<Vec<(String, Py<PyAny>)>> {
+    if before.collections.keys().ne(after.collections.keys()) {
+        return Err(BlError::ValueError(
+            "library load changed the set of bpy.data ID collections".to_owned(),
+        ));
+    }
+
+    for (name, before_collection) in &before.collections {
+        let after_collection = after.collections.get(name).ok_or_else(|| {
+            BlError::ValueError(format!(
+                "library load lost the bpy.data ID collection `{name}`"
+            ))
+        })?;
+        if before_collection
+            .ids
+            .keys()
+            .any(|pointer| !after_collection.ids.contains_key(pointer))
+        {
+            return Err(BlError::ValueError(
+                "library load removed a pre-existing datablock".to_owned(),
+            ));
+        }
+    }
+
+    let mut added = Vec::new();
+    for (name, after_collection) in &after.collections {
+        let before_collection = before.collections.get(name).ok_or_else(|| {
+            BlError::ValueError(format!(
+                "library load introduced an untracked bpy.data collection `{name}`"
+            ))
+        })?;
+        for (pointer, item) in &after_collection.ids {
+            if !before_collection.ids.contains_key(pointer) {
+                added.push((name.clone(), item.clone_ref(py)));
+            }
+        }
+    }
+    Ok(added)
+}
+
+fn find_library_id<'py>(
+    collection: &Bound<'py, PyAny>,
+    pointer: usize,
+) -> Result<Option<Bound<'py, PyAny>>> {
+    for item in collection.try_iter()? {
+        let item = item?;
+        if rna_pointer(&item)? == pointer {
+            return Ok(Some(item));
+        }
+    }
+    Ok(None)
+}
+
+/// Removes only IDs absent from the pre-load pointer snapshot and proves the full snapshot was
+/// restored.  `do_unlink=True` is safe here only because ownership is proved by the before/after
+/// identity delta; pre-existing IDs are never passed to Blender's removal API.
+fn rollback_library_delta(
+    data: &Bound<'_, PyAny>,
+    before: &LibraryDataSnapshot,
+    target_attr: &str,
+) -> Result<()> {
+    let after = snapshot_library_data(data)?;
+    if !before.collections.contains_key(target_attr) || !after.collections.contains_key(target_attr)
+    {
+        return Err(BlError::ValueError(format!(
+            "library rollback could not identify the requested bpy.data collection `{target_attr}`"
+        )));
+    }
+    let added = library_snapshot_delta(before, &after, data.py())?;
+    if added.is_empty() {
+        return Ok(());
+    }
+
+    let mut by_collection: BTreeMap<String, Vec<(usize, Py<PyAny>)>> = BTreeMap::new();
+    for (name, item) in added {
+        let pointer = rna_pointer(item.bind(data.py()))?;
+        by_collection.entry(name).or_default().push((pointer, item));
+    }
+
+    // Objects can hold users of newly loaded meshes/curves/etc.; unlink them first.  Libraries
+    // are removed last so linked IDs still have a valid owner while their collections are walked.
+    let mut names: Vec<String> = by_collection.keys().cloned().collect();
+    names.sort_by_key(|name| {
+        if name == "objects" {
+            0_u8
+        } else if name == "collections" {
+            1
+        } else if name == "libraries" {
+            2
+        } else {
+            1
+        }
+    });
+
+    let mut cleanup_errors = Vec::new();
+    for name in names {
+        let Some(items) = by_collection.remove(&name) else {
+            continue;
+        };
+        let Some(collection) = after.collections.get(&name) else {
+            cleanup_errors.push(BlError::ValueError(format!(
+                "library rollback lost collection `{name}` before removal"
+            )));
+            continue;
+        };
+        let collection = collection.collection.bind(data.py());
+        let kwargs = PyDict::new(data.py());
+        kwargs.set_item(intern!(data.py(), "do_unlink"), true)?;
+        for (pointer, item) in items.into_iter().rev() {
+            let current = match find_library_id(collection, pointer) {
+                Ok(current) => current,
+                Err(error) => {
+                    cleanup_errors.push(error);
+                    continue;
+                }
+            };
+            let Some(current) = current else {
+                continue;
+            };
+            if let Err(error) =
+                collection.call_method(intern!(data.py(), "remove"), (&current,), Some(&kwargs))
+            {
+                // Retain the exact failed removal's Python diagnostic and continue with every
+                // other owned ID so one cleanup failure cannot conceal additional deltas.
+                cleanup_errors.push(error.into());
+            }
+            drop(item);
+        }
+    }
+
+    match snapshot_library_data(data) {
+        Ok(final_state) => {
+            if snapshot_keys(before) != snapshot_keys(&final_state) {
+                cleanup_errors.push(BlError::ValueError(
+                    "library rollback left a non-baseline bpy.data identity delta".to_owned(),
+                ));
+            }
+        }
+        Err(error) => cleanup_errors.push(error),
+    }
+    match combine_library_diagnostics(cleanup_errors) {
+        Some(error) => Err(error),
+        None => Ok(()),
+    }
+}
+
+/// Converts a Rust-owned body failure into the Python exception object passed to `__exit__`.
+///
+/// A `PyError` keeps its original type, value, and traceback. Rust-side validation failures use
+/// the same exception classes as [`From<BlError> for PyErr`](crate::BlError), so a context manager
+/// sees the exception that the public operation would expose to Python callers.
+fn py_error_for_exit(py: Python<'_>, error: &BlError) -> PyErr {
+    match error {
+        BlError::BuilderUninitializedFieldError(error) => {
+            pyo3::exceptions::PyValueError::new_err(error.to_string())
+        }
+        BlError::DependencyError(error) => pyo3::exceptions::PyImportError::new_err(error.clone()),
+        BlError::IoError(error) => pyo3::exceptions::PyIOError::new_err(error.to_string()),
+        BlError::PyError(error) => error.clone_ref(py),
+        BlError::TypeError(error) => pyo3::exceptions::PyTypeError::new_err(error.clone()),
+        BlError::ResourceClosed { resource } => pyo3::exceptions::PyRuntimeError::new_err(format!(
+            "Resource `{resource}` is already closed"
+        )),
+        BlError::WrongOwner {
+            resource,
+            owner,
+            current,
+        } => pyo3::exceptions::PyRuntimeError::new_err(format!(
+            "Resource `{resource}` belongs to thread {owner:?}, but the current thread is {current:?}"
+        )),
+        BlError::StaleDocument {
+            expected_epoch,
+            actual_epoch,
+        } => pyo3::exceptions::PyRuntimeError::new_err(format!(
+            "stale Blender document handle: expected epoch {expected_epoch}, current epoch {actual_epoch:?}"
+        )),
+        BlError::PrimaryAndCleanup { primary, cleanup } => {
+            pyo3::exceptions::PyRuntimeError::new_err(format!(
+                "primary operation failed: {primary}; cleanup also failed: {cleanup}"
+            ))
+        }
+        BlError::PartialMutation {
+            operation,
+            completed_steps,
+            source,
+        } => pyo3::exceptions::PyRuntimeError::new_err(format!(
+            "{operation} failed after {completed_steps} completed mutation step(s): {source}"
+        )),
+        BlError::ValueError(error) => pyo3::exceptions::PyValueError::new_err(error.clone()),
+    }
+}
+
+/// Calls a Python context manager's `__exit__` with the active body exception, if any.
+///
+/// This is called only after `__enter__` has succeeded. Python ignores the `__exit__` return value
+/// after a successful body, so this path does not evaluate its truthiness. For a failed body, the
+/// library API returns a Rust [`Result`], so a truthy return cannot turn the load into a successful
+/// `Vec<T>` without inventing a value. The body error therefore remains the primary result even
+/// when Python reports that it would suppress the exception; `__exit__` still receives and may
+/// inspect the exact Python exception triple. Exit failures are always retained as cleanup
+/// failures by [`finish_library_context_after_assignment`].
+fn call_library_exit<'py, T>(
+    py: Python<'py>,
+    context: &Bound<'py, PyAny>,
+    body: &Result<T>,
+) -> Result<()> {
+    match body {
+        Ok(_) => {
+            let none = py.None();
+            context.call_method1(intern!(py, "__exit__"), (&none, &none, &none))?;
+            Ok(())
+        }
+        Err(error) => {
+            let python_error = py_error_for_exit(py, error);
+            let exit_result = context.call_method1(
+                intern!(py, "__exit__"),
+                (
+                    python_error.get_type(py),
+                    python_error.value(py),
+                    python_error.traceback(py),
+                ),
+            )?;
+            // Evaluate truthiness only for a failed body, matching Python's with-statement
+            // protocol. The Rust `Result` contract intentionally retains the body error as
+            // described above, even when this value is truthy.
+            exit_result.is_truthy()?;
+            Ok(())
+        }
+    }
+}
+
+/// Runs a library body and, after successful `__enter__`, always closes its Python context
+/// manager, preserving both failures.
+#[cfg(test)]
+fn finish_library_context<'py, T>(
+    py: Python<'py>,
+    context: &Bound<'py, PyAny>,
+    body: Result<T>,
+) -> Result<T> {
+    let exit = call_library_exit(py, context, &body);
+    match (body, exit) {
+        // A successful body means `data_to` was assigned and `__exit__` crossed Blender's
+        // link/append boundary.  Without a state witness available to this generic helper, an
+        // exit error must not look like an ordinary cleanup failure.
+        (Ok(_value), Err(exit)) => Err(partial_library_error(exit, 0)),
+        (body, exit) => finish_with_cleanup(body, exit),
+    }
+}
+
+/// Closes a library context whose body may have assigned `data_to`, then reconciles the complete
+/// `bpy.data` delta when `__exit__` fails.  The callback is run after the one and only exit call;
+/// it can return `Ok(())` only after proving that all newly introduced IDs were removed.
+fn finish_library_context_after_assignment<'py, T>(
+    py: Python<'py>,
+    context: &Bound<'py, PyAny>,
+    body: Result<T>,
+    assignment_attempted: bool,
+    rollback: impl FnOnce() -> Result<()>,
+) -> Result<T> {
+    let exit = call_library_exit(py, context, &body);
+    let exit = match exit {
+        Ok(()) => {
+            if !assignment_attempted {
+                return body;
+            }
+            let Err(primary) = body else {
+                return body;
+            };
+            return match rollback() {
+                Ok(()) => Err(primary),
+                Err(cleanup) => {
+                    finish_with_cleanup(Err(partial_library_error(primary, 0)), Err(cleanup))
+                }
+            };
+        }
+        Err(exit) => exit,
+    };
+
+    if !assignment_attempted {
+        return finish_with_cleanup(body, Err(exit));
+    }
+
+    let rollback = rollback();
+    match (body, rollback) {
+        (Ok(_value), Ok(())) => Err(exit),
+        (Err(primary), Ok(())) => finish_with_cleanup(Err(primary), Err(exit)),
+        (Ok(_value), Err(cleanup)) => {
+            finish_with_cleanup(Err(partial_library_error(exit, 0)), Err(cleanup))
+        }
+        (Err(primary), Err(cleanup)) => {
+            let primary = partial_library_error(primary, 0);
+            let cleanup = combine_library_diagnostics([exit, cleanup])
+                .expect("two cleanup diagnostics must combine");
+            finish_with_cleanup(Err(primary), Err(cleanup))
+        }
+    }
+}
+
+/// Reconciles an error raised after a successful library exit.  A successful exact rollback makes
+/// the original error ordinary; any unknown or failed rollback is structurally partial.
+fn finish_library_post_exit_error(
+    primary: BlError,
+    rollback: Result<()>,
+    completed_steps: usize,
+) -> BlError {
+    match rollback {
+        Ok(()) => primary,
+        Err(cleanup) => finish_with_cleanup::<()>(
+            Err(partial_library_error(primary, completed_steps)),
+            Err(cleanup),
+        )
+        .expect_err("a failed rollback must return an error"),
+    }
+}
 
 /// Loads the named datablocks of one kind (`attr` = the `data_from`/`data_to` attribute,
 /// e.g. `"objects"`) from `filepath` via `bpy.data.libraries.load`, linking or appending,
-/// and returns them typed as `T`. The context manager's `__exit__` is always called, so the
-/// load context is never left open.
+/// and returns them typed as `T`. After a successful `__enter__`, the context manager's
+/// `__exit__` is always called, so the load context is never left open.
 fn load_ids<'py, T>(
     py: Python<'py>,
     filepath: &Path,
@@ -47,10 +491,13 @@ where
             )));
         }
 
-        let libraries = py
+        let data = py
             .import(intern!(py, "bpy"))?
-            .getattr(intern!(py, "data"))?
-            .getattr(intern!(py, "libraries"))?;
+            .getattr(intern!(py, "data"))?;
+        // `__exit__` is the Blender mutation boundary.  Snapshot before constructing the context
+        // so dependencies (and the linked Library ID) are included if exit commits partially.
+        let before = snapshot_library_data(&data)?;
+        let libraries = data.getattr(intern!(py, "libraries"))?;
         let kwargs = PyDict::new(py);
         kwargs.set_item(intern!(py, "link"), link)?;
         // `libraries.load(filepath, link=link)` returns a context-manager object.
@@ -66,32 +513,45 @@ where
         // handle, then ALWAYS `__exit__` (which is what actually commits the load, swapping the
         // assigned name-strings into loaded datablock instances, and closes the handle),
         // combining so a body error is never masked by the exit.
+        let assignment_attempted = Cell::new(false);
         let body = (|| -> Result<Bound<'py, PyAny>> {
             let data_from = entered.get_item(0usize)?;
             let data_to = entered.get_item(1usize)?;
             let available: Vec<String> = data_from.getattr(attr)?.extract()?;
-            let missing: Vec<&str> = names
-                .iter()
-                .copied()
-                .filter(|name| !available.iter().any(|a| a == name))
-                .collect();
+            let missing = missing_requested_names(names, &available);
             if !missing.is_empty() {
                 return Err(BlError::ValueError(format!(
                     "{attr} {missing:?} not found in {:?} (available: {available:?})",
                     filepath.display()
                 )));
             }
+            // Blender's descriptor may report an error after changing its destination list.  The
+            // before/after identity witness below decides whether that state can be removed.
+            assignment_attempted.set(true);
             data_to.setattr(attr, names)?;
             Ok(data_to)
         })();
-        let exit = ctx
-            .call_method1(intern!(py, "__exit__"), (py.None(), py.None(), py.None()))
-            .map(|_| ())
-            .map_err(Into::into);
         // Only after `__exit__` has committed the load do the assigned attributes hold the loaded
-        // datablock instances (not the name-strings), so extract the typed handles here.
-        let data_to = finish_with_cleanup(body, exit)?;
-        Ok(data_to.getattr(attr)?.extract::<Vec<T>>()?)
+        // datablock instances (not the name-strings), so extract the typed handles here.  Exit
+        // failures and extraction failures both reconcile the post-boundary data delta first.
+        let data_to = finish_library_context_after_assignment(
+            py,
+            &ctx,
+            body,
+            assignment_attempted.get(),
+            || rollback_library_delta(&data, &before, attr),
+        )?;
+        match data_to
+            .getattr(attr)
+            .and_then(|value| value.extract::<Vec<T>>())
+        {
+            Ok(ids) => Ok(ids),
+            Err(error) => {
+                let primary = BlError::from(error);
+                let rollback = rollback_library_delta(&data, &before, attr);
+                Err(finish_library_post_exit_error(primary, rollback, 1))
+            }
+        }
     })();
 
     match &result {
@@ -207,6 +667,787 @@ impl BlendProject {
         let filepath = filepath.as_ref();
         self.session().with_python(|access| {
             load_ids(access.raw_python(), filepath, "node_groups", names, true)
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{finish_library_context, LibraryDataSnapshot};
+    use crate::{error::BlError, result::Result};
+    use pyo3::{
+        intern,
+        prelude::*,
+        types::{PyAnyMethods, PyDict, PyDictMethods, PyModule},
+    };
+    use std::{
+        cell::Cell,
+        collections::{BTreeMap, BTreeSet},
+    };
+    use tempfile::NamedTempFile;
+
+    /// Restores the process-global `bpy` module after a fake-library test, including when an
+    /// assertion panics.  The test lock below keeps concurrent host tests from observing the
+    /// temporary replacement.
+    struct FakeBpyGuard<'py> {
+        modules: Bound<'py, PyDict>,
+        previous: Option<Py<PyAny>>,
+    }
+
+    impl Drop for FakeBpyGuard<'_> {
+        fn drop(&mut self) {
+            let py = self.modules.py();
+            if let Some(previous) = self.previous.take() {
+                let _ = self.modules.set_item(intern!(py, "bpy"), previous.bind(py));
+            } else {
+                let _ = self.modules.del_item(intern!(py, "bpy"));
+            }
+        }
+    }
+
+    /// Installs a deterministic fake `bpy` whose library context commits a known complete
+    /// identity delta before optionally failing.  The fake uses the same `bpy_prop_collection`
+    /// shape consumed by `snapshot_library_data` and supports the production rollback calls.
+    fn install_fake_bpy<'py>(
+        py: Python<'py>,
+        fail_assignment: bool,
+        fail_exit: bool,
+        fail_remove: Option<usize>,
+    ) -> Result<(FakeBpyGuard<'py>, Bound<'py, PyAny>, Bound<'py, PyDict>)> {
+        let module = PyModule::from_code(
+            py,
+            c"stats = {'assignment_calls': 0, 'exit_calls': 0, 'remove_calls': [], 'seen_type': None, 'seen_value': None, 'seen_traceback': False, 'at_exit': None, 'load_filepath': None, 'link': None}\n\
+baseline = {'collections': [101], 'libraries': [102], 'materials': [103], 'meshes': [104], 'node_groups': [105], 'objects': [106]}\n\
+added = {'collections': [201], 'libraries': [202], 'materials': [203], 'meshes': [204], 'node_groups': [205], 'objects': [206]}\n\
+fail_assignment = False\n\
+fail_exit = False\n\
+fail_remove = -1\n\
+FakeID = type('FakeID', (), {'__init__': lambda self, pointer: setattr(self, 'pointer', pointer), 'as_pointer': lambda self: self.pointer})\n\
+pointer_sets = lambda data: {name: sorted(item.as_pointer() for item in getattr(data, name)) for name in data.collection_names}\n\
+collection_remove = lambda self, item, do_unlink=False: (stats.__setitem__('remove_calls', stats['remove_calls'] + [item.as_pointer()]), (_ for _ in ()).throw(RuntimeError('remove failure for pointer %d' % item.as_pointer())) if item.as_pointer() == fail_remove else None, setattr(self, 'items', [current for current in self.items if current.as_pointer() != item.as_pointer()]))[-1]\n\
+collection_add = lambda self, pointer: self.items.append(FakeID(pointer))\n\
+collection_load = lambda self, filepath, link=False: (stats.__setitem__('load_filepath', filepath), stats.__setitem__('link', link), FakeContext(self.data))[-1]\n\
+bpy_prop_collection = type('bpy_prop_collection', (), {'__init__': lambda self, pointers=(), data=None: (setattr(self, 'items', [FakeID(pointer) for pointer in pointers]), setattr(self, 'data', data), None)[-1], '__iter__': lambda self: iter(self.items), 'add': collection_add, 'remove': collection_remove, 'load': collection_load})\n\
+FakeData = type('FakeData', (), {'collection_names': ('collections', 'libraries', 'materials', 'meshes', 'node_groups', 'objects'), '__init__': lambda self: ([setattr(self, name, bpy_prop_collection(baseline[name], self)) for name in self.collection_names], None)[-1], '__dir__': lambda self: list(self.collection_names)})\n\
+FakeDataFrom = type('FakeDataFrom', (), {'objects': ['Wanted']})\n\
+data_to_setattr = lambda self, name, value: ((stats.__setitem__('assignment_calls', stats['assignment_calls'] + 1), self.assigned.__setitem__(name, list(value)), (_ for _ in ()).throw(TypeError('assignment failure after mutation')) if fail_assignment else None)[-1] if name in self.data.collection_names else object.__setattr__(self, name, value))\n\
+FakeDataTo = type('FakeDataTo', (), {'__init__': lambda self, data: (object.__setattr__(self, 'data', data), object.__setattr__(self, 'assigned', {}), None)[-1], '__setattr__': data_to_setattr})\n\
+commit = lambda context: [getattr(context.data, collection_name).add(pointer) for name in context.data_to.assigned for collection_name, pointers in added.items() for pointer in pointers]\n\
+context_exit = lambda self, exc_type, exc_value, exc_traceback: (stats.__setitem__('exit_calls', stats['exit_calls'] + 1), stats.__setitem__('seen_type', None if exc_type is None else exc_type.__name__), stats.__setitem__('seen_value', None if exc_value is None else str(exc_value)), stats.__setitem__('seen_traceback', exc_traceback is not None), commit(self), stats.__setitem__('at_exit', pointer_sets(self.data)), (_ for _ in ()).throw(RuntimeError('exit failure after commit')) if fail_exit else False)[-1]\n\
+FakeContext = type('FakeContext', (), {'__init__': lambda self, data: (setattr(self, 'data', data), setattr(self, 'data_to', FakeDataTo(data)), None)[-1], '__enter__': lambda self: (FakeDataFrom(), self.data_to), '__exit__': context_exit})\n\
+data = FakeData()\n",
+            c"blr_library_fake.py",
+            c"blr_library_fake",
+        )?;
+        module.setattr(intern!(py, "fail_assignment"), fail_assignment)?;
+        module.setattr(intern!(py, "fail_exit"), fail_exit)?;
+        let fail_remove = fail_remove
+            .map(i64::try_from)
+            .transpose()
+            .map_err(|_| BlError::ValueError("fake library pointer exceeds i64".to_owned()))?
+            .unwrap_or(-1);
+        module.setattr(intern!(py, "fail_remove"), fail_remove)?;
+
+        let sys = py.import(intern!(py, "sys"))?;
+        let modules = sys
+            .getattr(intern!(py, "modules"))?
+            .cast_into::<PyDict>()
+            .map_err(|error| BlError::TypeError(error.to_string()))?;
+        let previous = modules
+            .get_item(intern!(py, "bpy"))?
+            .map(|value| value.unbind());
+        modules.set_item(intern!(py, "bpy"), &module)?;
+        let fake = FakeBpyGuard { modules, previous };
+
+        let data = module.getattr(intern!(py, "data"))?;
+        let stats = module
+            .getattr(intern!(py, "stats"))?
+            .cast_into::<PyDict>()
+            .map_err(|error| BlError::TypeError(error.to_string()))?;
+        Ok((fake, data, stats))
+    }
+
+    type IdentitySets = BTreeMap<String, BTreeSet<usize>>;
+
+    fn identity_sets(snapshot: &LibraryDataSnapshot) -> IdentitySets {
+        snapshot
+            .collections
+            .iter()
+            .map(|(name, collection)| {
+                (
+                    name.clone(),
+                    collection.ids.keys().copied().collect::<BTreeSet<_>>(),
+                )
+            })
+            .collect()
+    }
+
+    fn snapshot_identity_sets(data: &Bound<'_, PyAny>) -> Result<IdentitySets> {
+        Ok(identity_sets(&super::snapshot_library_data(data)?))
+    }
+
+    fn baseline_identity_sets() -> IdentitySets {
+        BTreeMap::from([
+            ("collections".to_owned(), BTreeSet::from([101])),
+            ("libraries".to_owned(), BTreeSet::from([102])),
+            ("materials".to_owned(), BTreeSet::from([103])),
+            ("meshes".to_owned(), BTreeSet::from([104])),
+            ("node_groups".to_owned(), BTreeSet::from([105])),
+            ("objects".to_owned(), BTreeSet::from([106])),
+        ])
+    }
+
+    fn committed_identity_sets() -> IdentitySets {
+        BTreeMap::from([
+            ("collections".to_owned(), BTreeSet::from([101, 201])),
+            ("libraries".to_owned(), BTreeSet::from([102, 202])),
+            ("materials".to_owned(), BTreeSet::from([103, 203])),
+            ("meshes".to_owned(), BTreeSet::from([104, 204])),
+            ("node_groups".to_owned(), BTreeSet::from([105, 205])),
+            ("objects".to_owned(), BTreeSet::from([106, 206])),
+        ])
+    }
+
+    fn stat<'py, T>(stats: &Bound<'py, PyDict>, key: &str) -> Result<T>
+    where
+        T: for<'a> FromPyObject<'a, 'py>,
+    {
+        stats
+            .get_item(key)?
+            .ok_or_else(|| BlError::ValueError(format!("missing fake library stat {key}")))?
+            .extract::<T>()
+            .map_err(|_| BlError::TypeError(format!("invalid fake library stat {key}")))
+    }
+
+    fn stat_identity_sets(stats: &Bound<'_, PyDict>, key: &str) -> Result<IdentitySets> {
+        let raw: BTreeMap<String, Vec<usize>> = stat(stats, key)?;
+        Ok(raw
+            .into_iter()
+            .map(|(name, pointers)| (name, pointers.into_iter().collect()))
+            .collect())
+    }
+
+    fn assert_fake_context_exit(
+        stats: &Bound<'_, PyDict>,
+        expected_type: Option<&str>,
+        expected_value: Option<&str>,
+        expected_traceback: bool,
+    ) -> Result<()> {
+        assert_eq!(stat::<usize>(stats, "exit_calls")?, 1);
+        assert_eq!(
+            stat::<Option<String>>(stats, "seen_type")?.as_deref(),
+            expected_type
+        );
+        assert_eq!(
+            stat::<Option<String>>(stats, "seen_value")?.as_deref(),
+            expected_value
+        );
+        assert_eq!(stat::<bool>(stats, "seen_traceback")?, expected_traceback);
+        Ok(())
+    }
+
+    fn run_fake_load<'py, T>(
+        py: Python<'py>,
+        fail_assignment: bool,
+        fail_exit: bool,
+        fail_remove: Option<usize>,
+        check: impl FnOnce(
+            Python<'py>,
+            &Bound<'py, PyAny>,
+            &Bound<'py, PyDict>,
+            &IdentitySets,
+            Result<Vec<Py<PyAny>>>,
+        ) -> Result<T>,
+    ) -> Result<T> {
+        let (_fake, data, stats) = install_fake_bpy(py, fail_assignment, fail_exit, fail_remove)?;
+        let file = NamedTempFile::new()?;
+        let before = snapshot_identity_sets(&data)?;
+        let result = super::load_ids::<Py<PyAny>>(py, file.path(), "objects", &["Wanted"], false);
+        check(py, &data, &stats, &before, result)
+    }
+
+    fn new_context<'py>(
+        py: Python<'py>,
+        suppress: bool,
+        fail_exit: bool,
+        fail_truthiness: bool,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let module = PyModule::from_code(
+            py,
+            c"class RaisingTruthiness:\n    def __bool__(self):\n        raise RuntimeError('truthiness failure')\n\nclass RecordingContext:\n    def __init__(self, suppress=False, fail_exit=False, fail_truthiness=False):\n        self.suppress = suppress\n        self.fail_exit = fail_exit\n        self.fail_truthiness = fail_truthiness\n        self.exit_calls = 0\n        self.closed = False\n        self.seen_type = None\n        self.seen_value = None\n        self.seen_traceback = None\n    def __exit__(self, exc_type, exc_value, exc_traceback):\n        self.exit_calls += 1\n        self.closed = True\n        self.seen_type = exc_type\n        self.seen_value = exc_value\n        self.seen_traceback = exc_traceback\n        if self.fail_exit:\n            raise RuntimeError('exit failure')\n        if self.fail_truthiness:\n            return RaisingTruthiness()\n        return self.suppress\n",
+            c"library_exception_test.py",
+            c"library_exception_test",
+        )?;
+        module.getattr(intern!(py, "RecordingContext"))?.call1((
+            suppress,
+            fail_exit,
+            fail_truthiness,
+        ))
+    }
+
+    fn assert_closed_once(py: Python<'_>, context: &Bound<'_, PyAny>) -> Result<()> {
+        assert_eq!(
+            context
+                .getattr(intern!(py, "exit_calls"))?
+                .extract::<usize>()?,
+            1
+        );
+        assert!(context.getattr(intern!(py, "closed"))?.extract::<bool>()?);
+        Ok(())
+    }
+
+    fn assert_python_error(
+        py: Python<'_>,
+        error: &BlError,
+        expected_type: &str,
+        expected_message: &str,
+    ) -> Result<()> {
+        let BlError::PyError(error) = error else {
+            panic!("expected a Python error, got {error:?}");
+        };
+        assert_eq!(
+            error
+                .get_type(py)
+                .getattr(intern!(py, "__name__"))?
+                .extract::<String>()?,
+            expected_type
+        );
+        assert_eq!(error.value(py).str()?.to_string_lossy(), expected_message);
+        Ok(())
+    }
+
+    #[test]
+    fn exceptional_exit_receives_the_original_python_exception_triple() -> Result<()> {
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            let context = new_context(py, false, false, false)?;
+            let body_error = py
+                .run(
+                    c"def fail():\n    raise LookupError('body failure')\nfail()",
+                    None,
+                    None,
+                )
+                .expect_err("body must fail");
+            let expected = body_error.clone_ref(py);
+            let expected_traceback = expected.traceback(py).expect("body traceback");
+
+            let result =
+                finish_library_context(py, &context, Err::<(), _>(BlError::PyError(body_error)));
+            match &result {
+                Err(error) => assert_python_error(py, error, "LookupError", "body failure")?,
+                Ok(_) => panic!("body error must remain the primary result"),
+            }
+            assert_eq!(
+                context
+                    .getattr(intern!(py, "seen_type"))?
+                    .getattr(intern!(py, "__name__"))?
+                    .extract::<String>()?,
+                "LookupError"
+            );
+            assert!(context
+                .getattr(intern!(py, "seen_value"))?
+                .is(expected.value(py)));
+            assert!(context
+                .getattr(intern!(py, "seen_traceback"))?
+                .is(&expected_traceback));
+            assert_closed_once(py, &context)?;
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn validation_failure_closes_context_and_passes_a_value_error() -> Result<()> {
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            let context = new_context(py, false, false, false)?;
+            let result = finish_library_context(
+                py,
+                &context,
+                Err::<(), _>(BlError::ValueError("missing name".to_owned())),
+            );
+            match &result {
+                Err(error) => {
+                    assert!(
+                        matches!(error, BlError::ValueError(message) if message == "missing name")
+                    );
+                }
+                Ok(_) => panic!("validation failure must remain the primary result"),
+            }
+            assert_eq!(
+                context
+                    .getattr(intern!(py, "seen_type"))?
+                    .getattr(intern!(py, "__name__"))?
+                    .extract::<String>()?,
+                "ValueError"
+            );
+            assert_eq!(
+                context
+                    .getattr(intern!(py, "seen_value"))?
+                    .str()?
+                    .to_string_lossy(),
+                "missing name"
+            );
+            assert!(context.getattr(intern!(py, "seen_traceback"))?.is_none());
+            assert_closed_once(py, &context)
+        })
+    }
+
+    #[test]
+    fn assignment_failure_closes_context_and_passes_the_python_error() -> Result<()> {
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            let context = new_context(py, false, false, false)?;
+            let result = finish_library_context(
+                py,
+                &context,
+                Err::<(), _>(BlError::PyError(pyo3::exceptions::PyTypeError::new_err(
+                    "assignment failure",
+                ))),
+            );
+            match &result {
+                Err(error) => {
+                    assert_python_error(py, error, "TypeError", "assignment failure")?;
+                }
+                Ok(_) => panic!("assignment failure must remain the primary result"),
+            }
+            assert_eq!(
+                context
+                    .getattr(intern!(py, "seen_type"))?
+                    .getattr(intern!(py, "__name__"))?
+                    .extract::<String>()?,
+                "TypeError"
+            );
+            assert_eq!(
+                context
+                    .getattr(intern!(py, "seen_value"))?
+                    .str()?
+                    .to_string_lossy(),
+                "assignment failure"
+            );
+            assert!(context.getattr(intern!(py, "seen_traceback"))?.is_none());
+            assert_closed_once(py, &context)
+        })
+    }
+
+    #[test]
+    fn exit_failure_is_returned_after_a_successful_body() -> Result<()> {
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            let context = new_context(py, false, true, false)?;
+            let result = finish_library_context(py, &context, Ok::<_, BlError>(7_u8));
+            match &result {
+                Err(BlError::PartialMutation {
+                    operation,
+                    completed_steps,
+                    source,
+                }) => {
+                    assert_eq!(*operation, "load library datablocks");
+                    assert_eq!(*completed_steps, 0);
+                    assert_python_error(py, source, "RuntimeError", "exit failure")?;
+                }
+                Ok(_) => panic!("exit failure must be returned"),
+                Err(error) => panic!("exit failure must be partial, got {error:?}"),
+            }
+            assert!(context.getattr(intern!(py, "seen_type"))?.is_none());
+            assert!(context.getattr(intern!(py, "seen_value"))?.is_none());
+            assert!(context.getattr(intern!(py, "seen_traceback"))?.is_none());
+            assert_closed_once(py, &context)
+        })
+    }
+
+    #[test]
+    fn successful_body_ignores_exit_truthiness_failure() -> Result<()> {
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            let context = new_context(py, false, false, true)?;
+            let result = finish_library_context(py, &context, Ok::<_, BlError>(7_u8));
+            assert_eq!(result?, 7);
+            assert!(context.getattr(intern!(py, "seen_type"))?.is_none());
+            assert!(context.getattr(intern!(py, "seen_value"))?.is_none());
+            assert!(context.getattr(intern!(py, "seen_traceback"))?.is_none());
+            assert_closed_once(py, &context)
+        })
+    }
+
+    #[test]
+    fn body_and_exit_failures_retain_both_python_errors() -> Result<()> {
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            let context = new_context(py, false, true, false)?;
+            let body_error = pyo3::exceptions::PyLookupError::new_err("body failure");
+            let result =
+                finish_library_context(py, &context, Err::<(), _>(BlError::PyError(body_error)));
+            match &result {
+                Err(BlError::PrimaryAndCleanup { primary, cleanup }) => {
+                    assert_python_error(py, primary, "LookupError", "body failure")?;
+                    assert_python_error(py, cleanup, "RuntimeError", "exit failure")?;
+                }
+                other => panic!("expected primary and cleanup errors, got {other:?}"),
+            }
+            assert_closed_once(py, &context)
+        })
+    }
+
+    #[test]
+    fn body_and_exit_truthiness_failures_retain_both_python_errors() -> Result<()> {
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            let context = new_context(py, false, false, true)?;
+            let body_error = pyo3::exceptions::PyLookupError::new_err("body failure");
+            let result =
+                finish_library_context(py, &context, Err::<(), _>(BlError::PyError(body_error)));
+            match &result {
+                Err(BlError::PrimaryAndCleanup { primary, cleanup }) => {
+                    assert_python_error(py, primary, "LookupError", "body failure")?;
+                    assert_python_error(py, cleanup, "RuntimeError", "truthiness failure")?;
+                }
+                other => panic!("expected primary and cleanup errors, got {other:?}"),
+            }
+            assert_closed_once(py, &context)
+        })
+    }
+
+    #[test]
+    fn truthy_exit_does_not_suppress_a_library_body_error() -> Result<()> {
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            let context = new_context(py, true, false, false)?;
+            let result = finish_library_context(
+                py,
+                &context,
+                Err::<(), _>(BlError::ValueError("body failure".to_owned())),
+            );
+            assert!(matches!(
+                result,
+                Err(BlError::ValueError(message)) if message == "body failure"
+            ));
+            assert_closed_once(py, &context)
+        })
+    }
+
+    #[test]
+    fn assigned_exit_failure_with_exact_rollback_keeps_boundary_and_close_truthful() -> Result<()> {
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            let context = new_context(py, false, true, false)?;
+            let rollback_calls = Cell::new(0_usize);
+            let result = super::finish_library_context_after_assignment(
+                py,
+                &context,
+                Ok::<_, BlError>(7_u8),
+                true,
+                || {
+                    rollback_calls.set(rollback_calls.get() + 1);
+                    Ok(())
+                },
+            );
+            match &result {
+                Err(error) => assert_python_error(py, error, "RuntimeError", "exit failure")?,
+                Ok(_) => panic!("exit failure must remain an error"),
+            }
+            assert_eq!(rollback_calls.get(), 1);
+            assert_closed_once(py, &context)
+        })
+    }
+
+    #[test]
+    fn pre_assignment_exit_failure_remains_cleanup_and_does_not_rollback() -> Result<()> {
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            let context = new_context(py, false, true, false)?;
+            let rollback_calls = Cell::new(0_usize);
+            let result = super::finish_library_context_after_assignment(
+                py,
+                &context,
+                Err::<(), _>(BlError::ValueError("missing name".to_owned())),
+                false,
+                || {
+                    rollback_calls.set(rollback_calls.get() + 1);
+                    Ok(())
+                },
+            );
+            match result {
+                Err(BlError::PrimaryAndCleanup { primary, cleanup }) => {
+                    assert!(matches!(
+                        *primary,
+                        BlError::ValueError(message) if message == "missing name"
+                    ));
+                    assert_python_error(py, &cleanup, "RuntimeError", "exit failure")?;
+                }
+                other => panic!("expected body plus pre-assignment exit errors, got {other:?}"),
+            }
+            assert_eq!(rollback_calls.get(), 0);
+            assert_closed_once(py, &context)
+        })
+    }
+
+    #[test]
+    fn assigned_body_failure_with_successful_exit_rolls_back_once() -> Result<()> {
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            let context = new_context(py, false, false, false)?;
+            let rollback_calls = Cell::new(0_usize);
+            let result = super::finish_library_context_after_assignment(
+                py,
+                &context,
+                Err::<(), _>(BlError::PyError(pyo3::exceptions::PyTypeError::new_err(
+                    "assignment failure",
+                ))),
+                true,
+                || {
+                    rollback_calls.set(rollback_calls.get() + 1);
+                    Ok(())
+                },
+            );
+            match result {
+                Err(error) => assert_python_error(py, &error, "TypeError", "assignment failure")?,
+                Ok(_) => panic!("assignment failure must remain the primary result"),
+            }
+            assert_eq!(rollback_calls.get(), 1);
+            assert_closed_once(py, &context)
+        })
+    }
+
+    #[test]
+    fn assigned_exit_failure_with_failed_rollback_is_partial_and_retains_cleanup() -> Result<()> {
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            let context = new_context(py, false, true, false)?;
+            let result = super::finish_library_context_after_assignment(
+                py,
+                &context,
+                Ok::<_, BlError>(7_u8),
+                true,
+                || Err(BlError::ValueError("rollback failure".to_owned())),
+            );
+            match result {
+                Err(BlError::PrimaryAndCleanup { primary, cleanup }) => {
+                    assert!(matches!(
+                        *primary,
+                        BlError::PartialMutation {
+                            operation: "load library datablocks",
+                            completed_steps: 0,
+                            source,
+                        } if matches!(*source, BlError::PyError(_))
+                    ));
+                    assert!(matches!(
+                        *cleanup,
+                        BlError::ValueError(message) if message == "rollback failure"
+                    ));
+                }
+                other => panic!("expected partial boundary plus cleanup, got {other:?}"),
+            }
+            assert_closed_once(py, &context)
+        })
+    }
+
+    #[test]
+    fn assignment_and_exit_failures_keep_assignment_primary_and_exit_cleanup() -> Result<()> {
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            let context = new_context(py, false, true, false)?;
+            let result = super::finish_library_context_after_assignment(
+                py,
+                &context,
+                Err::<(), _>(BlError::PyError(pyo3::exceptions::PyTypeError::new_err(
+                    "assignment failure",
+                ))),
+                true,
+                || Err(BlError::ValueError("rollback failure".to_owned())),
+            );
+            match result {
+                Err(BlError::PrimaryAndCleanup { primary, cleanup }) => {
+                    assert!(matches!(
+                        primary.as_ref(),
+                        BlError::PartialMutation {
+                            operation: "load library datablocks",
+                            completed_steps: 0,
+                            source,
+                        } if matches!(source.as_ref(), BlError::PyError(_))
+                    ));
+                    assert!(matches!(
+                        cleanup.as_ref(),
+                        BlError::PrimaryAndCleanup { primary, cleanup }
+                            if matches!(primary.as_ref(), BlError::PyError(_))
+                                && matches!(cleanup.as_ref(), BlError::ValueError(message) if message == "rollback failure")
+                    ));
+                }
+                other => {
+                    panic!("expected assignment, exit, and rollback diagnostics, got {other:?}")
+                }
+            }
+            assert_closed_once(py, &context)
+        })
+    }
+
+    #[test]
+    fn post_exit_extraction_failure_is_ordinary_only_after_exact_rollback() {
+        let primary = BlError::TypeError("typed extraction failed".to_owned());
+        assert!(matches!(
+            super::finish_library_post_exit_error(primary, Ok(()), 1),
+            BlError::TypeError(message) if message == "typed extraction failed"
+        ));
+
+        let primary = BlError::TypeError("typed extraction failed".to_owned());
+        assert!(matches!(
+            super::finish_library_post_exit_error(
+                primary,
+                Err(BlError::ValueError("rollback unknown".to_owned())),
+                1,
+            ),
+            BlError::PrimaryAndCleanup { primary, cleanup }
+                if matches!(primary.as_ref(), BlError::PartialMutation {
+                    operation: "load library datablocks",
+                    completed_steps: 1,
+                    source,
+                } if matches!(source.as_ref(), BlError::TypeError(message) if message == "typed extraction failed"))
+                    && matches!(cleanup.as_ref(), BlError::ValueError(message) if message == "rollback unknown")
+        ));
+    }
+
+    #[test]
+    fn assignment_failure_after_destination_mutation_rolls_back_exact_data_delta() -> Result<()> {
+        let _python = crate::utils::test_tracing::python_test_lock();
+        Python::initialize();
+        Python::attach(|py| {
+            run_fake_load(py, true, false, None, |py, data, stats, before, result| {
+                let baseline = baseline_identity_sets();
+                assert_eq!(before, &baseline);
+                assert_eq!(
+                    stat_identity_sets(stats, "at_exit")?,
+                    committed_identity_sets()
+                );
+                assert_eq!(snapshot_identity_sets(data)?, baseline);
+                assert_eq!(
+                    stat::<usize>(stats, "assignment_calls")?,
+                    1,
+                    "the destination setter must be attempted exactly once"
+                );
+                assert_eq!(
+                    stat::<Vec<usize>>(stats, "remove_calls")?,
+                    vec![206, 201, 203, 204, 205, 202]
+                );
+                assert_fake_context_exit(
+                    stats,
+                    Some("TypeError"),
+                    Some("assignment failure after mutation"),
+                    true,
+                )?;
+                match result {
+                    Err(error) => {
+                        assert_python_error(
+                            py,
+                            &error,
+                            "TypeError",
+                            "assignment failure after mutation",
+                        )?;
+                    }
+                    Ok(_) => panic!("assignment failure must remain the primary result"),
+                }
+                Ok(())
+            })
+        })
+    }
+
+    #[test]
+    fn exit_failure_after_commit_rolls_back_exact_data_delta() -> Result<()> {
+        let _python = crate::utils::test_tracing::python_test_lock();
+        Python::initialize();
+        Python::attach(|py| {
+            run_fake_load(py, false, true, None, |py, data, stats, before, result| {
+                let baseline = baseline_identity_sets();
+                assert_eq!(before, &baseline);
+                assert_eq!(
+                    stat_identity_sets(stats, "at_exit")?,
+                    committed_identity_sets()
+                );
+                assert_eq!(snapshot_identity_sets(data)?, baseline);
+                assert_fake_context_exit(stats, None, None, false)?;
+                assert_eq!(
+                    stat::<Vec<usize>>(stats, "remove_calls")?,
+                    vec![206, 201, 203, 204, 205, 202]
+                );
+                match result {
+                    Err(error) => {
+                        assert_python_error(
+                            py,
+                            &error,
+                            "RuntimeError",
+                            "exit failure after commit",
+                        )?;
+                    }
+                    Ok(_) => panic!("exit failure must remain an error"),
+                }
+                Ok(())
+            })
+        })
+    }
+
+    #[test]
+    fn exit_failure_and_rollback_failure_report_exact_partial_delta() -> Result<()> {
+        let _python = crate::utils::test_tracing::python_test_lock();
+        Python::initialize();
+        Python::attach(|py| {
+            run_fake_load(
+                py,
+                false,
+                true,
+                Some(206),
+                |py, data, stats, before, result| {
+                    let baseline = baseline_identity_sets();
+                    assert_eq!(before, &baseline);
+                    assert_eq!(
+                        stat_identity_sets(stats, "at_exit")?,
+                        committed_identity_sets()
+                    );
+                    let mut partial = baseline.clone();
+                    partial
+                        .get_mut("objects")
+                        .expect("objects baseline must be present")
+                        .insert(206);
+                    assert_eq!(snapshot_identity_sets(data)?, partial);
+                    assert_fake_context_exit(stats, None, None, false)?;
+                    assert_eq!(
+                        stat::<Vec<usize>>(stats, "remove_calls")?,
+                        vec![206, 201, 203, 204, 205, 202]
+                    );
+
+                    let Err(BlError::PrimaryAndCleanup { primary, cleanup }) = &result else {
+                        panic!("exit and rollback failures must be retained: {result:?}")
+                    };
+                    let BlError::PartialMutation {
+                        operation,
+                        completed_steps,
+                        source,
+                    } = primary.as_ref()
+                    else {
+                        panic!("exit failure must be marked partial when rollback fails")
+                    };
+                    assert_eq!(*operation, "load library datablocks");
+                    assert_eq!(*completed_steps, 0);
+                    assert_python_error(py, source, "RuntimeError", "exit failure after commit")?;
+
+                    let BlError::PrimaryAndCleanup {
+                        primary: removal,
+                        cleanup: delta,
+                    } = cleanup.as_ref()
+                    else {
+                        panic!("rollback diagnostics must preserve removal and delta failures")
+                    };
+                    assert_python_error(
+                        py,
+                        removal,
+                        "RuntimeError",
+                        "remove failure for pointer 206",
+                    )?;
+                    assert!(matches!(
+                        delta.as_ref(),
+                        BlError::ValueError(message)
+                            if message == "library rollback left a non-baseline bpy.data identity delta"
+                    ));
+                    Ok(())
+                },
+            )
         })
     }
 }

@@ -34,6 +34,9 @@ TRICKY='a b  *.probe "q"'
 WORKDIR="$(mktemp -d)"
 trap 'rm -rf "${WORKDIR}"' EXIT
 touch "${WORKDIR}/armed.probe"
+VOLUME_HOST_DIR="${WORKDIR}/probe host dir"
+mkdir -p "${VOLUME_HOST_DIR}"
+touch "${VOLUME_HOST_DIR}/${TRICKY}"
 cd "${WORKDIR}"
 
 CHECKS=0
@@ -80,12 +83,20 @@ probe "build.bash args" "PROBE=${TRICKY}" \
 
 ## run.bash — container CMD tail, -v volume value, -e environment value
 probe "run.bash CMD" "${TRICKY}" "${REPO_ROOT}/.docker/run.bash" echo "${TRICKY}"
-probe "run.bash -v" "/probe host dir/${TRICKY}:/x:ro" \
-    "${REPO_ROOT}/.docker/run.bash" -v "/probe host dir/${TRICKY}:/x:ro" echo ok
-probe "run.bash -e" "PROBE=${TRICKY}" "${REPO_ROOT}/.docker/run.bash" -e "PROBE=${TRICKY}" echo ok
+probe "run.bash -v" "${VOLUME_HOST_DIR}/${TRICKY}:/x:ro" \
+    env BLR_TRUSTED_LOCAL=true \
+    "${REPO_ROOT}/.docker/run.bash" --trusted-local-confirm I_UNDERSTAND \
+    -v "${VOLUME_HOST_DIR}/${TRICKY}:/x:ro" echo ok
+probe "run.bash -e" "PROBE=${TRICKY}" \
+    env BLR_TRUSTED_LOCAL=true \
+    "${REPO_ROOT}/.docker/run.bash" --trusted-local-confirm I_UNDERSTAND \
+    -e "PROBE=${TRICKY}" echo ok
 
 ## dev.bash — passes through run.bash (development-volume path)
-probe "dev.bash CMD" "${TRICKY}" "${REPO_ROOT}/.docker/dev.bash" echo "${TRICKY}"
+probe "dev.bash CMD" "${TRICKY}" \
+    env BLR_TRUSTED_LOCAL=true \
+    "${REPO_ROOT}/.docker/dev.bash" --trusted-local-confirm I_UNDERSTAND \
+    echo "${TRICKY}"
 
 ## join.bash — CMD, with and without a container-name suffix
 probe "join.bash CMD" "${TRICKY}" "${REPO_ROOT}/.docker/join.bash" echo "${TRICKY}"
@@ -110,3 +121,54 @@ if [[ "${FAILURES}" -gt 0 ]]; then
     exit 1
 fi
 echo "wrapper argument-path probe: all ${CHECKS} checks passed"
+
+# expect_fail <label> <command...>
+# Security-sensitive options must fail closed before Docker is invoked. Keep this helper
+# array-based: the hostile values below are data, never shell source.
+expect_fail() {
+    local label="$1"
+    shift
+    CHECKS=$((CHECKS + 1))
+    local out
+    if out="$("$@" 2>&1)"; then
+        fail "$label" "expected command to fail closed" "$out"
+    else
+        echo "ok: $label"
+    fi
+}
+
+## Security negatives: hostile values and privileged paths must not silently reach Docker.
+PWN_MARKER="$WORKDIR/pwned"
+HOSTILE_SUBCOMMAND='$'"(touch $PWN_MARKER)"
+HOSTILE_IMAGE='bad image;touch '"$PWN_MARKER"
+HOSTILE_NAME='bad name;touch '"$PWN_MARKER"
+expect_fail "run.bash rejects unconfirmed trusted-local mode" \
+    env BLR_WRAPPER_DRY_RUN=true BLR_TRUSTED_LOCAL=true ENABLE_HOST_NETWORK=true \
+    "$REPO_ROOT/.docker/run.bash" echo ok
+expect_fail "run.bash rejects privileged option without trusted-local mode" \
+    env BLR_WRAPPER_DRY_RUN=true DOCKER_RUN_OPTS='--privileged' \
+    "$REPO_ROOT/.docker/run.bash" echo ok
+expect_fail "run.bash rejects invalid ENABLE_GPU value" \
+    env BLR_WRAPPER_DRY_RUN=true ENABLE_GPU=perhaps \
+    "$REPO_ROOT/.docker/run.bash" echo ok
+expect_fail "run.bash rejects hostile image reference" \
+    env BLR_WRAPPER_DRY_RUN=true IMAGE_NAME="$HOSTILE_IMAGE" \
+    "$REPO_ROOT/.docker/run.bash" echo ok
+expect_fail "run.bash rejects hostile container name" \
+    env BLR_WRAPPER_DRY_RUN=true CONTAINER_NAME="$HOSTILE_NAME" \
+    "$REPO_ROOT/.docker/run.bash" echo ok
+expect_fail "run.bash rejects sensitive host mount without trusted-local mode" \
+    env BLR_WRAPPER_DRY_RUN=true \
+    "$REPO_ROOT/.docker/run.bash" -v /:/host echo ok
+expect_fail "dev.bash rejects non-absolute container mount target" \
+    env BLR_WRAPPER_DRY_RUN=true DEV_VOLUME_DOCKER_DIR="$HOSTILE_SUBCOMMAND" \
+    "$REPO_ROOT/.docker/dev.bash" echo ok
+if [[ -e "$PWN_MARKER" ]]; then
+    fail "hostile environment value executed host shell code" "marker exists at $PWN_MARKER"
+fi
+
+if [[ "$FAILURES" -gt 0 ]]; then
+    echo "wrapper security probe: $FAILURES/$CHECKS check(s) FAILED"
+    exit 1
+fi
+echo "wrapper security probe: all $CHECKS checks passed"

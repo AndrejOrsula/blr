@@ -4,6 +4,8 @@
 //! so the 552 typed node newtypes and the base [`Node`](crate::types::nodes::Node) all get these
 //! methods. Typed per-node RNA properties (e.g. `mode` on an extrude node) come from the
 //! generated `*Methods` traits, not from here.
+//! A dispatched unlinked-default write invalidates outstanding evaluated-mesh reservations;
+//! socket lookup and other preflight failures preserve them.
 use blr_sys::bpy::types::{NodeMethods, NodeSocket, NodeSocketMethods};
 use blr_sys::{PyCollection, PyObjectBase, PyTypeMarker};
 use pyo3::{intern, prelude::*};
@@ -86,10 +88,12 @@ pub trait NodeExt: NodeMethods {
         value: V,
     ) -> Result<()> {
         let py = access.raw_python();
-        self.input(access, name)?
+        let result = self
+            .input(access, name)?
             .bind(py)
-            .setattr(intern!(py, "default_value"), value)?;
-        Ok(())
+            .setattr(intern!(py, "default_value"), value);
+        crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
+        Ok(result?)
     }
 }
 

@@ -28,6 +28,7 @@ impl<'a> RollbackRunner<'a> {
 
     /// Applies one reversible step.  The caller must register its inverse only after this returns
     /// `Ok`, which makes an inverse impossible to run for a mutation that did not commit.
+    #[cfg(test)]
     pub(crate) fn step<T>(&mut self, apply: impl FnOnce() -> Result<T>) -> Result<T> {
         let value = apply()?;
         self.completed_steps += 1;

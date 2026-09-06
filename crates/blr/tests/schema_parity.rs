@@ -36,6 +36,7 @@ use std::{
 
 use blr::{
     domain::{OperatorArguments, OperatorId, OperatorValue},
+    enums::{AxisEnum, DirectionXYZ, PlyImportColors},
     export::{
         AbcExporter, BlendExport, DaeExporter, FbxExporter, GltfExporter, ObjExporter, PlyExporter,
         StlExporter, UsdExporter, X3dExporter,
@@ -90,6 +91,62 @@ const EXTENSION_GLOB_EXCEPTIONS: &[(&str, &str)] = &[
 /// callback enums with no pinned evidence; they are skipped and counted, not excepted.)
 const ENUM_TOKEN_EXCEPTIONS: &[(&str, &str, &str)] = &[];
 
+const GLTF_LIGHTING_TOKENS: &[&str] = &["SPEC", "COMPAT", "RAW"];
+const GLTF_UI_TOKENS: &[&str] = &["GENERAL", "MESHES", "OBJECTS", "ANIMATION"];
+const GLTF_IMAGE_TOKENS: &[&str] = &["AUTO", "JPEG", "WEBP", "NONE"];
+const GLTF_MATERIAL_TOKENS: &[&str] = &["EXPORT", "PLACEHOLDER", "VIEWPORT", "NONE"];
+const GLTF_VERTEX_COLOR_TOKENS: &[&str] = &["MATERIAL", "ACTIVE", "NAME", "NONE"];
+const GLTF_ANIMATION_TOKENS: &[&str] = &[
+    "ACTIONS",
+    "ACTIVE_ACTIONS",
+    "BROADCAST",
+    "NLA_TRACKS",
+    "SCENE",
+];
+const GLTF_NEGATIVE_FRAME_TOKENS: &[&str] = &["SLIDE", "CROP"];
+const USD_EVALUATION_TOKENS: &[&str] = &["RENDER", "VIEWPORT"];
+const USD_TEXTURE_TOKENS: &[&str] = &["KEEP", "PRESERVE", "NEW"];
+
+/// PLY's `ImportHelper` base contributes these file-browser arguments to the RNA signature.
+/// They remain intentionally uncurated: `operator_request` supplies `filepath`, while the
+/// remaining browser state is owned by Blender's file browser rather than the importer config.
+const PLY_IMPORT_FILE_BROWSER_KEYS: &[&str] = &[
+    "filepath",
+    "directory",
+    "files",
+    "check_existing",
+    "filter_blender",
+    "filter_backup",
+    "filter_image",
+    "filter_movie",
+    "filter_python",
+    "filter_font",
+    "filter_sound",
+    "filter_text",
+    "filter_archive",
+    "filter_btx",
+    "filter_alembic",
+    "filter_usd",
+    "filter_obj",
+    "filter_volume",
+    "filter_folder",
+    "filter_blenlib",
+    "filemode",
+    "display_type",
+    "sort_method",
+    "filter_glob",
+];
+
+const PLY_IMPORT_SEMANTIC_KEYS: &[&str] = &[
+    "global_scale",
+    "use_scene_unit",
+    "forward_axis",
+    "up_axis",
+    "merge_verts",
+    "import_colors",
+    "import_attributes",
+];
+
 // ---------------------------------------------------------------------------------------------
 // Pinned-schema projection (python3 stdlib json -> TSV -> Rust)
 // ---------------------------------------------------------------------------------------------
@@ -116,6 +173,7 @@ for key in sorted(ops):
     for arg in op.get("args", []):
         flag = "1" if arg.get("is_enum_flag") else "0"
         print("ARG\t%s\t%s\t%s\t%s" % (dotted, arg["identifier"], arg.get("type"), flag))
+        print("DEFAULT\t%s\t%s\t%s" % (dotted, arg["identifier"], arg.get("default_str") or ""))
         for item in arg.get("enum_items") or []:
             print("ENUM\t%s\t%s\t%s" % (dotted, arg["identifier"], item[0]))
         if arg["identifier"] == "filter_glob":
@@ -134,6 +192,7 @@ for key in sorted(ops):
 struct ArgInfo {
     ty: String,
     is_flag: bool,
+    default_str: String,
     tokens: BTreeSet<String>,
 }
 
@@ -234,6 +293,17 @@ fn projection() -> &'static Projection {
                         .or_default();
                     info.ty = ty;
                     info.is_flag = flag;
+                }
+                "DEFAULT" => {
+                    let (op, ident, default_str) =
+                        (col().to_string(), col().to_string(), col().to_string());
+                    projection
+                        .args
+                        .entry(op)
+                        .or_default()
+                        .entry(ident)
+                        .or_default()
+                        .default_str = default_str;
                 }
                 "ENUM" => {
                     let (op, ident, token) =
@@ -707,6 +777,371 @@ fn import_export_operators_match_pinned_schema() {
         projection.op_count,
         dynamic_enum_skips
     );
+}
+
+fn schema_default_value(arg: &ArgInfo) -> OperatorValue {
+    match arg.ty.as_str() {
+        "boolean" => match arg.default_str.as_str() {
+            "True" => OperatorValue::Bool(true),
+            "False" => OperatorValue::Bool(false),
+            other => panic!("unexpected boolean default {other:?}"),
+        },
+        "float" => OperatorValue::Float(arg.default_str.parse::<f64>().unwrap_or_else(|error| {
+            panic!("invalid float default {:?}: {error}", arg.default_str)
+        })),
+        "enum" => OperatorValue::String(
+            arg.default_str
+                .strip_prefix('\'')
+                .and_then(|value| value.strip_suffix('\''))
+                .unwrap_or_else(|| panic!("unexpected enum default {:?}", arg.default_str))
+                .to_owned(),
+        ),
+        other => panic!("unexpected PLY default type {other:?}"),
+    }
+}
+
+/// PLY keeps 24 file-browser arguments in Blender's RNA operator signature, while the importer
+/// implementation curates exactly seven semantic controls. The complete 31-key schema partition,
+/// semantic defaults, wire names, and enum token sets are checked against pinned Blender 5.2 RNA.
+#[test]
+fn ply_importer_matches_pinned_blender_52_options() {
+    let projection = projection();
+    let io = curated_io()
+        .into_iter()
+        .find(|io| io.rust_type == "PlyImporter")
+        .expect("PlyImporter must stay in the curated inventory");
+    let operator = io
+        .operator
+        .as_ref()
+        .expect("PlyImporter has a Blender 5.2 operator");
+    let dotted = format!("{}.{}", operator.module(), operator.name());
+    let schema_args = projection
+        .args
+        .get(&dotted)
+        .expect("schema projection must contain wm.ply_import arguments");
+    let expected_keys = PLY_IMPORT_SEMANTIC_KEYS;
+
+    let expected_schema_keys: BTreeSet<&str> = PLY_IMPORT_FILE_BROWSER_KEYS
+        .iter()
+        .copied()
+        .chain(PLY_IMPORT_SEMANTIC_KEYS.iter().copied())
+        .collect();
+    assert_eq!(PLY_IMPORT_FILE_BROWSER_KEYS.len(), 24);
+    assert_eq!(PLY_IMPORT_SEMANTIC_KEYS.len(), 7);
+    assert_eq!(expected_schema_keys.len(), 31);
+    assert_eq!(schema_args.len(), expected_schema_keys.len());
+    assert_eq!(
+        schema_args.keys().map(String::as_str).collect::<BTreeSet<_>>(),
+        expected_schema_keys,
+        "wm.ply_import schema keys must retain the exact 24-key file-browser and 7-key semantic partition"
+    );
+
+    let browser_keys: BTreeSet<&str> = PLY_IMPORT_FILE_BROWSER_KEYS.iter().copied().collect();
+    let semantic_keys: BTreeSet<&str> = PLY_IMPORT_SEMANTIC_KEYS.iter().copied().collect();
+    assert!(
+        browser_keys.is_disjoint(&semantic_keys),
+        "PLY schema key partition must not classify one key as both browser and semantic"
+    );
+
+    assert_eq!(
+        io.arguments
+            .iter()
+            .map(|(name, _)| name)
+            .collect::<Vec<_>>(),
+        expected_keys
+    );
+    assert_eq!(io.arguments.len(), semantic_keys.len());
+    assert!(
+        io.arguments
+            .iter()
+            .all(|(name, _)| semantic_keys.contains(name)),
+        "PLY importer operator arguments must not expose inherited file-browser state"
+    );
+    assert_eq!(
+        PlyImporter::builder()
+            .build()
+            .expect("PlyImporter builder defaults must be valid")
+            .operator_arguments(),
+        io.arguments,
+        "PlyImporter::builder() must preserve the same pinned defaults as Default"
+    );
+
+    for (key, expected_type) in [
+        ("global_scale", "float"),
+        ("use_scene_unit", "boolean"),
+        ("forward_axis", "enum"),
+        ("up_axis", "enum"),
+        ("merge_verts", "boolean"),
+        ("import_colors", "enum"),
+        ("import_attributes", "boolean"),
+    ] {
+        let arg = schema_args
+            .get(key)
+            .unwrap_or_else(|| panic!("{dotted} is missing supported argument `{key}`"));
+        assert_eq!(arg.ty, expected_type, "schema type for {dotted}.{key}");
+        let expected = schema_default_value(arg);
+        assert_eq!(
+            io.arguments.get(key),
+            Some(&expected),
+            "PlyImporter default for {key} must match {dotted}.{key}"
+        );
+    }
+
+    let axis_tokens: BTreeSet<String> = [
+        DirectionXYZ::PosX,
+        DirectionXYZ::PosY,
+        DirectionXYZ::PosZ,
+        DirectionXYZ::NegX,
+        DirectionXYZ::NegY,
+        DirectionXYZ::NegZ,
+    ]
+    .into_iter()
+    .map(|axis| AxisEnum(axis).0.as_axis_enum().to_owned())
+    .collect();
+    for key in ["forward_axis", "up_axis"] {
+        assert_eq!(
+            schema_args[key].tokens, axis_tokens,
+            "schema tokens for {dotted}.{key}"
+        );
+    }
+
+    let color_tokens: BTreeSet<String> = [
+        PlyImportColors::None,
+        PlyImportColors::Srgb,
+        PlyImportColors::Linear,
+    ]
+    .into_iter()
+    .map(|color| color.to_string())
+    .collect();
+    assert_eq!(schema_args["import_colors"].tokens, color_tokens);
+    for token in &color_tokens {
+        assert_eq!(
+            PlyImportColors::try_from(token.as_str())
+                .expect("every schema color token must be accepted")
+                .to_string(),
+            *token
+        );
+    }
+}
+
+/// glTF and USD keep their enum-valued public fields as strings for compatibility with the
+/// hand-written operator configs. Pin the complete token sets to RNA and exercise both builder
+/// validation and the direct struct-literal request path so stale values cannot reach Blender.
+#[test]
+fn gltf_and_usd_enum_strings_match_pinned_schema_and_validate() {
+    let projection = projection();
+    let contracts = [
+        (
+            "export_scene.gltf",
+            "export_import_convert_lighting_mode",
+            GLTF_LIGHTING_TOKENS,
+        ),
+        ("export_scene.gltf", "ui_tab", GLTF_UI_TOKENS),
+        (
+            "export_scene.gltf",
+            "export_image_format",
+            GLTF_IMAGE_TOKENS,
+        ),
+        (
+            "export_scene.gltf",
+            "export_materials",
+            GLTF_MATERIAL_TOKENS,
+        ),
+        (
+            "export_scene.gltf",
+            "export_vertex_color",
+            GLTF_VERTEX_COLOR_TOKENS,
+        ),
+        (
+            "export_scene.gltf",
+            "export_animation_mode",
+            GLTF_ANIMATION_TOKENS,
+        ),
+        (
+            "export_scene.gltf",
+            "export_negative_frame",
+            GLTF_NEGATIVE_FRAME_TOKENS,
+        ),
+        ("wm.usd_export", "evaluation_mode", USD_EVALUATION_TOKENS),
+        ("wm.usd_export", "export_textures_mode", USD_TEXTURE_TOKENS),
+    ];
+
+    for (operator, argument, expected_tokens) in contracts {
+        let actual = &projection.args[operator][argument].tokens;
+        let expected_tokens: BTreeSet<String> = expected_tokens
+            .iter()
+            .map(|token| (*token).to_owned())
+            .collect();
+        assert_eq!(
+            actual, &expected_tokens,
+            "pinned schema tokens for {operator}.{argument}"
+        );
+    }
+
+    let gltf_defaults = GltfExporter::default().operator_arguments();
+    assert_eq!(
+        gltf_defaults.get("export_import_convert_lighting_mode"),
+        Some(&OperatorValue::String("SPEC".to_owned()))
+    );
+    assert_eq!(
+        gltf_defaults.get("ui_tab"),
+        Some(&OperatorValue::String("GENERAL".to_owned()))
+    );
+    assert_eq!(
+        gltf_defaults.get("export_image_format"),
+        Some(&OperatorValue::String("AUTO".to_owned()))
+    );
+    assert_eq!(
+        gltf_defaults.get("export_materials"),
+        Some(&OperatorValue::String("EXPORT".to_owned()))
+    );
+    assert_eq!(
+        gltf_defaults.get("export_vertex_color"),
+        Some(&OperatorValue::String("MATERIAL".to_owned()))
+    );
+    assert_eq!(
+        gltf_defaults.get("export_animation_mode"),
+        Some(&OperatorValue::String("ACTIONS".to_owned()))
+    );
+    assert_eq!(
+        gltf_defaults.get("export_negative_frame"),
+        Some(&OperatorValue::String("SLIDE".to_owned()))
+    );
+    let usd_defaults = UsdExporter::default().operator_arguments();
+    assert_eq!(
+        usd_defaults.get("evaluation_mode"),
+        Some(&OperatorValue::String("RENDER".to_owned()))
+    );
+    assert_eq!(
+        usd_defaults.get("export_textures_mode"),
+        Some(&OperatorValue::String("NEW".to_owned()))
+    );
+
+    for token in GLTF_LIGHTING_TOKENS.iter().copied() {
+        assert!(
+            GltfExporter::builder()
+                .export_import_convert_lighting_mode(token)
+                .build()
+                .is_ok(),
+            "glTF lighting token {token} must build"
+        );
+    }
+    for token in GLTF_UI_TOKENS.iter().copied() {
+        assert!(
+            GltfExporter::builder().ui_tab(token).build().is_ok(),
+            "glTF UI token {token} must build"
+        );
+    }
+    for token in GLTF_IMAGE_TOKENS.iter().copied() {
+        assert!(
+            GltfExporter::builder()
+                .export_image_format(token)
+                .build()
+                .is_ok(),
+            "glTF image token {token} must build"
+        );
+    }
+    for token in GLTF_MATERIAL_TOKENS.iter().copied() {
+        assert!(
+            GltfExporter::builder()
+                .export_materials(token)
+                .build()
+                .is_ok(),
+            "glTF material token {token} must build"
+        );
+    }
+    for token in GLTF_VERTEX_COLOR_TOKENS.iter().copied() {
+        assert!(
+            GltfExporter::builder()
+                .export_vertex_color(token)
+                .build()
+                .is_ok(),
+            "glTF vertex-color token {token} must build"
+        );
+    }
+    for token in GLTF_ANIMATION_TOKENS.iter().copied() {
+        assert!(
+            GltfExporter::builder()
+                .export_animation_mode(token)
+                .build()
+                .is_ok(),
+            "glTF animation token {token} must build"
+        );
+    }
+    for token in ["SLIDE", "CROP"] {
+        assert!(
+            GltfExporter::builder()
+                .export_negative_frame(token)
+                .build()
+                .is_ok(),
+            "glTF negative-frame token {token} must build"
+        );
+    }
+    for token in ["RENDER", "VIEWPORT"] {
+        assert!(
+            UsdExporter::builder()
+                .evaluation_mode(token)
+                .build()
+                .is_ok(),
+            "USD evaluation token {token} must build"
+        );
+    }
+    for token in ["KEEP", "PRESERVE", "NEW"] {
+        assert!(
+            UsdExporter::builder()
+                .export_textures_mode(token)
+                .build()
+                .is_ok(),
+            "USD texture token {token} must build"
+        );
+    }
+
+    for token in ["PNG", "CLIP"] {
+        let image_or_negative = if token == "PNG" {
+            GltfExporter {
+                export_image_format: token.to_owned(),
+                ..GltfExporter::default()
+            }
+            .operator_request("scene.glb")
+        } else {
+            GltfExporter {
+                export_negative_frame: token.to_owned(),
+                ..GltfExporter::default()
+            }
+            .operator_request("scene.glb")
+        };
+        assert!(
+            image_or_negative.is_err(),
+            "stale glTF token {token} must be rejected before dispatch"
+        );
+    }
+    for token in ["COPY", "REFERENCE"] {
+        let request = UsdExporter {
+            export_textures_mode: token.to_owned(),
+            ..UsdExporter::default()
+        }
+        .operator_request("scene.usd");
+        assert!(
+            request.is_err(),
+            "stale USD texture token {token} must be rejected before dispatch"
+        );
+    }
+    assert!(GltfExporter::builder()
+        .export_image_format("PNG")
+        .build()
+        .is_err());
+    assert!(GltfExporter::builder()
+        .export_negative_frame("CLIP")
+        .build()
+        .is_err());
+    assert!(UsdExporter::builder()
+        .export_textures_mode("COPY")
+        .build()
+        .is_err());
+    assert!(UsdExporter::builder()
+        .export_textures_mode("REFERENCE")
+        .build()
+        .is_err());
 }
 
 /// Extension-family parity: every curated extension must appear in its operator's

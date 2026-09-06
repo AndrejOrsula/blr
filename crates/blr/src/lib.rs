@@ -16,8 +16,14 @@
 //!
 //! # Features
 //!
-//! - **`glam`** — enables [`math::glam_conv`] with `glam` (f64) conversion helpers for
-//!   vectors, quaternions, and matrices.
+#![cfg_attr(
+    feature = "glam",
+    doc = "- **`glam`** — enables [`math::glam_conv`] with `glam` (f64) conversion helpers for vectors, quaternions, and matrices."
+)]
+#![cfg_attr(
+    not(feature = "glam"),
+    doc = "- **`glam`** — enables `math::glam_conv` with `glam` (f64) conversion helpers for vectors, quaternions, and matrices."
+)]
 //! - **`python`** — retained as a compatibility marker for existing build commands. The
 //!   Blender/Python runtime is always required, so this feature does not change the dependency
 //!   graph.
@@ -53,6 +59,12 @@ pub mod export;
 pub mod import;
 pub mod library;
 pub mod math;
+/// Measurement seams for the `BLR-PERF-*` program.
+///
+/// Compiled only under `--cfg blr_perf_probe`; never part of an ordinary build or the package.
+#[cfg(blr_perf_probe)]
+#[doc(hidden)]
+pub mod perf;
 pub mod project;
 /// Explicit escape hatch for generated bindings, PyO3, and dynamic `bpy` helpers.
 ///
@@ -169,6 +181,8 @@ pub use nalgebra;
 // Re-export pyo3 so downstream crates inherit the exact version and the
 // abi3 / no-auto-initialize contract without declaring their own dependency.
 pub use pyo3;
+// Re-export semver because `bpy_version` exposes `semver::Version` in its public signature.
+pub use semver;
 
 pub use bmesh::{Affect, BMesh, BmGeom, BmVert, DeleteContext, NgonMethod, QuadMethod};
 pub use enums::*;
@@ -176,15 +190,17 @@ pub use project::BlendProject;
 pub use runtime::{BlenderSession, SessionAccess};
 pub use types::*;
 pub(crate) use utils::macros;
+pub use utils::version::{bpy_version, bpy_version_major, bpy_version_minor, bpy_version_patch};
 pub use utils::{
     error::{self, BlError},
     result::{self, BlResult},
     thread_safety,
 };
 
-// Compile-gates the root README's `rust,no_run` example: the item exists only while rustdoc
-// collects doctests, so the README never appears in rendered documentation or normal builds,
-// but `cargo test --doc` fails if the example stops compiling.
+// Compile-gates the root README's `rust,no_run` example. `build.rs` stages the README in OUT_DIR
+// so this same source path works in the workspace and in an extracted package; the item exists
+// only while rustdoc collects doctests, so the README never appears in rendered documentation or
+// normal builds, but `cargo test --doc` fails if the example stops compiling.
 #[cfg(doctest)]
-#[doc = include_str!("../../../README.md")]
+#[doc = include_str!(concat!(env!("OUT_DIR"), "/README.md"))]
 struct ReadmeDoctests;

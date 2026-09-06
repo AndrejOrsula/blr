@@ -1,8 +1,8 @@
 //! Host-side tooling contract: the Docker/devcontainer wrapper scripts must preserve caller
-//! argument boundaries, and the two deliberately-mirrored Docker toolchain recipes must not
-//! drift apart.
+//! argument boundaries, local container/installer security must stay fail-closed, and the two
+//! deliberately-mirrored Docker toolchain recipes must not drift apart.
 //!
-//! Both tests assert over repository files OUTSIDE the crate. The Docker image build
+//! These tests assert over repository files OUTSIDE the crate. The Docker image build
 //! context deliberately excludes the wrappers and the root `Dockerfile`
 //! (`.dockerignore`), so when these files are absent the tests print an explicit SKIP
 //! note instead of failing: the canonical enforcement point is the host gate / CI
@@ -12,6 +12,12 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
 };
+
+#[cfg(unix)]
+use std::{ffi::OsString, fs, os::unix::fs::PermissionsExt};
+
+#[cfg(unix)]
+use tempfile::tempdir;
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -48,42 +54,821 @@ fn wrapper_argument_paths_preserve_boundaries() {
     );
 }
 
-/// Package tokens of the FIRST `apt-get install` block of a Dockerfile section (the
-/// continuation lines between the `apt-get install` line and its `&& …` terminator).
-fn apt_install_packages(dockerfile: &str, context: &str) -> Vec<String> {
-    let mut packages = Vec::new();
-    let mut in_install = false;
+/// Local container and installer security is exercised without a Docker daemon or host mutation.
+/// The probe owns the synthetic context and fake installer boundary, so this remains an offline
+/// host contract rather than an assertion over a live machine's devices or credentials.
+#[test]
+fn local_container_security_contract() {
+    let root = repo_root();
+    if !root.join(".docker/run.bash").is_file() {
+        println!(
+            "SKIP: local container security files absent (dockerignored build context); \
+             enforced by the host gate on a full checkout"
+        );
+        return;
+    }
+    let probe = root.join("scripts/check_local_security.sh");
+    assert!(
+        probe.is_file(),
+        "scripts/check_local_security.sh is missing"
+    );
+    let output = Command::new("bash")
+        .arg(&probe)
+        .output()
+        .expect("failed to spawn scripts/check_local_security.sh");
+    assert!(
+        output.status.success(),
+        "local security probe failed ({}):\n--- stdout ---\n{}--- stderr ---\n{}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+}
+
+/// The context oracle is required evidence, not an optional convenience check. A fake Docker
+/// binary that cannot answer `buildx version` must therefore make the security probe fail rather
+/// than turning an unavailable context inventory into a green result.
+#[cfg(unix)]
+#[test]
+fn local_container_security_requires_buildx_context_evidence() {
+    let root = repo_root();
+    if !root.join(".docker/run.bash").is_file() {
+        return;
+    }
+    let probe = root.join("scripts/check_local_security.sh");
+    let fake_bin = tempdir().expect("fake Docker tempdir");
+    let fake_docker = fake_bin.path().join("docker");
+    fs::write(&fake_docker, "#!/usr/bin/env bash\nexit 91\n").expect("fake Docker script");
+    let mut permissions = fs::metadata(&fake_docker)
+        .expect("fake Docker metadata")
+        .permissions();
+    permissions.set_mode(0o755);
+    fs::set_permissions(&fake_docker, permissions).expect("make fake Docker executable");
+
+    let mut path = OsString::from(fake_bin.path());
+    path.push(":");
+    path.push(std::env::var_os("PATH").unwrap_or_default());
+    let output = Command::new("bash")
+        .arg(&probe)
+        .env("PATH", path)
+        .output()
+        .expect("failed to spawn context-unavailable security probe");
+    assert!(
+        !output.status.success(),
+        "context probe must fail when Docker/buildx is unavailable"
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("Docker context oracle is unavailable"),
+        "context-unavailable failure must be explicit; stderr was:\n{stderr}"
+    );
+}
+
+/// Dockerfile instructions are joined across Docker's `\\` continuations before shell parsing.
+/// The policy scanner only consumes parsed instructions, so strings in comments, `FROM`-looking
+/// `RUN echo` decoys, and source text outside an actual command cannot satisfy a pin.
+#[derive(Debug)]
+struct DockerInstruction {
+    keyword: String,
+    body: String,
+}
+
+fn docker_instructions(dockerfile: &str) -> Result<Vec<DockerInstruction>, String> {
+    let mut instructions = Vec::new();
+    let mut current: Option<String> = None;
+
     for raw in dockerfile.lines() {
-        let line = raw.trim();
-        if !in_install {
-            in_install = line.contains("apt-get install");
+        let trimmed = raw.trim_end();
+        let leading = trimmed.trim_start();
+        if leading.is_empty() || leading.starts_with('#') {
             continue;
         }
-        if line.starts_with("&&") {
-            break;
+        let line = current.get_or_insert_with(String::new);
+        if !line.is_empty() {
+            line.push(' ');
         }
-        packages.extend(
-            line.split_whitespace()
-                .filter(|token| *token != "\\")
-                .map(str::to_owned),
-        );
+        line.push_str(leading);
+        if trimmed.ends_with('\\') {
+            line.pop();
+            continue;
+        }
+
+        let line = current.take().expect("current Dockerfile instruction");
+        let mut fields = line.split_whitespace();
+        let keyword = fields
+            .next()
+            .ok_or_else(|| "Dockerfile instruction has no keyword".to_owned())?
+            .to_ascii_uppercase();
+        let body = line
+            .split_once(char::is_whitespace)
+            .map_or_else(String::new, |(_, body)| body.trim().to_owned());
+        instructions.push(DockerInstruction { keyword, body });
     }
-    assert!(
-        !packages.is_empty(),
-        "{context}: found no `apt-get install` package block"
-    );
-    packages
+
+    if current.is_some() {
+        return Err("Dockerfile ends inside a continued instruction".into());
+    }
+    Ok(instructions)
+}
+
+/// Tokens from a shell command. Quotes are removed while separators remain separate tokens.
+fn shell_tokens(script: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    let mut quote = None;
+    let mut chars = script.chars().peekable();
+
+    let flush = |tokens: &mut Vec<String>, current: &mut String| {
+        if !current.is_empty() {
+            tokens.push(std::mem::take(current));
+        }
+    };
+
+    while let Some(character) = chars.next() {
+        if let Some(active_quote) = quote {
+            if character == active_quote {
+                quote = None;
+            } else if active_quote == '"' && character == '\\' {
+                if let Some(escaped) = chars.next() {
+                    current.push(escaped);
+                }
+            } else {
+                current.push(character);
+            }
+            continue;
+        }
+
+        match character {
+            '\'' | '"' => quote = Some(character),
+            character if character.is_whitespace() => flush(&mut tokens, &mut current),
+            '\\' => {
+                if let Some(escaped) = chars.next() {
+                    if escaped != '\n' {
+                        current.push(escaped);
+                    }
+                }
+            }
+            '&' if chars.peek() == Some(&'&') => {
+                chars.next();
+                flush(&mut tokens, &mut current);
+                tokens.push("&&".into());
+            }
+            '|' if chars.peek() == Some(&'|') => {
+                chars.next();
+                flush(&mut tokens, &mut current);
+                tokens.push("||".into());
+            }
+            '|' => {
+                flush(&mut tokens, &mut current);
+                tokens.push("|".into());
+            }
+            ';' | '(' | ')' => {
+                flush(&mut tokens, &mut current);
+                tokens.push(character.to_string());
+            }
+            _ => current.push(character),
+        }
+    }
+    flush(&mut tokens, &mut current);
+    tokens
+}
+
+fn shell_commands(script: &str) -> Vec<Vec<String>> {
+    let mut commands = Vec::new();
+    let mut current = Vec::new();
+    for token in shell_tokens(script) {
+        if matches!(token.as_str(), ";" | "&&" | "||" | "|" | "(" | ")") {
+            if !current.is_empty() {
+                commands.push(std::mem::take(&mut current));
+            }
+        } else {
+            current.push(token);
+        }
+    }
+    if !current.is_empty() {
+        commands.push(current);
+    }
+    commands
+}
+
+fn assignment(token: &str) -> bool {
+    let Some(equal) = token.find('=') else {
+        return false;
+    };
+    equal > 0
+        && token[..equal]
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || character == '_')
+}
+
+fn command_start(command: &[String]) -> Option<usize> {
+    let mut index = 0;
+    while command.get(index).is_some_and(|token| assignment(token)) {
+        index += 1;
+    }
+    if command.get(index).is_some_and(|token| token == "env") {
+        index += 1;
+        while command
+            .get(index)
+            .is_some_and(|token| assignment(token) || token.starts_with('-'))
+        {
+            index += 1;
+        }
+    }
+    if command
+        .get(index)
+        .is_some_and(|token| token == "command" || token == "exec")
+    {
+        index += 1;
+    }
+    (index < command.len()).then_some(index)
+}
+
+fn basename(command: &str) -> &str {
+    command.rsplit('/').next().unwrap_or(command)
+}
+
+fn command_name(command: &[String]) -> Option<&str> {
+    command_start(command).map(|index| basename(&command[index]))
+}
+
+fn wrapped_script(command: &[String]) -> Option<&str> {
+    let start = command_start(command)?;
+    let name = command_name(command)?;
+    if !matches!(name, "bash" | "dash" | "sh" | "zsh") {
+        return None;
+    }
+    command[start + 1..]
+        .iter()
+        .position(|token| {
+            token == "-c"
+                || (token.starts_with('-') && !token.starts_with("--") && token[1..].contains('c'))
+        })
+        .and_then(|offset| command.get(start + 1 + offset + 1))
+        .map(String::as_str)
+}
+
+fn collect_run_commands(
+    script: &str,
+    instruction_index: usize,
+    depth: usize,
+    commands: &mut Vec<(usize, Vec<String>)>,
+) {
+    if depth > 8 {
+        return;
+    }
+    for command in shell_commands(script) {
+        let nested = wrapped_script(&command).map(str::to_owned);
+        commands.push((instruction_index, command));
+        if let Some(nested) = nested {
+            collect_run_commands(&nested, instruction_index, depth + 1, commands);
+        }
+    }
+}
+
+fn run_commands(instructions: &[DockerInstruction]) -> Vec<(usize, Vec<String>)> {
+    let mut commands = Vec::new();
+    for (instruction_index, instruction) in instructions.iter().enumerate() {
+        if instruction.keyword == "RUN" {
+            collect_run_commands(&instruction.body, instruction_index, 0, &mut commands);
+        }
+    }
+    commands
+}
+
+fn command_has(command: &[String], value: &str) -> bool {
+    command.iter().any(|token| token == value)
+}
+
+fn command_has_pair(command: &[String], first: &str, second: &str) -> bool {
+    command
+        .windows(2)
+        .any(|window| window[0] == first && window[1] == second)
+}
+
+fn apt_install_blocks(dockerfile: &str, context: &str) -> Result<Vec<Vec<String>>, String> {
+    let instructions = docker_instructions(dockerfile)?;
+    let commands = run_commands(&instructions);
+    let mut blocks = Vec::new();
+
+    for (_, command) in commands {
+        let Some(start) = command_start(&command) else {
+            continue;
+        };
+        if basename(&command[start]) != "apt-get"
+            || command.get(start + 1).map(String::as_str) != Some("install")
+        {
+            continue;
+        }
+        let args = &command[start + 2..];
+        if !args.iter().any(|token| token == "-y") {
+            return Err(format!("{context}: apt install lacks noninteractive -y"));
+        }
+        let Some(no_recommends) = args
+            .iter()
+            .position(|token| token == "--no-install-recommends")
+        else {
+            return Err(format!(
+                "{context}: apt install lacks --no-install-recommends"
+            ));
+        };
+        let packages: Vec<String> = args[no_recommends + 1..].to_vec();
+        if packages.is_empty() {
+            return Err(format!("{context}: apt install has no direct packages"));
+        }
+        for package in &packages {
+            if package.starts_with('-') {
+                return Err(format!(
+                    "{context}: apt install has an option after its package list: {package:?}"
+                ));
+            }
+            if package
+                .split_once('=')
+                .is_none_or(|(_, version)| version.is_empty())
+            {
+                return Err(format!(
+                    "{context}: apt install contains unversioned package {package:?}"
+                ));
+            }
+        }
+        blocks.push(packages);
+    }
+
+    if blocks.is_empty() {
+        return Err(format!("{context}: found no executable apt install blocks"));
+    }
+    Ok(blocks)
+}
+
+/// Package tokens of the first executable `apt-get install` block in a Dockerfile section.
+fn apt_install_packages(dockerfile: &str, context: &str) -> Vec<String> {
+    apt_install_blocks(dockerfile, context)
+        .unwrap_or_else(|error| panic!("{context}: {error}"))
+        .into_iter()
+        .next()
+        .expect("apt_install_blocks returned no first block")
 }
 
 /// First `FROM` image reference of a Dockerfile.
 fn base_image(dockerfile: &str, context: &str) -> String {
-    dockerfile
-        .lines()
-        .filter_map(|line| line.trim().strip_prefix("FROM "))
-        .filter_map(|rest| rest.split_whitespace().next())
-        .next()
+    docker_instructions(dockerfile)
+        .unwrap_or_else(|error| panic!("{context}: {error}"))
+        .into_iter()
+        .find(|instruction| instruction.keyword == "FROM")
+        .and_then(|instruction| {
+            instruction
+                .body
+                .split_whitespace()
+                .find(|field| !field.starts_with("--"))
+                .map(str::to_owned)
+        })
         .unwrap_or_else(|| panic!("{context}: no FROM line"))
-        .to_owned()
+}
+
+const UBUNTU_IMAGE: &str =
+    "ubuntu:24.04@sha256:33ceb71981b602c1a7443a53469e4dba065f7503eab3078a2d7a57a2ab987517";
+const UBUNTU_SNAPSHOT: &str = "20260810T000000Z";
+const BLENDER_COMMIT: &str = "fbe6228777e7d9afefcd61a413844e790ae75db7";
+const BLENDER_LIB_COMMIT: &str = "30d9f881c4b62c52323fd11637eeea56d460e35c";
+const RUSTUP_INIT_SHA256: &str = "dda7234360b7f578ca8b0ddcb80145646fa61a67c1720a5abc7051b35c9fcb71";
+const RUSTUP_INIT_URL: &str =
+    "https://static.rust-lang.org/rustup/archive/1.29.1/x86_64-unknown-linux-gnu/rustup-init";
+const DOCKERFILE_FRONTEND: &str =
+    "# syntax=docker/dockerfile:1@sha256:ecfaec9ed6d810b56388c508f4121597bfbba70d41a6dfeee4d8cad5f295fc32";
+const APT_KEYRING: &str = "signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg";
+const APT_SNAPSHOT_PREFIX: &str = "https://snapshot.ubuntu.com/ubuntu/";
+
+fn expected_apt_sources() -> [String; 3] {
+    [
+        format!(
+            "deb [{APT_KEYRING}] {APT_SNAPSHOT_PREFIX}{UBUNTU_SNAPSHOT} noble main restricted universe multiverse"
+        ),
+        format!(
+            "deb [{APT_KEYRING}] {APT_SNAPSHOT_PREFIX}{UBUNTU_SNAPSHOT} noble-updates main restricted universe multiverse"
+        ),
+        format!(
+            "deb [{APT_KEYRING}] {APT_SNAPSHOT_PREFIX}{UBUNTU_SNAPSHOT} noble-security main restricted universe multiverse"
+        ),
+    ]
+}
+
+fn read_docker_recipe(path: &Path, context: &str) -> Option<String> {
+    match std::fs::read_to_string(path) {
+        Ok(contents) => Some(contents),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            println!(
+                "SKIP: {context} absent from Docker build context; enforced by the host checkout"
+            );
+            None
+        }
+        Err(error) => panic!("failed to read {}: {error}", path.display()),
+    }
+}
+
+/// Supply-chain policy oracle for a Docker recipe.  It intentionally consumes recipe text so
+/// the negative fixtures below exercise the same seam as the repository files and catch a future
+/// deletion of a digest, version, commit, or artifact verification step.
+fn docker_recipe_policy(dockerfile: &str, require_blender: bool) -> Result<(), String> {
+    let first_nonempty = dockerfile
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty());
+    if first_nonempty != Some(DOCKERFILE_FRONTEND) {
+        return Err("Dockerfile frontend syntax image is not digest pinned".into());
+    }
+    let instructions = docker_instructions(dockerfile)?;
+    let from_lines: Vec<&DockerInstruction> = instructions
+        .iter()
+        .filter(|instruction| instruction.keyword == "FROM")
+        .collect();
+    if from_lines.is_empty() {
+        return Err("recipe has no FROM line".into());
+    }
+    for instruction in from_lines {
+        let fields: Vec<&str> = instruction.body.split_whitespace().collect();
+        if !fields.contains(&"--platform=linux/amd64") {
+            return Err(format!(
+                "FROM lacks explicit linux/amd64 platform: {}",
+                instruction.body
+            ));
+        }
+        if !fields.contains(&UBUNTU_IMAGE) {
+            return Err(format!(
+                "FROM is not the locked Ubuntu image: {}",
+                instruction.body
+            ));
+        }
+    }
+
+    let commands = run_commands(&instructions);
+    let source_lines: Vec<&str> = commands
+        .iter()
+        .filter(|(_, command)| {
+            command_name(command) == Some("printf")
+                && command_has_pair(
+                    command,
+                    ">",
+                    "/etc/apt/sources.list.d/blr-ubuntu-snapshot.list",
+                )
+        })
+        .flat_map(|(_, command)| {
+            command
+                .iter()
+                .map(String::as_str)
+                .filter(|token| token.starts_with("deb "))
+        })
+        .collect();
+    let expected_sources = expected_apt_sources();
+    for source in &source_lines {
+        if source.contains("archive.ubuntu.com") || source.contains("security.ubuntu.com") {
+            return Err("recipe retains a mutable Ubuntu archive source".into());
+        }
+        if source.contains(APT_SNAPSHOT_PREFIX) && !source.contains(UBUNTU_SNAPSHOT) {
+            return Err("recipe mixes Ubuntu Snapshot IDs".into());
+        }
+    }
+    for expected in &expected_sources {
+        if !source_lines.iter().any(|source| source == expected) {
+            return Err(format!("recipe lacks signed fixed apt source {expected:?}"));
+        }
+    }
+    if !commands.iter().any(|(_, command)| {
+        command_name(command) == Some("rm")
+            && command_has(command, "-f")
+            && command_has(command, "/etc/apt/sources.list")
+            && command_has(command, "/etc/apt/sources.list.d/*.sources")
+    }) {
+        return Err("recipe leaves the base image's mutable apt sources enabled".into());
+    }
+    if !commands.iter().any(|(_, command)| {
+        command_name(command) == Some("apt-get")
+            && command_has(command, "update")
+            && command_has(command, "Acquire::AllowInsecureRepositories=false")
+            && command_has(
+                command,
+                "Acquire::AllowDowngradeToInsecureRepositories=false",
+            )
+    }) {
+        return Err("apt metadata signature checks are not fail-closed".into());
+    }
+    apt_install_blocks(dockerfile, "Docker recipe")?;
+
+    if require_blender {
+        let Some(clone_position) = commands.iter().position(|(_, command)| {
+            command_name(command) == Some("git")
+                && command_has(command, "clone")
+                && command_has(command, "--depth")
+                && command_has(command, "1")
+                && command_has(command, "--branch")
+                && command_has(command, "v5.2.0")
+                && command_has(command, "https://projects.blender.org/blender/blender.git")
+        }) else {
+            return Err("recipe lacks the pinned Blender v5.2.0 clone".into());
+        };
+        let Some(source_position) = commands.iter().position(|(_, command)| {
+            command_name(command) == Some("test")
+                && command_has(command, "$(git rev-parse HEAD)")
+                && command_has(command, "=")
+                && command_has(command, BLENDER_COMMIT)
+        }) else {
+            return Err("recipe lacks the pinned Blender source commit check".into());
+        };
+        if source_position <= clone_position {
+            return Err("Blender source commit is checked before the pinned clone".into());
+        }
+        let Some(update_position) = commands.iter().position(|(_, command)| {
+            command_name(command) == Some("make") && command_has(command, "update")
+        }) else {
+            return Err("recipe lacks the Blender make update step".into());
+        };
+        if update_position <= source_position {
+            return Err("Blender library update runs before the source commit check".into());
+        }
+        let Some(library_position) = commands.iter().position(|(_, command)| {
+            command_name(command) == Some("test")
+                && command_has(command, "$(git -C lib/linux_x64 rev-parse HEAD)")
+                && command_has(command, "=")
+                && command_has(command, BLENDER_LIB_COMMIT)
+        }) else {
+            return Err("recipe lacks the pinned Blender linux_x64 commit check".into());
+        };
+        if library_position <= update_position {
+            return Err("Blender library commit is checked before make update".into());
+        }
+        let Some((lfs_position, (lfs_instruction, _))) =
+            commands.iter().enumerate().find(|(_, (_, command))| {
+                command_name(command) == Some("git")
+                    && command_has(command, "lfs")
+                    && command_has(command, "fsck")
+                    && command_has(command, "--objects")
+                    && command_has(command, "--pointers")
+            })
+        else {
+            return Err("recipe lacks Git LFS object and pointer integrity checks".into());
+        };
+        if lfs_position <= library_position {
+            return Err("Git LFS integrity check runs before the pinned library check".into());
+        }
+        if !commands.iter().any(|(instruction, command)| {
+            instruction == lfs_instruction
+                && command_name(command) == Some("cd")
+                && command_has(command, "lib/linux_x64")
+        }) {
+            return Err("Git LFS integrity check is not scoped to lib/linux_x64".into());
+        }
+    }
+
+    let rustup_present = require_blender
+        || commands
+            .iter()
+            .any(|(_, command)| command.iter().any(|token| token.contains("rustup")));
+    if rustup_present {
+        let rustup_run = commands.iter().enumerate().find(|(_, (_, command))| {
+            command_name(command) == Some("curl") && command_has(command, RUSTUP_INIT_URL)
+        });
+        let Some((curl_position, (rustup_instruction, curl))) = rustup_run else {
+            return Err("Rust installer URL is not downloaded by an executable curl".into());
+        };
+        if !curl
+            .iter()
+            .any(|token| token.contains("rustup_tmp") && token.contains("rustup-init"))
+        {
+            return Err("Rust installer is not downloaded to the temporary path".into());
+        }
+        let Some(temp_position) = commands.iter().position(|(_, command)| {
+            command.first().is_some_and(|token| {
+                token.starts_with("rustup_tmp=") && token.contains("$(mktemp -d)")
+            })
+        }) else {
+            return Err("Rust installer temporary directory is not created".into());
+        };
+        if temp_position > curl_position {
+            return Err("Rust installer downloads before creating its temporary directory".into());
+        }
+        let Some((hash_position, (hash_instruction, hash_command))) =
+            commands.iter().enumerate().find(|(_, (_, command))| {
+                command_name(command) == Some("printf") && command_has(command, RUSTUP_INIT_SHA256)
+            })
+        else {
+            return Err("Rust installer checksum verification is missing".into());
+        };
+        if !hash_command
+            .iter()
+            .any(|token| token.contains("rustup_tmp") && token.contains("rustup-init"))
+        {
+            return Err("Rust checksum does not name the downloaded installer".into());
+        }
+        let Some((verify_position, (verify_instruction, _))) =
+            commands.iter().enumerate().find(|(_, (_, command))| {
+                command_name(command) == Some("sha256sum") && command_has(command, "--check")
+            })
+        else {
+            return Err("Rust installer checksum verification is missing".into());
+        };
+        if *verify_instruction != *hash_instruction || verify_position != hash_position + 1 {
+            return Err("Rust installer checksum is not piped to sha256sum".into());
+        }
+        let Some(execute_position) = commands.iter().position(|(_, command)| {
+            command_name(command) == Some("rustup-init")
+                && command_has(command, "--no-modify-path")
+                && command_has(command, "--default-toolchain")
+                && command_has(command, "1.92.0")
+        }) else {
+            return Err("Rust installer execution is not pinned to Rust 1.92.0".into());
+        };
+        if verify_position >= execute_position {
+            return Err("Rust installer executes before its hash is verified".into());
+        }
+        let Some(rustc_position) = commands.iter().position(|(_, command)| {
+            command_name(command) == Some("rustc") && command_has(command, "--version")
+        }) else {
+            return Err("Rust 1.92.0 version assertion is missing".into());
+        };
+        if rustc_position <= execute_position
+            || !commands
+                .iter()
+                .skip(rustc_position + 1)
+                .any(|(_, command)| {
+                    command_name(command) == Some("grep") && command_has(command, "rustc 1.92.0 ")
+                })
+        {
+            return Err("Rust version assertion does not prove exact 1.92.0".into());
+        }
+        let Some(path_position) = instructions.iter().position(|instruction| {
+            instruction.keyword == "ENV"
+                && instruction.body.contains("PATH=")
+                && instruction.body.contains("cargo/bin")
+        }) else {
+            return Err("Rust PATH is not declared".into());
+        };
+        if path_position > *rustup_instruction {
+            return Err("Rust PATH is declared after rustup execution".into());
+        }
+    }
+
+    for (_, command) in &commands {
+        if command_name(command) == Some("cargo") && !command_has(command, "--locked") {
+            return Err(format!(
+                "continuous Cargo command lacks --locked: {}",
+                command.join(" ")
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn docker_supply_chain_recipes_are_pinned() {
+    let root = repo_root();
+    let Some(root_text) = read_docker_recipe(&root.join("Dockerfile"), "Dockerfile") else {
+        return;
+    };
+    let Some(tool_text) = read_docker_recipe(
+        &root.join("crates/blr_sys/tools/Dockerfile.blr"),
+        "Dockerfile.blr",
+    ) else {
+        return;
+    };
+    docker_recipe_policy(&root_text, true).expect("root Dockerfile supply-chain policy");
+    docker_recipe_policy(&tool_text, false).expect("Dockerfile.blr supply-chain policy");
+}
+
+#[test]
+fn docker_supply_chain_rejects_tag_only_from_fixture() {
+    let root = repo_root();
+    let Some(source) = read_docker_recipe(&root.join("Dockerfile"), "Dockerfile") else {
+        return;
+    };
+    docker_recipe_policy(&source, true).expect("fixture source must satisfy the positive policy");
+    let fixture = source.replace(
+        &format!("FROM --platform=linux/amd64 {UBUNTU_IMAGE} AS bpy-build"),
+        "FROM ubuntu:24.04 AS bpy-build",
+    );
+    assert!(
+        docker_recipe_policy(&fixture, true).is_err(),
+        "tag-only FROM fixture must fail the Docker supply-chain policy"
+    );
+}
+
+#[test]
+fn docker_supply_chain_rejects_unversioned_apt_fixture() {
+    let root = repo_root();
+    let Some(source) = read_docker_recipe(&root.join("Dockerfile"), "Dockerfile") else {
+        return;
+    };
+    docker_recipe_policy(&source, true).expect("fixture source must satisfy the positive policy");
+    let fixture = source.replacen("gcc-14=", "gcc-14", 1);
+    assert!(
+        docker_recipe_policy(&fixture, true).is_err(),
+        "unversioned apt fixture must fail the Docker supply-chain policy"
+    );
+}
+
+#[test]
+fn docker_supply_chain_rejects_missing_commit_or_hash_fixtures() {
+    let root = repo_root();
+    let Some(source) = read_docker_recipe(&root.join("Dockerfile"), "Dockerfile") else {
+        return;
+    };
+    docker_recipe_policy(&source, true).expect("fixture source must satisfy the positive policy");
+    let missing_commit = source.replace(
+        &format!("test \"$(git rev-parse HEAD)\" = \"{BLENDER_COMMIT}\""),
+        "test \"$(git rev-parse HEAD)\" = \"wrong\"",
+    );
+    assert!(
+        docker_recipe_policy(&missing_commit, true).is_err(),
+        "missing Blender commit fixture must fail the Docker supply-chain policy"
+    );
+    let missing_hash = source.replace(RUSTUP_INIT_SHA256, "0");
+    assert!(
+        docker_recipe_policy(&missing_hash, true).is_err(),
+        "missing rustup hash fixture must fail the Docker supply-chain policy"
+    );
+    let missing_library_commit = source.replace(
+        &format!("test \"$(git -C lib/linux_x64 rev-parse HEAD)\" = \"{BLENDER_LIB_COMMIT}\""),
+        "test \"$(git -C lib/linux_x64 rev-parse HEAD)\" = \"wrong\"",
+    );
+    assert!(
+        docker_recipe_policy(&missing_library_commit, true).is_err(),
+        "missing Blender library commit fixture must fail the Docker supply-chain policy"
+    );
+    let unsupported_full_flag = source.replace("--objects --pointers", "--full");
+    assert!(
+        docker_recipe_policy(&unsupported_full_flag, true).is_err(),
+        "unsupported Git LFS --full fixture must fail the Docker supply-chain policy"
+    );
+}
+
+#[test]
+fn docker_supply_chain_rejects_reordered_blender_integrity_fixtures() {
+    let root = repo_root();
+    let Some(source) = read_docker_recipe(&root.join("Dockerfile"), "Dockerfile") else {
+        return;
+    };
+    docker_recipe_policy(&source, true).expect("fixture source must satisfy the positive policy");
+
+    let source_check = format!("RUN test \"$(git rev-parse HEAD)\" = \"{BLENDER_COMMIT}\"\n");
+    assert!(
+        source.contains(&source_check),
+        "fixture source lost the expected Blender source check"
+    );
+    let source_before_clone = source.replacen(&source_check, "", 1).replacen(
+        "RUN git clone --depth 1",
+        &format!("{source_check}RUN git clone --depth 1"),
+        1,
+    );
+    assert!(
+        docker_recipe_policy(&source_before_clone, true).is_err(),
+        "source commit check before clone must fail the Docker supply-chain policy"
+    );
+
+    let update_block = format!(
+        "RUN make update \\\n    && test \"$(git -C lib/linux_x64 rev-parse HEAD)\" = \"{BLENDER_LIB_COMMIT}\" \\\n    && (cd lib/linux_x64 && git lfs fsck --objects --pointers)"
+    );
+    assert!(
+        source.contains(&update_block),
+        "fixture source lost the expected Blender update block"
+    );
+    let lfs_before_update = format!(
+        "RUN (cd lib/linux_x64 && git lfs fsck --objects --pointers)\nRUN make update \\\n    && test \"$(git -C lib/linux_x64 rev-parse HEAD)\" = \"{BLENDER_LIB_COMMIT}\""
+    );
+    let reordered_lfs = source.replace(&update_block, &lfs_before_update);
+    assert!(
+        docker_recipe_policy(&reordered_lfs, true).is_err(),
+        "Git LFS verification before make update must fail the Docker supply-chain policy"
+    );
+}
+
+#[test]
+fn docker_supply_chain_rejects_shell_decoys_and_unlocked_wrappers() {
+    let root = repo_root();
+    let Some(source) = read_docker_recipe(&root.join("Dockerfile"), "Dockerfile") else {
+        return;
+    };
+    docker_recipe_policy(&source, true).expect("fixture source must satisfy the positive policy");
+
+    let mut without_snapshot = source
+        .lines()
+        .filter(|line| !line.contains(APT_SNAPSHOT_PREFIX))
+        .collect::<Vec<_>>()
+        .join("\n");
+    without_snapshot.push_str(
+        "\nRUN echo 'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] \
+https://snapshot.ubuntu.com/ubuntu/20260810T000000Z noble main restricted universe multiverse'",
+    );
+    assert!(
+        docker_recipe_policy(&without_snapshot, true).is_err(),
+        "snapshot URL in an echo decoy must not satisfy the apt-source policy"
+    );
+
+    let wrapped_without_lock = source.replace(
+        "RUN cargo test --locked --workspace --all-targets --all-features",
+        "RUN /bin/bash -lc 'cargo test --workspace --all-targets --all-features'",
+    );
+    assert!(
+        docker_recipe_policy(&wrapped_without_lock, true).is_err(),
+        "shell-wrapped Cargo without --locked must fail the policy"
+    );
 }
 
 /// The root `Dockerfile`'s `bpy-build` stage documents itself as mirroring
@@ -96,19 +881,12 @@ fn docker_toolchain_recipes_stay_in_sync() {
     let root = repo_root();
     let root_path = root.join("Dockerfile");
     let tool_path = root.join("crates/blr_sys/tools/Dockerfile.blr");
-    if !root.join(".git").exists() && !root_path.is_file() {
-        println!(
-            "SKIP: root Dockerfile absent (dockerignored build context); \
-             enforced by the host gate on a full checkout"
-        );
+    let Some(root_text) = read_docker_recipe(&root_path, "Dockerfile") else {
         return;
-    }
-    let read = |path: &Path| {
-        std::fs::read_to_string(path)
-            .unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()))
     };
-    let root_text = read(&root_path);
-    let tool_text = read(&tool_path);
+    let Some(tool_text) = read_docker_recipe(&tool_path, "Dockerfile.blr") else {
+        return;
+    };
 
     assert_eq!(
         base_image(&root_text, "Dockerfile"),
@@ -131,12 +909,54 @@ fn docker_toolchain_recipes_stay_in_sync() {
     let root_packages =
         apt_install_packages(&root_text[bpy_build_at..], "Dockerfile (bpy-build stage)");
     let tool_packages = apt_install_packages(&tool_text, "Dockerfile.blr");
+    assert_eq!(
+        root_packages, tool_packages,
+        "Dockerfile.blr and the root bpy-build stage must pin identical direct packages"
+    );
     for package in &tool_packages {
         assert!(
             root_packages.contains(package),
             "Dockerfile.blr package `{package}` is missing from the root Dockerfile's \
              bpy-build stage — the mirrored toolchain recipes drifted apart (see the \
              cross-reference headers in both files)"
+        );
+    }
+}
+
+/// The standalone generator instructions must not turn the host's whole workspace or
+/// `external/` tree into a Docker bind. `make bpy` needs the checkout and its sibling build
+/// cache, while the dumper only needs the built `bin` tree; each is mounted explicitly.
+#[test]
+fn generator_readme_uses_narrow_host_mounts() {
+    let root = repo_root();
+    let readme = root.join("crates/blr_sys/tools/README.md");
+    let text = std::fs::read_to_string(&readme)
+        .unwrap_or_else(|error| panic!("failed to read {}: {error}", readme.display()));
+
+    for broad_mount in [
+        r#"--mount type=bind,src="$WS",dst=/work"#,
+        r#"--mount type=bind,src="$WS/external",dst=/work/external"#,
+        r#"-v "$WS:/work""#,
+    ] {
+        assert!(
+            !text.contains(broad_mount),
+            "generator README contains broad host bind {broad_mount:?}"
+        );
+    }
+
+    for required in [
+        r#"--user "$(id -u):$(id -g)""#,
+        r#"--mount type=bind,src="$WS/external/blender-v5.2",dst=/work/blender-v5.2"#,
+        r#"--mount type=bind,src="$WS/external/build_linux_bpy",dst=/work/build_linux_bpy"#,
+        r#"--mount type=bind,src="$WS/blr/crates/blr_sys/tools/dump_rna.py",dst=/work/dump_rna.py,readonly"#,
+        r#"--mount type=bind,src="$WS/external/blender-v5.2",dst=/work/blender-v5.2,readonly"#,
+        r#"--mount type=bind,src="$WS/external/build_linux_bpy/bin",dst=/work/bpy-bin,readonly"#,
+        r#"--mount type=bind,src="$schema_output",dst=/work/output"#,
+        "`.dockerignore`",
+    ] {
+        assert!(
+            text.contains(required),
+            "generator README lost required narrow-mount/permission guidance {required:?}"
         );
     }
 }

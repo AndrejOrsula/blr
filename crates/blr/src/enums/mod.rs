@@ -8,8 +8,10 @@ pub mod alignment;
 pub mod direction_xyz;
 pub mod origin_center;
 pub mod origin_type;
+pub mod ply_import_colors;
 
 pub use alignment::Alignment;
 pub use direction_xyz::{AxisEnum, DirectionXYZ};
 pub use origin_center::OriginCenter;
 pub use origin_type::OriginType;
+pub use ply_import_colors::PlyImportColors;

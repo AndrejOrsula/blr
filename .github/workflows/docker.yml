@@ -6,22 +6,36 @@ on:
       - main
       - dev
   pull_request:
-  release:
-    types: [published]
   workflow_dispatch:
 
 concurrency:
   group: "${{ github.workflow }} @ ${{ github.event.pull_request.head.label || github.head_ref || github.ref }}"
   cancel-in-progress: true
 
+# This workflow builds untrusted pull-request source without registry credentials.
+permissions:
+  contents: read
+
+env:
+  PYTHON_VERSION: "3.13.15"
+
 jobs:
   docker:
-    permissions:
-      packages: write
-      contents: read
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Install pinned strict YAML parser
+        run: |
+          python -m pip install --disable-pip-version-check --no-cache-dir \
+            --require-hashes --only-binary=:all: \
+            --requirement scripts/supply_chain_parser_requirements.txt
+      - name: Supply-chain policy
+        run: bash scripts/check_supply_chain.sh
 
       ## The image builds Blender 5.2 from source and then compiles the workspace inside it.
       ## That overflowed the hosted runner's disk on 2026-08-01 (run 30690882618 died with
@@ -38,44 +52,22 @@ jobs:
           sudo docker image prune --all --force || true
           echo "after:"; df -h / | tail -1
 
-      ## Login to Docker Hub and/or GitHub container registry
-      - name: Login to GitHub container registry
-        if: ${{ github.event_name == 'release' }}
-        uses: docker/login-action@v4
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Login to Docker Hub
-        env:
-          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-          DOCKERHUB_PASSWORD: ${{ secrets.DOCKERHUB_PASSWORD }}
-        if: ${{ github.event_name == 'release' && env.DOCKERHUB_USERNAME != '' && env.DOCKERHUB_PASSWORD != '' }}
-        id: login-dockerhub
-        uses: docker/login-action@v4
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_PASSWORD }}
-
       ## Extract metadata (tags, labels) from Git reference and GitHub events for the Docker image
       - name: Extract metadata
         id: metadata
-        uses: docker/metadata-action@v6
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
         with:
           images: |
             name=ghcr.io/${{ github.repository }},enable=true
-            name=${{ github.repository }},enable=${{ steps.login-dockerhub.outcome == 'success' }}
 
-      ## Build and push if the workflow was triggered by a release. The image build IS
-      ## the live gate: the Dockerfile test stage runs the host suite and then the
-      ## quarantine-aware live bpy suite (scripts/run_live_tests.sh, unfiltered), so a
-      ## red build means a compile or live-test failure inside the image.
-      - name: Build (and push on release)
+      ## The image build IS the live gate: the Dockerfile test stage runs the host suite and then
+      ## the quarantine-aware live bpy suite (scripts/run_live_tests.sh, unfiltered).
+      - name: Build (without push)
         id: build
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7
         with:
           context: .
-          push: ${{ github.event_name == 'release' }}
+          push: false
           tags: ${{ steps.metadata.outputs.tags }}
           labels: ${{ steps.metadata.outputs.labels }}
 

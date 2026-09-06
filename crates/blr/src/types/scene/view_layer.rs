@@ -1,10 +1,142 @@
 //! Ergonomics for the generated [`ViewLayer`] newtype.
+use crate::utils::{pyx::rna_pointer, transaction};
 use crate::{bpy, error::BlError, result::Result, runtime::SessionAccess};
-use blr_sys::bpy::types::ViewLayer;
+use blr_sys::{
+    bpy::types::{SceneMethods, ViewLayer, Window, WindowMethods},
+    PyObjectBase, PyTypeMarker,
+};
 use pyo3::{intern, prelude::*, types::PyDict};
 
 // Re-exported so callers get the generated RNA accessors (objects, name, ...) in scope.
 pub use blr_sys::bpy::types::ViewLayerMethods;
+
+fn combine_cleanup_errors(errors: Vec<BlError>) -> Option<BlError> {
+    errors
+        .into_iter()
+        .reduce(|primary, cleanup| BlError::PrimaryAndCleanup {
+            primary: Box::new(primary),
+            cleanup: Box::new(cleanup),
+        })
+}
+
+fn view_layer_pointers(
+    py: Python<'_>,
+    layers: &blr_sys::PyCollection<ViewLayer>,
+) -> Result<Vec<usize>> {
+    layers
+        .iter(py)?
+        .into_iter()
+        .map(|layer| rna_pointer(layer.bind(py).as_any()))
+        .collect()
+}
+
+fn validate_view_layer_order(expected: &[usize], actual: &[usize]) -> Result<()> {
+    if expected == actual {
+        Ok(())
+    } else {
+        Err(BlError::ValueError(format!(
+            "view-layer rollback changed collection identity/order: expected {expected:?}, got {actual:?}"
+        )))
+    }
+}
+
+fn restore_view_layer(
+    py: Python<'_>,
+    window: &Window,
+    previous: &ViewLayer,
+    layers: &blr_sys::PyCollection<ViewLayer>,
+    previous_pointers: &[usize],
+) -> Result<()> {
+    let mut errors = Vec::new();
+    if let Err(error) = window.set_view_layer(py, previous) {
+        errors.push(error.into());
+    }
+    let expected_pointer = match rna_pointer(previous.bind(py).as_any()) {
+        Ok(pointer) => Some(pointer),
+        Err(error) => {
+            errors.push(error);
+            None
+        }
+    };
+    match bpy::context::view_layer(py) {
+        Ok(Some(current)) => match rna_pointer(current.bind(py).as_any()) {
+            Ok(current_pointer) if Some(current_pointer) != expected_pointer => {
+                errors.push(BlError::ValueError(format!(
+                    "view-layer rollback restored identity {current_pointer}, expected {expected_pointer:?}"
+                )));
+            }
+            Ok(_) => {}
+            Err(error) => errors.push(error),
+        },
+        Ok(None) => errors.push(BlError::ValueError(
+            "view-layer rollback left no active view layer".to_owned(),
+        )),
+        Err(error) => errors.push(error),
+    }
+    match layers.len(py) {
+        Ok(actual_count) if actual_count != previous_pointers.len() => {
+            errors.push(BlError::ValueError(format!(
+                "view-layer rollback restored {actual_count} layer(s), expected {}",
+                previous_pointers.len()
+            )));
+        }
+        Ok(_) => {}
+        Err(error) => errors.push(error.into()),
+    }
+    match view_layer_pointers(py, layers) {
+        Ok(actual) => {
+            if let Err(error) = validate_view_layer_order(previous_pointers, &actual) {
+                errors.push(error);
+            }
+        }
+        Err(error) => errors.push(error),
+    }
+    match combine_cleanup_errors(errors) {
+        Some(error) => Err(error),
+        None => Ok(()),
+    }
+}
+
+fn validate_observation_passes(
+    layer: &ViewLayer,
+    py: Python<'_>,
+    expected: [bool; 3],
+) -> Result<()> {
+    let actual = [
+        layer.use_pass_z(py)?,
+        layer.use_pass_normal(py)?,
+        layer.use_pass_object_index(py)?,
+    ];
+    if actual == expected {
+        Ok(())
+    } else {
+        Err(BlError::ValueError(format!(
+            "view-layer observation pass readback mismatch: expected {expected:?}, got {actual:?}"
+        )))
+    }
+}
+
+fn run_observation_passes<'a, Apply, Restore, Readback>(
+    previous: [bool; 3],
+    desired: [bool; 3],
+    mut apply: Apply,
+    restore: Restore,
+    readback: Readback,
+) -> Result<()>
+where
+    Apply: FnMut(usize, bool) -> Result<()> + 'a,
+    Restore: FnOnce([bool; 3]) -> Result<()> + 'a,
+    Readback: FnOnce([bool; 3]) -> Result<()> + 'a,
+{
+    transaction::run("set view-layer observation passes", |runner| {
+        runner.register_rollback(move || restore(previous));
+        for (index, value) in desired.into_iter().enumerate() {
+            runner.non_restorable_step(|| apply(index, value))?;
+        }
+        runner.non_restorable_step(|| readback(desired))?;
+        Ok(())
+    })
+}
 
 /// Ergonomic extension methods for [`ViewLayer`].
 pub trait ViewLayerExt: Sized {
@@ -16,7 +148,8 @@ pub trait ViewLayerExt: Sized {
     fn new_empty(access: SessionAccess<'_, '_>) -> Result<ViewLayer>;
     /// Enables (or disables) the render passes most useful as observation channels in one call:
     /// depth (`use_pass_z`), surface `use_pass_normal`, and `use_pass_object_index` (segmentation
-    /// keyed by each object's `pass_index`).
+    /// keyed by each object's `pass_index`). The three flags are read back before success is
+    /// returned; a write/readback failure is classified as a partial mutation.
     fn set_observation_passes(
         &self,
         access: SessionAccess<'_, '_>,
@@ -28,13 +161,100 @@ pub trait ViewLayerExt: Sized {
 
 fn add_view_layer(access: SessionAccess<'_, '_>, kind: &str) -> Result<ViewLayer> {
     let py = access.raw_python();
-    let kwargs = PyDict::new(py);
-    kwargs.set_item(intern!(py, "type"), kind)?;
-    bpy::ops_call(py, "scene", "view_layer_add", &kwargs)?;
-    // `view_layer_add` makes the new layer active, so an absent context view layer here means
-    // the operator did not deliver.
-    bpy::context::view_layer(py)?.ok_or_else(|| {
-        BlError::ValueError("view_layer_add did not leave a view layer in the context".to_string())
+    let scene = bpy::context::scene(py)?.ok_or_else(|| {
+        BlError::ValueError("view_layer_add requires a scene in the context".to_owned())
+    })?;
+    let previous_active = bpy::context::view_layer(py)?.ok_or_else(|| {
+        BlError::ValueError("view_layer_add requires an active view layer".to_owned())
+    })?;
+    let window = bpy::context::window(py)?.ok_or_else(|| {
+        BlError::ValueError("view_layer_add requires an active window".to_owned())
+    })?;
+    // Hold the scene's collection handle before the operator.  Any later collection lookup would
+    // itself be a fallible post-create operation with no exact inverse registered yet.
+    let layers = scene.view_layers(py)?;
+    let previous_count = layers.len(py)?;
+    let previous_pointers = view_layer_pointers(py, &layers)?;
+
+    transaction::run("create view layer", |runner| {
+        // Capture the exact pre-operation active layer before the operator. Register this restore
+        // before the uncertain operator so even a failing operator that changed the active layer
+        // gets repaired. The created-layer inverse is registered later and therefore runs first.
+        let rollback_window = window.clone_ref(py);
+        let rollback_active = previous_active.clone_ref(py);
+        let rollback_layers = layers.clone_ref(py);
+        let rollback_pointers = previous_pointers.clone();
+        runner.register_rollback(move || {
+            restore_view_layer(
+                py,
+                &rollback_window,
+                &rollback_active,
+                &rollback_layers,
+                &rollback_pointers,
+            )
+        });
+
+        let kwargs = PyDict::new(py);
+        kwargs.set_item(intern!(py, "type"), kind)?;
+        runner.non_restorable_step(|| bpy::ops_call(py, "scene", "view_layer_add", &kwargs))?;
+
+        // The operator returns only an enum status. Identify the sole new collection member by
+        // RNA pointer before trusting the context handoff; this cannot select a pre-existing layer
+        // even when Blender uniquifies its name. The inverse is registered immediately after this
+        // identity capture, before any post-create context validation.
+        let created = runner.non_restorable_step(|| {
+            let mut created = None;
+            for candidate in layers.iter(py)? {
+                let candidate_pointer = rna_pointer(candidate.bind(py).as_any())?;
+                if !previous_pointers.contains(&candidate_pointer) {
+                    if created.is_some() {
+                        return Err(BlError::ValueError(
+                            "view_layer_add created more than one new view layer".to_owned(),
+                        ));
+                    }
+                    created = Some(candidate);
+                }
+            }
+            created.ok_or_else(|| {
+                BlError::ValueError(
+                    "view_layer_add did not increase the scene view-layer collection".to_owned(),
+                )
+            })
+        })?;
+
+        let rollback_layer = created.clone_ref(py);
+        let rollback_layers = layers.clone_ref(py);
+        runner.register_rollback(move || {
+            rollback_layers
+                .bind(py)
+                .call_method1(intern!(py, "remove"), (rollback_layer.bind(py),))?;
+            Ok(())
+        });
+
+        // `view_layer_add` normally makes the new layer active. Check that postcondition only
+        // after the exact inverse is installed, so a missing or stale context handoff cannot leak
+        // the newly-created layer.
+        runner.non_restorable_step(|| {
+            let current = bpy::context::view_layer(py)?.ok_or_else(|| {
+                BlError::ValueError(
+                    "view_layer_add did not leave a view layer in the context".to_owned(),
+                )
+            })?;
+            let current_pointer = rna_pointer(current.bind(py).as_any())?;
+            let created_pointer = rna_pointer(created.bind(py).as_any())?;
+            if current_pointer != created_pointer {
+                return Err(BlError::ValueError(
+                    "view_layer_add did not activate the created view layer".to_owned(),
+                ));
+            }
+            if layers.len(py)? != previous_count + 1 {
+                return Err(BlError::ValueError(
+                    "view_layer_add changed the scene view-layer count unexpectedly".to_owned(),
+                ));
+            }
+            Ok(())
+        })?;
+        Ok(created)
     })
 }
 
@@ -59,9 +279,368 @@ impl ViewLayerExt for ViewLayer {
         object_index: bool,
     ) -> Result<()> {
         let py = access.raw_python();
-        self.set_use_pass_z(py, depth)?;
-        self.set_use_pass_normal(py, normal)?;
-        self.set_use_pass_object_index(py, object_index)?;
-        Ok(())
+        let previous = [
+            self.use_pass_z(py)?,
+            self.use_pass_normal(py)?,
+            self.use_pass_object_index(py)?,
+        ];
+        let rollback_layer = self.clone_ref(py);
+        run_observation_passes(
+            previous,
+            [depth, normal, object_index],
+            move |index, value| match index {
+                0 => Ok(rollback_layer.set_use_pass_z(py, value)?),
+                1 => Ok(rollback_layer.set_use_pass_normal(py, value)?),
+                2 => Ok(rollback_layer.set_use_pass_object_index(py, value)?),
+                _ => unreachable!(),
+            },
+            {
+                let rollback_layer = self.clone_ref(py);
+                move |values| {
+                    let mut errors = Vec::new();
+                    if let Err(error) = rollback_layer.set_use_pass_z(py, values[0]) {
+                        errors.push(error.into());
+                    }
+                    if let Err(error) = rollback_layer.set_use_pass_normal(py, values[1]) {
+                        errors.push(error.into());
+                    }
+                    if let Err(error) = rollback_layer.set_use_pass_object_index(py, values[2]) {
+                        errors.push(error.into());
+                    }
+                    match combine_cleanup_errors(errors) {
+                        Some(error) => Err(error),
+                        None => Ok(()),
+                    }
+                }
+            },
+            {
+                let readback_layer = self.clone_ref(py);
+                move |expected| validate_observation_passes(&readback_layer, py, expected)
+            },
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{cell::RefCell, rc::Rc};
+
+    #[derive(Debug, Default, PartialEq, Eq)]
+    struct FakeViewLayerState {
+        layers: Vec<usize>,
+        active: usize,
+        next: usize,
+        step: usize,
+        fail_at: usize,
+        fail_remove: bool,
+        passes: [bool; 3],
+        fail_restore_at: Option<usize>,
+        fail_readback: bool,
+        events: Vec<&'static str>,
+    }
+
+    fn fake_step(
+        state: &Rc<RefCell<FakeViewLayerState>>,
+        name: &'static str,
+        mutate: impl FnOnce(&mut FakeViewLayerState),
+    ) -> Result<()> {
+        let mut state = state.borrow_mut();
+        let step = state.step;
+        state.step += 1;
+        state.events.push(name);
+        mutate(&mut state);
+        if step == state.fail_at {
+            Err(BlError::ValueError(format!(
+                "fake view-layer step {name} failed"
+            )))
+        } else {
+            Ok(())
+        }
+    }
+
+    fn has_partial(error: &BlError) -> bool {
+        match error {
+            BlError::PartialMutation { .. } => true,
+            BlError::PrimaryAndCleanup { primary, cleanup } => {
+                has_partial(primary) || has_partial(cleanup)
+            }
+            _ => false,
+        }
+    }
+
+    #[test]
+    fn view_layer_restore_requires_exact_pointer_order() {
+        assert!(validate_view_layer_order(&[101, 202], &[101, 202]).is_ok());
+        let error = validate_view_layer_order(&[101, 202], &[202, 101])
+            .expect_err("a collateral reorder must not look restored");
+        assert!(error.to_string().contains("identity/order"));
+        let error = validate_view_layer_order(&[101, 202], &[101])
+            .expect_err("a collateral removal must not look restored");
+        assert!(error.to_string().contains("identity/order"));
+    }
+
+    fn fake_view_layer_plan(
+        fail_at: usize,
+        fail_remove: bool,
+    ) -> (Result<usize>, Rc<RefCell<FakeViewLayerState>>) {
+        let state = Rc::new(RefCell::new(FakeViewLayerState {
+            layers: vec![101, 202],
+            active: 202,
+            next: 303,
+            fail_at,
+            fail_remove,
+            ..FakeViewLayerState::default()
+        }));
+        let result = transaction::run("fake view-layer creation", |runner| {
+            let restore_state = Rc::clone(&state);
+            runner.register_rollback(move || {
+                let mut state = restore_state.borrow_mut();
+                state.events.push("restore_active");
+                state.active = 202;
+                if state.layers.len() != 2 {
+                    return Err(BlError::ValueError(
+                        "fake view-layer rollback count mismatch".to_owned(),
+                    ));
+                }
+                Ok(())
+            });
+            let create_state = Rc::clone(&state);
+            runner.non_restorable_step(|| {
+                fake_step(&create_state, "operator", |state| {
+                    let created = state.next;
+                    state.next += 1;
+                    state.layers.push(created);
+                    state.active = created;
+                })
+            })?;
+
+            let identity_state = Rc::clone(&state);
+            let created = runner.non_restorable_step(|| {
+                fake_step(&identity_state, "identity", |state| {
+                    if state.layers.len() != 3 {
+                        state.events.push("bad_identity_count");
+                    }
+                })?;
+                let state = identity_state.borrow();
+                if state.layers.len() != 3 {
+                    return Err(BlError::ValueError(
+                        "fake view-layer identity count mismatch".to_owned(),
+                    ));
+                }
+                Ok(state
+                    .layers
+                    .last()
+                    .copied()
+                    .expect("fake operator creates one layer"))
+            })?;
+            let rollback_state = Rc::clone(&state);
+            runner.register_rollback(move || {
+                let mut state = rollback_state.borrow_mut();
+                state.events.push("remove");
+                if state.fail_remove {
+                    return Err(BlError::ValueError(
+                        "fake view-layer removal failed".to_owned(),
+                    ));
+                }
+                state.layers.retain(|layer| *layer != created);
+                state.active = 202;
+                Ok(())
+            });
+
+            let verify_state = Rc::clone(&state);
+            runner.non_restorable_step(|| {
+                fake_step(&verify_state, "postcondition", |state| {
+                    if state.active != created || state.layers.len() != 3 {
+                        state.events.push("bad_postcondition");
+                    }
+                })?;
+                let state = verify_state.borrow();
+                if state.active != created || state.layers.len() != 3 {
+                    return Err(BlError::ValueError(
+                        "fake view-layer postcondition mismatch".to_owned(),
+                    ));
+                }
+                Ok(())
+            })?;
+            Ok(created)
+        });
+        (result, state)
+    }
+
+    #[test]
+    fn creation_failure_matrix_reports_partial_and_removes_exact_layer() {
+        for fail_at in 0..=2 {
+            let (result, state) = fake_view_layer_plan(fail_at, false);
+            let error = result.expect_err("injected view-layer failure must fail");
+            assert!(
+                has_partial(&error),
+                "failure {fail_at} must be structural partial"
+            );
+            let state = state.borrow();
+            match fail_at {
+                0 => {
+                    assert_eq!(state.events, ["operator", "restore_active"]);
+                    assert_eq!(state.layers, [101, 202, 303]);
+                    assert_eq!(state.active, 202);
+                }
+                1 => {
+                    assert_eq!(state.events, ["operator", "identity", "restore_active"]);
+                    assert_eq!(state.layers, [101, 202, 303]);
+                    assert_eq!(state.active, 202);
+                }
+                2 => {
+                    assert_eq!(
+                        state.events,
+                        [
+                            "operator",
+                            "identity",
+                            "postcondition",
+                            "remove",
+                            "restore_active"
+                        ]
+                    );
+                    assert_eq!(state.layers, [101, 202]);
+                    assert_eq!(state.active, 202);
+                }
+                _ => unreachable!(),
+            }
+        }
+    }
+
+    #[test]
+    fn removal_failure_is_retained_with_partial_primary() {
+        let (result, state) = fake_view_layer_plan(2, true);
+        let error = result.expect_err("postcondition failure must fail");
+        assert!(has_partial(&error));
+        assert!(matches!(error, BlError::PrimaryAndCleanup { .. }));
+        let state = state.borrow();
+        assert_eq!(
+            state.events,
+            [
+                "operator",
+                "identity",
+                "postcondition",
+                "remove",
+                "restore_active"
+            ]
+        );
+        assert_eq!(state.layers, [101, 202, 303]);
+        assert_eq!(state.active, 202);
+    }
+
+    fn fake_observation_passes(
+        fail_at: Option<usize>,
+        fail_restore_at: Option<usize>,
+        fail_readback: bool,
+    ) -> (Result<()>, Rc<RefCell<FakeViewLayerState>>) {
+        let state = Rc::new(RefCell::new(FakeViewLayerState {
+            passes: [true, false, true],
+            fail_at: fail_at.unwrap_or(usize::MAX),
+            fail_restore_at,
+            fail_readback,
+            ..FakeViewLayerState::default()
+        }));
+        let previous = [true, false, true];
+        let desired = [false, true, false];
+        let apply_state = Rc::clone(&state);
+        let restore_state = Rc::clone(&state);
+        let result = run_observation_passes(
+            previous,
+            desired,
+            move |index, value| {
+                let mut state = apply_state.borrow_mut();
+                let step = state.step;
+                state.step += 1;
+                state.events.push(match index {
+                    0 => "depth",
+                    1 => "normal",
+                    2 => "object_index",
+                    _ => unreachable!(),
+                });
+                state.passes[index] = value;
+                if Some(step) == fail_at {
+                    Err(BlError::ValueError(format!("fake pass {index} failed")))
+                } else {
+                    Ok(())
+                }
+            },
+            move |values| {
+                let mut state = restore_state.borrow_mut();
+                state.events.push("restore");
+                if state.fail_restore_at.is_some() {
+                    return Err(BlError::ValueError("fake pass restore failed".to_owned()));
+                }
+                state.passes = values;
+                Ok(())
+            },
+            {
+                let readback_state = Rc::clone(&state);
+                move |expected| {
+                    let mut state = readback_state.borrow_mut();
+                    state.events.push("readback");
+                    if state.fail_readback {
+                        return Err(BlError::ValueError("fake pass readback failed".to_owned()));
+                    }
+                    if state.passes != expected {
+                        return Err(BlError::ValueError(format!(
+                            "fake pass readback mismatch: expected {expected:?}, got {:?}",
+                            state.passes
+                        )));
+                    }
+                    Ok(())
+                }
+            },
+        );
+        (result, state)
+    }
+
+    #[test]
+    fn observation_pass_failure_restores_all_prior_flags() {
+        for fail_at in 0..=2 {
+            let (result, state) = fake_observation_passes(Some(fail_at), None, false);
+            let error = result.expect_err("injected observation-pass failure must fail");
+            assert!(
+                has_partial(&error),
+                "failure {fail_at} must be structural partial"
+            );
+            let state = state.borrow();
+            assert_eq!(state.passes, [true, false, true]);
+            assert_eq!(state.events.len(), fail_at + 2);
+            assert_eq!(state.events.last(), Some(&"restore"));
+        }
+    }
+
+    #[test]
+    fn observation_pass_cleanup_failure_preserves_primary_and_cleanup() {
+        let (result, state) = fake_observation_passes(Some(1), Some(0), false);
+        let error = result.expect_err("injected observation-pass failure must fail");
+        assert!(matches!(error, BlError::PrimaryAndCleanup { .. }));
+        assert!(has_partial(&error));
+        assert_eq!(state.borrow().passes, [false, true, true]);
+    }
+
+    #[test]
+    fn observation_pass_success_reads_back_every_requested_flag() {
+        let (result, state) = fake_observation_passes(None, None, false);
+        result.expect("successful observation pass update must read back");
+        let state = state.borrow();
+        assert_eq!(state.passes, [false, true, false]);
+        assert_eq!(
+            state.events,
+            ["depth", "normal", "object_index", "readback"]
+        );
+    }
+
+    #[test]
+    fn observation_pass_readback_failure_restores_all_flags_and_is_partial() {
+        let (result, state) = fake_observation_passes(None, None, true);
+        let error = result.expect_err("readback failure must fail");
+        assert!(has_partial(&error));
+        assert_eq!(state.borrow().passes, [true, false, true]);
+        assert_eq!(
+            state.borrow().events,
+            ["depth", "normal", "object_index", "readback", "restore"]
+        );
     }
 }

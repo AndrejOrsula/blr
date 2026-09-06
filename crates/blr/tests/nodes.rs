@@ -10,16 +10,19 @@
 mod tests {
     use blr::blr_sys::bpy::types::{
         GeometryNodeBake, GeometryNodeExtrudeMesh, GeometryNodeExtrudeMeshMethods,
-        GeometryNodeExtrudeMesh_mode, GeometryNodeSimulationInput, GeometryNodeSimulationOutput,
-        NodeGroupInput, NodeGroupOutput, Scene, ShaderNodeMath, ShaderNodeTexImage,
+        GeometryNodeExtrudeMesh_mode, GeometryNodeGroup, GeometryNodeSimulationInput,
+        GeometryNodeSimulationOutput, NodeCombineBundle, NodeEvaluateClosure, NodeGroupInput,
+        NodeGroupOutput, NodeSeparateBundle, Scene, ShaderNodeMath, ShaderNodeTexImage,
+        ShaderNodeTree,
     };
     use blr::prelude::*;
     use blr::{
-        error::BlError, GeometryNodeTree, Modifier_type, NodeSocketFloat, NodeSocketVector,
+        error::BlError, GeometryNodeTree, Modifier_type, NodeItemCollection, NodeSocketBool,
+        NodeSocketFloat, NodeSocketGeometry, NodeSocketVector,
         NodeTreeInterfaceSocket_attribute_domain, NodeTreeInterfaceSocket_default_input,
-        NodesModifier_bake_target, Object,
+        NodesModifier_bake_target, Object, SocketItemType,
     };
-    use pyo3::{intern, prelude::*};
+    use pyo3::{intern, prelude::*, types::PyDict};
 
     /// Max Z over the object's evaluated mesh vertices (forces a `view_layer.update()` first).
     fn evaluated_max_z(py: Python, object: &Object) -> BlResult<f64> {
@@ -39,6 +42,137 @@ mod tests {
             max_z = max_z.max(z);
         }
         Ok(max_z)
+    }
+
+    /// Exact observable cache state for a test directory: relative paths and file bytes. Bake
+    /// operators may nest entries under subdirectories, so a top-level directory count is not a
+    /// sufficient postcondition for bake/delete tests.
+    fn cache_state(root: &std::path::Path) -> BlResult<Vec<(String, Vec<u8>)>> {
+        fn collect(
+            root: &std::path::Path,
+            directory: &std::path::Path,
+            files: &mut Vec<(String, Vec<u8>)>,
+        ) -> BlResult<()> {
+            if !directory.exists() {
+                return Ok(());
+            }
+            for entry in std::fs::read_dir(directory)? {
+                let entry = entry?;
+                let path = entry.path();
+                if entry.file_type()?.is_dir() {
+                    collect(root, &path, files)?;
+                } else if entry.file_type()?.is_file() {
+                    files.push((
+                        path.strip_prefix(root)
+                            .expect("cache path is under its root")
+                            .to_string_lossy()
+                            .into_owned(),
+                        std::fs::read(path)?,
+                    ));
+                }
+            }
+            Ok(())
+        }
+
+        let mut files = Vec::new();
+        collect(root, root, &mut files)?;
+        files.sort_by(|left, right| left.0.cmp(&right.0));
+        Ok(files)
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    struct NodeTreeState {
+        nodes: usize,
+        links: usize,
+        interface_items: usize,
+    }
+
+    fn node_tree_state(
+        py: Python<'_>,
+        tree: &GeometryNodeTree,
+        interface: &blr::NodeTreeInterface,
+    ) -> BlResult<NodeTreeState> {
+        Ok(NodeTreeState {
+            nodes: tree.nodes(py)?.len(py)?,
+            links: tree.links(py)?.len(py)?,
+            interface_items: interface.items_tree(py)?.len(py)?,
+        })
+    }
+
+    fn node_pointer_state(py: Python<'_>, tree: &GeometryNodeTree) -> BlResult<Vec<u64>> {
+        tree.nodes(py)?
+            .iter(py)?
+            .into_iter()
+            .map(|node| {
+                node.bind(py)
+                    .call_method0(intern!(py, "as_pointer"))?
+                    .extract()
+                    .map_err(Into::into)
+            })
+            .collect()
+    }
+
+    /// Exact observable link identity and metadata, mirroring the production `LinkSnapshot`
+    /// contract. RNA pointers avoid name-only aliasing; metadata catches collateral retagging.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+    struct LinkIdentity {
+        pointer: u64,
+        from: u64,
+        to: u64,
+        is_valid: bool,
+        is_muted: bool,
+        is_hidden: bool,
+        multi_input_sort_id: i64,
+    }
+
+    fn link_identity_state(py: Python<'_>, tree: &GeometryNodeTree) -> BlResult<Vec<LinkIdentity>> {
+        let mut links = Vec::new();
+        for link in tree.links(py)?.bind(py).try_iter()? {
+            let link = link?;
+            let from = link
+                .getattr(intern!(py, "from_socket"))?
+                .call_method0(intern!(py, "as_pointer"))?
+                .extract()?;
+            let to = link
+                .getattr(intern!(py, "to_socket"))?
+                .call_method0(intern!(py, "as_pointer"))?
+                .extract()?;
+            let pointer = link.call_method0(intern!(py, "as_pointer"))?.extract()?;
+            links.push(LinkIdentity {
+                pointer,
+                from,
+                to,
+                is_valid: link.getattr(intern!(py, "is_valid"))?.extract()?,
+                is_muted: link.getattr(intern!(py, "is_muted"))?.extract()?,
+                is_hidden: link.getattr(intern!(py, "is_hidden"))?.extract()?,
+                multi_input_sort_id: link
+                    .getattr(intern!(py, "multi_input_sort_id"))?
+                    .extract()?,
+            });
+        }
+        links.sort_unstable();
+        Ok(links)
+    }
+
+    fn item_state(
+        access: SessionAccess<'_, '_>,
+        py: Python<'_>,
+        tree: &GeometryNodeTree,
+        interface: &blr::NodeTreeInterface,
+        items: &NodeItemCollection,
+    ) -> BlResult<(NodeTreeState, usize)> {
+        Ok((node_tree_state(py, tree, interface)?, items.len(access)?))
+    }
+
+    fn assert_item_failure<T>(
+        label: &str,
+        before: (NodeTreeState, usize),
+        operation: impl FnOnce() -> BlResult<T>,
+        after: impl FnOnce() -> BlResult<(NodeTreeState, usize)>,
+    ) -> BlResult<()> {
+        assert!(operation().is_err(), "{label} must fail");
+        assert_eq!(after()?, before, "{label} changed state");
+        Ok(())
     }
 
     #[test]
@@ -250,6 +384,71 @@ mod tests {
 
     #[test]
     #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
+    fn modifier_input_name_collision_uses_interface_identity() -> BlResult<()> {
+        Python::initialize();
+        Python::attach(|py| -> BlResult<()> {
+            let session = BlenderSession::from_attached(py)?;
+            let _blend = BlendProject::empty(&session)?;
+            let access = session.access(py)?;
+            let cube = Object::new_mesh_primitive_cube(
+                access,
+                1.0,
+                true,
+                [0.0, 0.0, 0.0],
+                [0.0, 0.0, 0.0],
+                [1.0, 1.0, 1.0],
+            )?;
+
+            let tree = GeometryNodeTree::new(access, "ModifierNameCollision")?;
+            let interface = tree.interface(py)?.expect("node tree interface");
+            interface.add_geometry_io(access)?;
+            let inherited_name = interface.add_input::<NodeSocketFloat>(access, "name")?;
+            let identifier_collision =
+                interface.add_input::<NodeSocketFloat>(access, &inherited_name.identifier(py)?)?;
+            assert_eq!(inherited_name.identifier(py)?, "Socket_2");
+            assert_eq!(identifier_collision.identifier(py)?, "Socket_3");
+
+            let modifier = cube.add_geometry_nodes(access, &tree)?;
+
+            // `properties.inputs.name` is an inherited PropertyGroup attribute. The interface
+            // socket named `name` must win and receive the first value.
+            modifier.set_input(access, "name", 2.0_f64)?;
+            assert!((modifier.input_value::<f64>(access, "name")? - 2.0).abs() < 1e-6);
+
+            // A key matching one socket's identifier and another socket's name follows the same
+            // interface-name-first rule; the second socket receives the write.
+            modifier.set_input(access, "Socket_2", 3.0_f64)?;
+            assert!((modifier.input_value::<f64>(access, "Socket_2")? - 3.0).abs() < 1e-6);
+
+            let inputs = modifier
+                .bind(py)
+                .getattr(intern!(py, "properties"))?
+                .getattr(intern!(py, "inputs"))?;
+            assert!(
+                (inputs
+                    .getattr(inherited_name.identifier(py)?.as_str())?
+                    .getattr(intern!(py, "value"))?
+                    .extract::<f64>()?
+                    - 2.0)
+                    .abs()
+                    < 1e-6,
+                "identifier collision must not redirect the interface-name write"
+            );
+            assert!(
+                (inputs
+                    .getattr(identifier_collision.identifier(py)?.as_str())?
+                    .getattr(intern!(py, "value"))?
+                    .extract::<f64>()?
+                    - 3.0)
+                    .abs()
+                    < 1e-6
+            );
+            Ok(())
+        })
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
     fn modifier_attribute_inputs() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
@@ -334,6 +533,102 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires Blender 5.2; run alone in an isolated bpy process"]
+    fn modifier_runtime_socket_contract_rejects_unsupported_modes_before_writes() -> BlResult<()> {
+        Python::initialize();
+        Python::attach(|py| -> BlResult<()> {
+            let session = BlenderSession::from_attached(py)?;
+            let _blend = BlendProject::empty(&session)?;
+            let access = session.access(py)?;
+            let cube = Object::new_mesh_primitive_cube(
+                access,
+                1.0,
+                true,
+                [0.0, 0.0, 0.0],
+                [0.0, 0.0, 0.0],
+                [1.0, 1.0, 1.0],
+            )?;
+
+            let tree = GeometryNodeTree::new(access, "ModifierSocketContract")?;
+            let interface = tree.interface(py)?.expect("node tree interface");
+            interface.add_geometry_io(access)?;
+            let bool_socket = interface.add_input::<NodeSocketBool>(access, "Enabled")?;
+            let fallback_socket = interface.add_input::<NodeSocketGeometry>(access, "Fallback")?;
+            let bool_identifier = bool_socket.identifier(py)?;
+            let fallback_identifier = fallback_socket.identifier(py)?;
+            let modifier = cube.add_geometry_nodes(access, &tree)?;
+            py.import(intern!(py, "bpy"))?
+                .getattr(intern!(py, "context"))?
+                .getattr(intern!(py, "view_layer"))?
+                .call_method0(intern!(py, "update"))?;
+
+            let inputs = modifier
+                .bind(py)
+                .getattr(intern!(py, "properties"))?
+                .getattr(intern!(py, "inputs"))?;
+            let bool_item = inputs.getattr(bool_identifier.as_str())?;
+            bool_item.setattr(intern!(py, "type"), "LAYER")?;
+            bool_item.setattr(intern!(py, "attribute_name"), "mask")?;
+            bool_item.setattr(intern!(py, "layer_name"), "layer")?;
+            let before_bool = (
+                bool_item.getattr(intern!(py, "value"))?.extract::<bool>()?,
+                bool_item
+                    .getattr(intern!(py, "type"))?
+                    .extract::<String>()?,
+                bool_item
+                    .getattr(intern!(py, "attribute_name"))?
+                    .extract::<String>()?,
+                bool_item
+                    .getattr(intern!(py, "layer_name"))?
+                    .extract::<String>()?,
+            );
+            let bool_error = modifier.set_input(access, "Enabled", false);
+            assert!(
+                matches!(bool_error, Err(BlError::ValueError(_))),
+                "Boolean LAYER must be rejected before writes: {bool_error:?}"
+            );
+            assert_eq!(
+                (
+                    bool_item.getattr(intern!(py, "value"))?.extract::<bool>()?,
+                    bool_item
+                        .getattr(intern!(py, "type"))?
+                        .extract::<String>()?,
+                    bool_item
+                        .getattr(intern!(py, "attribute_name"))?
+                        .extract::<String>()?,
+                    bool_item
+                        .getattr(intern!(py, "layer_name"))?
+                        .extract::<String>()?,
+                ),
+                before_bool,
+                "rejected Boolean LAYER call changed runtime fields"
+            );
+
+            let fallback_item = inputs.getattr(fallback_identifier.as_str())?;
+            let before_fallback_type = fallback_item
+                .getattr(intern!(py, "type"))?
+                .extract::<String>()?;
+            let before_fallback_has_value = fallback_item.hasattr(intern!(py, "value"))?;
+            let fallback_error = modifier.set_input(access, "Fallback", 1.0_f64);
+            assert!(
+                matches!(fallback_error, Err(BlError::ValueError(_))),
+                "fallback-only socket must be rejected before writes: {fallback_error:?}"
+            );
+            assert_eq!(
+                fallback_item
+                    .getattr(intern!(py, "type"))?
+                    .extract::<String>()?,
+                before_fallback_type
+            );
+            assert_eq!(
+                fallback_item.hasattr(intern!(py, "value"))?,
+                before_fallback_has_value
+            );
+            Ok(())
+        })
+    }
+
+    #[test]
     #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
     fn modifier_static_bake() -> BlResult<()> {
         Python::initialize();
@@ -379,25 +674,62 @@ mod tests {
             modifier.set_bake_target(py, &NodesModifier_bake_target::Disk)?;
             modifier.set_bake_directory(py, dir_str)?;
 
-            modifier.bake(access)?;
-            let written = std::fs::read_dir(dir).expect("read bake dir").count();
-            assert!(written > 0, "bake wrote artifacts to the bake directory");
-
-            // bake_single: re-bake one entry by its bake_id (the single-entry path).
-            let first_bake_id = modifier
-                .bakes(py)?
-                .iter(py)?
-                .first()
-                .expect("modifier has a bake entry")
-                .bake_id(py)?;
-            modifier.bake_single(access, first_bake_id)?;
+            // Range validation happens before sync/context/operator work. The invalid call must
+            // leave both the configured directory and its exact contents untouched.
+            let before_invalid_directory = modifier.bake_directory(py)?;
+            let before_invalid_cache = cache_state(dir)?;
+            let invalid = modifier.bake_single(access, -1);
             assert!(
-                std::fs::read_dir(dir).expect("read bake dir").count() > 0,
-                "bake_single kept the bake artifacts"
+                matches!(invalid, Err(BlError::ValueError(_))),
+                "negative bake_id must be rejected before mutation: {invalid:?}"
+            );
+            assert_eq!(modifier.bake_directory(py)?, before_invalid_directory);
+            assert_eq!(cache_state(dir)?, before_invalid_cache);
+
+            modifier.bake(access)?;
+            let baked_cache = cache_state(dir)?;
+            assert!(
+                !baked_cache.is_empty(),
+                "bake wrote artifacts to the bake directory"
             );
 
-            // delete_bakes must not error (clears the bake state).
+            // Read the current entries and prove an in-range but absent ID is rejected without a
+            // cache delta. This catches accidental operator-side integer coercion or clamping.
+            let bake_ids = modifier
+                .bakes(py)?
+                .iter(py)?
+                .into_iter()
+                .map(|bake| bake.bake_id(py))
+                .collect::<PyResult<Vec<_>>>()?;
+            let first_bake_id = *bake_ids.first().expect("modifier has a bake entry");
+            let unknown_bake_id = (0..=i64::from(i32::MAX))
+                .find(|candidate| !bake_ids.contains(candidate))
+                .expect("there is an absent bake ID in the supported range");
+            let before_unknown_cache = cache_state(dir)?;
+            let unknown = modifier.bake_single(access, unknown_bake_id);
+            assert!(
+                matches!(unknown, Err(BlError::ValueError(_))),
+                "absent bake_id must be rejected before the operator: {unknown:?}"
+            );
+            assert_eq!(cache_state(dir)?, before_unknown_cache);
+
+            // delete_bakes clears every entry, then bake_single proves the one-entry path writes
+            // observable data, and the second delete proves its exact cleanup postcondition.
             modifier.delete_bakes(access)?;
+            assert!(
+                cache_state(dir)?.is_empty(),
+                "delete_bakes removed every cache artifact"
+            );
+            modifier.bake_single(access, first_bake_id)?;
+            assert!(
+                !cache_state(dir)?.is_empty(),
+                "bake_single kept the bake artifacts"
+            );
+            modifier.delete_bakes(access)?;
+            assert!(
+                cache_state(dir)?.is_empty(),
+                "delete_bakes removed single-entry artifacts"
+            );
             Ok(())
         })
     }
@@ -464,8 +796,9 @@ mod tests {
 
             // Full-range simulation cache bake must succeed headless.
             modifier.bake_simulations(access)?;
+            let baked_cache = cache_state(dir)?;
             assert!(
-                std::fs::read_dir(dir).expect("read sim bake dir").count() > 0,
+                !baked_cache.is_empty(),
                 "bake_simulations wrote cache artifacts to the bake directory"
             );
             // ...and it must not corrupt the modifier state: the node group is still wired.
@@ -475,6 +808,349 @@ mod tests {
                 .name(py)?;
             assert_eq!(tree_name, "Sim", "node group must survive bake_simulations");
             modifier.delete_simulations(access)?;
+            assert!(
+                cache_state(dir)?.is_empty(),
+                "delete_simulations removed every simulation cache artifact"
+            );
+            Ok(())
+        })
+    }
+
+    #[test]
+    #[ignore = "requires Blender 5.2; run alone in an isolated bpy process"]
+    fn node_mutation_failure_state_delta_matrix() -> BlResult<()> {
+        Python::initialize();
+        Python::attach(|py| -> BlResult<()> {
+            let session = BlenderSession::from_attached(py)?;
+            let _blend = BlendProject::empty(&session)?;
+            let access = session.access(py)?;
+
+            // Group preflight failures must not leave a newly-created orphan node behind.
+            let tree = GeometryNodeTree::new(access, "NodeFailureMatrix")?;
+            let interface = tree.interface(py)?.expect("node tree interface");
+            let before = node_tree_state(py, &tree, &interface)?;
+            assert!(tree.add_group::<GeometryNodeGroup>(access, &tree).is_err());
+            assert_eq!(node_tree_state(py, &tree, &interface)?, before);
+
+            // The generated base setter can otherwise silently leave a wrong-family tree
+            // unassigned. Forge only the raw wrapper used by this negative test; add_group must
+            // still verify the returned node's stable assignment identity and remove its exact
+            // newly-created node.
+            let wrong_family = ShaderNodeTree::new(access, "WrongGroupFamily")?;
+            let forged_geometry_tree: GeometryNodeTree =
+                <GeometryNodeTree as PyTypeMarker>::__from_obj(
+                    wrong_family.__pyo3_obj().clone_ref(py),
+                );
+            let before = node_tree_state(py, &tree, &interface)?;
+            assert!(tree
+                .add_group::<GeometryNodeGroup>(access, &forged_geometry_tree)
+                .is_err());
+            assert_eq!(node_tree_state(py, &tree, &interface)?, before);
+
+            // A same-family foreign object passes Rust's family preflight but Blender rejects it
+            // only at the generated setter. This is the post-create failure that must remove the
+            // exact new group node rather than leave an unassigned orphan behind.
+            let globals = PyDict::new(py);
+            let source = std::ffi::CString::new(
+                r#"
+from types import SimpleNamespace
+class FakeGeometryTree:
+    session_uid = 0x5e090001
+    bl_rna = SimpleNamespace(identifier='GeometryNodeTree')
+    nodes = []
+    def as_pointer(self):
+        return 0x5e090002
+foreign_geometry_tree = FakeGeometryTree()
+"#,
+            )
+            .expect("foreign geometry tree source has no interior NUL");
+            py.run(source.as_c_str(), Some(&globals), None)?;
+            let foreign_geometry_tree = globals
+                .get_item("foreign_geometry_tree")?
+                .ok_or_else(|| BlError::ValueError("foreign geometry tree missing".into()))?;
+            let forged_same_family: GeometryNodeTree =
+                <GeometryNodeTree as PyTypeMarker>::__from_obj(foreign_geometry_tree.unbind());
+            let before_nodes = node_pointer_state(py, &tree)?;
+            let rejected = tree.add_group::<GeometryNodeGroup>(access, &forged_same_family);
+            assert!(
+                rejected.is_err(),
+                "Blender must reject the foreign RNA object"
+            );
+            assert_eq!(
+                node_pointer_state(py, &tree)?,
+                before_nodes,
+                "setter failure must remove exactly the newly-created group node"
+            );
+
+            // A wrong-family factory request fails before the node collection changes.
+            let before = node_tree_state(py, &tree, &interface)?;
+            assert!(tree.add_node_by_name(access, "ShaderNodeTexImage").is_err());
+            assert_eq!(node_tree_state(py, &tree, &interface)?, before);
+
+            // Interface readback checks the requested direction and RNA socket family.
+            let socket = interface.add_input::<NodeSocketFloat>(access, "Value")?;
+            assert_eq!(
+                socket
+                    .bind(py)
+                    .getattr(intern!(py, "in_out"))?
+                    .extract::<String>()?,
+                "INPUT"
+            );
+            assert_eq!(
+                socket
+                    .bind(py)
+                    .getattr(intern!(py, "bl_socket_idname"))?
+                    .extract::<String>()?,
+                "NodeSocketFloat"
+            );
+            let before = node_tree_state(py, &tree, &interface)?;
+            assert!(interface.add_geometry_io(access).is_err());
+            assert_eq!(node_tree_state(py, &tree, &interface)?, before);
+
+            // Keep a pre-existing link so invalid endpoint checks prove the complete collection
+            // (RNA identity, endpoints, and metadata) is unchanged rather than only staying empty.
+            let math = tree.add_node::<ShaderNodeMath>(access)?;
+            let input = math.input(access, "Value")?;
+            let output = math.output(access, "Value")?;
+            let sink = tree.add_node::<ShaderNodeMath>(access)?;
+            tree.link_sockets(access, &output, &sink.input(access, "Value")?)?;
+            let before = node_tree_state(py, &tree, &interface)?;
+            let before_links = link_identity_state(py, &tree)?;
+            assert!(tree.link_sockets(access, &input, &output).is_err());
+            assert_eq!(node_tree_state(py, &tree, &interface)?, before);
+            assert_eq!(
+                link_identity_state(py, &tree)?,
+                before_links,
+                "wrong-direction endpoint rejection changed link identity or metadata"
+            );
+
+            let foreign_tree = GeometryNodeTree::new(access, "ForeignEndpoint")?;
+            let foreign_math = foreign_tree.add_node::<ShaderNodeMath>(access)?;
+            let foreign_output = foreign_math.output(access, "Value")?;
+            let before = node_tree_state(py, &tree, &interface)?;
+            let before_links = link_identity_state(py, &tree)?;
+            assert!(tree.link_sockets(access, &foreign_output, &output).is_err());
+            assert_eq!(node_tree_state(py, &tree, &interface)?, before);
+            assert_eq!(
+                link_identity_state(py, &tree)?,
+                before_links,
+                "foreign-tree endpoint rejection changed link identity or metadata"
+            );
+
+            // With verify_limits=false, a full target must be rejected without Blender replacing
+            // the existing link. Snapshot complete link identities, not only the link count.
+            let limited_source = tree.add_node::<ShaderNodeMath>(access)?;
+            let replacement_source = tree.add_node::<ShaderNodeMath>(access)?;
+            let limited_target = tree.add_node::<ShaderNodeMath>(access)?;
+            let limited_target_input = limited_target.input(access, "Value")?;
+            limited_target_input
+                .bind(py)
+                .setattr(intern!(py, "link_limit"), 1_i64)?;
+            tree.link_sockets(
+                access,
+                &limited_source.output(access, "Value")?,
+                &limited_target_input,
+            )?;
+            let before_limited_link = link_identity_state(py, &tree)?;
+            let rejected = tree.link_sockets(
+                access,
+                &replacement_source.output(access, "Value")?,
+                &limited_target_input,
+            );
+            assert!(
+                matches!(rejected, Err(BlError::ValueError(_))),
+                "full target link limit must reject before links.new: {rejected:?}"
+            );
+            assert_eq!(
+                link_identity_state(py, &tree)?,
+                before_limited_link,
+                "target-limit rejection must preserve the complete link identity set"
+            );
+
+            // A recursive indirect assignment is rejected after the first valid parent->child
+            // edge, while leaving the attempted child mutation unchanged.
+            let recursive_parent = GeometryNodeTree::new(access, "RecursiveParent")?;
+            let recursive_sub = GeometryNodeTree::new(access, "RecursiveSub")?;
+            recursive_parent.add_group::<GeometryNodeGroup>(access, &recursive_sub)?;
+            let recursive_sub_interface = recursive_sub
+                .interface(py)?
+                .expect("recursive sub interface");
+            let before = node_tree_state(py, &recursive_sub, &recursive_sub_interface)?;
+            assert!(recursive_sub
+                .add_group::<GeometryNodeGroup>(access, &recursive_parent)
+                .is_err());
+            assert_eq!(
+                node_tree_state(py, &recursive_sub, &recursive_sub_interface)?,
+                before
+            );
+
+            // Every item family uses the same checked collection mutation seam. An out-of-range
+            // remove is a preflight failure, so nodes, links, interface items, and item count all
+            // remain unchanged. This is the Blender 5.2 state-delta matrix for the shared helper.
+            let combine = tree.add_node::<NodeCombineBundle>(access)?;
+            combine.add_bundle_item(access, SocketItemType::Float, "combine")?;
+            let combine_items = combine.bundle_items(access)?;
+            let before = item_state(access, py, &tree, &interface, &combine_items)?;
+            assert_item_failure(
+                "combine bundle item remove",
+                before,
+                || combine.remove_bundle_item_at(access, usize::MAX),
+                || item_state(access, py, &tree, &interface, &combine_items),
+            )?;
+
+            let separate = tree.add_node::<NodeSeparateBundle>(access)?;
+            separate.add_bundle_item(access, SocketItemType::Float, "separate")?;
+            let separate_items = separate.bundle_items(access)?;
+            let before = item_state(access, py, &tree, &interface, &separate_items)?;
+            assert_item_failure(
+                "separate bundle item remove",
+                before,
+                || separate.remove_bundle_item_at(access, usize::MAX),
+                || item_state(access, py, &tree, &interface, &separate_items),
+            )?;
+
+            let (_, closure_output) = tree.add_closure_zone(access)?;
+            closure_output.add_input_item(access, SocketItemType::Float, "closure_input")?;
+            let closure_inputs = closure_output.input_items(access)?;
+            let before = item_state(access, py, &tree, &interface, &closure_inputs)?;
+            assert_item_failure(
+                "closure input item remove",
+                before,
+                || closure_output.remove_input_item_at(access, usize::MAX),
+                || item_state(access, py, &tree, &interface, &closure_inputs),
+            )?;
+            closure_output.add_output_item(access, SocketItemType::Float, "closure_output")?;
+            let closure_outputs = closure_output.output_items(access)?;
+            let before = item_state(access, py, &tree, &interface, &closure_outputs)?;
+            assert_item_failure(
+                "closure output item remove",
+                before,
+                || closure_output.remove_output_item_at(access, usize::MAX),
+                || item_state(access, py, &tree, &interface, &closure_outputs),
+            )?;
+
+            let evaluate = tree.add_node::<NodeEvaluateClosure>(access)?;
+            evaluate.add_input_item(access, SocketItemType::Float, "evaluate_input")?;
+            let evaluate_inputs = evaluate.input_items(access)?;
+            let before = item_state(access, py, &tree, &interface, &evaluate_inputs)?;
+            assert_item_failure(
+                "evaluate input item remove",
+                before,
+                || evaluate.remove_input_item_at(access, usize::MAX),
+                || item_state(access, py, &tree, &interface, &evaluate_inputs),
+            )?;
+            evaluate.add_output_item(access, SocketItemType::Float, "evaluate_output")?;
+            let evaluate_outputs = evaluate.output_items(access)?;
+            let before = item_state(access, py, &tree, &interface, &evaluate_outputs)?;
+            assert_item_failure(
+                "evaluate output item remove",
+                before,
+                || evaluate.remove_output_item_at(access, usize::MAX),
+                || item_state(access, py, &tree, &interface, &evaluate_outputs),
+            )?;
+
+            let to_list = tree.add_node::<blr::GeometryNodeClosureToList>(access)?;
+            to_list.add_list_item(access, SocketItemType::Float, "list")?;
+            let list_items = to_list.list_items(access)?;
+            let before = item_state(access, py, &tree, &interface, &list_items)?;
+            assert_item_failure(
+                "closure-to-list item remove",
+                before,
+                || to_list.remove_list_item_at(access, usize::MAX),
+                || item_state(access, py, &tree, &interface, &list_items),
+            )?;
+
+            let (_, repeat_output) = tree.add_repeat_zone(access)?;
+            let repeat_items = repeat_output.repeat_items(access)?;
+            let before = item_state(access, py, &tree, &interface, &repeat_items)?;
+            assert_item_failure(
+                "repeat item remove",
+                before,
+                || repeat_output.remove_repeat_item_at(access, usize::MAX),
+                || item_state(access, py, &tree, &interface, &repeat_items),
+            )?;
+
+            let (_, simulation_output) = tree.add_simulation_zone(access)?;
+            let simulation_items = simulation_output.state_items(access)?;
+            let before = item_state(access, py, &tree, &interface, &simulation_items)?;
+            assert_item_failure(
+                "simulation item remove",
+                before,
+                || simulation_output.remove_state_item_at(access, usize::MAX),
+                || item_state(access, py, &tree, &interface, &simulation_items),
+            )?;
+            Ok(())
+        })
+    }
+
+    #[test]
+    #[ignore = "requires Blender 5.2; run alone in an isolated bpy process"]
+    fn link_rollback_restores_existing_link_metadata() -> BlResult<()> {
+        Python::initialize();
+        Python::attach(|py| -> BlResult<()> {
+            let session = BlenderSession::from_attached(py)?;
+            let _blend = BlendProject::empty(&session)?;
+            let access = session.access(py)?;
+            let tree = GeometryNodeTree::new(access, "LinkMetadataRollback")?;
+            let interface = tree.interface(py)?.expect("node tree interface");
+            interface.add_geometry_io(access)?;
+
+            let first_source = tree.add_node::<NodeGroupInput>(access)?;
+            let second_source = tree.add_node::<NodeGroupInput>(access)?;
+            let target = tree.add_node::<NodeGroupOutput>(access)?;
+            let first_output = first_source.output(access, "Geometry")?;
+            let second_output = second_source.output(access, "Geometry")?;
+            let target_input = target.input(access, "Geometry")?;
+            // The transaction deliberately passes verify_limits=false. Permit the second link so
+            // Blender can retag the first link, then require rollback to restore its metadata.
+            target_input
+                .bind(py)
+                .setattr(intern!(py, "link_limit"), 0_i64)?;
+            tree.link_sockets(access, &first_output, &target_input)?;
+
+            let links_handle = tree.links(py)?;
+            let existing = links_handle
+                .bind(py)
+                .try_iter()?
+                .next()
+                .ok_or_else(|| BlError::ValueError("initial link was not created".into()))??;
+            let existing_pointer: u64 = existing
+                .call_method0(intern!(py, "as_pointer"))?
+                .extract()?;
+            existing.setattr(intern!(py, "is_valid"), false)?;
+            existing.setattr(intern!(py, "is_muted"), true)?;
+            assert!(!existing
+                .getattr(intern!(py, "is_valid"))?
+                .extract::<bool>()?);
+            assert!(existing
+                .getattr(intern!(py, "is_muted"))?
+                .extract::<bool>()?);
+
+            // Blender 5.2 may change the existing link's validity/mute metadata while inserting a
+            // second link. The safe transaction must reject that collateral state and restore the
+            // exact pre-existing link, rather than treating matching endpoints as success.
+            let result = tree.link_sockets(access, &second_output, &target_input);
+            assert!(result.is_err(), "metadata collateral must trigger rollback");
+            let links_handle = tree.links(py)?;
+            let links = links_handle.bind(py);
+            assert_eq!(links.len()?, 1, "rollback removed only the new link");
+            let restored = links
+                .try_iter()?
+                .next()
+                .ok_or_else(|| BlError::ValueError("rollback lost initial link".into()))??;
+            assert_eq!(
+                restored
+                    .call_method0(intern!(py, "as_pointer"))?
+                    .extract::<u64>()?,
+                existing_pointer,
+                "rollback preserved existing link RNA identity"
+            );
+            assert!(!restored
+                .getattr(intern!(py, "is_valid"))?
+                .extract::<bool>()?);
+            assert!(restored
+                .getattr(intern!(py, "is_muted"))?
+                .extract::<bool>()?);
             Ok(())
         })
     }

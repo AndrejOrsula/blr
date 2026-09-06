@@ -4,8 +4,8 @@
 #[cfg(test)]
 mod tests {
     use blr::prelude::*;
-    use blr::Object;
-    use pyo3::prelude::*;
+    use blr::{BlError, Object};
+    use pyo3::{intern, prelude::*};
 
     #[test]
     #[ignore = "requires a live bpy interpreter; run in the bpy container"]
@@ -71,6 +71,118 @@ mod tests {
             cube.clear_vertex_groups(access).expect("clear");
             assert!(cube.vertex_group(access, "A").expect("lookup A").is_none());
             assert!(cube.vertex_group(access, "B").expect("lookup B").is_none());
+        });
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
+    fn foreign_vertex_group_handle_is_rejected_without_mutating_owner() {
+        Python::initialize();
+        Python::attach(|py| {
+            let session = BlenderSession::from_attached(py).expect("session");
+            let _blend = BlendProject::empty(&session).expect("factory reset");
+            let access = session.access(py).expect("access");
+            let owner = Object::new_mesh(access, [0.0; 3], [0.0; 3]).expect("owner");
+            let foreign_owner =
+                Object::new_mesh(access, [3.0, 0.0, 0.0], [0.0; 3]).expect("foreign owner");
+            let local = owner
+                .add_vertex_group(access, "Shared")
+                .expect("local group");
+            let foreign = foreign_owner
+                .add_vertex_group(access, "Shared")
+                .expect("foreign group");
+            assert_eq!(
+                local.name(py).expect("local name"),
+                foreign.name(py).expect("foreign name")
+            );
+
+            let local_pointer: usize = local
+                .bind(py)
+                .as_any()
+                .call_method0(intern!(py, "as_pointer"))
+                .expect("local pointer")
+                .extract()
+                .expect("local pointer integer");
+            let foreign_pointer: usize = foreign
+                .bind(py)
+                .as_any()
+                .call_method0(intern!(py, "as_pointer"))
+                .expect("foreign pointer")
+                .extract()
+                .expect("foreign pointer integer");
+            let owner_before = owner.vertex_group_list(access).expect("owner groups");
+            let foreign_before = foreign_owner
+                .vertex_group_list(access)
+                .expect("foreign groups");
+            assert_eq!(owner_before.len(), 1);
+            assert_eq!(foreign_before.len(), 1);
+            assert_eq!(
+                owner_before[0]
+                    .bind(py)
+                    .as_any()
+                    .call_method0(intern!(py, "as_pointer"))
+                    .expect("owner group pointer")
+                    .extract::<usize>()
+                    .expect("owner pointer integer"),
+                local_pointer
+            );
+            assert_eq!(
+                foreign_before[0]
+                    .bind(py)
+                    .as_any()
+                    .call_method0(intern!(py, "as_pointer"))
+                    .expect("foreign group pointer")
+                    .extract::<usize>()
+                    .expect("foreign pointer integer"),
+                foreign_pointer
+            );
+
+            let rejected = owner.remove_vertex_group(access, &foreign);
+            assert!(
+                matches!(rejected, Err(BlError::ValueError(ref message)) if message.contains("vertex group does not belong")),
+                "foreign vertex group must be rejected before collection mutation: {rejected:?}"
+            );
+            let owner_after_rejection = owner.vertex_group_list(access).expect("owner groups");
+            let foreign_after_rejection = foreign_owner
+                .vertex_group_list(access)
+                .expect("foreign groups");
+            assert_eq!(owner_after_rejection.len(), 1);
+            assert_eq!(foreign_after_rejection.len(), 1);
+            assert_eq!(
+                owner_after_rejection[0]
+                    .bind(py)
+                    .as_any()
+                    .call_method0(intern!(py, "as_pointer"))
+                    .expect("owner group pointer")
+                    .extract::<usize>()
+                    .expect("owner pointer integer"),
+                local_pointer
+            );
+            assert_eq!(
+                foreign_after_rejection[0]
+                    .bind(py)
+                    .as_any()
+                    .call_method0(intern!(py, "as_pointer"))
+                    .expect("foreign group pointer")
+                    .extract::<usize>()
+                    .expect("foreign pointer integer"),
+                foreign_pointer
+            );
+
+            owner
+                .remove_vertex_group(access, &local)
+                .expect("local group removal");
+            assert_eq!(
+                owner.vertex_group_list(access).expect("owner groups").len(),
+                0
+            );
+            assert_eq!(
+                foreign_owner
+                    .vertex_group_list(access)
+                    .expect("foreign groups")
+                    .len(),
+                1
+            );
         });
     }
 

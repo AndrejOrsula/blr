@@ -10,8 +10,8 @@ mod tests {
     use blr::blr_sys::bpy::types::GeometryNodeSetPosition;
     use blr::prelude::*;
     use blr::types::{
-        GeometryNodeClosureToList, NodeCombineBundle, NodeEvaluateClosure, NodeGroupInput,
-        NodeGroupOutput, NodeSeparateBundle, SocketItemType, StructureType,
+        GeometryNodeClosureToList, NodeClosureOutput, NodeCombineBundle, NodeEvaluateClosure,
+        NodeGroupInput, NodeGroupOutput, NodeSeparateBundle, SocketItemType, StructureType,
     };
     use blr::{GeometryNodeTree, Object};
     use pyo3::prelude::*;
@@ -112,6 +112,16 @@ mod tests {
             let tree = GeometryNodeTree::new(access, "StaleKeys")?;
             let combine = tree.add_node::<NodeCombineBundle>(access)?;
 
+            // A second lookup of the same RNA node creates a distinct Python proxy. Mutating
+            // through that fresh wrapper must invalidate keys issued through the first wrapper.
+            let cross_wrapper = combine.add_bundle_item(access, SocketItemType::Float, "cross")?;
+            let combine_name = combine.name(access.raw_python())?;
+            let fresh_combine = tree
+                .find_node(access, &combine_name)?
+                .downcast::<NodeCombineBundle>(access.raw_python())?;
+            fresh_combine.add_bundle_item(access, SocketItemType::Float, "fresh")?;
+            assert!(cross_wrapper.name(access).is_err());
+
             // add invalidates a key from the same collection, and remove through that stale key
             // is rejected before Blender sees an item pointer.
             let stale_after_add =
@@ -147,6 +157,14 @@ mod tests {
 
             // The same key contract covers closure signatures, call-site items, and list items.
             let (_, closure_out) = tree.add_closure_zone(access)?;
+            let cross_wrapper =
+                closure_out.add_input_item(access, SocketItemType::Float, "cross")?;
+            let closure_name = closure_out.name(access.raw_python())?;
+            let fresh_closure = tree
+                .find_node(access, &closure_name)?
+                .downcast::<NodeClosureOutput>(access.raw_python())?;
+            fresh_closure.add_input_item(access, SocketItemType::Float, "fresh")?;
+            assert!(cross_wrapper.name(access).is_err());
             let stale_closure =
                 closure_out.add_input_item(access, SocketItemType::Float, "first")?;
             closure_out.add_input_item(access, SocketItemType::Float, "second")?;

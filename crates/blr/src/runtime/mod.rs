@@ -10,4 +10,5 @@ mod session;
 pub(crate) use blender::arguments_to_kwargs;
 pub use blender::BlenderOperatorExecutor;
 pub use executor::{OperatorExecutionError, OperatorExecutor, OperatorResult};
+pub(crate) use session::current_document_epoch;
 pub use session::{BlenderSession, SessionAccess};

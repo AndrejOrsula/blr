@@ -1,22 +1,24 @@
 //! Force-field ergonomics over the generated `FieldSettings`.
+use std::collections::{BTreeSet, HashMap};
+use std::sync::{Mutex, OnceLock};
+
 use blr_sys::bpy::types::{
-    FieldSettings, FieldSettingsMethods, FieldSettings_shape, FieldSettings_type, Object,
+    FieldSettings, FieldSettingsMethods, FieldSettings_shape, FieldSettings_type, IDMethods,
+    Modifier, ModifierMethods, Modifier_type, Object, ObjectMethods, Object_empty_display_type,
+    Texture,
 };
 use blr_sys::{PyObjectBase, PyTypeMarker};
-use pyo3::{
-    intern,
-    types::{PyAnyMethods, PyDict},
-};
+use pyo3::types::PyDict;
 
 use crate::types::objects::object::ObjectExt;
 use crate::types::temp_override::TempOverride;
 use crate::utils::{
-    pyx::{finish_with_cleanup, single_object_override},
+    pyx::{finish_with_cleanup, rna_pointer, single_object_override},
     transaction::{self, RollbackRunner},
 };
 use crate::{bpy, error::BlError, result::Result, runtime::SessionAccess};
 
-use super::transactional::configure_existing;
+use super::transactional::{configure_existing, run_first_shared_pd_allocation};
 
 /// Common force-field settings, applied by [`crate::ObjectPhysicsExt::set_force_field`].
 #[derive(Clone, Debug)]
@@ -108,6 +110,84 @@ impl ForceFieldSpec {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+struct SurfaceModifierOwnerKey {
+    document_epoch: u64,
+    object_session_uid: i64,
+}
+
+static SURFACE_MODIFIER_OWNERS: OnceLock<Mutex<HashMap<SurfaceModifierOwnerKey, usize>>> =
+    OnceLock::new();
+
+fn surface_modifier_owners() -> &'static Mutex<HashMap<SurfaceModifierOwnerKey, usize>> {
+    SURFACE_MODIFIER_OWNERS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn lock_surface_modifier_owners(
+) -> std::sync::MutexGuard<'static, HashMap<SurfaceModifierOwnerKey, usize>> {
+    surface_modifier_owners()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn surface_modifier_owner_key(
+    object: &Object,
+    py: pyo3::Python<'_>,
+) -> Result<SurfaceModifierOwnerKey> {
+    Ok(SurfaceModifierOwnerKey {
+        document_epoch: crate::runtime::current_document_epoch()?,
+        object_session_uid: object.session_uid(py)?,
+    })
+}
+
+fn clear_surface_modifier_owner(key: SurfaceModifierOwnerKey, modifier_pointer: Option<usize>) {
+    let mut owners = lock_surface_modifier_owners();
+    if modifier_pointer.is_some_and(|pointer| owners.get(&key) != Some(&pointer)) {
+        return;
+    }
+    owners.remove(&key);
+}
+
+fn clear_surface_modifier_owner_for_object(document_epoch: u64, object_session_uid: i64) {
+    clear_surface_modifier_owner(
+        SurfaceModifierOwnerKey {
+            document_epoch,
+            object_session_uid,
+        },
+        None,
+    );
+}
+
+pub(crate) fn clear_document_cache() {
+    if let Some(owners) = SURFACE_MODIFIER_OWNERS.get() {
+        owners
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clear();
+    }
+}
+
+pub(crate) fn invalidate_surface_modifier_owner(
+    document_epoch: u64,
+    object_session_uid: i64,
+    modifier_pointer: usize,
+) {
+    clear_surface_modifier_owner(
+        SurfaceModifierOwnerKey {
+            document_epoch,
+            object_session_uid,
+        },
+        Some(modifier_pointer),
+    );
+}
+
+pub(crate) fn invalidate_surface_modifier_owner_for_object(
+    document_epoch: u64,
+    object_session_uid: i64,
+) {
+    clear_surface_modifier_owner_for_object(document_epoch, object_session_uid);
+}
+
 fn apply_field(
     runner: &mut RollbackRunner<'_>,
     field: &FieldSettings,
@@ -149,9 +229,29 @@ struct FieldSnapshot {
     distance_max: f64,
     falloff_power: f64,
     shape: FieldSettings_shape,
+    texture: Option<Texture>,
+    texture_pointer: Option<usize>,
+    texture_users: Option<i64>,
+    empty_display_type: Object_empty_display_type,
 }
 
-fn snapshot_field(field: &FieldSettings, py: pyo3::Python<'_>) -> Result<FieldSnapshot> {
+fn texture_identity(texture: &Texture, py: pyo3::Python<'_>) -> Result<(usize, i64)> {
+    Ok((rna_pointer(texture.bind(py).as_any())?, texture.users(py)?))
+}
+
+fn snapshot_field(
+    object: &Object,
+    field: &FieldSettings,
+    py: pyo3::Python<'_>,
+) -> Result<FieldSnapshot> {
+    let texture = field.texture(py)?;
+    let (texture_pointer, texture_users) = match texture.as_ref() {
+        Some(texture) => {
+            let (pointer, users) = texture_identity(texture, py)?;
+            (Some(pointer), Some(users))
+        }
+        None => (None, None),
+    };
     Ok(FieldSnapshot {
         kind: field.r#type(py)?,
         strength: field.strength(py)?,
@@ -162,36 +262,345 @@ fn snapshot_field(field: &FieldSettings, py: pyo3::Python<'_>) -> Result<FieldSn
         distance_max: field.distance_max(py)?,
         falloff_power: field.falloff_power(py)?,
         shape: field.shape(py)?,
+        texture,
+        texture_pointer,
+        texture_users,
+        empty_display_type: object.empty_display_type(py)?,
     })
 }
 
+fn verify_restored_texture(
+    field: &FieldSettings,
+    py: pyo3::Python<'_>,
+    expected_kind: FieldSettings_type,
+    expected_texture_pointer: Option<usize>,
+    expected_texture_users: Option<i64>,
+) -> Result<()> {
+    let actual_kind = field.r#type(py)?;
+    if actual_kind != expected_kind {
+        return Err(BlError::ValueError(format!(
+            "force-field rollback restored unexpected type: expected {}, got {}",
+            expected_kind.as_py_name(),
+            actual_kind.as_py_name()
+        )));
+    }
+
+    let actual_texture = field.texture(py)?;
+    match (
+        expected_texture_pointer,
+        expected_texture_users,
+        actual_texture,
+    ) {
+        (Some(expected_pointer), Some(expected_users), Some(actual_texture)) => {
+            let (actual_pointer, actual_users) = texture_identity(&actual_texture, py)?;
+            if actual_pointer != expected_pointer || actual_users != expected_users {
+                return Err(BlError::ValueError(format!(
+                    "force-field rollback restored unexpected texture state: expected pointer {expected_pointer} with {expected_users} users, got pointer {actual_pointer} with {actual_users} users"
+                )));
+            }
+            Ok(())
+        }
+        (None, None, None) => Ok(()),
+        (expected_pointer, expected_users, actual_texture) => Err(BlError::ValueError(format!(
+            "force-field rollback restored unexpected texture presence: expected pointer {expected_pointer:?} with {expected_users:?} users, got {}",
+            actual_texture.is_some()
+        ))),
+    }
+}
+
 fn restore_field(
+    object: &Object,
     field: &FieldSettings,
     py: pyo3::Python<'_>,
     snapshot: FieldSnapshot,
 ) -> Result<()> {
-    let mut result = field
-        .set_strength(py, snapshot.strength)
-        .map_err(Into::into);
+    let FieldSnapshot {
+        kind,
+        strength,
+        flow,
+        noise,
+        seed,
+        use_max_distance,
+        distance_max,
+        falloff_power,
+        shape,
+        texture,
+        texture_pointer,
+        texture_users,
+        empty_display_type,
+    } = snapshot;
+    // Blender 5.2 may retain `tex` and its user count immediately after a type assignment, then
+    // release it on the next scalar or shape update. Keep the field in TEXTURE while rebinding the
+    // texture and restoring every scalar/shape/display value, set the original kind last, and
+    // verify the exact kind, texture pointer, and user count without any later mutating setter.
+    let mut result = Ok(());
+    result = finish_with_cleanup(
+        result,
+        field
+            .set_type(py, &FieldSettings_type::Texture)
+            .map_err(Into::into),
+    );
+    result = finish_with_cleanup(result, field.set_texture(py, texture).map_err(Into::into));
     for step in [
-        field.set_flow(py, snapshot.flow).map_err(Into::into),
-        field.set_noise(py, snapshot.noise).map_err(Into::into),
-        field.set_seed(py, snapshot.seed).map_err(Into::into),
+        field.set_strength(py, strength).map_err(Into::into),
+        field.set_flow(py, flow).map_err(Into::into),
+        field.set_noise(py, noise).map_err(Into::into),
+        field.set_seed(py, seed).map_err(Into::into),
         field
-            .set_use_max_distance(py, snapshot.use_max_distance)
+            .set_use_max_distance(py, use_max_distance)
             .map_err(Into::into),
+        field.set_distance_max(py, distance_max).map_err(Into::into),
         field
-            .set_distance_max(py, snapshot.distance_max)
+            .set_falloff_power(py, falloff_power)
             .map_err(Into::into),
-        field
-            .set_falloff_power(py, snapshot.falloff_power)
-            .map_err(Into::into),
-        field.set_shape(py, &snapshot.shape).map_err(Into::into),
-        field.set_type(py, &snapshot.kind).map_err(Into::into),
+        field.set_shape(py, &shape).map_err(Into::into),
     ] {
         result = finish_with_cleanup(result, step);
     }
+    result = finish_with_cleanup(
+        result,
+        object
+            .set_empty_display_type(py, &empty_display_type)
+            .map_err(Into::into),
+    );
+    result = finish_with_cleanup(result, field.set_type(py, &kind).map_err(Into::into));
+    result = finish_with_cleanup(
+        result,
+        verify_restored_texture(field, py, kind, texture_pointer, texture_users),
+    );
     result
+}
+
+fn surface_modifier_state(object: &Object, py: pyo3::Python<'_>) -> Result<Vec<(usize, Modifier)>> {
+    object
+        .modifiers(py)?
+        .iter(py)?
+        .into_iter()
+        .filter_map(|modifier| match modifier.r#type(py) {
+            Ok(Modifier_type::Surface) => {
+                Some(rna_pointer(modifier.bind(py).as_any()).map(|pointer| (pointer, modifier)))
+            }
+            Ok(_) => None,
+            Err(error) => Some(Err(error.into())),
+        })
+        .collect()
+}
+
+fn tracked_surface_modifier(
+    object: &Object,
+    py: pyo3::Python<'_>,
+    surface_modifiers: &BTreeSet<usize>,
+) -> Result<Option<usize>> {
+    let key = surface_modifier_owner_key(object, py)?;
+    let pointer = lock_surface_modifier_owners().get(&key).copied();
+    if pointer.is_some_and(|pointer| !surface_modifiers.contains(&pointer)) {
+        clear_surface_modifier_owner(key, pointer);
+        return Ok(None);
+    }
+    Ok(pointer)
+}
+
+fn creates_surface_modifier(kind: FieldSettings_type, shape: FieldSettings_shape) -> bool {
+    shape == FieldSettings_shape::Surface
+        && !matches!(
+            kind,
+            FieldSettings_type::None | FieldSettings_type::Guide | FieldSettings_type::Texture
+        )
+}
+
+/// Records an exact modifier pointer only after the field setters have all succeeded. A newly
+/// created Surface modifier is the sole before/after delta; an existing or ambiguous modifier is
+/// never claimed as facade-owned.
+fn record_surface_modifier_owner(
+    object: &Object,
+    py: pyo3::Python<'_>,
+    before: &BTreeSet<usize>,
+    kind: FieldSettings_type,
+    shape: FieldSettings_shape,
+) -> Result<()> {
+    let key = surface_modifier_owner_key(object, py)?;
+    let after = surface_modifier_state(object, py)?;
+    let after_pointers: BTreeSet<_> = after.iter().map(|(pointer, _)| *pointer).collect();
+    let tracked = lock_surface_modifier_owners().get(&key).copied();
+
+    if !creates_surface_modifier(kind, shape) {
+        clear_surface_modifier_owner(key, None);
+        return Ok(());
+    }
+
+    if tracked.is_some_and(|pointer| after_pointers.contains(&pointer)) {
+        return Ok(());
+    }
+
+    let created: Vec<_> = after_pointers.difference(before).copied().collect();
+    match created.as_slice() {
+        [pointer] => {
+            lock_surface_modifier_owners().insert(key, *pointer);
+            Ok(())
+        }
+        [] => {
+            // A non-mesh object may accept the enum value without materializing a modifier. Keep
+            // the unowned state explicit; a later destructive transition must still preflight it.
+            clear_surface_modifier_owner(key, None);
+            Ok(())
+        }
+        _ => Err(BlError::ValueError(
+            "force-field Surface transition created ambiguous modifier identities".to_owned(),
+        )),
+    }
+}
+
+fn restore_surface_modifier_owner(
+    object: &Object,
+    access: SessionAccess<'_, '_>,
+    py: pyo3::Python<'_>,
+    before: &BTreeSet<usize>,
+    previous_owner: Option<usize>,
+    expected_surface: bool,
+) -> Result<()> {
+    let key = surface_modifier_owner_key(object, py)?;
+    let after = surface_modifier_state(object, py)?;
+    let after_pointers: BTreeSet<_> = after.iter().map(|(pointer, _)| *pointer).collect();
+    let created: Vec<_> = after_pointers.difference(before).copied().collect();
+
+    // Restoring a Surface field may recreate the modifier after Blender removed the old one. Keep
+    // exactly one such replacement and make it the new owner; remove only other deltas.
+    let replacement = expected_surface
+        .then(|| {
+            previous_owner.and_then(|pointer| {
+                if after_pointers.contains(&pointer) {
+                    Some(pointer)
+                } else {
+                    (created.len() == 1).then_some(created[0])
+                }
+            })
+        })
+        .flatten();
+    let mut cleanup = Ok(());
+    for (_, modifier) in after
+        .into_iter()
+        .filter(|(pointer, _)| !before.contains(pointer) && Some(*pointer) != replacement)
+    {
+        cleanup = finish_with_cleanup(cleanup, object.remove_modifier(access, &modifier));
+    }
+
+    match cleanup {
+        Ok(()) => {
+            let mut owners = lock_surface_modifier_owners();
+            match replacement {
+                Some(pointer) => {
+                    owners.insert(key, pointer);
+                }
+                None => {
+                    owners.remove(&key);
+                }
+            }
+            if expected_surface && previous_owner.is_some() && replacement.is_none() {
+                return Err(BlError::ValueError(
+                    "force-field rollback did not restore its owned Surface modifier".to_owned(),
+                ));
+            }
+            Ok(())
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn surface_modifier_delta(
+    object: &Object,
+    py: pyo3::Python<'_>,
+    before: &BTreeSet<usize>,
+) -> Result<Vec<Modifier>> {
+    Ok(surface_modifier_state(object, py)?
+        .into_iter()
+        .filter_map(|(pointer, modifier)| (!before.contains(&pointer)).then_some(modifier))
+        .collect())
+}
+
+fn remove_surface_modifier_delta(
+    object: &Object,
+    access: SessionAccess<'_, '_>,
+    before: &BTreeSet<usize>,
+) -> Result<()> {
+    let modifiers = surface_modifier_delta(object, access.raw_python(), before)?;
+    let mut result = Ok(());
+    for modifier in modifiers {
+        result = finish_with_cleanup(result, object.remove_modifier(access, &modifier));
+    }
+    result
+}
+
+fn surface_transition_is_safe(
+    surface_modifiers: &BTreeSet<usize>,
+    owned_surface_modifier: Option<usize>,
+    current_kind: FieldSettings_type,
+    current_shape: FieldSettings_shape,
+    desired_kind: FieldSettings_type,
+    desired_shape: FieldSettings_shape,
+) -> bool {
+    // `check_force_modifiers` removes a Surface modifier when the shape is not SURFACE or when
+    // the field type is NONE, GUIDE, or TEXTURE. The setters invoke that check while applying a
+    // transition, so both the observed pre-state and requested post-state must be safe.
+    if surface_modifiers.is_empty() {
+        return true;
+    }
+    let stable_surface_role = current_shape == FieldSettings_shape::Surface
+        && !matches!(
+            current_kind,
+            FieldSettings_type::None | FieldSettings_type::Guide | FieldSettings_type::Texture
+        )
+        && desired_shape == FieldSettings_shape::Surface
+        && !matches!(
+            desired_kind,
+            FieldSettings_type::None | FieldSettings_type::Guide | FieldSettings_type::Texture
+        );
+
+    // A stable Surface role does not run Blender's destructive cleanup and is safe even when the
+    // modifier predates this facade. Any transition that can remove a Surface must prove that the
+    // complete current set is the one exact modifier recorded after a facade write.
+    stable_surface_role
+        || (surface_modifiers.len() == 1
+            && owned_surface_modifier.is_some_and(|pointer| surface_modifiers.contains(&pointer)))
+}
+
+fn reject_surface_transition(
+    surface_modifiers: &BTreeSet<usize>,
+    owned_surface_modifier: Option<usize>,
+    current_kind: FieldSettings_type,
+    current_shape: FieldSettings_shape,
+    desired_kind: FieldSettings_type,
+    desired_shape: FieldSettings_shape,
+) -> Result<()> {
+    if surface_transition_is_safe(
+        surface_modifiers,
+        owned_surface_modifier,
+        current_kind,
+        current_shape,
+        desired_kind,
+        desired_shape,
+    ) {
+        return Ok(());
+    }
+    Err(BlError::ValueError(
+        "force-field transition may remove a foreign or ambiguous Surface modifier; transition rejected"
+            .to_owned(),
+    ))
+}
+
+fn clear_field_type(field: &FieldSettings, py: pyo3::Python<'_>) -> Result<()> {
+    field
+        .set_type(py, &FieldSettings_type::None)
+        .map_err(Into::into)
+}
+
+fn validate_force_field_spec(spec: &ForceFieldSpec) -> Result<()> {
+    if matches!(spec.kind, FieldSettings_type::None) {
+        return Err(BlError::ValueError(
+            "ForceFieldSpec::kind(None) is not an enabling operation; use clear_force_field"
+                .to_owned(),
+        ));
+    }
+    Ok(())
 }
 
 pub(crate) fn force_field(
@@ -199,11 +608,15 @@ pub(crate) fn force_field(
     access: SessionAccess<'_, '_>,
 ) -> Result<Option<FieldSettings>> {
     let py = access.raw_python();
-    let value = object.bind(py).getattr(intern!(py, "field"))?;
-    if value.is_none() {
+    let Some(field) = object.field(py)? else {
+        return Ok(None);
+    };
+    if matches!(field.r#type(py)?, FieldSettings_type::None) {
+        // Blender retains `Object.pd` after a field is cleared. Pointer presence is not an active
+        // force-field role, so do not leak the retained settings through the hand-layer getter.
         return Ok(None);
     }
-    Ok(Some(value.extract()?))
+    Ok(Some(field))
 }
 
 pub(crate) fn set_force_field(
@@ -211,40 +624,417 @@ pub(crate) fn set_force_field(
     access: SessionAccess<'_, '_>,
     spec: &ForceFieldSpec,
 ) -> Result<FieldSettings> {
+    validate_force_field_spec(spec)?;
     let py = access.raw_python();
-    if let Some(field) = force_field(object, access)? {
-        let snapshot = snapshot_field(&field, py)?;
+    // `Object.field` is backed by the shared `Object.pd`. Reuse an existing allocation even when
+    // its field role is currently inactive; only the no-pointer path allocates a new `pd`.
+    if let Some(field) = object.field(py)? {
+        let snapshot = snapshot_field(object, &field, py)?;
+        let surface_before: BTreeSet<_> = surface_modifier_state(object, py)?
+            .into_iter()
+            .map(|(pointer, _)| pointer)
+            .collect();
+        let owned_surface_modifier = tracked_surface_modifier(object, py, &surface_before)?;
+        reject_surface_transition(
+            &surface_before,
+            owned_surface_modifier,
+            snapshot.kind,
+            snapshot.shape,
+            spec.kind,
+            spec.shape,
+        )?;
+        let rollback_object = object.clone_ref(py);
         let rollback_field = field.clone_ref(py);
+        let surface_before_for_rollback = surface_before.clone();
         return configure_existing(
             "configure existing force field",
-            move || restore_field(&rollback_field, py, snapshot),
+            move || {
+                let expected_surface = creates_surface_modifier(snapshot.kind, snapshot.shape);
+                let restored = restore_field(&rollback_object, &rollback_field, py, snapshot);
+                finish_with_cleanup(
+                    restored,
+                    restore_surface_modifier_owner(
+                        &rollback_object,
+                        access,
+                        py,
+                        &surface_before_for_rollback,
+                        owned_surface_modifier,
+                        expected_surface,
+                    ),
+                )
+            },
             |runner| {
                 apply_field(runner, &field, access, spec)?;
+                runner.non_restorable_step(|| {
+                    record_surface_modifier_owner(
+                        object,
+                        py,
+                        &surface_before,
+                        spec.kind,
+                        spec.shape,
+                    )
+                })?;
                 Ok(field)
             },
         );
     }
 
+    let surface_before: BTreeSet<_> = surface_modifier_state(object, py)?
+        .into_iter()
+        .map(|(pointer, _)| pointer)
+        .collect();
+    if !surface_before.is_empty() {
+        return Err(BlError::ValueError(
+            "first force-field allocation may remove a foreign or ambiguous Surface modifier; transition rejected"
+                .to_owned(),
+        ));
+    }
+    let previous_display_type = object.empty_display_type(py)?;
+    let rollback_object = object.clone_ref(py);
+    let surface_before_for_rollback = surface_before.clone();
     transaction::run("enable force field", |runner| {
-        object.set_active(access)?;
         let bound = object.bind(py);
         let overrides = single_object_override(py, bound.as_any())?;
-        let mut guard = TempOverride::new(access, &overrides)?;
-        let primary =
-            bpy::ops_call(py, "object", "forcefield_toggle", &PyDict::new(py)).map(|_| ());
-        runner.non_restorable_step(|| finish_with_cleanup(primary, guard.close(access)))?;
-        runner.register_rollback(move || clear_force_field(object, access));
-        let field = force_field(object, access)?
-            .ok_or_else(|| BlError::ValueError("could not enable a force field".to_owned()))?;
+        let mut guard = runner.non_restorable_step(|| TempOverride::new(access, &overrides))?;
+        run_first_shared_pd_allocation(
+            runner,
+            || {
+                let primary =
+                    bpy::ops_call(py, "object", "forcefield_toggle", &PyDict::new(py)).map(|_| ());
+                finish_with_cleanup(primary, guard.close(access))
+            },
+            || Ok(object.field(py)?.is_some()),
+            move || {
+                let primary = match rollback_object.field(py)? {
+                    Some(field) => clear_field_type(&field, py),
+                    None => Ok(()),
+                };
+                let cleanup = object
+                    .set_empty_display_type(py, &previous_display_type)
+                    .map_err(Into::into);
+                let cleanup = finish_with_cleanup(primary, cleanup);
+                finish_with_cleanup(
+                    cleanup,
+                    remove_surface_modifier_delta(
+                        &rollback_object,
+                        access,
+                        &surface_before_for_rollback,
+                    ),
+                )
+            },
+        )?;
+        let field = runner.non_restorable_step(|| {
+            force_field(object, access)?
+                .ok_or_else(|| BlError::ValueError("could not enable a force field".to_owned()))
+        })?;
         apply_field(runner, &field, access, spec)?;
+        runner.non_restorable_step(|| {
+            record_surface_modifier_owner(object, py, &surface_before, spec.kind, spec.shape)
+        })?;
         Ok(field)
     })
 }
 
 pub(crate) fn clear_force_field(object: &Object, access: SessionAccess<'_, '_>) -> Result<()> {
     let py = access.raw_python();
-    if let Some(field) = force_field(object, access)? {
-        field.set_type(py, &FieldSettings_type::None)?;
+    let Some(field) = object.field(py)? else {
+        return Ok(());
+    };
+    let snapshot = snapshot_field(object, &field, py)?;
+    if matches!(snapshot.kind, FieldSettings_type::None) {
+        return Ok(());
     }
-    Ok(())
+    let surface_before: BTreeSet<_> = surface_modifier_state(object, py)?
+        .into_iter()
+        .map(|(pointer, _)| pointer)
+        .collect();
+    let owned_surface_modifier = tracked_surface_modifier(object, py, &surface_before)?;
+    reject_surface_transition(
+        &surface_before,
+        owned_surface_modifier,
+        snapshot.kind,
+        snapshot.shape,
+        FieldSettings_type::None,
+        snapshot.shape,
+    )?;
+    let rollback_object = object.clone_ref(py);
+    let rollback_field = field.clone_ref(py);
+    let owner_key = surface_modifier_owner_key(object, py)?;
+    configure_existing(
+        "clear force field",
+        move || {
+            let expected_surface = creates_surface_modifier(snapshot.kind, snapshot.shape);
+            let restored = restore_field(&rollback_object, &rollback_field, py, snapshot);
+            finish_with_cleanup(
+                restored,
+                restore_surface_modifier_owner(
+                    &rollback_object,
+                    access,
+                    py,
+                    &surface_before,
+                    owned_surface_modifier,
+                    expected_surface,
+                ),
+            )
+        },
+        |runner| {
+            runner.non_restorable_step(|| clear_field_type(&field, py))?;
+            runner.non_restorable_step(|| {
+                if matches!(field.r#type(py)?, FieldSettings_type::None) {
+                    clear_surface_modifier_owner(owner_key, None);
+                    Ok(())
+                } else {
+                    Err(BlError::ValueError(
+                        "clear force field did not produce type NONE".to_owned(),
+                    ))
+                }
+            })
+        },
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::RefCell, rc::Rc};
+
+    use super::*;
+
+    #[derive(Debug, Default, PartialEq, Eq)]
+    struct FakeSharedPd {
+        allocated: bool,
+        force_role_active: bool,
+    }
+
+    #[test]
+    fn first_pd_allocation_failure_reports_partial_and_retains_pd() {
+        let state = Rc::new(RefCell::new(FakeSharedPd::default()));
+        let allocation_state = Rc::clone(&state);
+        let cleanup_state = Rc::clone(&state);
+        let probe_state = Rc::clone(&state);
+        let configuration_state = Rc::clone(&state);
+        let result = transaction::run("enable force field", |runner| {
+            run_first_shared_pd_allocation(
+                runner,
+                move || {
+                    let mut state = allocation_state.borrow_mut();
+                    state.allocated = true;
+                    state.force_role_active = true;
+                    Ok(())
+                },
+                move || Ok(probe_state.borrow().allocated),
+                move || {
+                    cleanup_state.borrow_mut().force_role_active = false;
+                    Ok(())
+                },
+            )?;
+            runner.non_restorable_step(|| {
+                configuration_state.borrow_mut().force_role_active = true;
+                Err(BlError::ValueError("injected settings failure".to_owned()))
+            })?;
+            Ok(())
+        });
+
+        match result {
+            Err(BlError::PartialMutation {
+                operation,
+                completed_steps,
+                source,
+            }) => {
+                assert_eq!(operation, "enable force field");
+                assert_eq!(completed_steps, 1);
+                assert!(matches!(
+                    *source,
+                    BlError::ValueError(message) if message == "injected settings failure"
+                ));
+            }
+            other => panic!("expected partial mutation, got {other:?}"),
+        }
+        assert_eq!(
+            *state.borrow(),
+            FakeSharedPd {
+                allocated: true,
+                force_role_active: false,
+            }
+        );
+    }
+
+    #[test]
+    fn first_pd_allocator_error_is_partial_after_dispatch() {
+        let state = Rc::new(RefCell::new(FakeSharedPd::default()));
+        let probe_state = Rc::clone(&state);
+        let cleanup_state = Rc::clone(&state);
+        let result = transaction::run("enable force field", |runner| {
+            run_first_shared_pd_allocation(
+                runner,
+                || {
+                    Err::<(), _>(BlError::ValueError(
+                        "injected allocation failure".to_owned(),
+                    ))
+                },
+                move || Ok(probe_state.borrow().allocated),
+                move || {
+                    cleanup_state.borrow_mut().force_role_active = false;
+                    Ok(())
+                },
+            )
+        });
+
+        assert!(matches!(
+            result,
+            Err(BlError::PartialMutation {
+                operation: "enable force field",
+                completed_steps: 0,
+                source,
+            }) if matches!(&*source, BlError::ValueError(message)
+                if message == "injected allocation failure")
+        ));
+        assert_eq!(*state.borrow(), FakeSharedPd::default());
+    }
+
+    #[test]
+    fn first_pd_allocator_error_after_allocation_is_partial() {
+        let state = Rc::new(RefCell::new(FakeSharedPd::default()));
+        let allocation_state = Rc::clone(&state);
+        let probe_state = Rc::clone(&state);
+        let cleanup_state = Rc::clone(&state);
+        let result = transaction::run("enable force field", |runner| {
+            run_first_shared_pd_allocation(
+                runner,
+                move || {
+                    let mut state = allocation_state.borrow_mut();
+                    state.allocated = true;
+                    state.force_role_active = true;
+                    Err::<(), _>(BlError::ValueError(
+                        "injected allocation failure".to_owned(),
+                    ))
+                },
+                move || Ok(probe_state.borrow().allocated),
+                move || {
+                    cleanup_state.borrow_mut().force_role_active = false;
+                    Ok(())
+                },
+            )
+        });
+
+        assert!(matches!(
+            result,
+            Err(BlError::PartialMutation {
+                operation: "enable force field",
+                completed_steps: 0,
+                source,
+            }) if matches!(&*source, BlError::ValueError(message) if message == "injected allocation failure")
+        ));
+        assert_eq!(
+            *state.borrow(),
+            FakeSharedPd {
+                allocated: true,
+                force_role_active: false,
+            }
+        );
+    }
+
+    #[test]
+    fn first_pd_probe_failure_preserves_allocator_and_probe_diagnostics() {
+        let result = transaction::run("enable force field", |runner| {
+            run_first_shared_pd_allocation(
+                runner,
+                || {
+                    Err::<(), _>(BlError::ValueError(
+                        "injected allocation failure".to_owned(),
+                    ))
+                },
+                || Err(BlError::ValueError("injected pd probe failure".to_owned())),
+                || Ok(()),
+            )
+        });
+
+        assert!(matches!(
+            result,
+            Err(BlError::PartialMutation {
+                operation: "enable force field",
+                completed_steps: 0,
+                source,
+            }) if matches!(
+                &*source,
+                BlError::PrimaryAndCleanup { primary, cleanup }
+                    if matches!(&**primary, BlError::ValueError(message) if message == "injected allocation failure")
+                        && matches!(&**cleanup, BlError::ValueError(message) if message == "injected pd probe failure")
+            )
+        ));
+    }
+
+    #[test]
+    fn surface_transition_preflight_only_allows_stable_surface_roles() {
+        let surface = BTreeSet::from([17_usize]);
+        assert!(surface_transition_is_safe(
+            &surface,
+            None,
+            FieldSettings_type::Force,
+            FieldSettings_shape::Surface,
+            FieldSettings_type::Wind,
+            FieldSettings_shape::Surface,
+        ));
+        for (kind, shape) in [
+            (FieldSettings_type::Force, FieldSettings_shape::Point),
+            (FieldSettings_type::None, FieldSettings_shape::Surface),
+            (FieldSettings_type::Guide, FieldSettings_shape::Surface),
+            (FieldSettings_type::Texture, FieldSettings_shape::Surface),
+        ] {
+            assert!(!surface_transition_is_safe(
+                &surface,
+                None,
+                FieldSettings_type::Force,
+                FieldSettings_shape::Surface,
+                kind,
+                shape,
+            ));
+        }
+        assert!(surface_transition_is_safe(
+            &BTreeSet::new(),
+            None,
+            FieldSettings_type::None,
+            FieldSettings_shape::Point,
+            FieldSettings_type::Texture,
+            FieldSettings_shape::Surface,
+        ));
+    }
+
+    #[test]
+    fn surface_transition_requires_exact_owner_for_destructive_change() {
+        let surface = BTreeSet::from([17_usize]);
+        assert!(surface_transition_is_safe(
+            &surface,
+            Some(17),
+            FieldSettings_type::Force,
+            FieldSettings_shape::Surface,
+            FieldSettings_type::Force,
+            FieldSettings_shape::Point,
+        ));
+        assert!(!surface_transition_is_safe(
+            &surface,
+            Some(18),
+            FieldSettings_type::Force,
+            FieldSettings_shape::Surface,
+            FieldSettings_type::Force,
+            FieldSettings_shape::Point,
+        ));
+        assert!(!surface_transition_is_safe(
+            &BTreeSet::from([17, 18]),
+            Some(17),
+            FieldSettings_type::Force,
+            FieldSettings_shape::Surface,
+            FieldSettings_type::None,
+            FieldSettings_shape::Surface,
+        ));
+    }
+
+    #[test]
+    fn none_spec_is_rejected_before_any_allocation() {
+        let error =
+            validate_force_field_spec(&ForceFieldSpec::default().kind(FieldSettings_type::None))
+                .expect_err("None is a clear operation, not an enable spec");
+        assert!(
+            matches!(error, BlError::ValueError(message) if message.contains("clear_force_field"))
+        );
+    }
 }

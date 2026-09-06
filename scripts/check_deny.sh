@@ -6,7 +6,10 @@
 # The pinned version is single-sourced from `CARGO_DENY_VERSION` in
 # `.github/workflows/rust.yml` (the CI `deny` job installs exactly that version via
 # taiki-e/install-action; run the same version locally, e.g.
-# `cargo install cargo-deny --locked --version <pin>`). Rationale: during the
+# `cargo install cargo-deny --locked --version <pin>`). The executable is resolved
+# directly from `${CARGO_HOME}/bin/cargo-deny`, not through ambient PATH lookup;
+# this keeps a same-version-looking decoy `cargo-deny` from turning the oracle
+# green. Rationale: during the
 # 2026-08-02 audit an old local cargo-deny (0.18.2) rejected a CVSS-4 advisory
 # BEFORE evaluation — advisories must never be reported green off a parser failure,
 # and local/CI runs must agree on the tool version.
@@ -36,9 +39,13 @@
 #       Requires a populated local advisory-db cache (run the positive mode first).
 #
 # When GITHUB_STEP_SUMMARY is set, a distinct `advisory: PASS/FAIL` row is appended.
+# Tests may set BLR_CHECK_DENY_TEST_BIN together with BLR_CHECK_DENY_TEST_ONLY=1
+# outside CI to inject a deterministic fake executable. The seam is rejected in
+# CI and is never consulted by ordinary invocations.
 set -euo pipefail
 
-REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SCRIPT_PATH="$(readlink -f -- "${BASH_SOURCE[0]}")"
+REPO_ROOT="$(cd -- "$(dirname -- "${SCRIPT_PATH}")/.." && pwd -P)"
 cd "${REPO_ROOT}"
 
 summary() {
@@ -105,7 +112,88 @@ if [[ -z "${PIN}" ]]; then
   summary "advisory: **FAIL** — cargo-deny pin missing from rust.yml"
   exit 1
 fi
-ACTUAL="$(cargo deny --version)"
+
+# Resolve the tool by its exact installation location. A caller may use an
+# explicit, non-CI test seam, but a normal run cannot choose a binary by PATH or
+# by an unreviewed environment variable. CARGO_HOME is pinned to the user's
+# default Cargo installation root for the same reason: otherwise it is a second
+# ambient executable override.
+CARGO_HOME_DIR="${CARGO_HOME:-${HOME}/.cargo}"
+if ! CARGO_HOME_DIR="$(cd -- "${CARGO_HOME_DIR}" 2>/dev/null && pwd -P)"; then
+  echo "ERROR: cargo home is unavailable: ${CARGO_HOME:-${HOME}/.cargo}" >&2
+  summary "advisory: **FAIL** — cargo home is unavailable"
+  exit 1
+fi
+# What must be rejected is a CARGO_HOME that *redirects* the lookup -- the second
+# ambient executable override the note above is about. Rejecting the variable's
+# mere presence rejected more than that: `dtolnay/rust-toolchain` exports
+# CARGO_HOME="$HOME/.cargo" into GITHUB_ENV for every job it runs in, which is
+# the value this script resolves to anyway, so this gate failed on every CI run
+# before cargo-deny was consulted at all. Compare the resolved paths instead, so
+# a redirect is still refused and a redundant restatement of the default is not.
+if [[ ${CARGO_HOME+x} && -z ${BLR_CHECK_DENY_TEST_BIN+x} ]]; then
+  DEFAULT_CARGO_HOME_DIR="${HOME}/.cargo"
+  if DEFAULT_RESOLVED="$(cd -- "${DEFAULT_CARGO_HOME_DIR}" 2>/dev/null && pwd -P)"; then
+    DEFAULT_CARGO_HOME_DIR="${DEFAULT_RESOLVED}"
+  fi
+  if [[ "${CARGO_HOME_DIR}" != "${DEFAULT_CARGO_HOME_DIR}" ]]; then
+    echo "ERROR: CARGO_HOME override is unsupported; install cargo-deny in the default Cargo home" >&2
+    summary "advisory: **FAIL** — ambient CARGO_HOME executable override rejected"
+    exit 1
+  fi
+fi
+if [[ ${BLR_CHECK_DENY_TEST_BIN+x} ]]; then
+  if [[ ${BLR_CHECK_DENY_TEST_ONLY:-} != 1 || ${CI+x} ]]; then
+    echo "ERROR: BLR_CHECK_DENY_TEST_BIN requires BLR_CHECK_DENY_TEST_ONLY=1 outside CI" >&2
+    summary "advisory: **FAIL** — test-only cargo-deny injection rejected"
+    exit 1
+  fi
+  DENY_BIN="$(readlink -f -- "${BLR_CHECK_DENY_TEST_BIN}")"
+else
+  DENY_BIN="${CARGO_HOME_DIR}/bin/cargo-deny"
+  if [[ ! -f "${DENY_BIN}" || ! -x "${DENY_BIN}" ]]; then
+    echo "ERROR: exact cargo-deny executable is missing or not executable: ${DENY_BIN}" >&2
+    echo "  Install the pinned version: cargo install cargo-deny --locked --version ${PIN}" >&2
+    summary "advisory: **FAIL** — exact cargo-deny executable is unavailable (pin ${PIN})"
+    exit 1
+  fi
+  resolved_deny_bin="$(readlink -f -- "${DENY_BIN}")"
+  if [[ "$(dirname -- "${resolved_deny_bin}")" != "${CARGO_HOME_DIR}/bin" ]]; then
+    echo "ERROR: cargo-deny resolves outside the approved cargo home bin directory: ${resolved_deny_bin}" >&2
+    summary "advisory: **FAIL** — cargo-deny executable identity/path is unapproved"
+    exit 1
+  fi
+  DENY_BIN="${resolved_deny_bin}"
+fi
+if [[ ! -f "${DENY_BIN}" || ! -x "${DENY_BIN}" ]]; then
+  echo "ERROR: injected cargo-deny executable is missing or not executable: ${DENY_BIN}" >&2
+  summary "advisory: **FAIL** — injected cargo-deny executable is unavailable"
+  exit 1
+fi
+# A decoy earlier on the caller's PATH must be an explicit failure, not a silent
+# success merely because this gate happens to have a second copy in the default
+# Cargo home. This also gives the negative fixture a deterministic oracle.
+if [[ -z ${BLR_CHECK_DENY_TEST_BIN+x} ]]; then
+  original_path="${PATH}"
+  path_deny_bin=""
+  IFS=: read -r -a path_entries <<<"${original_path}"
+  for path_entry in "${path_entries[@]}"; do
+    [[ -n "${path_entry}" ]] || path_entry="."
+    candidate="${path_entry}/cargo-deny"
+    if [[ -x "${candidate}" ]]; then
+      path_deny_bin="$(readlink -f -- "${candidate}")"
+      break
+    fi
+  done
+  if [[ -n "${path_deny_bin}" && "${path_deny_bin}" != "${DENY_BIN}" ]]; then
+    echo "ERROR: PATH resolves cargo-deny to an unapproved executable: ${path_deny_bin}" >&2
+    summary "advisory: **FAIL** — ambient cargo-deny PATH shadowing rejected"
+    exit 1
+  fi
+fi
+# Keep helper resolution deterministic for cargo-deny's child processes too.
+export PATH="${CARGO_HOME_DIR}/bin:/usr/local/bin:/usr/bin:/bin"
+ACTUAL="$("${DENY_BIN}" --version)"
 if [[ "${ACTUAL}" != "cargo-deny ${PIN}" ]]; then
   echo "ERROR: cargo-deny version mismatch: installed '${ACTUAL}', repository pin '${PIN}'." >&2
   echo "  Install the pinned version: cargo install cargo-deny --locked --version ${PIN}" >&2
@@ -142,7 +230,7 @@ db-urls = ["https://invalid.invalid/rustsec/advisory-db"]
 EOF
   echo "== negative self-test 1/3: advisories check against an unfetchable database source =="
   rc=0
-  cargo deny --color never --config "${tmp}/deny_broken_source.toml" check advisories \
+  "${DENY_BIN}" --color never --config "${tmp}/deny_broken_source.toml" check advisories \
     >"${tmp}/out_source.txt" 2>&1 || rc=$?
   sed 's/^/  | /' "${tmp}/out_source.txt"
   if reason="$(oracle "${rc}" "${tmp}/out_source.txt" advisories)"; then
@@ -179,7 +267,7 @@ EOF
   echo "== negative self-test 2/3: advisories check against a corrupted database record =="
   echo "  (corrupted copy of: ${victim#"${tmp}"/advisory-dbs-copy/})"
   rc=0
-  cargo deny --color never --offline --config "${tmp}/deny_broken_record.toml" check advisories \
+  "${DENY_BIN}" --color never --offline --config "${tmp}/deny_broken_record.toml" check advisories \
     >"${tmp}/out_record.txt" 2>&1 || rc=$?
   sed 's/^/  | /' "${tmp}/out_record.txt"
   if reason="$(oracle "${rc}" "${tmp}/out_record.txt" advisories)"; then
@@ -197,7 +285,9 @@ fi
 out="$(mktemp)"
 trap 'rm -f "${out}"' EXIT
 rc=0
-cargo deny --color never check advisories bans licenses sources >"${out}" 2>&1 || rc=$?
+# The direct invocation below is the pinned equivalent of:
+#   cargo deny check advisories bans licenses sources
+"${DENY_BIN}" --color never check advisories bans licenses sources >"${out}" 2>&1 || rc=$?
 cat "${out}"
 
 if ! reason="$(oracle "${rc}" "${out}" advisories bans licenses sources)"; then

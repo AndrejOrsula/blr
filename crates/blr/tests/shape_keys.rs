@@ -5,7 +5,7 @@
 mod tests {
     use blr::prelude::*;
     use blr::{BlError, Object};
-    use pyo3::prelude::*;
+    use pyo3::{intern, prelude::*};
 
     #[test]
     #[ignore = "requires a live bpy interpreter; run in the bpy container"]
@@ -67,5 +67,115 @@ mod tests {
             assert!(cube.shape_key(access, "A").expect("lookup A").is_none());
             assert!(cube.shape_key(access, "B").expect("lookup B").is_none());
         });
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
+    fn foreign_shape_key_handle_is_rejected_without_mutating_owner() {
+        Python::initialize();
+        Python::attach(|py| {
+            let session = BlenderSession::from_attached(py).expect("session");
+            let _blend = BlendProject::empty(&session).expect("factory reset");
+            let access = session.access(py).expect("access");
+            let owner = Object::new_mesh_primitive_cube(
+                access,
+                1.0,
+                true,
+                [0.0; 3],
+                [0.0; 3],
+                [1.0; 3],
+            )
+            .expect("owner");
+            let foreign_owner = Object::new_mesh_primitive_cube(
+                access,
+                1.0,
+                true,
+                [3.0, 0.0, 0.0],
+                [0.0; 3],
+                [1.0; 3],
+            )
+            .expect("foreign owner");
+            let owner_basis = owner
+                .add_shape_key(access, "Basis", false)
+                .expect("owner basis");
+            let local = owner
+                .add_shape_key(access, "Shared", false)
+                .expect("local key");
+            let _foreign_basis = foreign_owner
+                .add_shape_key(access, "Basis", false)
+                .expect("foreign basis");
+            let foreign = foreign_owner
+                .add_shape_key(access, "Shared", false)
+                .expect("foreign key");
+            assert_eq!(
+                owner_basis
+                    .bind(py)
+                    .getattr(intern!(py, "name"))?
+                    .extract::<String>()?,
+                "Basis"
+            );
+            assert_eq!(
+                local
+                    .bind(py)
+                    .getattr(intern!(py, "name"))?
+                    .extract::<String>()?,
+                foreign
+                    .bind(py)
+                    .getattr(intern!(py, "name"))?
+                    .extract::<String>()?
+            );
+
+            let shape_key_pointers = |object: &Object| -> BlResult<Vec<usize>> {
+                let shape_keys = object
+                    .bind(py)
+                    .getattr(intern!(py, "data"))?
+                    .getattr(intern!(py, "shape_keys"))?;
+                if shape_keys.is_none() {
+                    return Ok(Vec::new());
+                }
+                shape_keys
+                    .getattr(intern!(py, "key_blocks"))?
+                    .try_iter()?
+                    .map(|key| {
+                        let key = key?;
+                        Ok(key
+                            .call_method0(intern!(py, "as_pointer"))?
+                            .extract::<usize>()?)
+                    })
+                    .collect()
+            };
+            let local_pointer: usize = local
+                .bind(py)
+                .as_any()
+                .call_method0(intern!(py, "as_pointer"))?
+                .extract()?;
+            let foreign_pointer: usize = foreign
+                .bind(py)
+                .as_any()
+                .call_method0(intern!(py, "as_pointer"))?
+                .extract()?;
+            let owner_before = shape_key_pointers(&owner)?;
+            let foreign_before = shape_key_pointers(&foreign_owner)?;
+            assert_eq!(owner_before.len(), 2);
+            assert_eq!(foreign_before.len(), 2);
+            assert!(owner_before.contains(&local_pointer));
+            assert!(foreign_before.contains(&foreign_pointer));
+
+            let rejected = owner.remove_shape_key(access, &foreign);
+            assert!(
+                matches!(rejected, Err(BlError::ValueError(ref message)) if message.contains("shape key does not belong")),
+                "foreign shape key must be rejected before collection mutation: {rejected:?}"
+            );
+            assert_eq!(shape_key_pointers(&owner)?, owner_before);
+            assert_eq!(shape_key_pointers(&foreign_owner)?, foreign_before);
+
+            owner.remove_shape_key(access, &local)?;
+            let owner_after = shape_key_pointers(&owner)?;
+            assert_eq!(owner_after.len(), 1);
+            assert!(!owner_after.contains(&local_pointer));
+            assert_eq!(shape_key_pointers(&foreign_owner)?, foreign_before);
+            Ok::<(), BlError>(())
+        })
+        .expect("foreign shape-key removal test");
     }
 }

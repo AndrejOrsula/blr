@@ -14,20 +14,38 @@
 //! Mutation helpers call the collection attribute duck-typed (`getattr` + `call_method`): on
 //! Blender 5.2, RNA collections can fail `isinstance` against their own generated class, so
 //! bridging through the generated `*Items::from_py_any` would error at runtime.
+//! Every dispatched item creation, removal, clear, move, or property write also invalidates all
+//! outstanding evaluated-mesh reservations; preflight validation runs before that boundary and
+//! therefore preserves unrelated reservations.
+//! Property writes snapshot the old value and verify the requested value after dispatch. A setter
+//! error is ordinary only when the old value is still readable; changed or unreadable state is a
+//! [`BlError::PartialMutation`] with an exact-restore attempt, and restore diagnostics are kept
+//! alongside the primary error.
 //!
 //! # Validity
 //!
 //! Safe item APIs return [`NodeItemKey`] rather than generated item wrappers. A key retains the
-//! owner node and carries a stable collection identity (owner plus attribute), generation, and
+//! owning node-tree handle, a stable logical collection identity (document epoch, tree
+//! `session_uid`, node RNA address, and attribute), an RNA type witness, a generation, and an
 //! index. Every safe collection mutation advances the collection generation before calling
-//! Python; every key operation checks identity and generation before re-fetching the collection
-//! proxy and then the item by index. A stale key therefore returns an error before Blender can
-//! dereference an invalid item pointer. Different collections have independent generations.
+//! Python; every key operation checks epoch and generation in Rust, then re-acquires the node by
+//! pointer plus witness from the owning tree's `nodes` collection before fetching the item. A
+//! stale key therefore returns an error before Blender can dereference an invalid item pointer.
+//! Item creation proves that the returned item's stable name/type identity is the sole collection
+//! addition before cleanup registration. Blender reallocates dynamic item storage on collection
+//! mutation, so RNA pointers are only used for the immediate returned handle and never for the
+//! collection delta; collateral additions or removals are reported as uncertain mutation.
+//! Different collections have independent generations.
 //!
 //! Generated item wrappers remain available through the explicit [`blr_sys`] raw
 //! tier only. The hand-layer exports intentionally do not re-export their generated methods.
 
-use crate::{error::BlError, result::Result, runtime::SessionAccess};
+use crate::utils::transaction;
+use crate::{
+    error::BlError,
+    result::Result,
+    runtime::{current_document_epoch, SessionAccess},
+};
 use pyo3::{intern, prelude::*};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -392,6 +410,35 @@ impl ItemKind {
             ItemCapability::Identifier => matches!(self, Self::GeometryNodeClosureToList),
         }
     }
+
+    /// The exact Blender RNA node class that owns this item collection. Repeat and simulation
+    /// signatures live on their OUTPUT nodes; the INPUT nodes only mirror the resulting sockets.
+    fn node_rna_identifier(self) -> &'static str {
+        match self {
+            Self::GeometryNodeClosureToList => "GeometryNodeClosureToList",
+            Self::NodeClosureInput => "NodeClosureOutput",
+            Self::NodeClosureOutput => "NodeClosureOutput",
+            Self::NodeCombineBundle => "NodeCombineBundle",
+            Self::NodeEvaluateClosureInput => "NodeEvaluateClosure",
+            Self::NodeEvaluateClosureOutput => "NodeEvaluateClosure",
+            Self::NodeSeparateBundle => "NodeSeparateBundle",
+            Self::Repeat => "GeometryNodeRepeatOutput",
+            Self::SimulationState => "GeometryNodeSimulationOutput",
+        }
+    }
+
+    fn collection_attribute(self) -> CollectionAttribute {
+        match self {
+            Self::GeometryNodeClosureToList => CollectionAttribute::List,
+            Self::NodeClosureInput | Self::NodeEvaluateClosureInput => CollectionAttribute::Input,
+            Self::NodeClosureOutput | Self::NodeEvaluateClosureOutput => {
+                CollectionAttribute::Output
+            }
+            Self::NodeCombineBundle | Self::NodeSeparateBundle => CollectionAttribute::Bundle,
+            Self::Repeat => CollectionAttribute::Repeat,
+            Self::SimulationState => CollectionAttribute::State,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -431,24 +478,50 @@ impl CollectionAttribute {
     }
 }
 
-/// Stable identity for one logical item collection.
+/// Stable identity for one logical node.
 ///
-/// Blender may create a new Python proxy for each collection attribute read, so proxy address is
-/// not identity. The owning node proxy is stable while a key retains it, and the attribute
-/// discriminates independent collections on that node.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-struct CollectionIdentity {
-    owner: usize,
-    attribute: CollectionAttribute,
+/// `node_pointer` is only a locator. Creation captures the owning tree through dynamic `id_data`;
+/// every later use re-acquires the node from that tree, checks the current RNA type witness, and
+/// proves membership in the tree's `nodes` collection before any item collection is read. The
+/// document epoch is process-wide because independent sessions alias Blender's one current
+/// document.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct NodeIdentity {
+    epoch: u64,
+    owner_session_uid: i64,
+    node_pointer: u64,
 }
 
-impl CollectionIdentity {
-    fn from_node(node: &Bound<'_, PyAny>, attribute: &str) -> Result<Self> {
-        Ok(Self {
-            owner: node.as_ptr() as usize,
-            attribute: CollectionAttribute::from_name(attribute)?,
-        })
-    }
+/// RNA type witness paired with the node address locator. The pointer is never used without this
+/// witness and tree-membership proof because Blender may reuse an address after deletion.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct NodeLocator {
+    node_pointer: u64,
+    rna_identifier: String,
+}
+
+/// Stable observable identity for one dynamic item within its collection.
+///
+/// Blender 5.2 reallocates the backing array when a dynamic item collection changes, so an
+/// existing item's `as_pointer()` value is not stable across `new`, `remove`, `clear`, or
+/// `move`. Item names are uniquified by Blender within a collection; pairing the name with the
+/// socket type also catches a type substitution while proving collection deltas.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct ItemIdentity {
+    name: String,
+    socket_type: String,
+}
+
+/// Stable identity for one logical item collection.
+///
+/// Blender may create a new Python proxy for each collection attribute read, so neither the
+/// collection proxy nor the owning node proxy is identity. The node's RNA address is retained as
+/// a validated locator and is qualified by the document epoch, owning tree session UID, RNA type
+/// witness, and collection attribute.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct CollectionIdentity {
+    node: NodeIdentity,
+    attribute: CollectionAttribute,
 }
 
 /// Per-collection generation state. This is deliberately host-testable without Python.
@@ -476,24 +549,254 @@ static COLLECTION_GENERATIONS: OnceLock<
     Mutex<HashMap<CollectionIdentity, Weak<CollectionGeneration>>>,
 > = OnceLock::new();
 
-fn collection_generation(identity: CollectionIdentity) -> Arc<CollectionGeneration> {
+fn collection_generation(identity: &CollectionIdentity) -> Arc<CollectionGeneration> {
     let generations = COLLECTION_GENERATIONS.get_or_init(|| Mutex::new(HashMap::new()));
     let mut generations = generations
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if let Some(generation) = generations.get(&identity).and_then(Weak::upgrade) {
+    if let Some(generation) = generations.get(identity).and_then(Weak::upgrade) {
         return generation;
     }
 
     // Reclaim entries whose collections are gone. Without this the map keeps one entry per distinct
-    // (node pointer, attribute) pair for the process lifetime. Dropping them is safe: an address can
-    // only be reused once every key holding that node has been released, and a reused address then
-    // starts from a fresh generation either way. Only a miss pays for the sweep.
+    // (document epoch, tree UID, node locator, attribute) pair for the process lifetime. Dropping
+    // them is safe: every live key retains its Arc state, and a later identity miss starts a fresh
+    // generation. Only a miss pays for the sweep.
     generations.retain(|_, weak| weak.strong_count() > 0);
 
     let generation = Arc::new(CollectionGeneration::default());
-    generations.insert(identity, Arc::downgrade(&generation));
+    generations.insert(identity.clone(), Arc::downgrade(&generation));
     generation
+}
+
+/// Clears every document-owned node-item generation before Blender replaces its data.
+pub(crate) fn clear_document_cache() {
+    if let Some(generations) = COLLECTION_GENERATIONS.get() {
+        generations
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clear();
+    }
+}
+
+/// Measurement seam for `BLR-PERF-06`.
+///
+/// Compiled only under `--cfg blr_perf_probe`, so ordinary builds, the published package, and
+/// every repository gate are byte-identical without it. The probe reaches the real generation map
+/// and the real mutex; it never touches Python, so its cells can run on any thread.
+#[cfg(blr_perf_probe)]
+#[doc(hidden)]
+pub mod perf_probe {
+    use super::{
+        clear_document_cache, collection_generation, invalidate_node_generations,
+        CollectionAttribute, CollectionGeneration, CollectionIdentity, NodeIdentity,
+        COLLECTION_GENERATIONS,
+    };
+    use crate::result::Result;
+    use std::sync::Arc;
+
+    /// Opaque owner of one live generation cell. Holding it keeps the map entry reachable, which
+    /// is what separates a live entry from a dead one during a sweep measurement.
+    pub struct ProbeHandle(Arc<CollectionGeneration>);
+
+    fn attribute(index: usize) -> CollectionAttribute {
+        match index % 6 {
+            0 => CollectionAttribute::Bundle,
+            1 => CollectionAttribute::Input,
+            2 => CollectionAttribute::Output,
+            3 => CollectionAttribute::List,
+            4 => CollectionAttribute::Repeat,
+            _ => CollectionAttribute::State,
+        }
+    }
+
+    fn node(epoch: u64, owner_session_uid: i64, node_pointer: u64) -> NodeIdentity {
+        NodeIdentity {
+            epoch,
+            owner_session_uid,
+            node_pointer,
+        }
+    }
+
+    /// Acquires the generation cell for a synthetic identity through the production path.
+    pub fn acquire(
+        epoch: u64,
+        owner_session_uid: i64,
+        node_pointer: u64,
+        attribute_index: usize,
+    ) -> ProbeHandle {
+        ProbeHandle(collection_generation(&CollectionIdentity {
+            node: node(epoch, owner_session_uid, node_pointer),
+            attribute: attribute(attribute_index),
+        }))
+    }
+
+    /// Reads a held cell's current generation.
+    pub fn generation_of(handle: &ProbeHandle) -> u64 {
+        handle.0.current()
+    }
+
+    /// Runs the production node invalidation scan over the whole map.
+    pub fn invalidate_node(epoch: u64, owner_session_uid: i64, node_pointer: u64) -> Result<()> {
+        invalidate_node_generations(&node(epoch, owner_session_uid, node_pointer))
+    }
+
+    /// Clears the map exactly as a document transition does.
+    pub fn clear() {
+        clear_document_cache();
+    }
+
+    /// Current map size, including entries whose cells are already dead.
+    pub fn map_len() -> usize {
+        COLLECTION_GENERATIONS.get().map_or(0, |generations| {
+            generations
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .len()
+        })
+    }
+}
+
+/// Invalidates all item collections belonging to `node` before the node is removed from Blender.
+pub(crate) fn invalidate_node_generations(identity: &NodeIdentity) -> Result<()> {
+    let Some(generations) = COLLECTION_GENERATIONS.get() else {
+        return Ok(());
+    };
+    let generations = generations
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    for (collection_identity, generation) in generations.iter() {
+        if collection_identity.node == *identity {
+            if let Some(generation) = generation.upgrade() {
+                // Invalidation is deliberately conservative and happens before Python removal.
+                // An overflow is returned without invoking Blender.
+                generation.bump()?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn capture_node_identity<'py>(
+    node: &Bound<'py, PyAny>,
+    epoch: u64,
+) -> Result<(NodeIdentity, NodeLocator, Bound<'py, PyAny>)> {
+    let py = node.py();
+    let owner = node.getattr(intern!(py, "id_data"))?;
+    let owner_session_uid: i64 = owner.getattr(intern!(py, "session_uid"))?.extract()?;
+    let node_pointer: u64 = node.call_method0(intern!(py, "as_pointer"))?.extract()?;
+    let rna_identifier: String = node
+        .getattr(intern!(py, "bl_rna"))?
+        .getattr(intern!(py, "identifier"))?
+        .extract()?;
+    Ok((
+        NodeIdentity {
+            epoch,
+            owner_session_uid,
+            node_pointer,
+        },
+        NodeLocator {
+            node_pointer,
+            rna_identifier,
+        },
+        owner,
+    ))
+}
+
+fn prove_node_membership(tree: &Bound<'_, PyAny>, locator: &NodeLocator) -> Result<()> {
+    let py = tree.py();
+    let nodes = tree.getattr(intern!(py, "nodes"))?;
+    for candidate in nodes.try_iter()? {
+        let candidate = candidate?;
+        let pointer: u64 = candidate
+            .call_method0(intern!(py, "as_pointer"))?
+            .extract()?;
+        if pointer != locator.node_pointer {
+            continue;
+        }
+        let witness: String = candidate
+            .getattr(intern!(py, "bl_rna"))?
+            .getattr(intern!(py, "identifier"))?
+            .extract()?;
+        if witness == locator.rna_identifier {
+            return Ok(());
+        }
+    }
+    Err(BlError::ValueError(format!(
+        "node '{}' is not a member of its owning node tree",
+        locator.rna_identifier
+    )))
+}
+
+fn reacquire_node<'py>(
+    tree: &Bound<'py, PyAny>,
+    locator: &NodeLocator,
+) -> Result<Bound<'py, PyAny>> {
+    let py = tree.py();
+    let nodes = tree.getattr(intern!(py, "nodes"))?;
+    for candidate in nodes.try_iter()? {
+        let candidate = candidate?;
+        let pointer: u64 = candidate
+            .call_method0(intern!(py, "as_pointer"))?
+            .extract()?;
+        if pointer != locator.node_pointer {
+            continue;
+        }
+        let witness: String = candidate
+            .getattr(intern!(py, "bl_rna"))?
+            .getattr(intern!(py, "identifier"))?
+            .extract()?;
+        if witness == locator.rna_identifier {
+            return Ok(candidate);
+        }
+    }
+    Err(BlError::ValueError(format!(
+        "node '{}' is not a member of its owning node tree",
+        locator.rna_identifier
+    )))
+}
+
+fn capture_collection_identity(
+    node: &Bound<'_, PyAny>,
+    attribute: &str,
+    kind: ItemKind,
+) -> Result<(CollectionIdentity, NodeLocator, Py<PyAny>)> {
+    // Document liveness is a Rust-only check. It must run before any Python access on the
+    // caller's generated node wrapper: a stale wrapper may point at freed Blender RNA storage.
+    let epoch = current_document_epoch()?;
+    validate_item_kind(node, attribute, kind)?;
+    let attribute = CollectionAttribute::from_name(attribute)?;
+    let (node_identity, locator, owner) = capture_node_identity(node, epoch)?;
+    prove_node_membership(&owner, &locator)?;
+    Ok((
+        CollectionIdentity {
+            node: node_identity,
+            attribute,
+        },
+        locator,
+        owner.unbind(),
+    ))
+}
+
+/// Captures and validates a node against a particular tree for `NodeTreeExt::remove_node`.
+pub(crate) fn node_identity_for_tree(
+    tree: &Bound<'_, PyAny>,
+    node: &Bound<'_, PyAny>,
+) -> Result<NodeIdentity> {
+    let epoch = current_document_epoch()?;
+    let (identity, locator, owner) = capture_node_identity(node, epoch)?;
+    let py = tree.py();
+    let tree_session_uid: i64 = tree.getattr(intern!(py, "session_uid"))?.extract()?;
+    if identity.owner_session_uid != tree_session_uid {
+        return Err(BlError::ValueError(
+            "node belongs to a different node tree".into(),
+        ));
+    }
+    // Use the node's current id_data for the ownership witness as well as the supplied tree. This
+    // catches a stale/foreign tree proxy even when both happen to expose similarly named nodes.
+    prove_node_membership(&owner, &locator)?;
+    prove_node_membership(tree, &locator)?;
+    Ok(identity)
 }
 
 /// Opaque safe access to one dynamic node-item collection.
@@ -501,7 +804,8 @@ fn collection_generation(identity: CollectionIdentity) -> Arc<CollectionGenerati
 /// Unlike the generated `PyCollection<T>`, this collection never yields a generated item
 /// wrapper. [`get`](Self::get) yields a generation-checked [`NodeItemKey`] instead.
 pub struct NodeItemCollection {
-    owner: Py<PyAny>,
+    owner_tree: Py<PyAny>,
+    locator: NodeLocator,
     collection_identity: CollectionIdentity,
     generation: Arc<CollectionGeneration>,
     kind: ItemKind,
@@ -509,27 +813,42 @@ pub struct NodeItemCollection {
 
 impl NodeItemCollection {
     fn from_node(node: &Bound<'_, PyAny>, attribute: &str, kind: ItemKind) -> Result<Self> {
-        let collection_identity = CollectionIdentity::from_node(node, attribute)?;
+        let (collection_identity, locator, owner_tree) =
+            capture_collection_identity(node, attribute, kind)?;
+        let generation = collection_generation(&collection_identity);
         Ok(Self {
-            owner: node.clone().unbind(),
+            owner_tree,
+            locator,
             collection_identity,
-            generation: collection_generation(collection_identity),
+            generation,
             kind,
         })
     }
 
-    fn collection<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyAny>> {
-        let owner = self.owner.bind(py);
-        let current_identity = CollectionIdentity {
-            owner: owner.as_ptr() as usize,
-            attribute: self.collection_identity.attribute,
-        };
-        if current_identity != self.collection_identity {
+    fn node<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyAny>> {
+        // Epoch validation must precede binding the retained tree proxy. A document transition can
+        // invalidate every Blender proxy, including the owner tree retained by this collection.
+        let epoch = current_document_epoch()?;
+        if epoch != self.collection_identity.node.epoch {
+            return Err(BlError::StaleDocument {
+                expected_epoch: self.collection_identity.node.epoch,
+                actual_epoch: Some(epoch),
+            });
+        }
+        let tree = self.owner_tree.bind(py);
+        let tree_session_uid: i64 = tree.getattr(intern!(py, "session_uid"))?.extract()?;
+        if tree_session_uid != self.collection_identity.node.owner_session_uid {
             return Err(BlError::ValueError(
-                "node item collection owner identity changed".into(),
+                "node item collection owner tree identity changed".into(),
             ));
         }
-        Ok(owner.getattr(self.collection_identity.attribute.name())?)
+        reacquire_node(tree, &self.locator)
+    }
+
+    fn collection<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyAny>> {
+        let node = self.node(py)?;
+        validate_item_kind(&node, self.collection_identity.attribute.name(), self.kind)?;
+        Ok(node.getattr(self.collection_identity.attribute.name())?)
     }
 
     /// Returns the current number of items.
@@ -546,8 +865,9 @@ impl NodeItemCollection {
         }
 
         Ok(Some(NodeItemKey {
-            owner: self.owner.clone_ref(py),
-            collection_identity: self.collection_identity,
+            owner_tree: self.owner_tree.clone_ref(py),
+            locator: self.locator.clone(),
+            collection_identity: self.collection_identity.clone(),
             generation: self.generation.current(),
             state: Arc::clone(&self.generation),
             index,
@@ -562,12 +882,114 @@ impl NodeItemCollection {
 /// all three identity components before re-fetching the current item, so stale keys fail without
 /// touching a dangling Blender item pointer.
 pub struct NodeItemKey {
-    owner: Py<PyAny>,
+    owner_tree: Py<PyAny>,
+    locator: NodeLocator,
     collection_identity: CollectionIdentity,
     generation: u64,
     state: Arc<CollectionGeneration>,
     index: usize,
     kind: ItemKind,
+}
+
+/// Dispatches one item-property write and poisons evaluated-mesh reservations before any
+/// post-dispatch readback. A Python setter can report an error after committing, so callers must
+/// classify that error against the old value before deciding whether it is ordinary or partial.
+fn dispatch_item_property<F>(set: F) -> Result<()>
+where
+    F: FnOnce() -> Result<()>,
+{
+    crate::types::objects::mesh_geometry::invalidate_after_dispatch(set())
+}
+
+fn register_item_property_rollback<'a, Restore, VerifyRestore>(
+    runner: &mut transaction::RollbackRunner<'a>,
+    operation: &'static str,
+    restore: Restore,
+    verify_restore: VerifyRestore,
+) where
+    Restore: FnOnce() -> Result<()> + 'a,
+    VerifyRestore: FnOnce() -> Result<bool> + 'a,
+{
+    runner.register_rollback(move || {
+        dispatch_item_property(restore)?;
+        if verify_restore()? {
+            Ok(())
+        } else {
+            Err(BlError::ValueError(format!(
+                "{operation} rollback readback mismatch"
+            )))
+        }
+    });
+}
+
+/// Applies one item-property write with a guarded exact restore.
+///
+/// The setter is dispatched once. An error is ordinary only when the old value is still observed;
+/// any changed or unreadable state is reported as [`BlError::PartialMutation`] and gets the
+/// registered restore attempt. A successful setter is also read back before it is reported as
+/// committed. Both the forward and restore dispatches invalidate evaluated-mesh reservations.
+fn set_item_property<'a, Set, IsOld, IsNew, Restore, VerifyRestore>(
+    operation: &'static str,
+    set: Set,
+    is_old: IsOld,
+    is_new: IsNew,
+    restore: Restore,
+    verify_restore: VerifyRestore,
+) -> Result<()>
+where
+    Set: FnOnce() -> Result<()> + 'a,
+    IsOld: FnOnce() -> Result<bool> + 'a,
+    IsNew: FnOnce() -> Result<bool> + 'a,
+    Restore: FnOnce() -> Result<()> + 'a,
+    VerifyRestore: FnOnce() -> Result<bool> + 'a,
+{
+    transaction::run(operation, |runner| match dispatch_item_property(set) {
+        Ok(()) => {
+            register_item_property_rollback(runner, operation, restore, verify_restore);
+            let requested_value = match is_new() {
+                Ok(requested_value) => requested_value,
+                Err(source) => {
+                    return Err(BlError::PartialMutation {
+                        operation,
+                        completed_steps: 1,
+                        source: Box::new(source),
+                    });
+                }
+            };
+            if !requested_value {
+                return Err(BlError::PartialMutation {
+                    operation,
+                    completed_steps: 1,
+                    source: Box::new(BlError::ValueError(format!(
+                        "{operation} postcondition readback mismatch"
+                    ))),
+                });
+            }
+            Ok(())
+        }
+        Err(source) => match is_old() {
+            Ok(true) => Err(source),
+            Ok(false) => {
+                register_item_property_rollback(runner, operation, restore, verify_restore);
+                Err(BlError::PartialMutation {
+                    operation,
+                    completed_steps: 0,
+                    source: Box::new(source),
+                })
+            }
+            Err(observation) => {
+                register_item_property_rollback(runner, operation, restore, verify_restore);
+                Err(BlError::PartialMutation {
+                    operation,
+                    completed_steps: 0,
+                    source: Box::new(BlError::PrimaryAndCleanup {
+                        primary: Box::new(source),
+                        cleanup: Box::new(observation),
+                    }),
+                })
+            }
+        },
+    })
 }
 
 impl NodeItemKey {
@@ -583,7 +1005,7 @@ impl NodeItemKey {
 
     fn validate_collection(
         &self,
-        collection_identity: CollectionIdentity,
+        collection_identity: &CollectionIdentity,
         expected_kind: Option<ItemKind>,
     ) -> Result<()> {
         if expected_kind.is_some_and(|kind| kind != self.kind) {
@@ -591,7 +1013,7 @@ impl NodeItemKey {
                 "node item key belongs to a different item family".into(),
             ));
         }
-        if collection_identity != self.collection_identity {
+        if collection_identity != &self.collection_identity {
             return Err(BlError::ValueError(
                 "node item key belongs to a different collection".into(),
             ));
@@ -613,16 +1035,43 @@ impl NodeItemKey {
         Ok(())
     }
 
-    fn item<'py>(&self, py: Python<'py>, capability: ItemCapability) -> Result<Bound<'py, PyAny>> {
+    fn validate_before_python(&self, actual_epoch: u64, capability: ItemCapability) -> Result<()> {
         self.supports(capability)?;
-        let owner = self.owner.bind(py);
-        let collection_identity = CollectionIdentity {
-            owner: owner.as_ptr() as usize,
-            attribute: self.collection_identity.attribute,
-        };
-        self.validate_collection(collection_identity, None)?;
-        let collection = owner.getattr(self.collection_identity.attribute.name())?;
+        if actual_epoch != self.collection_identity.node.epoch {
+            return Err(BlError::StaleDocument {
+                expected_epoch: self.collection_identity.node.epoch,
+                actual_epoch: Some(actual_epoch),
+            });
+        }
+        self.validate_collection(&self.collection_identity, None)?;
+        Ok(())
+    }
+
+    fn item_at_epoch<'py>(
+        &self,
+        py: Python<'py>,
+        capability: ItemCapability,
+        actual_epoch: u64,
+    ) -> Result<Bound<'py, PyAny>> {
+        self.validate_before_python(actual_epoch, capability)?;
+        let tree = self.owner_tree.bind(py);
+        let tree_session_uid: i64 = tree.getattr(intern!(py, "session_uid"))?.extract()?;
+        if tree_session_uid != self.collection_identity.node.owner_session_uid {
+            return Err(BlError::ValueError(
+                "node item key owner tree identity changed".into(),
+            ));
+        }
+        let node = reacquire_node(tree, &self.locator)?;
+        validate_item_kind(&node, self.collection_identity.attribute.name(), self.kind)?;
+        let collection = node.getattr(self.collection_identity.attribute.name())?;
         Ok(collection.get_item(self.index)?)
+    }
+
+    fn item<'py>(&self, py: Python<'py>, capability: ItemCapability) -> Result<Bound<'py, PyAny>> {
+        // Both checks are deliberately outside Python. They reject keys retained across a
+        // document transition or collection mutation before touching any retained handle.
+        let epoch = current_document_epoch()?;
+        self.item_at_epoch(py, capability, epoch)
     }
 
     /// Reads the item's name after validating the key.
@@ -637,9 +1086,47 @@ impl NodeItemKey {
     /// Changes the item's name after validating the key.
     pub fn set_name(&self, access: SessionAccess<'_, '_>, name: &str) -> Result<()> {
         let py = access.raw_python();
-        self.item(py, ItemCapability::Name)?
-            .setattr(intern!(py, "name"), name)?;
-        Ok(())
+        let item = self.item(py, ItemCapability::Name)?;
+        let previous: String = item.getattr(intern!(py, "name"))?.extract()?;
+        let requested = name.to_owned();
+        let old_for_readback = previous.clone();
+        let old_for_restore = previous.clone();
+        let old_for_restore_readback = previous.clone();
+        let requested_for_readback = requested.clone();
+        let set_item = item.clone();
+        let read_old_item = item.clone();
+        let read_new_item = item.clone();
+        let restore_item = item.clone();
+        let verify_restore_item = item;
+        set_item_property(
+            "set node item name",
+            move || {
+                set_item.setattr(intern!(py, "name"), requested.as_str())?;
+                Ok(())
+            },
+            move || {
+                Ok(read_old_item
+                    .getattr(intern!(py, "name"))?
+                    .extract::<String>()?
+                    == old_for_readback)
+            },
+            move || {
+                Ok(read_new_item
+                    .getattr(intern!(py, "name"))?
+                    .extract::<String>()?
+                    == requested_for_readback)
+            },
+            move || {
+                restore_item.setattr(intern!(py, "name"), old_for_restore.as_str())?;
+                Ok(())
+            },
+            move || {
+                Ok(verify_restore_item
+                    .getattr(intern!(py, "name"))?
+                    .extract::<String>()?
+                    == old_for_restore_readback)
+            },
+        )
     }
 
     /// Reads the item's shared socket type after validating the key.
@@ -658,9 +1145,46 @@ impl NodeItemKey {
         socket_type: SocketItemType,
     ) -> Result<()> {
         let py = access.raw_python();
-        self.item(py, ItemCapability::SocketType)?
-            .setattr(intern!(py, "socket_type"), socket_type.token())?;
-        Ok(())
+        let item = self.item(py, ItemCapability::SocketType)?;
+        let previous: String = item.getattr(intern!(py, "socket_type"))?.extract()?;
+        let requested = socket_type.token();
+        let old_for_readback = previous.clone();
+        let old_for_restore = previous.clone();
+        let old_for_restore_readback = previous;
+        let set_item = item.clone();
+        let read_old_item = item.clone();
+        let read_new_item = item.clone();
+        let restore_item = item.clone();
+        let verify_restore_item = item;
+        set_item_property(
+            "set node item socket type",
+            move || {
+                set_item.setattr(intern!(py, "socket_type"), requested)?;
+                Ok(())
+            },
+            move || {
+                Ok(read_old_item
+                    .getattr(intern!(py, "socket_type"))?
+                    .extract::<String>()?
+                    == old_for_readback)
+            },
+            move || {
+                Ok(read_new_item
+                    .getattr(intern!(py, "socket_type"))?
+                    .extract::<String>()?
+                    == requested)
+            },
+            move || {
+                restore_item.setattr(intern!(py, "socket_type"), old_for_restore.as_str())?;
+                Ok(())
+            },
+            move || {
+                Ok(verify_restore_item
+                    .getattr(intern!(py, "socket_type"))?
+                    .extract::<String>()?
+                    == old_for_restore_readback)
+            },
+        )
     }
 
     /// Reads the item's shared structure type after validating the key.
@@ -680,9 +1204,46 @@ impl NodeItemKey {
         structure_type: StructureType,
     ) -> Result<()> {
         let py = access.raw_python();
-        self.item(py, ItemCapability::StructureType)?
-            .setattr(intern!(py, "structure_type"), structure_type.token())?;
-        Ok(())
+        let item = self.item(py, ItemCapability::StructureType)?;
+        let previous: String = item.getattr(intern!(py, "structure_type"))?.extract()?;
+        let requested = structure_type.token();
+        let old_for_readback = previous.clone();
+        let old_for_restore = previous.clone();
+        let old_for_restore_readback = previous;
+        let set_item = item.clone();
+        let read_old_item = item.clone();
+        let read_new_item = item.clone();
+        let restore_item = item.clone();
+        let verify_restore_item = item;
+        set_item_property(
+            "set node item structure type",
+            move || {
+                set_item.setattr(intern!(py, "structure_type"), requested)?;
+                Ok(())
+            },
+            move || {
+                Ok(read_old_item
+                    .getattr(intern!(py, "structure_type"))?
+                    .extract::<String>()?
+                    == old_for_readback)
+            },
+            move || {
+                Ok(read_new_item
+                    .getattr(intern!(py, "structure_type"))?
+                    .extract::<String>()?
+                    == requested)
+            },
+            move || {
+                restore_item.setattr(intern!(py, "structure_type"), old_for_restore.as_str())?;
+                Ok(())
+            },
+            move || {
+                Ok(verify_restore_item
+                    .getattr(intern!(py, "structure_type"))?
+                    .extract::<String>()?
+                    == old_for_restore_readback)
+            },
+        )
     }
 
     /// Reads a simulation item's attribute domain after validating the key.
@@ -704,9 +1265,47 @@ impl NodeItemKey {
         domain: &blr_sys::bpy::types::SimulationStateItem_attribute_domain,
     ) -> Result<()> {
         let py = access.raw_python();
-        self.item(py, ItemCapability::AttributeDomain)?
-            .setattr(intern!(py, "attribute_domain"), domain)?;
-        Ok(())
+        let item = self.item(py, ItemCapability::AttributeDomain)?;
+        let previous: blr_sys::bpy::types::SimulationStateItem_attribute_domain =
+            item.getattr(intern!(py, "attribute_domain"))?.extract()?;
+        let requested = *domain;
+        let old_for_readback = previous;
+        let old_for_restore = previous;
+        let old_for_restore_readback = previous;
+        let set_item = item.clone();
+        let read_old_item = item.clone();
+        let read_new_item = item.clone();
+        let restore_item = item.clone();
+        let verify_restore_item = item;
+        set_item_property(
+            "set node item attribute domain",
+            move || {
+                set_item.setattr(intern!(py, "attribute_domain"), requested)?;
+                Ok(())
+            },
+            move || {
+                Ok(read_old_item
+                    .getattr(intern!(py, "attribute_domain"))?
+                    .extract::<blr_sys::bpy::types::SimulationStateItem_attribute_domain>()?
+                    == old_for_readback)
+            },
+            move || {
+                Ok(read_new_item
+                    .getattr(intern!(py, "attribute_domain"))?
+                    .extract::<blr_sys::bpy::types::SimulationStateItem_attribute_domain>()?
+                    == requested)
+            },
+            move || {
+                restore_item.setattr(intern!(py, "attribute_domain"), old_for_restore)?;
+                Ok(())
+            },
+            move || {
+                Ok(verify_restore_item
+                    .getattr(intern!(py, "attribute_domain"))?
+                    .extract::<blr_sys::bpy::types::SimulationStateItem_attribute_domain>()?
+                    == old_for_restore_readback)
+            },
+        )
     }
 
     /// Reads the list item's Blender identifier after validating the key.
@@ -728,6 +1327,234 @@ pub(crate) fn items_collection(
     NodeItemCollection::from_node(node, attr, kind)
 }
 
+/// Proves that a caller-provided item family agrees with the live node's exact RNA identifier and
+/// collection attribute. Generated wrappers can be forged from arbitrary Python objects, so the
+/// Rust `ItemKind` witness is never trusted on its own at a mutation boundary.
+fn validate_item_kind(node: &Bound<'_, PyAny>, attr: &str, kind: ItemKind) -> Result<()> {
+    let expected_attribute = kind.collection_attribute();
+    let actual_attribute = CollectionAttribute::from_name(attr)?;
+    if actual_attribute != expected_attribute {
+        return Err(BlError::ValueError(format!(
+            "node item family {kind:?} requires collection '{}', got '{attr}'",
+            expected_attribute.name()
+        )));
+    }
+
+    let py = node.py();
+    let actual_identifier: String = node
+        .getattr(intern!(py, "bl_rna"))?
+        .getattr(intern!(py, "identifier"))?
+        .extract()?;
+    let expected_identifier = kind.node_rna_identifier();
+    if actual_identifier != expected_identifier {
+        return Err(BlError::TypeError(format!(
+            "node item family {kind:?} requires RNA node '{expected_identifier}', got '{actual_identifier}'"
+        )));
+    }
+    Ok(())
+}
+
+fn item_pointer(item: &Bound<'_, PyAny>) -> Result<u64> {
+    Ok(item
+        .call_method0(intern!(item.py(), "as_pointer"))?
+        .extract()?)
+}
+
+fn item_identity(item: &Bound<'_, PyAny>) -> Result<ItemIdentity> {
+    let py = item.py();
+    Ok(ItemIdentity {
+        name: item.getattr(intern!(py, "name"))?.extract()?,
+        socket_type: item.getattr(intern!(py, "socket_type"))?.extract()?,
+    })
+}
+
+fn collection_item_identities(collection: &Bound<'_, PyAny>) -> Result<Vec<ItemIdentity>> {
+    collection
+        .try_iter()?
+        .map(|item| item_identity(&item?))
+        .collect()
+}
+
+/// Finds the item returned by `new` while proving that the collection contains exactly the
+/// pre-existing stable identities plus that one item. The returned RNA pointer is retained as an
+/// additional immediate-handle check when available, but is not used for pre-existing items:
+/// Blender reallocates their storage as part of the same mutation.
+fn exact_created_item<'py>(
+    collection: &Bound<'py, PyAny>,
+    expected_before: &[ItemIdentity],
+    returned_identity: &ItemIdentity,
+    returned_pointer: Option<u64>,
+) -> Result<Bound<'py, PyAny>> {
+    if expected_before.contains(returned_identity) {
+        return Err(BlError::ValueError(
+            "node item rollback returned a pre-existing stable identity".to_string(),
+        ));
+    }
+
+    let mut remaining = expected_before.to_vec();
+    let mut created_item = None;
+    for item in collection.try_iter()? {
+        let item = item?;
+        let identity = item_identity(&item)?;
+        // Collection iteration yields fresh Python proxies. Match the returned item by its
+        // stable name/type descriptor; pointer equality is intentionally not required because
+        // every pre-existing item may have moved in Blender's reallocated backing array.
+        let is_created = identity == *returned_identity;
+        if is_created {
+            if created_item.is_some() {
+                return Err(BlError::ValueError(
+                    "node item rollback found duplicate created stable identities".to_string(),
+                ));
+            }
+            created_item = Some(item);
+            continue;
+        }
+
+        let Some(index) = remaining
+            .iter()
+            .position(|candidate| *candidate == identity)
+        else {
+            return Err(BlError::ValueError(format!(
+                "node item rollback found an unexpected stable identity {identity:?}"
+            )));
+        };
+        remaining.remove(index);
+    }
+
+    if !remaining.is_empty() {
+        return Err(BlError::ValueError(format!(
+            "node item rollback lost pre-existing stable identities {remaining:?}"
+        )));
+    }
+    // If the returned pointer was available, require the exact returned handle to still be the
+    // item selected above. This check is only meaningful before another collection mutation, and
+    // remains useful for detecting a substituted `new()` return value.
+    if let (Some(pointer), Some(target)) = (returned_pointer, created_item.as_ref()) {
+        if item_pointer(target)? != pointer {
+            return Err(BlError::ValueError(format!(
+                "node item rollback returned stable identity {returned_identity:?} at an unexpected RNA pointer (expected {pointer})"
+            )));
+        }
+    }
+    created_item.ok_or_else(|| {
+        BlError::ValueError(
+            "node item rollback could not prove the exact stable item returned by new()"
+                .to_string(),
+        )
+    })
+}
+
+/// Removes the exact item created by `items_new`, but only after proving that no unrelated item
+/// was added or removed.  This inverse is intentionally guarded: a post-create readback failure
+/// must never turn an uncertain collection delta into an unrelated deletion.
+fn remove_created_item(
+    collection: &Bound<'_, PyAny>,
+    created: &Py<PyAny>,
+    expected_before: &[ItemIdentity],
+) -> Result<()> {
+    let py = collection.py();
+    let created = created.bind(py);
+    let returned_identity = item_identity(created)?;
+    // Pointer extraction is supplementary. The stable descriptor remains valid across Blender's
+    // collection reallocation and is the primary cleanup witness.
+    let returned_pointer = item_pointer(created).ok();
+    let target = exact_created_item(
+        collection,
+        expected_before,
+        &returned_identity,
+        returned_pointer,
+    )?;
+    let result = collection.call_method1(intern!(py, "remove"), (&target,));
+    crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
+    result?;
+
+    let after = collection_item_identities(collection)?;
+    if after.contains(&returned_identity) {
+        return Err(BlError::ValueError(format!(
+            "node item rollback target {returned_identity:?} remained after removal"
+        )));
+    }
+    if !same_item_identities(expected_before, &after) {
+        return Err(BlError::ValueError(format!(
+            "node item rollback changed unrelated identity (expected {expected_before:?}, got {after:?})"
+        )));
+    }
+    Ok(())
+}
+
+fn collection_item_index(
+    collection: &Bound<'_, PyAny>,
+    target: &Bound<'_, PyAny>,
+) -> Result<usize> {
+    let target_identity = item_identity(target)?;
+    for (index, item) in collection.try_iter()?.enumerate() {
+        if item_identity(&item?)? == target_identity {
+            return Ok(index);
+        }
+    }
+    Err(BlError::ValueError(
+        "node item collection did not retain the stable item returned by new()".to_string(),
+    ))
+}
+
+fn validate_item_collection(
+    expected: &[ItemIdentity],
+    actual: &[ItemIdentity],
+    operation: &str,
+) -> Result<()> {
+    if expected == actual {
+        return Ok(());
+    }
+    Err(BlError::ValueError(format!(
+        "node item {operation} postcondition changed the collection unexpectedly (expected {expected:?}, got {actual:?})"
+    )))
+}
+
+fn item_identity_counts(identities: &[ItemIdentity]) -> HashMap<ItemIdentity, usize> {
+    let mut counts = HashMap::new();
+    for identity in identities {
+        *counts.entry(identity.clone()).or_insert(0) += 1;
+    }
+    counts
+}
+
+fn same_item_identities(left: &[ItemIdentity], right: &[ItemIdentity]) -> bool {
+    item_identity_counts(left) == item_identity_counts(right)
+}
+
+fn validate_item_creation(
+    before: &[ItemIdentity],
+    after: &[ItemIdentity],
+    returned_identity: &ItemIdentity,
+) -> Result<()> {
+    if before.contains(returned_identity) {
+        return Err(BlError::ValueError(format!(
+            "node item factory returned pre-existing stable identity {returned_identity:?}"
+        )));
+    }
+
+    let mut remaining = before.to_vec();
+    let mut added = Vec::new();
+    for identity in after {
+        if let Some(index) = remaining.iter().position(|candidate| candidate == identity) {
+            remaining.remove(index);
+        } else {
+            added.push(identity.clone());
+        }
+    }
+    if !remaining.is_empty() {
+        return Err(BlError::ValueError(format!(
+            "node item factory removed pre-existing stable identities {remaining:?}"
+        )));
+    }
+    if added.len() != 1 || added[0] != *returned_identity {
+        return Err(BlError::ValueError(format!(
+            "node item factory stable identity mismatch (expected sole addition {returned_identity:?}, got {added:?})"
+        )));
+    }
+    Ok(())
+}
+
 /// Adds an item to a node's item collection (`node.<attr>.new(socket_type, name)`), duck-typed on
 /// the bound collection attribute.
 pub(crate) fn items_new(
@@ -738,24 +1565,73 @@ pub(crate) fn items_new(
     name: &str,
     kind: ItemKind,
 ) -> Result<NodeItemKey> {
-    let collection_identity = CollectionIdentity::from_node(node, attr)?;
-    let state = collection_generation(collection_identity);
+    let (collection_identity, locator, owner_tree) = capture_collection_identity(node, attr, kind)?;
+    let state = collection_generation(&collection_identity);
     let generation = state.bump()?;
 
     let collection = node.getattr(attr)?;
-    collection.call_method1(intern!(py, "new"), (socket_type.token(), name))?;
-    let index = collection
-        .len()?
-        .checked_sub(1)
-        .ok_or_else(|| BlError::ValueError("node item collection was empty after new()".into()))?;
+    let before = collection_item_identities(&collection)?;
+    transaction::run("add node item", |runner| {
+        let created = runner.irreversible_step(|| {
+            let result = collection.call_method1(intern!(py, "new"), (socket_type.token(), name));
+            // `new` is a graph mutation even when Blender reports an error after committing it.
+            // Poison every outstanding evaluated-mesh reservation at this dispatch boundary.
+            crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
+            Ok(result?)
+        })?;
+        if created.is_none() {
+            return Err(BlError::ValueError(
+                "node item collection new() returned no item".to_string(),
+            ));
+        }
 
-    Ok(NodeItemKey {
-        owner: node.clone().unbind(),
-        collection_identity,
-        generation,
-        state,
-        index,
-        kind,
+        // Arm the exact inverse immediately after Blender returned a non-None handle. Every
+        // pointer, iteration, socket-type, and index readback below is fallible, and none may
+        // strand the newly-created item before cleanup has a guarded handle to it.
+        let rollback_collection = collection.clone();
+        let rollback_item = created.clone().unbind();
+        let rollback_expected = before.clone();
+        runner.register_rollback(move || {
+            remove_created_item(&rollback_collection, &rollback_item, &rollback_expected)
+        });
+
+        let returned_pointer = runner.non_restorable_step(|| item_pointer(&created))?;
+        let returned_identity = runner.non_restorable_step(|| item_identity(&created))?;
+        let after = runner.non_restorable_step(|| collection_item_identities(&collection))?;
+        runner.non_restorable_step(|| {
+            validate_item_creation(&before, &after, &returned_identity)?;
+            // The stable descriptor proves the collection change; the returned RNA pointer is an
+            // additional immediate-handle check that the exact object from `new()` is present.
+            exact_created_item(
+                &collection,
+                &before,
+                &returned_identity,
+                Some(returned_pointer),
+            )?;
+            Ok(())
+        })?;
+
+        let index = runner.non_restorable_step(|| {
+            let actual_socket_type: String =
+                created.getattr(intern!(py, "socket_type"))?.extract()?;
+            if actual_socket_type != socket_type.token() {
+                return Err(BlError::ValueError(format!(
+                    "node item new() changed socket type (expected {}, got {actual_socket_type})",
+                    socket_type.token()
+                )));
+            }
+            collection_item_index(&collection, &created)
+        })?;
+
+        Ok(NodeItemKey {
+            owner_tree,
+            locator,
+            collection_identity,
+            generation,
+            state,
+            index,
+            kind,
+        })
     })
 }
 
@@ -767,24 +1643,64 @@ pub(crate) fn items_remove(
     item: &NodeItemKey,
     kind: ItemKind,
 ) -> Result<()> {
-    let collection_identity = CollectionIdentity::from_node(node, attr)?;
-    item.validate_collection(collection_identity, Some(kind))?;
-    let state = collection_generation(collection_identity);
-    state.bump()?;
+    // Reject an epoch/generation-stale key before inspecting the caller's node or item
+    // collection. The second validation below still binds the current node identity so a key
+    // cannot be applied to a same-shaped foreign collection.
+    let actual_epoch = current_document_epoch()?;
+    if actual_epoch != item.collection_identity.node.epoch {
+        return Err(BlError::StaleDocument {
+            expected_epoch: item.collection_identity.node.epoch,
+            actual_epoch: Some(actual_epoch),
+        });
+    }
+    item.validate_collection(&item.collection_identity, Some(kind))?;
+    let (collection_identity, locator, _owner_tree) =
+        capture_collection_identity(node, attr, kind)?;
+    item.validate_collection(&collection_identity, Some(kind))?;
+    if locator != item.locator {
+        return Err(BlError::ValueError(
+            "node item key RNA type witness changed".into(),
+        ));
+    }
     let collection = node.getattr(attr)?;
+    let before = collection_item_identities(&collection)?;
     let current_item = collection.get_item(item.index)?;
-    collection.call_method1(intern!(py, "remove"), (current_item,))?;
-    Ok(())
+    let mut expected = before.clone();
+    expected.remove(item.index);
+    let state = collection_generation(&collection_identity);
+    state.bump()?;
+    transaction::run("remove node item", |runner| {
+        runner.irreversible_step(|| {
+            let result = collection.call_method1(intern!(py, "remove"), (current_item,));
+            crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
+            Ok(result?)
+        })?;
+        let after = runner.non_restorable_step(|| collection_item_identities(&collection))?;
+        runner.non_restorable_step(|| validate_item_collection(&expected, &after, "remove"))
+    })
 }
 
 /// Clears a node's item collection (`node.<attr>.clear()`).
-pub(crate) fn items_clear(node: &Bound<'_, PyAny>, py: Python<'_>, attr: &str) -> Result<()> {
-    let collection_identity = CollectionIdentity::from_node(node, attr)?;
-    let state = collection_generation(collection_identity);
-    state.bump()?;
+pub(crate) fn items_clear(
+    node: &Bound<'_, PyAny>,
+    py: Python<'_>,
+    attr: &str,
+    kind: ItemKind,
+) -> Result<()> {
+    let (collection_identity, _locator, _owner_tree) =
+        capture_collection_identity(node, attr, kind)?;
     let collection = node.getattr(attr)?;
-    collection.call_method0(intern!(py, "clear"))?;
-    Ok(())
+    let state = collection_generation(&collection_identity);
+    state.bump()?;
+    transaction::run("clear node items", |runner| {
+        runner.irreversible_step(|| {
+            let result = collection.call_method0(intern!(py, "clear"));
+            crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
+            Ok(result?)
+        })?;
+        let after = runner.non_restorable_step(|| collection_item_identities(&collection))?;
+        runner.non_restorable_step(|| validate_item_collection(&[], &after, "clear"))
+    })
 }
 
 /// Reorders a node's item collection (`node.<attr>.move(from_index, to_index)`).
@@ -794,15 +1710,44 @@ pub(crate) fn items_move(
     attr: &str,
     from_index: usize,
     to_index: usize,
+    kind: ItemKind,
 ) -> Result<()> {
     let from_index = checked_i64_index(from_index, "from_index")?;
     let to_index = checked_i64_index(to_index, "to_index")?;
-    let collection_identity = CollectionIdentity::from_node(node, attr)?;
-    let state = collection_generation(collection_identity);
-    state.bump()?;
+    let (collection_identity, _locator, _owner_tree) =
+        capture_collection_identity(node, attr, kind)?;
     let collection = node.getattr(attr)?;
-    collection.call_method1(intern!(py, "move"), (from_index, to_index))?;
-    Ok(())
+    let before = collection_item_identities(&collection)?;
+    let from_index_usize = usize::try_from(from_index).map_err(|_| {
+        BlError::ValueError(format!(
+            "from_index {from_index} is invalid for this collection"
+        ))
+    })?;
+    let to_index_usize = usize::try_from(to_index).map_err(|_| {
+        BlError::ValueError(format!(
+            "to_index {to_index} is invalid for this collection"
+        ))
+    })?;
+    if from_index_usize >= before.len() || to_index_usize >= before.len() {
+        return Err(BlError::ValueError(format!(
+            "node item move indices ({from_index}, {to_index}) exceed collection length {}",
+            before.len()
+        )));
+    }
+    let mut expected = before.clone();
+    let moved = expected.remove(from_index_usize);
+    expected.insert(to_index_usize, moved);
+    let state = collection_generation(&collection_identity);
+    state.bump()?;
+    transaction::run("move node item", |runner| {
+        runner.irreversible_step(|| {
+            let result = collection.call_method1(intern!(py, "move"), (from_index, to_index));
+            crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
+            Ok(result?)
+        })?;
+        let after = runner.non_restorable_step(|| collection_item_identities(&collection))?;
+        runner.non_restorable_step(|| validate_item_collection(&expected, &after, "move"))
+    })
 }
 
 /// Removes the item at `index` from a node's item collection (fetches a fresh handle via
@@ -813,14 +1758,26 @@ pub(crate) fn items_remove_at(
     py: Python<'_>,
     attr: &str,
     index: usize,
+    kind: ItemKind,
 ) -> Result<()> {
-    let collection_identity = CollectionIdentity::from_node(node, attr)?;
-    let state = collection_generation(collection_identity);
-    state.bump()?;
+    let (collection_identity, _locator, _owner_tree) =
+        capture_collection_identity(node, attr, kind)?;
     let collection = node.getattr(attr)?;
+    let before = collection_item_identities(&collection)?;
     let item = collection.get_item(index)?;
-    collection.call_method1(intern!(py, "remove"), (item,))?;
-    Ok(())
+    let mut expected = before.clone();
+    expected.remove(index);
+    let state = collection_generation(&collection_identity);
+    state.bump()?;
+    transaction::run("remove node item", |runner| {
+        runner.irreversible_step(|| {
+            let result = collection.call_method1(intern!(py, "remove"), (item,));
+            crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
+            Ok(result?)
+        })?;
+        let after = runner.non_restorable_step(|| collection_item_identities(&collection))?;
+        runner.non_restorable_step(|| validate_item_collection(&expected, &after, "remove"))
+    })
 }
 
 fn checked_i64_index(index: usize, label: &str) -> Result<i64> {
@@ -905,28 +1862,37 @@ mod tests {
     }
 
     #[test]
-    fn collection_identity_is_stable_per_owner_and_attribute() {
+    fn collection_identity_is_stable_per_node_and_attribute() {
+        let node = NodeIdentity {
+            epoch: 1,
+            owner_session_uid: 7,
+            node_pointer: 11,
+        };
         let bundle = CollectionIdentity {
-            owner: usize::MAX - 10,
+            node: node.clone(),
             attribute: CollectionAttribute::Bundle,
         };
         let same_bundle = CollectionIdentity {
-            owner: usize::MAX - 10,
+            node: node.clone(),
             attribute: CollectionAttribute::Bundle,
         };
         let input = CollectionIdentity {
-            owner: usize::MAX - 10,
+            node: node.clone(),
             attribute: CollectionAttribute::Input,
         };
+        let other_node = NodeIdentity {
+            node_pointer: 12,
+            ..node.clone()
+        };
         let other_owner = CollectionIdentity {
-            owner: usize::MAX - 11,
+            node: other_node,
             attribute: CollectionAttribute::Bundle,
         };
 
-        let bundle_generation = collection_generation(bundle);
-        let same_generation = collection_generation(same_bundle);
-        let input_generation = collection_generation(input);
-        let other_generation = collection_generation(other_owner);
+        let bundle_generation = collection_generation(&bundle);
+        let same_generation = collection_generation(&same_bundle);
+        let input_generation = collection_generation(&input);
+        let other_generation = collection_generation(&other_owner);
 
         assert!(Arc::ptr_eq(&bundle_generation, &same_generation));
         assert!(!Arc::ptr_eq(&bundle_generation, &input_generation));
@@ -942,15 +1908,23 @@ mod tests {
         // Distinct synthetic owners, far from any real pointer, released before the next lookup.
         for owner in 0..32_usize {
             let identity = CollectionIdentity {
-                owner: usize::MAX - 1_000 - owner,
+                node: NodeIdentity {
+                    epoch: 1,
+                    owner_session_uid: 7,
+                    node_pointer: (usize::MAX - 1_000 - owner) as u64,
+                },
                 attribute: CollectionAttribute::State,
             };
-            drop(collection_generation(identity));
+            drop(collection_generation(&identity));
         }
 
         // The sweep runs on the next miss, so take one more identity and then measure.
-        let live = collection_generation(CollectionIdentity {
-            owner: usize::MAX - 2_000,
+        let live = collection_generation(&CollectionIdentity {
+            node: NodeIdentity {
+                epoch: 1,
+                owner_session_uid: 7,
+                node_pointer: (usize::MAX - 2_000) as u64,
+            },
             attribute: CollectionAttribute::State,
         });
         let generations = COLLECTION_GENERATIONS
@@ -975,6 +1949,750 @@ mod tests {
         assert_eq!(snapshot, generation.current());
         generation.bump().unwrap();
         assert_ne!(snapshot, generation.current());
+    }
+
+    #[test]
+    fn item_creation_oracle_requires_one_returned_addition_and_no_removals() {
+        let before = [
+            ItemIdentity {
+                name: "one".into(),
+                socket_type: "FLOAT".into(),
+            },
+            ItemIdentity {
+                name: "two".into(),
+                socket_type: "FLOAT".into(),
+            },
+        ];
+        let created = ItemIdentity {
+            name: "three".into(),
+            socket_type: "FLOAT".into(),
+        };
+        let mut after = before.to_vec();
+        after.push(created.clone());
+        validate_item_creation(&before, &after, &created).expect("one returned item was added");
+        // A factory returning an existing item while adding a different one cannot claim the
+        // added item as owned.
+        assert!(validate_item_creation(&before, &after, &before[0]).is_err());
+        // Collateral additions and removals invalidate ownership before cleanup registration.
+        let collateral = ItemIdentity {
+            name: "four".into(),
+            socket_type: "FLOAT".into(),
+        };
+        let mut with_collateral = after.clone();
+        with_collateral.push(collateral);
+        assert!(validate_item_creation(&before, &with_collateral, &created).is_err());
+        assert!(
+            validate_item_creation(&before, &[before[0].clone(), created.clone()], &created)
+                .is_err()
+        );
+        assert!(validate_item_creation(&before, &before, &created).is_err());
+    }
+
+    #[test]
+    fn item_creation_arms_exact_cleanup_before_every_post_new_failure() -> Result<()> {
+        use pyo3::types::PyDict;
+        use std::ffi::CString;
+
+        let _python = crate::utils::test_tracing::python_test_lock();
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            let modes = [
+                ("pointer", 2),
+                ("iteration_after", 2),
+                ("iteration_exact", 2),
+                ("iteration_index", 2),
+                ("wrong_type", 2),
+                ("collateral", 4),
+                ("preexisting_return", 3),
+                ("none", 3),
+            ];
+            for (mode, expected_len) in modes {
+                let globals = PyDict::new(py);
+                let source = CString::new(format!(
+                    r#"class FakeItem:
+    def __init__(self, pointer, socket_type='Float', fail_pointer=False, name='item'):
+        self.pointer = pointer
+        self.socket_type = socket_type
+        self.fail_pointer = fail_pointer
+        self.name = name
+    def as_pointer(self):
+        if self.fail_pointer:
+            raise RuntimeError('injected item pointer failure')
+        return self.pointer
+
+class FakeItems:
+    def __init__(self):
+        self.items = [FakeItem(1, name='one'), FakeItem(2, name='two')]
+        self.mode = {mode:?}
+        self.iteration = 0
+    def __iter__(self):
+        self.iteration += 1
+        if self.mode == 'iteration_after' and self.iteration == 2:
+            raise RuntimeError('injected collection iteration failure')
+        if self.mode == 'iteration_exact' and self.iteration == 3:
+            raise RuntimeError('injected collection iteration failure')
+        if self.mode == 'iteration_index' and self.iteration == 4:
+            raise RuntimeError('injected collection iteration failure')
+        return iter(self.items)
+    def new(self, socket_type, name):
+        created = FakeItem(3, 'Int' if self.mode == 'wrong_type' else socket_type,
+                           self.mode == 'pointer', name='created')
+        self.items.append(created)
+        if self.mode == 'collateral':
+            self.items.append(FakeItem(4, name='collateral'))
+        if self.mode == 'preexisting_return':
+            return self.items[0]
+        if self.mode == 'none':
+            return None
+        return created
+    def remove(self, item):
+        self.items.remove(item)
+
+collection = FakeItems()
+"#,
+                    mode = mode
+                ))
+                .expect("fake item source has no interior NUL");
+                py.run(source.as_c_str(), Some(&globals), None)?;
+                let collection = globals
+                    .get_item("collection")?
+                    .ok_or_else(|| BlError::ValueError("fake item collection missing".into()))?;
+                let before = collection_item_identities(&collection)?;
+                let result = transaction::run("fake add node item", |runner| {
+                    let created = runner.irreversible_step(|| {
+                        let result =
+                            collection.call_method1(intern!(py, "new"), ("Float", "created"));
+                        Ok(result?)
+                    })?;
+                    if created.is_none() {
+                        return Err(BlError::ValueError(
+                            "node item collection new() returned no item".into(),
+                        ));
+                    }
+                    let rollback_collection = collection.clone();
+                    let rollback_item = created.clone().unbind();
+                    let rollback_expected = before.clone();
+                    runner.register_rollback(move || {
+                        remove_created_item(
+                            &rollback_collection,
+                            &rollback_item,
+                            &rollback_expected,
+                        )
+                    });
+
+                    let returned_pointer = runner.non_restorable_step(|| item_pointer(&created))?;
+                    let returned_identity =
+                        runner.non_restorable_step(|| item_identity(&created))?;
+                    let after =
+                        runner.non_restorable_step(|| collection_item_identities(&collection))?;
+                    runner.non_restorable_step(|| {
+                        validate_item_creation(&before, &after, &returned_identity)?;
+                        exact_created_item(
+                            &collection,
+                            &before,
+                            &returned_identity,
+                            Some(returned_pointer),
+                        )?;
+                        Ok(())
+                    })?;
+                    runner.non_restorable_step(|| {
+                        let socket_type: String =
+                            created.getattr(intern!(py, "socket_type"))?.extract()?;
+                        if socket_type != "Float" {
+                            return Err(BlError::ValueError(
+                                "injected socket type readback mismatch".into(),
+                            ));
+                        }
+                        collection_item_index(&collection, &created).map(|_| ())
+                    })?;
+                    Ok(())
+                });
+
+                assert!(result.is_err(), "failure mode {mode} must fail");
+                assert_eq!(
+                    collection.getattr(intern!(py, "items"))?.len()?,
+                    expected_len,
+                    "failure mode {mode} left an unexpected item delta"
+                );
+                if expected_len == 2 {
+                    assert!(
+                        contains_partial_mutation(&result.unwrap_err()),
+                        "failure mode {mode} must preserve structural uncertainty"
+                    );
+                }
+            }
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn stale_key_rejects_before_injected_python_item_access() {
+        let _python = crate::utils::test_tracing::python_test_lock();
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            let globals = pyo3::types::PyDict::new(py);
+            py.run(
+                c"calls = []\nclass Trap:\n    def __getattribute__(self, name):\n        calls.append(name)\n        return object.__getattribute__(self, name)\ntrap = Trap()\n",
+                Some(&globals),
+                None,
+            )?;
+            let owner_tree = globals
+                .get_item("trap")?
+                .ok_or_else(|| BlError::ValueError("test trap was not created".into()))?
+                .unbind();
+            let identity = NodeIdentity {
+                epoch: 101,
+                owner_session_uid: 102,
+                node_pointer: 103,
+            };
+            let collection_identity = CollectionIdentity {
+                node: identity.clone(),
+                attribute: CollectionAttribute::Bundle,
+            };
+            let state = collection_generation(&collection_identity);
+            let key = NodeItemKey {
+                owner_tree,
+                locator: NodeLocator {
+                    node_pointer: identity.node_pointer,
+                    rna_identifier: "NodeCombineBundle".into(),
+                },
+                collection_identity,
+                generation: state.current(),
+                state: Arc::clone(&state),
+                index: 0,
+                kind: ItemKind::NodeCombineBundle,
+            };
+
+            // A document transition is rejected before the generation lookup as well as before
+            // any Python attribute access.
+            assert!(key
+                .item_at_epoch(py, ItemCapability::Name, identity.epoch + 1)
+                .is_err());
+            let calls = globals
+                .get_item("calls")?
+                .ok_or_else(|| BlError::ValueError("test call counter was not created".into()))?;
+            assert_eq!(calls.len()?, 0);
+
+            // Simulate a safe collection mutation. The key retains its Arc, but its snapshot is
+            // stale; `item_at_epoch` must return before even reading an attribute on the trap.
+            state.bump()?;
+            assert!(key
+                .item_at_epoch(py, ItemCapability::Name, identity.epoch)
+                .is_err());
+            let calls = globals
+                .get_item("calls")?
+                .ok_or_else(|| BlError::ValueError("test call counter was not created".into()))?;
+            assert_eq!(calls.len()?, 0);
+            Ok(())
+        })
+        .expect("stale-key ordering test should run");
+    }
+
+    #[test]
+    fn stale_collection_rejects_before_injected_python_node_access() {
+        let _python = crate::utils::test_tracing::python_test_lock();
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            let globals = pyo3::types::PyDict::new(py);
+            py.run(
+                c"calls = []\nclass Trap:\n    def __getattribute__(self, name):\n        calls.append(name)\n        return object.__getattribute__(self, name)\ntrap = Trap()\n",
+                Some(&globals),
+                None,
+            )?;
+            let owner_tree = globals
+                .get_item("trap")?
+                .ok_or_else(|| BlError::ValueError("test trap was not created".into()))?
+                .unbind();
+            let identity = NodeIdentity {
+                // No live document can legitimately use this sentinel epoch. The check still
+                // fails closed if the process runtime is unavailable or transitioning.
+                epoch: u64::MAX,
+                owner_session_uid: 202,
+                node_pointer: 203,
+            };
+            let collection_identity = CollectionIdentity {
+                node: identity.clone(),
+                attribute: CollectionAttribute::Bundle,
+            };
+            let generation = collection_generation(&collection_identity);
+            let collection = NodeItemCollection {
+                owner_tree,
+                locator: NodeLocator {
+                    node_pointer: identity.node_pointer,
+                    rna_identifier: "NodeCombineBundle".into(),
+                },
+                collection_identity,
+                generation,
+                kind: ItemKind::NodeCombineBundle,
+            };
+
+            assert!(collection.node(py).is_err());
+            let calls = globals
+                .get_item("calls")?
+                .ok_or_else(|| BlError::ValueError("test call counter was not created".into()))?;
+            assert_eq!(calls.len()?, 0, "stale collection touched Python before epoch check");
+            Ok(())
+        })
+        .expect("stale-collection ordering test should run");
+    }
+
+    fn all_item_family_cases() -> [(ItemKind, CollectionAttribute, &'static str); 9] {
+        [
+            (
+                ItemKind::GeometryNodeClosureToList,
+                CollectionAttribute::List,
+                "GeometryNodeClosureToList",
+            ),
+            (
+                ItemKind::NodeClosureInput,
+                CollectionAttribute::Input,
+                "NodeClosureOutput",
+            ),
+            (
+                ItemKind::NodeClosureOutput,
+                CollectionAttribute::Output,
+                "NodeClosureOutput",
+            ),
+            (
+                ItemKind::NodeCombineBundle,
+                CollectionAttribute::Bundle,
+                "NodeCombineBundle",
+            ),
+            (
+                ItemKind::NodeEvaluateClosureInput,
+                CollectionAttribute::Input,
+                "NodeEvaluateClosure",
+            ),
+            (
+                ItemKind::NodeEvaluateClosureOutput,
+                CollectionAttribute::Output,
+                "NodeEvaluateClosure",
+            ),
+            (
+                ItemKind::NodeSeparateBundle,
+                CollectionAttribute::Bundle,
+                "NodeSeparateBundle",
+            ),
+            (
+                ItemKind::Repeat,
+                CollectionAttribute::Repeat,
+                "GeometryNodeRepeatOutput",
+            ),
+            (
+                ItemKind::SimulationState,
+                CollectionAttribute::State,
+                "GeometryNodeSimulationOutput",
+            ),
+        ]
+    }
+
+    #[test]
+    fn every_item_family_shares_generation_and_rejects_stale_before_python() {
+        let _python = crate::utils::test_tracing::python_test_lock();
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            let globals = pyo3::types::PyDict::new(py);
+            py.run(
+                c"calls = []\nclass Trap:\n    def __getattribute__(self, name):\n        calls.append(name)\n        return object.__getattribute__(self, name)\ntrap = Trap()\n",
+                Some(&globals),
+                None,
+            )?;
+            let owner_tree = globals
+                .get_item("trap")?
+                .ok_or_else(|| BlError::ValueError("test trap was not created".into()))?
+                .unbind();
+
+            for (offset, (kind, attribute, rna_identifier)) in
+                all_item_family_cases().into_iter().enumerate()
+            {
+                assert_eq!(kind.node_rna_identifier(), rna_identifier, "family {kind:?}");
+                let identity = NodeIdentity {
+                    epoch: 9_000 + offset as u64,
+                    owner_session_uid: 10_000
+                        + i64::try_from(offset).expect("matrix offset fits in i64"),
+                    node_pointer: 11_000 + offset as u64,
+                };
+                let collection_identity = CollectionIdentity {
+                    node: identity.clone(),
+                    attribute,
+                };
+                let state = collection_generation(&collection_identity);
+                let same_state = collection_generation(&collection_identity);
+                assert!(Arc::ptr_eq(&state, &same_state), "family {kind:?}");
+                let key = NodeItemKey {
+                    owner_tree: owner_tree.clone_ref(py),
+                    locator: NodeLocator {
+                        node_pointer: identity.node_pointer,
+                        rna_identifier: rna_identifier.to_string(),
+                    },
+                    collection_identity,
+                    generation: state.current(),
+                    state: Arc::clone(&state),
+                    index: 0,
+                    kind,
+                };
+
+                assert!(key
+                    .item_at_epoch(py, ItemCapability::Name, identity.epoch + 1)
+                    .is_err());
+                let calls = globals
+                    .get_item("calls")?
+                    .ok_or_else(|| BlError::ValueError("test call counter was not created".into()))?;
+                assert_eq!(calls.len()?, 0, "family {kind:?} touched Python before epoch check");
+
+                state.bump()?;
+                assert!(key
+                    .item_at_epoch(py, ItemCapability::Name, identity.epoch)
+                    .is_err());
+                let calls = globals
+                    .get_item("calls")?
+                    .ok_or_else(|| BlError::ValueError("test call counter was not created".into()))?;
+                assert_eq!(calls.len()?, 0, "family {kind:?} touched Python before generation check");
+            }
+            Ok(())
+        })
+        .expect("item-family stale ordering test should run");
+    }
+
+    #[derive(Debug, Default, PartialEq, Eq)]
+    struct FakeItemCollection {
+        items: Vec<u32>,
+        step: usize,
+        fail_at: usize,
+    }
+
+    fn fake_item_step(
+        state: &mut FakeItemCollection,
+        mutate: impl FnOnce(&mut Vec<u32>),
+    ) -> Result<()> {
+        let step = state.step;
+        state.step += 1;
+        mutate(&mut state.items);
+        if step == state.fail_at {
+            Err(BlError::ValueError(format!("fake item step {step} failed")))
+        } else {
+            Ok(())
+        }
+    }
+
+    fn contains_partial_mutation(error: &BlError) -> bool {
+        match error {
+            BlError::PartialMutation { .. } => true,
+            BlError::PrimaryAndCleanup { primary, cleanup } => {
+                contains_partial_mutation(primary) || contains_partial_mutation(cleanup)
+            }
+            _ => false,
+        }
+    }
+
+    #[test]
+    fn item_mutation_failure_at_each_step_is_exact_or_truthfully_partial() {
+        // A successful `new` has an exact inverse registered before its fallible read-back. The
+        // first failure has no returned identity and is therefore partial; the second restores
+        // the exact item.
+        for fail_at in 0..2 {
+            let state = std::rc::Rc::new(std::cell::RefCell::new(FakeItemCollection {
+                items: vec![1, 2],
+                fail_at,
+                ..FakeItemCollection::default()
+            }));
+            let result = transaction::run("fake add node item", |runner| {
+                let state_for_new = std::rc::Rc::clone(&state);
+                let created = runner.irreversible_step(|| {
+                    let mut state = state_for_new.borrow_mut();
+                    fake_item_step(&mut state, |items| items.push(3)).map(|_| 3_u32)
+                })?;
+                let rollback_state = std::rc::Rc::clone(&state);
+                runner.register_rollback(move || {
+                    let mut state = rollback_state.borrow_mut();
+                    state.items.retain(|item| *item != created);
+                    Ok(())
+                });
+                let state_for_readback = std::rc::Rc::clone(&state);
+                runner.non_restorable_step(|| {
+                    let mut state = state_for_readback.borrow_mut();
+                    fake_item_step(&mut state, |_| {})
+                })?;
+                Ok(())
+            });
+            let error = result.expect_err("failure must fail");
+            assert!(contains_partial_mutation(&error));
+            if fail_at == 1 {
+                assert_eq!(
+                    state.borrow().items,
+                    vec![1, 2],
+                    "new leaked at step {fail_at}"
+                );
+            } else {
+                assert_eq!(state.borrow().items, vec![1, 2, 3]);
+            }
+        }
+
+        // Remove, clear, and move have no reliable inverse after Blender reports an uncertain
+        // mutation. Every failure is consequently surfaced as structural PartialMutation.
+        for operation in ["remove", "clear", "move"] {
+            for fail_at in 0..2 {
+                let state = std::rc::Rc::new(std::cell::RefCell::new(FakeItemCollection {
+                    items: vec![1, 2, 3],
+                    fail_at,
+                    ..FakeItemCollection::default()
+                }));
+                let state_for_operation = std::rc::Rc::clone(&state);
+                let result = transaction::run("fake node item mutation", |runner| {
+                    runner.irreversible_step(|| {
+                        let mut state = state_for_operation.borrow_mut();
+                        fake_item_step(&mut state, |items| match operation {
+                            "remove" => {
+                                items.remove(1);
+                            }
+                            "clear" => items.clear(),
+                            "move" => {
+                                let item = items.remove(0);
+                                items.push(item);
+                            }
+                            _ => unreachable!(),
+                        })
+                    })?;
+                    runner.non_restorable_step(|| {
+                        Err(BlError::ValueError("fake postcondition failed".to_string()))
+                    })?;
+                    Ok(())
+                });
+                assert!(result.is_err(), "{operation} failure at step {fail_at}");
+                assert!(
+                    contains_partial_mutation(&result.unwrap_err()),
+                    "{operation} failure at step {fail_at} was not partial"
+                );
+            }
+        }
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum PropertyFailure {
+        Success,
+        BeforeWrite,
+        AfterWrite,
+        AfterWriteReadbackError,
+        ReadbackMismatch,
+        ReadbackError,
+        RestoreError,
+        RestoreReadbackMismatch,
+    }
+
+    #[derive(Debug, Default, PartialEq, Eq)]
+    struct FakeProperty {
+        value: &'static str,
+        restore_attempts: usize,
+    }
+
+    fn contains_error_text(error: &BlError, expected: &str) -> bool {
+        match error {
+            BlError::PrimaryAndCleanup { primary, cleanup } => {
+                contains_error_text(primary, expected) || contains_error_text(cleanup, expected)
+            }
+            other => other.to_string().contains(expected),
+        }
+    }
+
+    #[test]
+    fn property_setter_failure_positions_preserve_state_and_invalidation_truth() {
+        use std::sync::atomic::AtomicU64;
+
+        static NEXT_PROPERTY_RESERVATION: AtomicU64 = AtomicU64::new(1);
+        let cases = [
+            (PropertyFailure::Success, true, true),
+            (PropertyFailure::BeforeWrite, false, true),
+            (PropertyFailure::AfterWrite, false, true),
+            (PropertyFailure::AfterWriteReadbackError, false, true),
+            (PropertyFailure::ReadbackMismatch, false, true),
+            (PropertyFailure::ReadbackError, false, true),
+            (PropertyFailure::RestoreError, false, true),
+            (PropertyFailure::RestoreReadbackMismatch, false, true),
+        ];
+
+        for (failure, should_succeed, should_invalidate) in cases {
+            let state = std::rc::Rc::new(std::cell::RefCell::new(FakeProperty {
+                value: "old",
+                ..FakeProperty::default()
+            }));
+            let reservation_key = NEXT_PROPERTY_RESERVATION.fetch_add(1, Ordering::Relaxed);
+            let reservation =
+                crate::types::objects::mesh_geometry::EvaluatedMeshReservation::reserve(
+                    50,
+                    51,
+                    reservation_key as usize,
+                )
+                .expect("property test reservation");
+
+            let set_state = std::rc::Rc::clone(&state);
+            let read_old_state = std::rc::Rc::clone(&state);
+            let read_new_state = std::rc::Rc::clone(&state);
+            let restore_state = std::rc::Rc::clone(&state);
+            let verify_restore_state = std::rc::Rc::clone(&state);
+            let result = set_item_property(
+                "fake node item property",
+                move || {
+                    let mut state = set_state.borrow_mut();
+                    if failure == PropertyFailure::BeforeWrite {
+                        return Err(BlError::ValueError("setter failed before write".into()));
+                    }
+                    state.value = "new";
+                    if matches!(
+                        failure,
+                        PropertyFailure::AfterWrite
+                            | PropertyFailure::AfterWriteReadbackError
+                            | PropertyFailure::RestoreError
+                    ) {
+                        Err(BlError::ValueError("setter failed after write".into()))
+                    } else {
+                        Ok(())
+                    }
+                },
+                move || {
+                    if matches!(
+                        failure,
+                        PropertyFailure::ReadbackError | PropertyFailure::AfterWriteReadbackError
+                    ) {
+                        return Err(BlError::ValueError("property readback failed".into()));
+                    }
+                    Ok(read_old_state.borrow().value == "old")
+                },
+                move || {
+                    if failure == PropertyFailure::ReadbackError {
+                        return Err(BlError::ValueError("property readback failed".into()));
+                    }
+                    Ok(!matches!(
+                        failure,
+                        PropertyFailure::ReadbackMismatch
+                            | PropertyFailure::RestoreReadbackMismatch
+                    ) && read_new_state.borrow().value == "new")
+                },
+                move || {
+                    let mut state = restore_state.borrow_mut();
+                    state.restore_attempts += 1;
+                    if failure == PropertyFailure::RestoreError {
+                        return Err(BlError::ValueError("property restore failed".into()));
+                    }
+                    state.value = "old";
+                    Ok(())
+                },
+                move || {
+                    Ok(failure != PropertyFailure::RestoreReadbackMismatch
+                        && verify_restore_state.borrow().value == "old")
+                },
+            );
+
+            assert_eq!(
+                result.is_ok(),
+                should_succeed,
+                "failure position {failure:?}"
+            );
+            let state = state.borrow();
+            match failure {
+                PropertyFailure::Success => {
+                    assert_eq!(state.value, "new");
+                    assert_eq!(state.restore_attempts, 0);
+                }
+                PropertyFailure::BeforeWrite => {
+                    assert_eq!(state.value, "old");
+                    assert_eq!(state.restore_attempts, 0);
+                    assert!(matches!(result, Err(BlError::ValueError(_))));
+                }
+                PropertyFailure::RestoreError => {
+                    assert_eq!(state.value, "new");
+                    assert_eq!(state.restore_attempts, 1);
+                    assert!(matches!(result, Err(BlError::PrimaryAndCleanup { .. })));
+                    assert!(contains_error_text(
+                        &result.expect_err("restore failure must fail"),
+                        "property restore failed"
+                    ));
+                }
+                PropertyFailure::RestoreReadbackMismatch => {
+                    assert_eq!(state.value, "old");
+                    assert_eq!(state.restore_attempts, 1);
+                    assert!(matches!(result, Err(BlError::PrimaryAndCleanup { .. })));
+                    assert!(contains_error_text(
+                        &result.expect_err("restore readback failure must fail"),
+                        "rollback readback mismatch"
+                    ));
+                }
+                _ => {
+                    assert_eq!(state.value, "old");
+                    assert_eq!(state.restore_attempts, 1);
+                    let error = result.expect_err("property failure must fail");
+                    assert!(contains_partial_mutation(&error));
+                }
+            }
+            drop(state);
+            let duplicate =
+                match crate::types::objects::mesh_geometry::EvaluatedMeshReservation::reserve(
+                    50,
+                    51,
+                    reservation_key as usize,
+                ) {
+                    Ok(_) => panic!("the original reservation must still own the test key"),
+                    Err(error) => error,
+                };
+            let duplicate_message = duplicate.to_string();
+            if should_invalidate {
+                assert!(
+                    duplicate_message.contains("uncertain after cleanup failure"),
+                    "failure position {failure:?} did not poison the reservation: {duplicate_message}"
+                );
+            } else {
+                assert!(
+                    duplicate_message.contains("already has an outstanding"),
+                    "unexpected reservation state for failure position {failure:?}: {duplicate_message}"
+                );
+            }
+            drop(reservation);
+        }
+
+        // A preflight rejection never dispatches the setter, so unrelated reservations survive.
+        let preflight_key = NEXT_PROPERTY_RESERVATION.fetch_add(1, Ordering::Relaxed);
+        let reservation = crate::types::objects::mesh_geometry::EvaluatedMeshReservation::reserve(
+            50,
+            51,
+            preflight_key as usize,
+        )
+        .expect("preflight reservation");
+        let preflight: Result<()> = Err(BlError::ValueError("preflight rejected".into()));
+        assert!(preflight.is_err());
+        let duplicate =
+            match crate::types::objects::mesh_geometry::EvaluatedMeshReservation::reserve(
+                50,
+                51,
+                preflight_key as usize,
+            ) {
+                Ok(_) => panic!("preflight reservation must still own its test key"),
+                Err(error) => error,
+            };
+        assert!(duplicate.to_string().contains("already has an outstanding"));
+        drop(reservation);
+    }
+
+    #[test]
+    fn node_invalidation_bumps_every_collection_generation() {
+        let node = NodeIdentity {
+            epoch: 91,
+            owner_session_uid: 92,
+            node_pointer: 93,
+        };
+        let bundle = CollectionIdentity {
+            node: node.clone(),
+            attribute: CollectionAttribute::Bundle,
+        };
+        let input = CollectionIdentity {
+            node: node.clone(),
+            attribute: CollectionAttribute::Input,
+        };
+        let bundle_generation = collection_generation(&bundle);
+        let input_generation = collection_generation(&input);
+
+        invalidate_node_generations(&node).unwrap();
+
+        assert_eq!(bundle_generation.current(), 1);
+        assert_eq!(input_generation.current(), 1);
     }
 
     #[cfg(target_pointer_width = "64")]

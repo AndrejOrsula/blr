@@ -1,31 +1,117 @@
 #!/usr/bin/env bash
 #
 # Join (docker exec into) a running repository container.
-# Usage: join.bash [CONTAINER_NAME_SUFFIX] [CMD...]
+# Usage: join.bash [--trusted-local-confirm I_UNDERSTAND] [CONTAINER_NAME_SUFFIX] [CMD...]
 #
 # Caller arguments are forwarded with their boundaries preserved verbatim (quoted
 # arrays; no re-splitting or glob reinterpretation).
-# Env: DOCKER_EXEC_OPTS overrides the whitespace-separated exec flags;
+# Env: DOCKER_EXEC_OPTS overrides the whitespace-separated exec flags. Any override is
+# trusted-local capability and requires confirmation; `-u`/`--user` forms are rejected.
 #      BLR_WRAPPER_DRY_RUN=true prints the assembled `docker exec` argv (one argument
 #      per line) and exits without executing it or requiring a running container.
-set -e
+set -euo pipefail
+
+die() {
+    echo "ERROR: $*" >&2
+    exit 2
+}
+
+reject_control_chars() {
+    local name="$1"
+    local value="$2"
+    [[ "$value" != *[[:cntrl:]]* ]] || die "$name must not contain control characters"
+}
+
+DRY_RUN="${BLR_WRAPPER_DRY_RUN:-false}"
+TRUSTED_LOCAL="${BLR_TRUSTED_LOCAL:-false}"
+case "$DRY_RUN" in
+    true | TRUE | false | FALSE) ;;
+    *) die 'BLR_WRAPPER_DRY_RUN must be true or false' ;;
+esac
+case "$TRUSTED_LOCAL" in
+    true | TRUE | false | FALSE) ;;
+    *) die 'BLR_TRUSTED_LOCAL must be true or false' ;;
+esac
 
 ## Configuration
 # Default repository name (used if inferred name cannot be determined)
 DEFAULT_REPOSITORY_NAME="blr"
 # Flags for executing a command inside the container (a deliberately whitespace-separated
 # string; it is split into single-flag arguments below without glob reinterpretation)
-DOCKER_EXEC_OPTS="${DOCKER_EXEC_OPTS:-
-    --interactive
-    --tty
-}"
+if [[ -v DOCKER_EXEC_OPTS ]]; then
+    DOCKER_EXEC_OPTS_WAS_SET=true
+    reject_control_chars DOCKER_EXEC_OPTS "$DOCKER_EXEC_OPTS"
+else
+    DOCKER_EXEC_OPTS_WAS_SET=false
+    DOCKER_EXEC_OPTS=$'\n    --interactive\n    --tty\n'
+fi
 # Default command to execute inside the container
 DEFAULT_CMD="bash"
 
+## A confirmation is accepted only from this invocation's argument or a fresh TTY
+## prompt. An exported environment token is intentionally rejected.
+TRUSTED_LOCAL_CONFIRM_ARGUMENT=""
+while (( $# > 0 )); do
+    case "$1" in
+        --trusted-local-confirm)
+            (( $# >= 2 )) || die 'missing value for --trusted-local-confirm'
+            TRUSTED_LOCAL_CONFIRM_ARGUMENT="$2"
+            shift 2
+            ;;
+        --trusted-local-confirm=*)
+            TRUSTED_LOCAL_CONFIRM_ARGUMENT="${1#*=}"
+            shift
+            ;;
+        --)
+            shift
+            break
+            ;;
+        *)
+            break
+            ;;
+    esac
+done
+reject_control_chars BLR_TRUSTED_LOCAL_CONFIRM_ARGUMENT "$TRUSTED_LOCAL_CONFIRM_ARGUMENT"
+
+## Split and validate the caller override before any container lookup. Docker's exec
+## `--user` option is never permitted, even in trusted-local mode; custom options as a
+## whole remain an explicit trusted-local capability for future Docker flags.
+DOCKER_EXEC_OPT_ARGS=()
+read -r -a DOCKER_EXEC_OPT_ARGS <<<"${DOCKER_EXEC_OPTS//$'\n'/ }"
+for option in "${DOCKER_EXEC_OPT_ARGS[@]}"; do
+    case "$option" in
+        -u | -u* | --user | --user=*)
+            die 'DOCKER_EXEC_OPTS must not contain -u or --user; container identity is fixed by the image'
+            ;;
+    esac
+done
+if [[ "$DOCKER_EXEC_OPTS_WAS_SET" == true ]]; then
+    printf '%s\n' \
+        'WARNING: DOCKER_EXEC_OPTS requests trusted-local Docker exec capability.' \
+        'WARNING: arbitrary exec options can expand access to the running container.' >&2
+    [[ "$TRUSTED_LOCAL" == true || "$TRUSTED_LOCAL" == TRUE ]] ||
+        die 'set BLR_TRUSTED_LOCAL=true to request custom Docker exec options'
+    if [[ -n "${BLR_TRUSTED_LOCAL_CONFIRM+x}" ]]; then
+        die 'exported trusted-local confirmation is not accepted; use --trusted-local-confirm I_UNDERSTAND for this command only'
+    elif [[ -n "$TRUSTED_LOCAL_CONFIRM_ARGUMENT" ]]; then
+        [[ "$TRUSTED_LOCAL_CONFIRM_ARGUMENT" == I_UNDERSTAND ]] ||
+            die '--trusted-local-confirm must equal I_UNDERSTAND'
+        echo 'INFO: trusted-local confirmation accepted.' >&2
+    elif [[ -t 0 && -t 1 && -r /dev/tty ]]; then
+        printf '%s' 'Type I_UNDERSTAND as confirmation: ' >&2
+        read -r BLR_INTERACTIVE_CONFIRMATION </dev/tty
+        [[ "$BLR_INTERACTIVE_CONFIRMATION" == I_UNDERSTAND ]] ||
+            die 'trusted-local confirmation did not match I_UNDERSTAND'
+        echo 'INFO: trusted-local confirmation accepted.' >&2
+    else
+        die 'trusted-local confirmation required: use --trusted-local-confirm I_UNDERSTAND'
+    fi
+fi
+
 ## If the current user is not in the docker group, all docker commands will be run as root
 WITH_SUDO=()
-if ! grep -qi /etc/group -e "docker.*${USER}"; then
-    echo "INFO: The current user ${USER} is not detected in the docker group. All docker commands will be run as root."
+if ! id -nG 2>/dev/null | tr ' ' '\n' | grep -Fxq docker; then
+    echo "INFO: The current user $(id -un) is not detected in the docker group. All Docker commands will be run as root."
     WITH_SUDO=(sudo)
 fi
 
@@ -37,6 +123,9 @@ if [[ -f "${REPOSITORY_DIR}/Dockerfile" ]]; then
 else
     CONTAINER_NAME="${DEFAULT_REPOSITORY_NAME}"
 fi
+[[ "${CONTAINER_NAME}" =~ ^[[:alnum:]][[:alnum:]_.-]*$ ]] ||
+    die 'CONTAINER_NAME contains unsupported characters'
+CONTAINER_NAME_SUFFIX=""
 
 ## Parse CMD if provided
 CMD=()
@@ -56,17 +145,37 @@ else
     CMD=("${DEFAULT_CMD}")
 fi
 
-if [[ "${BLR_WRAPPER_DRY_RUN,,}" = true ]]; then
+if [[ "${DRY_RUN,,}" = true ]]; then
     ## Dry-run resolves the container name statically (base name + optional suffix)
     ## without querying the Docker daemon
-    if [ "${CONTAINER_NAME_SUFFIX:-}" = "0" ]; then
+    if [ "${CONTAINER_NAME_SUFFIX}" = "0" ]; then
         CONTAINER_NAME_SUFFIX=""
     fi
-    CONTAINER_NAME="${CONTAINER_NAME}${CONTAINER_NAME_SUFFIX:-}"
+    CONTAINER_NAME="${CONTAINER_NAME}${CONTAINER_NAME_SUFFIX}"
 else
-    ## Verify that the container is active
-    RUNNING_CONTAINERS=$("${WITH_SUDO[@]}" docker container list --format "{{.Names}}" | grep -i "${CONTAINER_NAME}" || :)
-    RUNNING_CONTAINERS_COUNT=$(echo "${RUNNING_CONTAINERS}" | wc -w)
+    ## Verify that the container is active. Keep only the exact, case-sensitive
+    ## base name and its numeric suffix forms; daemon output is untrusted data
+    ## and never enters a regular-expression filter or an unvalidated exec target.
+    RUNNING_CONTAINERS=$("${WITH_SUDO[@]}" docker container list --format "{{.Names}}" || :)
+    MATCHING_CONTAINERS=()
+    while IFS= read -r candidate; do
+        [[ -n "${candidate}" ]] || continue
+        [[ "${candidate}" =~ ^[[:alnum:]][[:alnum:]_.-]*$ ]] || continue
+        if [[ "${candidate}" == "${CONTAINER_NAME}" ]]; then
+            MATCHING_CONTAINERS+=("${candidate}")
+        elif [[ "${candidate}" == "${CONTAINER_NAME}"* ]]; then
+            candidate_suffix="${candidate:${#CONTAINER_NAME}}"
+            if [[ -n "${candidate_suffix}" && "${candidate_suffix}" != *[!0-9]* ]]; then
+                MATCHING_CONTAINERS+=("${candidate}")
+            fi
+        fi
+    done <<<"${RUNNING_CONTAINERS}"
+    if ((${#MATCHING_CONTAINERS[@]} > 0)); then
+        RUNNING_CONTAINERS="$(printf '%s\n' "${MATCHING_CONTAINERS[@]}")"
+    else
+        RUNNING_CONTAINERS=""
+    fi
+    RUNNING_CONTAINERS_COUNT=$(printf '%s\n' "${RUNNING_CONTAINERS}" | wc -w)
     if [ "${RUNNING_CONTAINERS_COUNT}" -eq "0" ]; then
         echo >&2 -e "\033[1;31mERROR: There are no active containers with the name \"${CONTAINER_NAME}\". Start the container first before attempting to join it.\033[0m"
         exit 1
@@ -88,12 +197,14 @@ else
             CONTAINER_NAME_SUFFIX=""
         fi
         # Make sure that the container with the specified suffix is active
-        if ! echo "${RUNNING_CONTAINERS}" | grep -qi "${CONTAINER_NAME}${CONTAINER_NAME_SUFFIX}"; then
+        requested_container="${CONTAINER_NAME}${CONTAINER_NAME_SUFFIX}"
+        matched_container="$(printf '%s\n' "${RUNNING_CONTAINERS}" | grep -Fx -- "${requested_container}" | head -n1 || :)"
+        if [[ -z "${matched_container}" ]]; then
             echo >&2 -e "\033[1;31mERROR: Invalid argument \"${CONTAINER_NAME_SUFFIX}\" — there is no active container with the name \"${CONTAINER_NAME}${CONTAINER_NAME_SUFFIX}\".\033[0m"
             print_running_containers_and_usage
             exit 2
         fi
-        CONTAINER_NAME="${CONTAINER_NAME}${CONTAINER_NAME_SUFFIX}"
+        CONTAINER_NAME="${matched_container}"
     else
         # Otherwise, check if there is only one active container with the specified name
         if [ "${RUNNING_CONTAINERS_COUNT}" -gt "1" ]; then
@@ -107,9 +218,6 @@ else
     fi
 fi
 
-## Split the exec options into single-flag arguments
-read -r -a DOCKER_EXEC_OPT_ARGS <<<"${DOCKER_EXEC_OPTS//$'\n'/ }"
-
 ## Execute command inside the container
 DOCKER_EXEC_CMD=(
     "${WITH_SUDO[@]}"
@@ -120,7 +228,7 @@ DOCKER_EXEC_CMD=(
 )
 echo -e "\033[1;90m${DOCKER_EXEC_CMD[*]}\033[0m"
 # Dry-run (regression-probe seam): print the exact argv, one element per line, and exit
-if [[ "${BLR_WRAPPER_DRY_RUN,,}" = true ]]; then
+if [[ "${DRY_RUN,,}" = true ]]; then
     printf "%s\n" "${DOCKER_EXEC_CMD[@]}"
     exit 0
 fi

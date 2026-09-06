@@ -14,6 +14,10 @@ mod tests {
     use blr::CompositorNodeTree;
     use pyo3::{intern, prelude::*};
 
+    fn rna_pointer(py: Python<'_>, value: &Bound<'_, PyAny>) -> BlResult<usize> {
+        Ok(value.call_method0(intern!(py, "as_pointer"))?.extract()?)
+    }
+
     #[test]
     #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
     fn compositor_build_assign_and_texture_smoke() -> BlResult<()> {
@@ -33,9 +37,24 @@ mod tests {
                 scene.compositor(access)?.is_none(),
                 "fresh scene has no compositor group"
             );
+            let node_groups = py
+                .import(intern!(py, "bpy"))?
+                .getattr(intern!(py, "data"))?
+                .getattr(intern!(py, "node_groups"))?;
+            let initial_node_group_count = node_groups.len()?;
 
             // ensure_compositor creates and assigns a CompositorNodeTree.
             let comp = scene.ensure_compositor(access, "Comp")?;
+            assert_eq!(node_groups.len()?, initial_node_group_count + 1);
+            let comp_pointer = rna_pointer(py, comp.bind(py).as_any())?;
+            let assigned_pointer = rna_pointer(
+                py,
+                scene
+                    .bind(py)
+                    .getattr(intern!(py, "compositing_node_group"))?
+                    .as_any(),
+            )?;
+            assert_eq!(assigned_pointer, comp_pointer);
             // Build RLayers -> Blur (+ a NodeGroupOutput) through the node core.
             let rlayers = comp.add_node::<CompositorNodeRLayers>(access)?;
             let blur = comp.add_node::<CompositorNodeBlur>(access)?;
@@ -55,6 +74,8 @@ mod tests {
 
             // ensure_compositor is idempotent (returns the existing group, does not replace it).
             let again = scene.ensure_compositor(access, "Other")?;
+            assert_eq!(node_groups.len()?, initial_node_group_count + 1);
+            assert_eq!(rna_pointer(py, again.bind(py).as_any())?, comp_pointer);
             let again_name: String = again.bind(py).getattr(intern!(py, "name"))?.extract()?;
             assert_eq!(
                 again_name, "Comp",

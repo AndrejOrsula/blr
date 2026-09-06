@@ -1,57 +1,138 @@
-# syntax=docker/dockerfile:1
+# syntax=docker/dockerfile:1@sha256:ecfaec9ed6d810b56388c508f4121597bfbba70d41a6dfeee4d8cad5f295fc32
+# check=skip=FromPlatformFlagConstDisallowed
+# Blender's linux_x64 library is amd64-only; keep the explicit platform pin.
 
 ### Stage 1: build the Blender 5.2 `bpy` Python module from source.
 # Compile the module from the same pinned source tag as the RNA schema, independent of
 # external wheel availability. The toolchain (Ubuntu 24.04 + gcc-14 + Blender's
 # authoritative Debian build-dep list) mirrors the proven
 # `crates/blr_sys/tools/Dockerfile.blr` recipe.
-FROM ubuntu:24.04 AS bpy-build
+# hadolint ignore=DL3029
+FROM --platform=linux/amd64 ubuntu:24.04@sha256:33ceb71981b602c1a7443a53469e4dba065f7503eab3078a2d7a57a2ab987517 AS bpy-build
 ENV DEBIAN_FRONTEND=noninteractive
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
-RUN apt-get update && apt-get install -y --no-install-recommends \
-      gcc-14 g++-14 \
-      build-essential cmake ninja-build make git git-lfs python3 ca-certificates \
-      libx11-dev libxxf86vm-dev libxcursor-dev libxi-dev libxrandr-dev \
-      libxinerama-dev libxkbcommon-dev libwayland-dev libdecor-0-dev \
-      wayland-protocols libdbus-1-dev libgl-dev libegl-dev \
-      libsm6 libice6 \
+# The pinned Ubuntu base has no CA bundle. Bootstrap only the pinned CA package from Ubuntu's
+# signed HTTP archives, then use the fixed HTTPS snapshot for every remaining package fetch.
+RUN set -eux; \
+    test "$(dpkg --print-architecture)" = amd64; \
+    rm -f /etc/apt/sources.list /etc/apt/sources.list.d/*.sources; \
+    printf '%s\n' \
+      'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] http://archive.ubuntu.com/ubuntu noble main restricted universe multiverse' \
+      'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] http://archive.ubuntu.com/ubuntu noble-updates main restricted universe multiverse' \
+      'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] http://security.ubuntu.com/ubuntu noble-security main restricted universe multiverse' \
+      > /etc/apt/sources.list.d/blr-ubuntu-ca-bootstrap.list \
+    && apt-get update -o Acquire::AllowInsecureRepositories=false \
+      -o Acquire::AllowDowngradeToInsecureRepositories=false \
+    && apt-get install -y --no-install-recommends \
+      ca-certificates=20260601~24.04.1 \
+    && update-ca-certificates \
+    && rm -f /etc/apt/sources.list.d/blr-ubuntu-ca-bootstrap.list \
+    && printf '%s\n' \
+      'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/20260810T000000Z noble main restricted universe multiverse' \
+      'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/20260810T000000Z noble-updates main restricted universe multiverse' \
+      'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/20260810T000000Z noble-security main restricted universe multiverse' \
+      > /etc/apt/sources.list.d/blr-ubuntu-snapshot.list \
+    && apt-get update -o Acquire::AllowInsecureRepositories=false \
+      -o Acquire::AllowDowngradeToInsecureRepositories=false \
+    && apt-get install -y --no-install-recommends \
+      gcc-14=14.2.0-4ubuntu2~24.04.1 g++-14=14.2.0-4ubuntu2~24.04.1 \
+      build-essential=12.10ubuntu1 cmake=3.28.3-1build7 ninja-build=1.11.1-2 \
+      make=4.3-4.1build2 git=1:2.43.0-1ubuntu7.3 git-lfs=3.4.1-1ubuntu0.4 \
+      python3=3.12.3-0ubuntu2.1 ca-certificates=20260601~24.04.1 \
+      libx11-dev=2:1.8.7-1build1 libxxf86vm-dev=1:1.1.4-1build4 \
+      libxcursor-dev=1:1.2.1-1build1 libxi-dev=2:1.8.1-1build1 \
+      libxrandr-dev=2:1.5.2-2build1 libxinerama-dev=2:1.1.4-3build1 \
+      libxkbcommon-dev=1.6.0-1build1 libwayland-dev=1.22.0-2.1build1 \
+      libdecor-0-dev=0.2.2-1build2 wayland-protocols=1.45-1~ubuntu0.24.04.2 \
+      libdbus-1-dev=1.14.10-4ubuntu4.1 libgl-dev=1.7.0-1build1 \
+      libegl-dev=1.7.0-1build1 libsm6=2:1.2.3-1build3 libice6=2:1.0.10-1build3 \
+    && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 ENV CC=gcc-14 CXX=g++-14
 
 # Pin the Blender source to the tag matching the RNA schema `blr_sys` is generated from
 # (`crates/blr_sys/schema/rna_5_2.json`).
-ARG BLENDER_TAG="v5.2.0"
+# Blender source and its post-update linux_x64 library are pinned by commit below.
 WORKDIR /src
-RUN git clone --depth 1 --branch "${BLENDER_TAG}" https://projects.blender.org/blender/blender.git
+RUN git clone --depth 1 --branch v5.2.0 https://projects.blender.org/blender/blender.git
 WORKDIR /src/blender
+RUN test "$(git rev-parse HEAD)" = "fbe6228777e7d9afefcd61a413844e790ae75db7"
 # `make update` fetches the precompiled library bundle (which includes Blender's own
 # CPython 3.13) into `lib/linux_x64`; `make bpy` then configures the CMake build with
 # `WITH_PYTHON_MODULE=ON` and produces the importable module tree under
 # `../build_linux_bpy/bin`.
-RUN make update
+# Git LFS 3.4.1 exposes separate object and pointer checks; both are required here.
+# hadolint ignore=DL3003
+RUN make update \
+    && test "$(git -C lib/linux_x64 rev-parse HEAD)" = "30d9f881c4b62c52323fd11637eeea56d460e35c" \
+    && (cd lib/linux_x64 && git lfs fsck --objects --pointers)
 RUN make bpy
 
 ### Stage 2: Rust toolchain + the built `bpy`; compile and run both test suites.
-FROM ubuntu:24.04 AS test
+# hadolint ignore=DL3029
+FROM --platform=linux/amd64 ubuntu:24.04@sha256:33ceb71981b602c1a7443a53469e4dba065f7503eab3078a2d7a57a2ab987517 AS test
 ENV DEBIAN_FRONTEND=noninteractive
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 # Build tooling + the runtime shared libraries a headless `bpy` dlopen's (the runtime
 # counterparts of stage 1's `-dev` packages). NOTE: Ubuntu's own `python3` is 3.12 and is
 # deliberately NOT used as the interpreter — Blender 5.2's `bpy` is compiled against its
 # bundled CPython 3.13, which is embedded instead (copied from stage 1 below).
-RUN apt-get update && apt-get install -y --no-install-recommends \
-      build-essential ca-certificates curl \
-      libx11-6 libxxf86vm1 libxcursor1 libxi6 libxrandr2 libxinerama1 \
-      libxkbcommon0 libwayland-client0 libdecor-0-0 libdbus-1-3 \
-      libgl1 libegl1 libsm6 libice6 \
+# The pinned Ubuntu base has no CA bundle. Bootstrap only the pinned CA package from Ubuntu's
+# signed HTTP archives, then use the fixed HTTPS snapshot for every remaining package fetch.
+RUN set -eux; \
+    test "$(dpkg --print-architecture)" = amd64; \
+    rm -f /etc/apt/sources.list /etc/apt/sources.list.d/*.sources; \
+    printf '%s\n' \
+      'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] http://archive.ubuntu.com/ubuntu noble main restricted universe multiverse' \
+      'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] http://archive.ubuntu.com/ubuntu noble-updates main restricted universe multiverse' \
+      'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] http://security.ubuntu.com/ubuntu noble-security main restricted universe multiverse' \
+      > /etc/apt/sources.list.d/blr-ubuntu-ca-bootstrap.list \
+    && apt-get update -o Acquire::AllowInsecureRepositories=false \
+      -o Acquire::AllowDowngradeToInsecureRepositories=false \
+    && apt-get install -y --no-install-recommends \
+      ca-certificates=20260601~24.04.1 \
+    && update-ca-certificates \
+    && rm -f /etc/apt/sources.list.d/blr-ubuntu-ca-bootstrap.list \
+    && printf '%s\n' \
+      'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/20260810T000000Z noble main restricted universe multiverse' \
+      'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/20260810T000000Z noble-updates main restricted universe multiverse' \
+      'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/20260810T000000Z noble-security main restricted universe multiverse' \
+      > /etc/apt/sources.list.d/blr-ubuntu-snapshot.list \
+    && apt-get update -o Acquire::AllowInsecureRepositories=false \
+      -o Acquire::AllowDowngradeToInsecureRepositories=false \
+    && apt-get install -y --no-install-recommends \
+      build-essential=12.10ubuntu1 ca-certificates=20260601~24.04.1 \
+      curl=8.5.0-2ubuntu10.11 \
+      libx11-6=2:1.8.7-1build1 libxxf86vm1=1:1.1.4-1build4 \
+      libxcursor1=1:1.2.1-1build1 libxi6=2:1.8.1-1build1 \
+      libxrandr2=2:1.5.2-2build1 libxinerama1=2:1.1.4-3build1 \
+      libxkbcommon0=1.6.0-1build1 libwayland-client0=1.22.0-2.1build1 \
+      libdecor-0-0=0.2.2-1build2 libdbus-1-3=1.14.10-4ubuntu4.1 \
+      libgl1=1.7.0-1build1 libegl1=1.7.0-1build1 \
+      libsm6=2:1.2.3-1build3 libice6=2:1.0.10-1build3 \
+    && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 
-# Rust toolchain pinned to the workspace MSRV.
-ARG RUST_VERSION="1.92"
-RUN curl --proto "=https" --tlsv1.2 -sSfL https://sh.rustup.rs \
-    | sh -s -- --no-modify-path -y --default-toolchain "${RUST_VERSION}" --profile default
-ENV PATH="/root/.cargo/bin:${PATH}"
-
+# Rust toolchain pinned to the workspace MSRV. Keep the toolchain in a non-root-readable
+# shared prefix so the final image can run its tests as the fixed `blr` user. Download
+# the installer to a temporary directory, verify its release checksum, then execute the
+# verified artifact.
+ENV CARGO_HOME="/opt/cargo" RUSTUP_HOME="/opt/rustup" PATH="/opt/cargo/bin:${PATH}"
+RUN set -eux; \
+    mkdir -p "${CARGO_HOME}" "${RUSTUP_HOME}"; \
+    rustup_tmp="$(mktemp -d)"; \
+    trap 'rm -rf "${rustup_tmp}"' EXIT; \
+    curl --proto "=https" --tlsv1.2 --fail --silent --show-error --location \
+      --output "${rustup_tmp}/rustup-init" \
+      "https://static.rust-lang.org/rustup/archive/1.29.1/x86_64-unknown-linux-gnu/rustup-init"; \
+    printf '%s  %s\n' \
+      "dda7234360b7f578ca8b0ddcb80145646fa61a67c1720a5abc7051b35c9fcb71" \
+      "${rustup_tmp}/rustup-init" | sha256sum --check --status; \
+    chmod 0755 "${rustup_tmp}/rustup-init"; \
+    "${rustup_tmp}/rustup-init" --no-modify-path -y --default-toolchain "1.92.0" --profile default; \
+    rustc --version | grep -F "rustc 1.92.0 "; \
+    rm -rf "${rustup_tmp}"; \
+    trap - EXIT
 # --- Built Blender 5.2 `bpy` + its bundled CPython 3.13 (both from stage 1) ------------
 # These two copy points mirror the repo's known-working `blr-bpy-builder` layout
 # (documented in crates/blr_sys/tools/README.md): the importable package lives at
@@ -88,12 +169,77 @@ ENV PYO3_PYTHON="/opt/python/bin/python3.13" \
     CARGO_PROFILE_DEV_DEBUG="0" \
     CARGO_PROFILE_TEST_DEBUG="0"
 
-WORKDIR /ws
-COPY . /ws
+## The image's default account is deliberately non-root. The defaults retain the
+## conventional 1000:1000 identity, while devcontainer builds can supply the host
+## UID/GID so a read/write workspace bind remains owned by the invoking developer.
+ARG BLR_UID=1000
+ARG BLR_GID=1000
+# Keep the workspace writable through its blr group while sticky ownership protects
+# the root-created metadata proof from deletion or replacement by the image user.
+#
+# SC3010 ("In POSIX sh, [[ ]] is undefined") is a false positive here: this stage
+# sets SHELL to /bin/bash above, so `[[ ]]` and `=~` are the shell that actually
+# runs. hadolint does not carry the SHELL directive into its shellcheck dialect,
+# so it lints the line as `sh`. Suppressed rather than rewritten -- turning a
+# working bash regex guard into POSIX would be changing correct code to satisfy a
+# check that is wrong about which shell it is reading.
+# hadolint ignore=SC3010
+RUN set -eux; \
+    [[ "${BLR_UID}" =~ ^[1-9][0-9]*$ ]]; \
+    [[ "${BLR_GID}" =~ ^[1-9][0-9]*$ ]]; \
+    existing_group="$(getent group "${BLR_GID}" | cut -d: -f1 || true)"; \
+    if getent group blr >/dev/null; then \
+        test "$(getent group blr | cut -d: -f3)" = "${BLR_GID}"; \
+    elif [[ -n "${existing_group}" ]]; then \
+        [[ "${existing_group}" = ubuntu ]] || { \
+            echo "requested BLR_GID=${BLR_GID} conflicts with group ${existing_group}" >&2; \
+            exit 1; \
+        }; \
+        groupmod --new-name blr ubuntu; \
+    else \
+        groupadd --gid "${BLR_GID}" blr; \
+    fi; \
+    existing_user="$(getent passwd "${BLR_UID}" | cut -d: -f1 || true)"; \
+    if getent passwd blr >/dev/null; then \
+        test "$(getent passwd blr | cut -d: -f3)" = "${BLR_UID}"; \
+        usermod --gid "${BLR_GID}" blr; \
+    elif [[ -n "${existing_user}" ]]; then \
+        [[ "${existing_user}" = ubuntu ]] || { \
+            echo "requested BLR_UID=${BLR_UID} conflicts with user ${existing_user}" >&2; \
+            exit 1; \
+        }; \
+        usermod --login blr --home /home/blr --move-home --gid "${BLR_GID}" ubuntu; \
+    else \
+        useradd --uid "${BLR_UID}" --gid "${BLR_GID}" --create-home --shell /bin/bash blr; \
+    fi; \
+    test "$(id -u blr)" = "${BLR_UID}"; \
+    test "$(id -g blr)" = "${BLR_GID}"; \
+    install -d -m 1775 -o root -g "${BLR_GID}" /workspace; \
+    chown -R "${BLR_UID}:${BLR_GID}" /opt/cargo /opt/rustup
+ENV HOME="/home/blr"
+WORKDIR /workspace
+# Copy only build inputs. Repository metadata, wrappers, and the Dockerfile itself
+# stay outside the image even if a future context rule accidentally broadens.
+COPY --chown=${BLR_UID}:${BLR_GID} Cargo.toml Cargo.lock README.md /workspace/
+COPY --chown=${BLR_UID}:${BLR_GID} crates /workspace/crates
+COPY --chown=${BLR_UID}:${BLR_GID} scripts/run_live_tests.sh scripts/collect_live_tests.sh scripts/live_quarantine.lib.sh scripts/live_quarantine.txt scripts/live_test_baseline.txt scripts/live_runner_fixture_test.sh /workspace/scripts/
+COPY --chown=${BLR_UID}:${BLR_GID} scripts/quarantine/mantaflow_fluid_crash.py /workspace/scripts/quarantine/
+# This marker is a positive, non-ambient proof that the preceding COPY came from the
+# Docker build context. It is deliberately root-owned and read-only to the image user.
+RUN printf '%s\n' 'blr repository metadata excluded marker v1' > /workspace/.blr-repository-meta-excluded \
+    && chown root:root /workspace/.blr-repository-meta-excluded \
+    && chmod 0444 /workspace/.blr-repository-meta-excluded
+# DL3066 ("Non-numeric user-id may not be resolvable by host system") is
+# deliberate. This image creates `blr` with a build-arg UID/GID precisely so a
+# devcontainer can supply the host's ids and keep a bind mount owned by the
+# invoking developer; naming the user is what makes that indirection work, and
+# hardcoding a number here would defeat the ARGs above.
+# hadolint ignore=DL3066
+USER blr
 
 # Pure-Rust suite: everything that does not need a live `bpy` (runtime tests are
 # `#[ignore]`d). Exercises all features across the workspace.
-RUN cargo test --workspace --all-targets --all-features
+RUN cargo test --locked --workspace --all-targets --all-features
 
 # Live suite: the `#[ignore]`d tests, one process per test (bpy is thread-bound; see the
 # script header). Any failing test aborts the build.

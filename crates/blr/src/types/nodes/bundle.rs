@@ -119,12 +119,23 @@ impl<T: NodeCombineBundleMethods> NodeCombineBundleExt for T {
 
     fn remove_bundle_item_at(&self, access: SessionAccess<'_, '_>, index: usize) -> Result<()> {
         let py = access.raw_python();
-        items_remove_at(self.__pyo3_obj().bind(py), py, "bundle_items", index)
+        items_remove_at(
+            self.__pyo3_obj().bind(py),
+            py,
+            "bundle_items",
+            index,
+            ItemKind::NodeCombineBundle,
+        )
     }
 
     fn clear_bundle_items(&self, access: SessionAccess<'_, '_>) -> Result<()> {
         let py = access.raw_python();
-        items_clear(self.__pyo3_obj().bind(py), py, "bundle_items")
+        items_clear(
+            self.__pyo3_obj().bind(py),
+            py,
+            "bundle_items",
+            ItemKind::NodeCombineBundle,
+        )
     }
 
     fn move_bundle_item(
@@ -140,6 +151,7 @@ impl<T: NodeCombineBundleMethods> NodeCombineBundleExt for T {
             "bundle_items",
             from_index,
             to_index,
+            ItemKind::NodeCombineBundle,
         )
     }
 }
@@ -216,12 +228,23 @@ impl<T: NodeSeparateBundleMethods> NodeSeparateBundleExt for T {
 
     fn remove_bundle_item_at(&self, access: SessionAccess<'_, '_>, index: usize) -> Result<()> {
         let py = access.raw_python();
-        items_remove_at(self.__pyo3_obj().bind(py), py, "bundle_items", index)
+        items_remove_at(
+            self.__pyo3_obj().bind(py),
+            py,
+            "bundle_items",
+            index,
+            ItemKind::NodeSeparateBundle,
+        )
     }
 
     fn clear_bundle_items(&self, access: SessionAccess<'_, '_>) -> Result<()> {
         let py = access.raw_python();
-        items_clear(self.__pyo3_obj().bind(py), py, "bundle_items")
+        items_clear(
+            self.__pyo3_obj().bind(py),
+            py,
+            "bundle_items",
+            ItemKind::NodeSeparateBundle,
+        )
     }
 
     fn move_bundle_item(
@@ -237,6 +260,7 @@ impl<T: NodeSeparateBundleMethods> NodeSeparateBundleExt for T {
             "bundle_items",
             from_index,
             to_index,
+            ItemKind::NodeSeparateBundle,
         )
     }
 }

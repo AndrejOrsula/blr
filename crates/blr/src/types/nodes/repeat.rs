@@ -90,9 +90,9 @@ impl<T: NodeTreeMethods> NodeTreeRepeatExt for T {
             runner.register_rollback(move || self.remove_node(access, rollback_output.as_ref()));
 
             let paired = runner.non_restorable_step(|| {
-                input
-                    .pair_with_output(py, output.as_ref())
-                    .map_err(Into::into)
+                let result = input.pair_with_output(py, output.as_ref());
+                crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
+                result.map_err(Into::into)
             })?;
             if !paired {
                 return Err(BlError::ValueError(
@@ -199,12 +199,23 @@ impl<T: GeometryNodeRepeatOutputMethods> GeometryNodeRepeatOutputExt for T {
 
     fn remove_repeat_item_at(&self, access: SessionAccess<'_, '_>, index: usize) -> Result<()> {
         let py = access.raw_python();
-        items_remove_at(self.__pyo3_obj().bind(py), py, "repeat_items", index)
+        items_remove_at(
+            self.__pyo3_obj().bind(py),
+            py,
+            "repeat_items",
+            index,
+            ItemKind::Repeat,
+        )
     }
 
     fn clear_repeat_items(&self, access: SessionAccess<'_, '_>) -> Result<()> {
         let py = access.raw_python();
-        items_clear(self.__pyo3_obj().bind(py), py, "repeat_items")
+        items_clear(
+            self.__pyo3_obj().bind(py),
+            py,
+            "repeat_items",
+            ItemKind::Repeat,
+        )
     }
 
     fn move_repeat_item(
@@ -220,6 +231,7 @@ impl<T: GeometryNodeRepeatOutputMethods> GeometryNodeRepeatOutputExt for T {
             "repeat_items",
             from_index,
             to_index,
+            ItemKind::Repeat,
         )
     }
 }

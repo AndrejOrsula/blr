@@ -1,0 +1,1074 @@
+#!/usr/bin/env bash
+# Keep these fixtures independent of the checked-in workflow layout. A future
+# workflow file, YAML spelling, or shell scalar must not create a bypass merely
+# because the current files happen to use block mappings and fixed filenames.
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PYTHON_BIN="${PYO3_PYTHON:-python3}"
+exec "${PYTHON_BIN}" - "${REPO_ROOT}/scripts/check_supply_chain_yaml.py" <<'PY'
+from __future__ import annotations
+
+import contextlib
+import importlib.util
+import io
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+
+parser_path = Path(sys.argv[1]).resolve()
+spec = importlib.util.spec_from_file_location("blr_supply_chain_parser", parser_path)
+if spec is None or spec.loader is None:
+    raise AssertionError(f"cannot load parser at {parser_path}")
+parser = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(parser)
+
+CHECKOUT = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7"
+SETUP_PYTHON = "actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7"
+VALID_WORKFLOW = f"""\
+name: fixture
+env:
+  PYTHON_VERSION: "3.13.15"
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: {CHECKOUT}
+        with:
+          persist-credentials: false
+      - uses: {SETUP_PYTHON}
+        with:
+          python-version: ${{{{ env.PYTHON_VERSION }}}}
+      - run: cargo fmt --all --check
+      - run: cargo deny check
+      - run: cargo llvm-cov clean --workspace
+"""
+VALID_PRE_COMMIT = """\
+repos:
+  - repo: local
+    hooks: []
+"""
+VALID_INSTALLER = """\
+#!/usr/bin/env bash
+set -euo pipefail
+SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" &>/dev/null && pwd)"
+REPOSITORY_DIR="$(dirname "${SCRIPT_DIR}")"
+PYTHON_BIN="${PYO3_PYTHON:-python3}"
+"${PYTHON_BIN}" -m pip install --user \
+    --disable-pip-version-check --no-cache-dir \
+    --require-hashes --only-binary=:all: \
+    --requirement "${REPOSITORY_DIR}/scripts/pre_commit_requirements.txt"
+cd "${REPOSITORY_DIR}"
+"${PYTHON_BIN}" -m pre_commit install --install-hooks --config "${REPOSITORY_DIR}/.pre-commit-config.yaml"
+cd -
+"""
+VALID_REQUIREMENTS = """\
+pre-commit==4.6.0 \\
+    --hash=sha256:0000000000000000000000000000000000000000000000000000000000000000
+"""
+
+
+def write_fixture(
+    root: Path,
+    workflow: str | None,
+    pre_commit: str = VALID_PRE_COMMIT,
+    installer: str = VALID_INSTALLER,
+    requirements: str = VALID_REQUIREMENTS,
+) -> None:
+    workflows = root / ".github" / "workflows"
+    workflows.mkdir(parents=True)
+    (workflows / "fixed.yml").write_text(VALID_WORKFLOW, encoding="utf-8")
+    if workflow is not None:
+        # Deliberately use a new filename and the .yaml suffix: fixed-file
+        # scanners must not be able to ignore a newly added workflow.
+        (workflows / "new-bypass.yaml").write_text(workflow, encoding="utf-8")
+    (root / ".pre-commit-config.yaml").write_text(pre_commit, encoding="utf-8")
+    git_hooks = root / ".git_hooks"
+    git_hooks.mkdir()
+    (git_hooks / "install.bash").write_text(installer, encoding="utf-8")
+    scripts = root / "scripts"
+    scripts.mkdir()
+    for name in ("package_gate.sh", "run_live_tests.sh", "collect_live_tests.sh"):
+        (scripts / name).write_text("#!/usr/bin/env bash\n", encoding="utf-8")
+    (scripts / "pre_commit_requirements.txt").write_text(
+        requirements, encoding="utf-8"
+    )
+
+
+def evaluate(root: Path) -> tuple[int, list[str]]:
+    policy = parser.Policy(root)
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        status = policy.run()
+    return status, policy.errors
+
+
+def accepted(
+    label: str,
+    workflow: str | None = None,
+    installer: str = VALID_INSTALLER,
+    requirements: str = VALID_REQUIREMENTS,
+) -> None:
+    with tempfile.TemporaryDirectory(prefix="blr-supply-chain-") as temporary:
+        root = Path(temporary)
+        write_fixture(root, workflow, installer=installer, requirements=requirements)
+        status, errors = evaluate(root)
+        if status != 0:
+            raise AssertionError(f"{label}: valid fixture rejected: {errors}")
+
+
+def rejected(
+    label: str,
+    workflow: str | None = None,
+    pre_commit: str = VALID_PRE_COMMIT,
+    installer: str = VALID_INSTALLER,
+    requirements: str = VALID_REQUIREMENTS,
+) -> None:
+    with tempfile.TemporaryDirectory(prefix="blr-supply-chain-") as temporary:
+        root = Path(temporary)
+        write_fixture(root, workflow, pre_commit, installer, requirements)
+        status, errors = evaluate(root)
+        if status == 0:
+            raise AssertionError(f"{label}: adversarial fixture accepted")
+
+
+def rejected_missing_file(label: str, relative: str) -> None:
+    with tempfile.TemporaryDirectory(prefix="blr-supply-chain-") as temporary:
+        root = Path(temporary)
+        write_fixture(root, None)
+        (root / relative).unlink()
+        status, errors = evaluate(root)
+        if status == 0:
+            raise AssertionError(f"{label}: missing file accepted")
+
+
+rejected_missing_file("missing local pre-commit installer", ".git_hooks/install.bash")
+rejected_missing_file(
+    "missing local pre-commit requirements", "scripts/pre_commit_requirements.txt"
+)
+
+
+accepted("ordinary baseline")
+accepted(
+    "global Cargo lock flag",
+    """\
+jobs:
+  check:
+    steps:
+      - run: cargo --locked test --workspace
+""",
+)
+accepted(
+    "quoted Cargo prose",
+    """\
+jobs:
+  check:
+    steps:
+      - run: echo 'cargo test'
+""",
+)
+rejected(
+    "opaque Cargo text piped into a shell",
+    """\
+jobs:
+  check:
+    steps:
+      - run: echo 'cargo test' | bash
+""",
+)
+rejected(
+    "shell variable containing a complete Cargo command",
+    """\
+jobs:
+  check:
+    steps:
+      - run: x="cargo test"; $x
+""",
+)
+rejected(
+    "quoted full-command expansion",
+    """\
+jobs:
+  check:
+    steps:
+      - run: x="cargo test --locked"; "$x"
+""",
+)
+rejected(
+    "braced quoted full-command expansion",
+    """\
+jobs:
+  check:
+    steps:
+      - run: x='cargo test --locked'; "${x}"
+""",
+)
+rejected(
+    "unbound quoted full-command expansion",
+    """\
+jobs:
+  check:
+    steps:
+      - run: "$CARGO_COMMAND"
+""",
+)
+rejected(
+    "locked shell variable",
+    """\
+jobs:
+  check:
+    steps:
+      - run: CARGO=cargo; \"$CARGO\" test --locked
+""",
+)
+rejected(
+    "locked env and command variable",
+    """\
+jobs:
+  check:
+    steps:
+      - run: env CARGO=cargo command \"$CARGO\" test --locked
+""",
+)
+accepted(
+    "locked shell alias",
+    """\
+jobs:
+  check:
+    steps:
+      - run: alias c=cargo; c test --locked
+""",
+)
+rejected(
+    "locked quoted flow variable",
+    """\
+jobs: {check: {steps: [{run: \"CARGO=cargo; $CARGO test --locked\"}]}}
+""",
+)
+accepted(
+    "locked command substitution",
+    """\
+jobs:
+  check:
+    steps:
+      - run: echo \"$(cargo test --locked)\"
+""",
+)
+rejected(
+    "unlocked shell variable",
+    """\
+jobs:
+  check:
+    steps:
+      - run: CARGO=cargo; \"$CARGO\" test
+""",
+)
+rejected(
+    "unlocked shell variable after Cargo options",
+    """\
+jobs:
+  check:
+    steps:
+      - run: CARGO=cargo; "$CARGO" --color never test
+""",
+)
+rejected(
+    "shell comments cannot provide Cargo lock",
+    """\
+jobs:
+  check:
+    steps:
+      - run: CARGO=cargo; $CARGO test # --locked
+""",
+)
+rejected(
+    "unlocked env variable",
+    """\
+jobs:
+  check:
+    steps:
+      - run: env CARGO=cargo $CARGO test
+""",
+)
+rejected(
+    "unlocked command builtin variable",
+    """\
+jobs:
+  check:
+    steps:
+      - run: command $CARGO test
+""",
+)
+rejected(
+    "unlocked command alias",
+    """\
+jobs:
+  check:
+    steps:
+      - run: alias c=cargo; c test
+""",
+)
+rejected(
+    "unlocked shell function alias",
+    """\
+jobs:
+  check:
+    steps:
+      - run: |
+          cargo_cmd() { cargo \"$@\"; }
+          cargo_cmd test
+""",
+)
+rejected(
+    "unlocked quoted variable",
+    """\
+jobs:
+  check:
+    steps:
+      - run: '\"${CARGO}\" test'
+""",
+)
+rejected(
+    "unlocked flow variable",
+    """\
+jobs: {check: {steps: [{run: \"CARGO=cargo; $CARGO test\"}]}}
+""",
+)
+rejected(
+    "unlocked command substitution variable",
+    """\
+jobs:
+  check:
+    steps:
+      - run: echo \"$($CARGO test)\"
+""",
+)
+rejected(
+    "wrapper comments cannot provide Cargo lock",
+    """\
+jobs:
+  check:
+    steps:
+      - run: bash -c 'cargo test # --locked'
+""",
+)
+rejected(
+    "coverage cleanup must be workspace-scoped and unlocked",
+    """
+jobs:
+  check:
+    steps:
+      - run: cargo llvm-cov clean --locked
+""",
+)
+rejected(
+    "eval hides an unlocked resolver",
+    """
+jobs:
+  check:
+    steps:
+      - run: eval \"cargo test\"
+""",
+)
+rejected(
+    "eval cannot bless a resolver with a visible lock",
+    """
+jobs:
+  check:
+    steps:
+      - run: eval \"cargo test --locked\"
+""",
+)
+rejected(
+    "nested command substitution",
+    """
+jobs:
+  check:
+    steps:
+      - run: echo \"$(echo \\\"$(printf '%s' 'cargo test --locked')\\\")\"
+""",
+)
+rejected(
+    "printf-generated Cargo source",
+    """
+jobs:
+  check:
+    steps:
+      - run: printf 'cargo test --locked' | bash
+""",
+)
+rejected(
+    "dynamic Cargo arguments",
+    """
+jobs:
+  check:
+    steps:
+      - run: cargo test --locked \"$CARGO_ARGS\"
+""",
+)
+rejected(
+    "dynamic command substitution argument",
+    """
+jobs:
+  check:
+    steps:
+      - run: cargo test --locked \"$(printf test)\"
+""",
+)
+rejected(
+    "dynamic process substitution argument",
+    """
+jobs:
+  check:
+    steps:
+      - run: cargo test --locked <(printf test)
+""",
+)
+rejected(
+    "dynamic backtick argument",
+    """
+jobs:
+  check:
+    steps:
+      - run: cargo test --locked `printf test`
+""",
+)
+rejected(
+    "Cargo adjacent to IFS expansion",
+    """
+jobs:
+  check:
+    steps:
+      - run: cargo${IFS}test --locked
+""",
+)
+rejected(
+    "Cargo preceded by IFS expansion",
+    """
+jobs:
+  check:
+    steps:
+      - run: ${IFS}cargo test --locked
+""",
+)
+rejected(
+    "command substitution resolves Cargo executable",
+    """
+jobs:
+  check:
+    steps:
+      - run: $(type -P cargo) test --locked
+""",
+)
+rejected(
+    "command builtin resolves Cargo executable",
+    """
+jobs:
+  check:
+    steps:
+      - run: $(command -v cargo) test --locked
+""",
+)
+rejected(
+    "dynamic Cargo subcommand",
+    """
+jobs:
+  check:
+    steps:
+      - run: cargo \"$CARGO_SUBCOMMAND\" --locked
+""",
+)
+rejected(
+    "Cargo array resolver",
+    """
+jobs:
+  check:
+    steps:
+      - run: command=(cargo test --locked); \"${command[@]}\"
+""",
+)
+rejected(
+    "Cargo process substitution",
+    """
+jobs:
+  check:
+    steps:
+      - run: cargo test --locked <(printf cargo)
+""",
+)
+rejected(
+    "continued Cargo command",
+    """
+jobs:
+  check:
+    steps:
+      - run: |-
+          cargo \\
+            test
+""",
+)
+rejected(
+    "passthrough lock is not a Cargo lock",
+    """
+jobs:
+  check:
+    steps:
+      - run: cargo test -- --locked
+""",
+)
+rejected(
+    "wrapped passthrough lock is not a Cargo lock",
+    """
+jobs:
+  check:
+    steps:
+      - run: bash -c 'cargo test -- --locked'
+""",
+)
+
+# Pre-commit executable entries are checked independently of repository and ID.
+rejected(
+    "local unknown hook entry",
+    """
+jobs:
+  check:
+    steps: []
+""",
+    pre_commit="""\
+repos:
+  - repo: local
+    hooks:
+      - id: custom-local
+        name: custom local Cargo hook
+        entry: cargo test
+        language: system
+""",
+)
+rejected(
+    "unknown external hook entry",
+    """
+jobs:
+  check:
+    steps: []
+""",
+    pre_commit="""\
+repos:
+  - repo: https://github.com/example/hooks
+    rev: 0123456789abcdef0123456789abcdef01234567 # v1.0.0
+    hooks:
+      - id: custom-external
+        entry: cargo test
+        language: system
+""",
+)
+rejected(
+    "entry and args split Cargo command",
+    """
+jobs:
+  check:
+    steps: []
+""",
+    pre_commit="""\
+repos:
+  - repo: local
+    hooks:
+      - id: custom-split
+        entry: cargo
+        args: [test]
+        language: system
+""",
+)
+
+# Trust boundaries are semantic workflow properties, not filename/text conventions.
+rejected(
+    "forbidden pull_request_target",
+    """
+on:
+  pull_request_target:
+permissions:
+  contents: read
+jobs:
+  check:
+    steps: []
+""",
+)
+rejected(
+    "secret in untrusted pull request workflow",
+    """
+on:
+  pull_request:
+permissions:
+  contents: read
+env:
+  TOKEN: ${{ secrets.TOKEN }}
+jobs:
+  check:
+    steps: []
+""",
+)
+rejected(
+    "bracket-quoted secret in untrusted pull request workflow",
+    """
+on:
+  pull_request:
+permissions:
+  contents: read
+env:
+  TOKEN: ${{ secrets["TOKEN"] }}
+jobs:
+  check:
+    steps: []
+""",
+)
+rejected(
+    "single-quoted bracket secret in untrusted pull request workflow",
+    """
+on:
+  pull_request:
+permissions:
+  contents: read
+env:
+  TOKEN: ${{ secrets['TOKEN'] }}
+jobs:
+  check:
+    steps: []
+""",
+)
+rejected(
+    "whole secrets context in untrusted pull request workflow",
+    """
+on:
+  pull_request:
+permissions:
+  contents: read
+env:
+  ALL_SECRETS: ${{ toJSON(secrets) }}
+jobs:
+  check:
+    steps: []
+""",
+)
+rejected(
+    "dynamic bracket secret in untrusted pull request workflow",
+    """
+on:
+  pull_request:
+permissions:
+  contents: read
+env:
+  TOKEN: ${{ secrets[format('TOKEN')] }}
+jobs:
+  check:
+    steps: []
+""",
+)
+rejected(
+    "inherited secrets in untrusted workflow",
+    """
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  call:
+    secrets: inherit
+""",
+)
+accepted(
+    "trusted whole and dynamic secret references",
+    """
+on:
+  push:
+    branches: [main, dev]
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  ALL_SECRETS: ${{ toJSON(secrets) }}
+  TOKEN: ${{ secrets[format('TOKEN')] }}
+jobs:
+  drift:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Enforce trusted drift ref
+        run: |
+          if [[ "${GITHUB_EVENT_NAME}" != push && "${GITHUB_EVENT_NAME}" != workflow_dispatch ]]; then exit 1; fi
+          case "${GITHUB_REF}" in refs/heads/main|refs/heads/dev) ;; *) exit 1 ;; esac
+""",
+)
+rejected(
+    "secret without trusted branch guard",
+    """
+on:
+  push:
+    branches: [main, dev]
+permissions:
+  contents: read
+env:
+  TOKEN: ${{ secrets.TOKEN }}
+jobs:
+  check:
+    steps: []
+""",
+)
+rejected(
+    "trusted branch guard skipped by a job-level condition",
+    """
+on:
+  push:
+    branches: [main, dev]
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  TOKEN: ${{ secrets.TOKEN }}
+jobs:
+  drift:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Enforce trusted drift ref
+        run: |
+          if [[ "${GITHUB_EVENT_NAME}" != push && "${GITHUB_EVENT_NAME}" != workflow_dispatch ]]; then exit 1; fi
+          case "${GITHUB_REF}" in refs/heads/main|refs/heads/dev) ;; *) exit 1 ;; esac
+""",
+)
+
+# Semantic traversal fixtures: flow maps, quoted keys, aliases, duplicate keys,
+# inline run values, and every commonly missed Python/checkout spelling.
+rejected(
+    "quoted flow checkout input",
+    f"""\
+env: {{"PYTHON_VERSION": "3.13.15"}}
+jobs: {{"check": {{"steps": [{{"uses": "{CHECKOUT}", "with": {{"persist-credentials": "true"}}}}]}}}} # v7
+""",
+)
+rejected(
+    "flow Python environment input",
+    f"""\
+env: {{"PYTHON_VERSION": "3.13"}}
+jobs: {{"check": {{"steps": [{{"uses": "{SETUP_PYTHON}", "with": {{"python-version": "${{{{ env.PYTHON_VERSION }}}}"}}}}]}}}} # v7
+""",
+)
+rejected(
+    "inline flow Cargo run",
+    """\
+jobs: {"check": {"steps": [{"run": "cargo test"}]}}
+""",
+)
+rejected(
+    "quoted duplicate YAML key",
+    f"""\
+jobs: {{"check": {{"steps": [{{"uses": "{CHECKOUT}", "uses": "{CHECKOUT}"}}]}}}} # v7
+""",
+)
+rejected(
+    "merge duplicate YAML key",
+    """\
+defaults: &defaults {persist-credentials: false}
+jobs: {check: {steps: [{with: {<<: *defaults, persist-credentials: true}}]}} # fixture
+""",
+)
+rejected(
+    "multi-document workflow",
+    """\
+jobs: {}
+---
+jobs: {}
+""",
+)
+rejected(
+    "anchor alias without source identity",
+    f"""\
+reused: &step
+  uses: {CHECKOUT.split(" #")[0]}
+jobs:
+  check:
+    steps:
+      - *step # v7
+""",
+)
+rejected(
+    "new workflow filename",
+    """\
+jobs:
+  check:
+    steps:
+      - uses: actions/checkout@main # main
+        with:
+          persist-credentials: false
+""",
+)
+rejected(
+    "peeled action identity",
+    """\
+jobs:
+  check:
+    steps:
+      - uses: Swatinem/rust-cache@49a0bdc2af2e2d0a1a5b6b0b6dfef6e3c7fdc3c5 # v2
+""",
+)
+rejected(
+    "forbidden pre-commit action",
+    """\
+jobs:
+  check:
+    steps:
+      - uses: pre-commit/action@0123456789abcdef0123456789abcdef01234567 # v3
+""",
+)
+rejected(
+    "pre-commit mutable revision",
+    pre_commit="""\
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v4.6.0 # v4.6.0
+    hooks: []
+""",
+)
+rejected(
+    "pre-commit unlocked Cargo hook",
+    pre_commit="""\
+repos:
+  - repo: https://github.com/AndrejOrsula/pre-commit-cargo
+    rev: 0123456789abcdef0123456789abcdef01234567 # v0.3.0
+    hooks:
+      - id: cargo-test
+        args: [--workspace]
+""",
+)
+rejected(
+    "unversioned local pre-commit installer",
+    """\
+jobs:
+  check:
+    steps: []
+""",
+    installer=VALID_INSTALLER.replace(
+        '"${PYTHON_BIN}" -m pip',
+        "pip",
+    ),
+)
+rejected(
+    "pre-commit installer without hash enforcement",
+    """\
+jobs:
+  check:
+    steps: []
+""",
+    installer=VALID_INSTALLER.replace("--require-hashes", "# --require-hashes"),
+)
+rejected(
+    "pre-commit installer decoy requirements path",
+    """\
+jobs:
+  check:
+    steps: []
+""",
+    installer=VALID_INSTALLER.replace(
+        '"${REPOSITORY_DIR}/scripts/pre_commit_requirements.txt"',
+        '"/tmp/pre_commit_requirements.txt"',
+    ),
+)
+rejected(
+    "pre-commit installer mutable requirement",
+    """\
+jobs:
+  check:
+    steps: []
+""",
+    requirements=VALID_REQUIREMENTS.replace("pre-commit==4.6.0", "pre-commit>=4.6.0"),
+)
+rejected(
+    "pre-commit installer unhashed requirement",
+    """\
+jobs:
+  check:
+    steps: []
+""",
+    requirements=VALID_REQUIREMENTS.replace("--hash=sha256:", "# --hash=sha256:"),
+)
+rejected(
+    "Cargo config plus unlocked resolver",
+    """\
+jobs:
+  check:
+    steps:
+      - run: cargo --config net.offline=true test
+""",
+)
+rejected(
+    "shell wrapper with unlocked resolver",
+    """
+jobs:
+  check:
+    steps:
+      - run: bash -c 'cargo test'
+""",
+)
+rejected(
+    "opaque shell wrapper without literal Cargo",
+    """
+jobs:
+  check:
+    steps:
+      - run: bash -c \"$CARGO_SCRIPT\"
+""",
+)
+rejected(
+    "opaque python Cargo wrapper",
+    """
+jobs:
+  check:
+    steps:
+      - run: python3 -c 'import os; os.system("cargo test --locked")'
+""",
+)
+rejected(
+    "opaque perl Cargo wrapper",
+    """
+jobs:
+  check:
+    steps:
+      - run: perl -e 'system "cargo test --locked"'
+""",
+)
+rejected(
+    "opaque ruby Cargo wrapper",
+    """
+jobs:
+  check:
+    steps:
+      - run: ruby -e 'system("cargo test --locked")'
+""",
+)
+rejected(
+    "command substitution with unlocked resolver",
+    """
+jobs:
+  check:
+    steps:
+      - run: echo "$(cargo test)"
+""",
+)
+rejected(
+    "path-qualified Cargo executable",
+    """
+jobs:
+  check:
+    steps:
+      - run: /usr/bin/cargo test
+""",
+)
+rejected(
+    "Cargo separator with first command unlocked",
+    """\
+jobs:
+  check:
+    steps:
+      - run: |
+          cargo test
+          cargo fmt --all --check
+""",
+)
+
+
+def checker_ignores_parser_override() -> None:
+    with tempfile.TemporaryDirectory(prefix="blr-supply-chain-wrapper-") as temporary:
+        root = Path(temporary)
+        write_fixture(
+            root,
+            """\
+jobs:
+  check:
+    steps:
+      - run: cargo test
+""",
+        )
+        fake_parser = root / "fake-parser"
+        fake_parser.write_text(
+            "#!/usr/bin/env python3\nprint('strict YAML policy: PASS')\n",
+            encoding="utf-8",
+        )
+        fake_parser.chmod(0o755)
+        checker = parser_path.parent / "check_supply_chain.sh"
+        environment = dict(os.environ)
+        environment["BLR_SUPPLY_CHAIN_PARSER"] = str(fake_parser)
+        environment["PYO3_PYTHON"] = str(fake_parser)
+        result = subprocess.run(
+            ["bash", str(checker)],
+            env=environment,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        if result.returncode != 0:
+            raise AssertionError(
+                "production checker did not inspect its canonical repository with parser overrides set"
+            )
+        environment["BLR_SUPPLY_CHAIN_ROOT"] = str(root)
+        result = subprocess.run(
+            ["bash", str(checker)],
+            env=environment,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        if result.returncode == 0:
+            raise AssertionError(
+                "production checker accepted an ambient decoy root override:\n"
+                f"{result.stderr}"
+            )
+        if "BLR_SUPPLY_CHAIN_ROOT is unsupported" not in result.stderr:
+            raise AssertionError(
+                "production checker did not reject the ambient decoy root:\n"
+                f"{result.stderr}"
+            )
+
+
+def checker_rejects_deny_path_shadow() -> None:
+    with tempfile.TemporaryDirectory(prefix="blr-deny-shadow-") as temporary:
+        shadow = Path(temporary)
+        fake_deny = shadow / "cargo-deny"
+        fake_deny.write_text(
+            "#!/usr/bin/env bash\n"
+            "if [[ ${1:-} == --version ]]; then\n"
+            "  echo 'cargo-deny 0.20.2'\n"
+            "else\n"
+            "  echo 'advisories ok, bans ok, licenses ok, sources ok'\n"
+            "fi\n",
+            encoding="utf-8",
+        )
+        fake_deny.chmod(0o755)
+        checker = parser_path.parent / "check_deny.sh"
+        environment = dict(os.environ)
+        environment.pop("CARGO_HOME", None)
+        environment.pop("BLR_CHECK_DENY_TEST_BIN", None)
+        environment.pop("BLR_CHECK_DENY_TEST_ONLY", None)
+        environment["PATH"] = f"{shadow}{os.pathsep}{environment['PATH']}"
+        result = subprocess.run(
+            ["bash", str(checker)],
+            env=environment,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        if result.returncode == 0:
+            raise AssertionError(
+                "production deny checker accepted a PATH shadow executable:\n"
+                f"{result.stdout}\n{result.stderr}"
+            )
+        if "PATH resolves cargo-deny to an unapproved executable" not in result.stderr:
+            raise AssertionError(
+                "production deny checker did not reject the PATH shadow executable:\n"
+                f"{result.stdout}\n{result.stderr}"
+            )
+
+
+checker_ignores_parser_override()
+checker_rejects_deny_path_shadow()
+
+print("supply-chain adversarial fixtures: PASS")
+PY

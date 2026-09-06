@@ -1,226 +1,430 @@
 #!/usr/bin/env bash
 #
 # Run the repository Docker image.
-# Usage: run.bash [-v HOST_DIR:DOCKER_DIR[:OPTIONS]] [-e ENV=VALUE] [TAG] [CMD...]
+# Usage: run.bash [--trusted-local-confirm I_UNDERSTAND] [-v HOST_DIR:DOCKER_DIR[:OPTIONS]] [-e ENV=VALUE] [TAG] [CMD...]
 #
-# Caller arguments are forwarded with their boundaries preserved verbatim (quoted
-# arrays; no re-splitting or glob reinterpretation).
+# Safe defaults use private network and IPC namespaces, drop all Linux capabilities,
+# enable no-new-privileges, run as a non-root UID, and expose no host devices or X11.
+# The read-only /etc/localtime bind is the only safe default host bind. Every other
+# bind (including ordinary directories, sockets, and sensitive files), host namespace,
+# GPU, GUI, or arbitrary Docker option is a trusted-local capability.
+# They require BLR_TRUSTED_LOCAL=true plus either a fresh interactive confirmation
+# after the warning or the one-shot `--trusted-local-confirm I_UNDERSTAND` option.
+# An exported confirmation variable is never accepted.
 #
 # Environment knobs:
-#   ENABLE_GPU=true|false    Default true. GPU flags are added only for hardware that is
-#                            actually usable: NVIDIA (container toolkit / nvidia runtime)
-#                            when detected, otherwise `/dev/dri` render nodes when they
-#                            exist. A machine without GPU devices runs without GPU flags
-#                            instead of failing on a missing mount. `ENABLE_GPU=false` is
-#                            the explicit opt-out for host-only/docs/codegen work;
-#                            `ENABLE_GPU_FORCE_NVIDIA=true|false` overrides NVIDIA
-#                            detection.
-#   ENABLE_GUI=true|false    Default false: X11 forwarding volumes/environment.
-#   IMAGE_NAME/CONTAINER_NAME/DOCKER_RUN_OPTS  Override the image, container name, or
-#                            the whitespace-separated base `docker run` flags.
-#   BLR_WRAPPER_DRY_RUN=true Print the assembled `docker run` argv (one argument per
-#                            line) and exit without executing it. Dry-run never contacts
-#                            a remote registry and tolerates a missing Docker daemon.
-set -e
+#   ENABLE_GPU=true|false       Default false; GPU access requires trusted-local mode.
+#   ENABLE_GUI=true|false       Default false; X11 access requires trusted-local mode.
+#   ENABLE_HOST_NETWORK=true    Default false; host network requires trusted-local mode.
+#   ENABLE_HOST_IPC=true        Default false; host IPC requires trusted-local mode.
+#   BLR_TRUSTED_LOCAL=true      Enables an explicitly confirmed trusted-local run.
+#   --trusted-local-confirm I_UNDERSTAND
+#                                One-shot noninteractive trusted-local confirmation.
+#   DOCKER_RUN_OPTS             Optional whitespace-separated extra Docker options;
+#                                supplying it requires trusted-local confirmation.
+#   BLR_CONTAINER_UID/GID        Optional positive non-root numeric identity;
+#                                defaults to the image account 1000:1000.
+#   BLR_WRAPPER_DRY_RUN=true    Print the assembled Docker argv and exit without
+#                                contacting Docker or a registry.
+set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" &>/dev/null && pwd)"
 REPOSITORY_DIR="$(dirname "${SCRIPT_DIR}")"
 
-## Configuration
-# Default Docker Hub user and repository name (used if inferred image is not available)
-DEFAULT_DOCKERHUB_USER="andrejorsula"
-DEFAULT_REPOSITORY_NAME="blr"
-# Flags for running the container (a deliberately whitespace-separated string; it is
-# split into single-flag arguments below without glob reinterpretation)
-DOCKER_RUN_OPTS="${DOCKER_RUN_OPTS:-
-    --interactive
-    --tty
-    --rm
-    --network host
-    --ipc host
-}"
-# Flags for enabling GPU and GUI (X11) inside the container
-ENABLE_GPU="${ENABLE_GPU:-true}"
+die() {
+    echo "ERROR: $*" >&2
+    exit 2
+}
+
+reject_control_chars() {
+    local name="$1"
+    local value="$2"
+    [[ "$value" != *[[:cntrl:]]* ]] || die "$name must not contain control characters"
+}
+
+validate_bool() {
+    local name="$1"
+    local value="$2"
+    case "$value" in
+        true | TRUE | false | FALSE) ;;
+        *) die "$name must be true or false" ;;
+    esac
+}
+
+DRY_RUN="${BLR_WRAPPER_DRY_RUN:-false}"
+TRUSTED_LOCAL="${BLR_TRUSTED_LOCAL:-false}"
+ENABLE_GPU="${ENABLE_GPU:-false}"
 ENABLE_GUI="${ENABLE_GUI:-false}"
-# List of volumes to mount (can be updated by passing -v HOST_DIR:DOCKER_DIR:OPTIONS)
-CUSTOM_VOLUMES=(
-    "/etc/localtime:/etc/localtime:ro"
-)
-# List of environment variables to set (can be updated by passing -e ENV=VALUE)
-CUSTOM_ENVS=(
-)
-
-## If the current user is not in the docker group, all docker commands will be run as root
-WITH_SUDO=()
-if ! grep -qi /etc/group -e "docker.*${USER}"; then
-    echo "INFO: The current user ${USER} is not detected in the docker group. All docker commands will be run as root."
-    WITH_SUDO=(sudo)
+ENABLE_HOST_NETWORK="${ENABLE_HOST_NETWORK:-false}"
+ENABLE_HOST_IPC="${ENABLE_HOST_IPC:-false}"
+DOCKER_RUN_OPTS="${DOCKER_RUN_OPTS:-}"
+validate_bool BLR_WRAPPER_DRY_RUN "$DRY_RUN"
+validate_bool BLR_TRUSTED_LOCAL "$TRUSTED_LOCAL"
+validate_bool ENABLE_GPU "$ENABLE_GPU"
+validate_bool ENABLE_GUI "$ENABLE_GUI"
+validate_bool ENABLE_HOST_NETWORK "$ENABLE_HOST_NETWORK"
+validate_bool ENABLE_HOST_IPC "$ENABLE_HOST_IPC"
+if [[ -n "${ENABLE_GPU_FORCE_NVIDIA:-}" ]]; then
+    validate_bool ENABLE_GPU_FORCE_NVIDIA "$ENABLE_GPU_FORCE_NVIDIA"
 fi
 
-## Determine the name of the image to run (automatically inferred from the current user and repository, or using the default if not available)
-# Get the current Docker Hub user or use the default
-DOCKERHUB_USER="$("${WITH_SUDO[@]}" docker info 2>/dev/null | sed '/Username:/!d;s/.* //')"
-DOCKERHUB_USER="${DOCKERHUB_USER:-${DEFAULT_DOCKERHUB_USER}}"
-# Get the name of the repository (directory) or use the default
-if [[ -f "${REPOSITORY_DIR}/Dockerfile" ]]; then
-    REPOSITORY_NAME="$(basename "${REPOSITORY_DIR}")"
-else
-    REPOSITORY_NAME="${REPOSITORY_NAME:-${DEFAULT_REPOSITORY_NAME}}"
-fi
-# Combine the user and repository name to form the image name
-IMAGE_NAME="${IMAGE_NAME:-"${DOCKERHUB_USER}/${REPOSITORY_NAME}"}"
-# Determine if such image exists (either locally or on Docker Hub), otherwise use the
-# default image name (dry-run decides from the local check alone — no registry contact)
-if [[ -z "$("${WITH_SUDO[@]}" docker images -q "${IMAGE_NAME}" 2>/dev/null)" ]] ||
-    { [[ "${BLR_WRAPPER_DRY_RUN,,}" != true ]] &&
-        [[ -z "$(curl -fsSL "https://registry.hub.docker.com/v2/repositories/${IMAGE_NAME}" 2>/dev/null)" ]]; }; then
-    IMAGE_NAME="${DOCKERHUB_USER}/${DEFAULT_REPOSITORY_NAME}"
-fi
-
-## Use the provided container name or generate a unique one
-if [ -z "${CONTAINER_NAME}" ]; then
-    # Select the container name based on the image name
-    CONTAINER_NAME="${IMAGE_NAME##*/}"
-    # If the container name is already in use, append a unique (incremental) numerical suffix
-    if "${WITH_SUDO[@]}" docker container list --all --format "{{.Names}}" 2>/dev/null | grep -qi "${CONTAINER_NAME}"; then
-        CONTAINER_NAME="${CONTAINER_NAME}1"
-        while "${WITH_SUDO[@]}" docker container list --all --format "{{.Names}}" 2>/dev/null | grep -qi "${CONTAINER_NAME}"; do
-            CONTAINER_NAME="${CONTAINER_NAME%?}$((${CONTAINER_NAME: -1} + 1))"
-        done
-    fi
-fi
-## Split the base run options into single-flag arguments and prepend the container name
-read -r -a DOCKER_RUN_OPT_ARGS <<<"${DOCKER_RUN_OPTS//$'\n'/ }"
-DOCKER_RUN_OPT_ARGS=(--name "${CONTAINER_NAME}" "${DOCKER_RUN_OPT_ARGS[@]}")
-
-## Parse volumes and environment variables
-while getopts ":v:e:" opt; do
-    case "${opt}" in
-        v) CUSTOM_VOLUMES+=("${OPTARG}") ;;
-        e) CUSTOM_ENVS+=("${OPTARG}") ;;
-        *)
-            echo >&2 "Usage: ${0} [-v HOST_DIR:DOCKER_DIR:OPTIONS] [-e ENV=VALUE] [TAG] [CMD]"
-            exit 2
+## Confirmation is deliberately a command-line capability, not a reusable exported
+## environment value. Extract it anywhere in the leading wrapper-option section so
+## `-v`/`-e` may precede it without letting the token reach the container command.
+TRUSTED_LOCAL_CONFIRM_ARGUMENT=""
+WRAPPER_ARGS=()
+while (( $# > 0 )); do
+    case "$1" in
+        --trusted-local-confirm)
+            (( $# >= 2 )) || die 'missing value for --trusted-local-confirm'
+            TRUSTED_LOCAL_CONFIRM_ARGUMENT="$2"
+            shift 2
             ;;
+        --trusted-local-confirm=*)
+            TRUSTED_LOCAL_CONFIRM_ARGUMENT="${1#*=}"
+            shift
+            ;;
+        --)
+            WRAPPER_ARGS+=("$@")
+            shift "$#"
+            break
+            ;;
+        -v | -e)
+            WRAPPER_ARGS+=("$1")
+            shift
+            (( $# > 0 )) && WRAPPER_ARGS+=("$1")
+            (( $# > 0 )) && shift
+            ;;
+        -* )
+            WRAPPER_ARGS+=("$1")
+            shift
+            ;;
+        *)
+            WRAPPER_ARGS+=("$@")
+            shift "$#"
+            break
+            ;;
+    esac
+done
+set -- "${WRAPPER_ARGS[@]}"
+reject_control_chars BLR_TRUSTED_LOCAL_CONFIRM_ARGUMENT "$TRUSTED_LOCAL_CONFIRM_ARGUMENT"
+
+## Parse wrapper-owned options before any Docker or host-device query.
+CUSTOM_VOLUMES=("/etc/localtime:/etc/localtime:ro")
+CUSTOM_ENVS=()
+while getopts ":v:e:" opt; do
+    case "$opt" in
+        v) CUSTOM_VOLUMES+=("$OPTARG") ;;
+        e) CUSTOM_ENVS+=("$OPTARG") ;;
+        *) die "usage: $0 [-v HOST_DIR:DOCKER_DIR[:OPTIONS]] [-e ENV=VALUE] [TAG] [CMD...]" ;;
     esac
 done
 shift "$((OPTIND - 1))"
 
-## Parse TAG and CMD positional arguments
-CMD=()
-if [ "${#}" -gt "0" ]; then
-    LOCAL_TAGS="$("${WITH_SUDO[@]}" docker images --format "{{.Tag}}" "${IMAGE_NAME}" 2>/dev/null || true)"
-    REMOTE_TAGS=""
-    if [[ "${BLR_WRAPPER_DRY_RUN,,}" != true ]]; then
-        REMOTE_TAGS="$(curl -fsSL "https://registry.hub.docker.com/v2/repositories/${IMAGE_NAME}/tags" 2>/dev/null | grep -Poe '(?<=(\"name\":\")).*?(?=\")' || true)"
+CUSTOM_RUN_OPTS=()
+if [[ -n "$DOCKER_RUN_OPTS" ]]; then
+    reject_control_chars DOCKER_RUN_OPTS "$DOCKER_RUN_OPTS"
+    read -r -a CUSTOM_RUN_OPTS <<<"${DOCKER_RUN_OPTS//$'\n'/ }"
+fi
+for entry in "${CUSTOM_ENVS[@]}"; do
+    reject_control_chars environment-value "$entry"
+done
+
+## Host binds are a deliberately narrow capability.  The one default bind is the
+## read-only local timezone file; every caller-supplied bind requires the explicit
+## trusted-local confirmation below, including ordinary directories, sockets, and
+## sensitive files.  Canonicalize before applying the allowlist so a symlink cannot
+## disguise a sensitive source as an innocuous path.
+VALIDATED_CUSTOM_VOLUMES=()
+validate_bind_volume() {
+    local volume="$1"
+    local source volume_tail target options canonical
+
+    [[ "$volume" == *:* ]] || die 'host bind must use SOURCE:TARGET[:OPTIONS] syntax'
+    source="${volume%%:*}"
+    volume_tail="${volume#*:}"
+    target="${volume_tail%%:*}"
+    options=
+    if [[ "$volume_tail" == *:* ]]; then
+        options="${volume_tail#*:}"
+        [[ "$options" != *:* ]] || die 'host bind options must not contain a colon'
     fi
-    # Literal word compare (a regex `=~` on ${1} would let metacharacters in the first
-    # CMD word falsely match the tag list and be consumed as TAG).
-    TAG_MATCH=false
-    while IFS= read -r EXISTING_TAG; do
-        if [[ -n "${EXISTING_TAG}" && "${EXISTING_TAG}" == "${1}" ]]; then
-            TAG_MATCH=true
-            break
-        fi
-    done <<<"${LOCAL_TAGS}"$'\n'"${REMOTE_TAGS}"
-    if [[ "${TAG_MATCH}" == true ]]; then
-        # Use the first argument as a tag if such tag exists either locally or on the remote registry
-        IMAGE_NAME="${IMAGE_NAME}:${1}"
-        CMD=("${@:2}")
+    [[ "$source" == /* ]] || die 'host bind source must be an absolute path'
+    [[ "$target" == /* ]] || die 'host bind target must be an absolute path'
+    [[ -n "$source" && -n "$target" ]] || die 'host bind source and target must be non-empty'
+    reject_control_chars host-bind-source "$source"
+    reject_control_chars host-bind-target "$target"
+    reject_control_chars host-bind-options "$options"
+    [[ "$source" != *//* ]] || die 'host bind source must not contain repeated slashes'
+    [[ "$target" != *//* ]] || die 'host bind target must not contain repeated slashes'
+    case "$target" in
+        / | */../* | */.. | ../* | .. | */./* | */.)
+            die 'host bind target must not contain dot path components or be /'
+            ;;
+    esac
+    canonical="$(realpath -e -- "$source" 2>/dev/null)" ||
+        die "host bind source does not resolve: $source"
+    [[ "$canonical" == /* ]] || die 'canonical host bind source must be absolute'
+
+    ## Keep the safe default read-only and exact.  `/etc/localtime` is commonly a
+    ## symlink into `/usr/share/zoneinfo`, so validate both its requested path and
+    ## its canonical destination.  No caller-supplied spelling enters this branch.
+    if [[ "$source" == /etc/localtime && "$target" == /etc/localtime &&
+        "$options" == ro &&
+        ( "$canonical" == /etc/localtime || "$canonical" == /usr/share/zoneinfo/* ) ]]; then
+        :
     else
-        CMD=("${@}")
+        TRUST_REQUIRED=true
+    fi
+
+    if [[ -n "$options" ]]; then
+        VALIDATED_VOLUME="${canonical}:${target}:${options}"
+    else
+        VALIDATED_VOLUME="${canonical}:${target}"
+    fi
+    VALIDATED_CUSTOM_VOLUMES+=("$VALIDATED_VOLUME")
+}
+
+validate_custom_run_options() {
+    local option
+    for option in "${CUSTOM_RUN_OPTS[@]}"; do
+        reject_control_chars DOCKER_RUN_OPTS "$option"
+        case "$option" in
+            -u | -u* | --user | --user=*)
+                die 'DOCKER_RUN_OPTS must not override the enforced non-root container UID'
+                ;;
+        esac
+    done
+}
+
+validate_custom_run_options
+
+TRUST_REQUIRED=false
+for volume in "${CUSTOM_VOLUMES[@]}"; do
+    validate_bind_volume "$volume"
+done
+CUSTOM_VOLUMES=("${VALIDATED_CUSTOM_VOLUMES[@]}")
+
+if [[ "$TRUSTED_LOCAL" == true || "$TRUSTED_LOCAL" == TRUE ||
+    "$ENABLE_GPU" == true || "$ENABLE_GPU" == TRUE ||
+    "$ENABLE_GUI" == true || "$ENABLE_GUI" == TRUE ||
+    "$ENABLE_HOST_NETWORK" == true || "$ENABLE_HOST_NETWORK" == TRUE ||
+    "$ENABLE_HOST_IPC" == true || "$ENABLE_HOST_IPC" == TRUE ||
+    "${#CUSTOM_ENVS[@]}" -gt 0 ||
+    "${#CUSTOM_RUN_OPTS[@]}" -gt 0 ]]; then
+    TRUST_REQUIRED=true
+fi
+
+## An unqualified image name resolves through Docker's mutable `latest` behavior
+## when it is absent locally.  Permit that local-development boundary only after
+## the same explicit trusted-local confirmation used for host capabilities.  Dry
+## runs never contact Docker and therefore do not require the confirmation.
+if [[ "$DRY_RUN" != true && "$DRY_RUN" != TRUE &&
+    ! "${IMAGE_NAME:-}" =~ @sha256:[0-9a-fA-F]{64}$ ]]; then
+    TRUST_REQUIRED=true
+fi
+
+if [[ "$TRUST_REQUIRED" == true ]]; then
+    printf '%s\n' \
+        'WARNING: this run requests trusted-local Docker access.' \
+        'WARNING: host namespaces, devices, display authorization, or arbitrary Docker options can expose the host to code in this container.' >&2
+    if [[ "$TRUSTED_LOCAL" != true && "$TRUSTED_LOCAL" != TRUE ]]; then
+        die "set BLR_TRUSTED_LOCAL=true to request trusted-local access"
+    fi
+    if [[ -n "${BLR_TRUSTED_LOCAL_CONFIRM+x}" ]]; then
+        die 'exported trusted-local confirmation is not accepted; use --trusted-local-confirm I_UNDERSTAND for this command only'
+    elif [[ -n "$TRUSTED_LOCAL_CONFIRM_ARGUMENT" ]]; then
+        [[ "$TRUSTED_LOCAL_CONFIRM_ARGUMENT" == I_UNDERSTAND ]] ||
+            die '--trusted-local-confirm must equal I_UNDERSTAND'
+        echo 'INFO: trusted-local confirmation accepted.' >&2
+    elif [[ -t 0 && -t 1 && -r /dev/tty ]]; then
+        printf '%s' 'Type I_UNDERSTAND as confirmation: ' >&2
+        read -r BLR_INTERACTIVE_CONFIRMATION </dev/tty
+        [[ "$BLR_INTERACTIVE_CONFIRMATION" == I_UNDERSTAND ]] ||
+            die 'trusted-local confirmation did not match I_UNDERSTAND'
+        echo 'INFO: trusted-local confirmation accepted.' >&2
+    else
+        die 'trusted-local confirmation required: use --trusted-local-confirm I_UNDERSTAND'
     fi
 fi
 
-## GPU
+NETWORK_MODE=bridge
+IPC_MODE=private
+if [[ "$ENABLE_HOST_NETWORK" == true || "$ENABLE_HOST_NETWORK" == TRUE ]]; then
+    NETWORK_MODE=host
+fi
+if [[ "$ENABLE_HOST_IPC" == true || "$ENABLE_HOST_IPC" == TRUE ]]; then
+    IPC_MODE=host
+fi
+
+## Keep the safe baseline even when trusted callers add options.  User overrides are
+## rejected above, then this is the only user selection sent to Docker.
+DOCKER_RUN_OPT_ARGS=(
+    --interactive
+    --tty
+    --rm
+    --network "$NETWORK_MODE"
+    --ipc "$IPC_MODE"
+    --cap-drop ALL
+    --security-opt no-new-privileges:true
+    "${CUSTOM_RUN_OPTS[@]}"
+)
+
+## Use the image's conventional non-root account by default.  An explicit root UID
+## is rejected rather than silently rewritten, so callers cannot mistake a privileged
+## request for a safe one.  The development wrapper supplies the host UID explicitly
+## for its read/write bind and is subject to the same check.
+if [[ -n "${BLR_CONTAINER_UID+x}" ]]; then
+    CONTAINER_UID="$BLR_CONTAINER_UID"
+else
+    CONTAINER_UID=1000
+fi
+if [[ -n "${BLR_CONTAINER_GID+x}" ]]; then
+    CONTAINER_GID="$BLR_CONTAINER_GID"
+else
+    CONTAINER_GID=1000
+fi
+[[ "$CONTAINER_UID" =~ ^[1-9][0-9]*$ ]] ||
+    die 'BLR_CONTAINER_UID must be a positive non-root integer'
+[[ "$CONTAINER_GID" =~ ^[1-9][0-9]*$ ]] ||
+    die 'BLR_CONTAINER_GID must be a positive non-root integer'
+DOCKER_RUN_OPT_ARGS+=(--user "$CONTAINER_UID:$CONTAINER_GID")
+
+## Image names are validated before they reach Docker. No registry lookup occurs.
+DEFAULT_DOCKERHUB_USER=andrejorsula
+DEFAULT_REPOSITORY_NAME=blr
+DOCKERHUB_USER="${DOCKERHUB_USER:-$DEFAULT_DOCKERHUB_USER}"
+[[ "$DOCKERHUB_USER" =~ ^[[:alnum:]][[:alnum:]_.-]*$ ]] ||
+    die 'DOCKERHUB_USER contains unsupported image-reference characters'
+if [[ -f "$REPOSITORY_DIR/Dockerfile" ]]; then
+    REPOSITORY_NAME="$(basename "$REPOSITORY_DIR")"
+else
+    REPOSITORY_NAME="${REPOSITORY_NAME:-$DEFAULT_REPOSITORY_NAME}"
+fi
+[[ "$REPOSITORY_NAME" =~ ^[[:alnum:]][[:alnum:]_.-]*$ ]] ||
+    die 'REPOSITORY_NAME contains unsupported image-reference characters'
+IMAGE_NAME="${IMAGE_NAME:-$DOCKERHUB_USER/$REPOSITORY_NAME}"
+[[ "$IMAGE_NAME" =~ ^[[:alnum:]][[:alnum:]_.@:/-]*$ ]] ||
+    die 'IMAGE_NAME contains unsupported image-reference characters'
+if [[ "$IMAGE_NAME" == *@* ]]; then
+    [[ "$IMAGE_NAME" =~ @sha256:[0-9a-f]{64}$ ]] ||
+        die 'digest-qualified IMAGE_NAME must end with a lowercase sha256 digest'
+fi
+CONTAINER_NAME_EXPLICIT=false
+if [[ -n "${CONTAINER_NAME:-}" ]]; then
+    CONTAINER_NAME_EXPLICIT=true
+fi
+CONTAINER_NAME="${CONTAINER_NAME:-$REPOSITORY_NAME}"
+[[ "$CONTAINER_NAME" =~ ^[[:alnum:]][[:alnum:]_.-]*$ ]] ||
+    die 'CONTAINER_NAME contains unsupported Docker-name characters'
+WITH_SUDO=()
+if ! id -nG 2>/dev/null | tr ' ' '\n' | grep -Fxq docker; then
+    WITH_SUDO=(sudo)
+fi
+if [[ "$CONTAINER_NAME_EXPLICIT" == false && "$DRY_RUN" != true && "$DRY_RUN" != TRUE ]]; then
+    RUNNING_CONTAINERS="$("${WITH_SUDO[@]}" docker container list --all --format '{{.Names}}' 2>/dev/null || true)"
+    if grep -Fxq -- "$CONTAINER_NAME" <<<"$RUNNING_CONTAINERS"; then
+        CONTAINER_NAME_BASE="$CONTAINER_NAME"
+        CONTAINER_SUFFIX=1
+        while grep -Fxq -- "$CONTAINER_NAME_BASE$CONTAINER_SUFFIX" <<<"$RUNNING_CONTAINERS"; do
+            CONTAINER_SUFFIX=$((CONTAINER_SUFFIX + 1))
+        done
+        CONTAINER_NAME="$CONTAINER_NAME_BASE$CONTAINER_SUFFIX"
+    fi
+fi
+DOCKER_RUN_OPT_ARGS+=(--name "$CONTAINER_NAME")
+
+## Recognize a tag only from local Docker metadata. Dry-run never contacts Docker.
+CMD=()
+if [[ "$#" -gt 0 ]]; then
+    TAG_MATCH=false
+    if [[ "$DRY_RUN" != true && "$DRY_RUN" != TRUE ]]; then
+        LOCAL_TAGS="$("${WITH_SUDO[@]}" docker images --format '{{.Tag}}' "$IMAGE_NAME" 2>/dev/null || true)"
+        while IFS= read -r EXISTING_TAG; do
+            if [[ -n "$EXISTING_TAG" && "$EXISTING_TAG" == "$1" ]]; then
+                TAG_MATCH=true
+                break
+            fi
+        done <<<"$LOCAL_TAGS"
+    fi
+    if [[ "$TAG_MATCH" == true ]]; then
+        [[ "$1" =~ ^[[:alnum:]][[:alnum:]_.-]*$ ]] || die 'local image tag is invalid'
+        IMAGE_NAME="$IMAGE_NAME:$1"
+        CMD=("${@:2}")
+    else
+        CMD=("$@")
+    fi
+fi
+
+## GPU access is opt-in and trusted-local gated above.
 GPU_OPTS=()
 GPU_ENVS=()
-if [[ "${ENABLE_GPU,,}" = true ]]; then
+if [[ "$ENABLE_GPU" == true || "$ENABLE_GPU" == TRUE ]]; then
     check_nvidia_gpu() {
-        if [[ -n "${ENABLE_GPU_FORCE_NVIDIA}" ]]; then
-            if [[ "${ENABLE_GPU_FORCE_NVIDIA,,}" = true ]]; then
-                echo "INFO: NVIDIA GPU is force-enabled via \`ENABLE_GPU_FORCE_NVIDIA=true\`."
-                return 0 # NVIDIA GPU is force-enabled
-            else
-                echo "INFO: NVIDIA GPU is force-disabled via \`ENABLE_GPU_FORCE_NVIDIA=false\`."
-                return 1 # NVIDIA GPU is force-disabled
-            fi
-        elif ! lshw -C display 2>/dev/null | grep -qi "vendor.*nvidia"; then
-            return 1 # NVIDIA GPU is not present
-        elif ! command -v nvidia-smi >/dev/null 2>&1; then
-            echo >&2 -e "\e[33mWARNING: NVIDIA GPU is detected, but its functionality cannot be verified. This container will not be able to use the GPU. Please install nvidia-utils on the host system or force-enable NVIDIA GPU via \`ENABLE_GPU_FORCE_NVIDIA=true\` environment variable.\e[0m"
-            return 1 # NVIDIA GPU is present but nvidia-utils not installed
-        elif ! nvidia-smi -L &>/dev/null; then
-            echo >&2 -e "\e[33mWARNING: NVIDIA GPU is detected, but it does not seem to be working properly. This container will not be able to use the GPU. Please ensure the NVIDIA drivers are properly installed on the host system.\e[0m"
-            return 1 # NVIDIA GPU is present but is not working properly
-        else
-            return 0 # NVIDIA GPU is present and appears to be working
+        if [[ -n "${ENABLE_GPU_FORCE_NVIDIA:-}" ]]; then
+            [[ "$ENABLE_GPU_FORCE_NVIDIA" == true || "$ENABLE_GPU_FORCE_NVIDIA" == TRUE ]]
+            return
         fi
+        command -v lshw >/dev/null 2>&1 &&
+            lshw -C display 2>/dev/null | grep -qi 'vendor.*nvidia' &&
+            command -v nvidia-smi >/dev/null 2>&1 &&
+            nvidia-smi -L >/dev/null 2>&1
     }
     if check_nvidia_gpu; then
-        # Enable GPU either via NVIDIA Container Toolkit or NVIDIA Docker (depending on Docker version)
-        # Tolerate a missing/stopped daemon (e.g. dry-run on an NVIDIA host): fall back
-        # to the modern toolkit flag instead of dying under `set -e`.
-        DOCKER_VERSION="$("${WITH_SUDO[@]}" docker version --format '{{.Server.Version}}' 2>/dev/null || true)"
-        MIN_VERSION_FOR_TOOLKIT="19.3"
-        if [ -z "${DOCKER_VERSION}" ] || [ "$(printf '%s\n' "${MIN_VERSION_FOR_TOOLKIT}" "${DOCKER_VERSION}" | sort -V | head -n1)" = "$MIN_VERSION_FOR_TOOLKIT" ]; then
-            GPU_OPTS=(--gpus all)
-        else
-            GPU_OPTS=(--runtime nvidia)
-        fi
-        GPU_ENVS=(
-            NVIDIA_VISIBLE_DEVICES="all"
-            NVIDIA_DRIVER_CAPABILITIES="all"
-        )
+        GPU_OPTS=(--gpus all)
+        GPU_ENVS=(NVIDIA_VISIBLE_DEVICES=all NVIDIA_DRIVER_CAPABILITIES=all)
     elif [[ -e /dev/dri ]]; then
-        # Mount the direct rendering devices only when they exist on the host
         GPU_OPTS=(--device=/dev/dri:/dev/dri)
-        if [[ $(getent group video) ]]; then
+        if getent group video >/dev/null 2>&1; then
             GPU_OPTS+=(--group-add video)
         fi
     else
-        echo "INFO: No usable GPU detected (no NVIDIA GPU, no /dev/dri). The container will run without GPU access (set ENABLE_GPU=false to opt out explicitly)."
+        echo 'INFO: no usable GPU detected; running without GPU access.' >&2
     fi
 fi
 
-## GUI
+## GUI/X11 access is opt-in and trusted-local gated above. The private Xauth file
+## never embeds host shell text from DISPLAY or TMPDIR.
 GUI_VOLUMES=()
 GUI_ENVS=()
-if [[ "${ENABLE_GUI,,}" = true ]]; then
-    # To enable GUI, make sure processes in the container can connect to the x server
-    XAUTH="${TMPDIR:-"/tmp"}/xauth_docker_${REPOSITORY_NAME}"
-    touch "${XAUTH}"
-    chmod a+r "${XAUTH}"
-    XAUTH_LIST=$(xauth nlist "${DISPLAY}")
-    if [ -n "${XAUTH_LIST}" ]; then
-        echo "${XAUTH_LIST}" | sed -e 's/^..../ffff/' | xauth -f "${XAUTH}" nmerge -
+XAUTH=
+if [[ "$ENABLE_GUI" == true || "$ENABLE_GUI" == TRUE ]]; then
+    [[ -n "${DISPLAY:-}" ]] || die 'ENABLE_GUI=true requires DISPLAY'
+    command -v xauth >/dev/null 2>&1 || die 'ENABLE_GUI=true requires xauth'
+    XAUTH="$(mktemp "${TMPDIR:-/tmp}/blr-xauth.XXXXXX")"
+    chmod 600 "$XAUTH"
+    cleanup_xauth() { rm -f -- "$XAUTH"; }
+    trap cleanup_xauth EXIT
+    XAUTH_LIST="$(xauth nlist "$DISPLAY")" ||
+        die 'xauth could not read the current display authorization'
+    if [[ -n "$XAUTH_LIST" ]]; then
+        printf '%s\n' "$XAUTH_LIST" | sed -e 's/^..../ffff/' | xauth -f "$XAUTH" nmerge -
     fi
-    # GUI-enabling volumes
-    GUI_VOLUMES=(
-        "${XAUTH}:${XAUTH}"
-        "/tmp/.X11-unix:/tmp/.X11-unix"
-        "/dev/input:/dev/input"
-    )
-    # GUI-enabling environment variables
-    GUI_ENVS=(
-        DISPLAY="${DISPLAY}"
-        XAUTHORITY="${XAUTH}"
-    )
+    GUI_VOLUMES=("$XAUTH:$XAUTH:ro" '/tmp/.X11-unix:/tmp/.X11-unix:ro')
+    GUI_ENVS=("DISPLAY=$DISPLAY" "XAUTHORITY=$XAUTH")
 fi
 
-## Assemble the volume and environment flags (each value stays a single argument)
-GPU_ENV_ARGS=()
-for entry in "${GPU_ENVS[@]}"; do GPU_ENV_ARGS+=(--env "${entry}"); done
-GUI_VOLUME_ARGS=()
-for entry in "${GUI_VOLUMES[@]}"; do GUI_VOLUME_ARGS+=(--volume "${entry}"); done
-GUI_ENV_ARGS=()
-for entry in "${GUI_ENVS[@]}"; do GUI_ENV_ARGS+=(--env "${entry}"); done
-CUSTOM_VOLUME_ARGS=()
-for entry in "${CUSTOM_VOLUMES[@]}"; do CUSTOM_VOLUME_ARGS+=(--volume "${entry}"); done
-CUSTOM_ENV_ARGS=()
-for entry in "${CUSTOM_ENVS[@]}"; do CUSTOM_ENV_ARGS+=(--env "${entry}"); done
+## GUI paths are generated only after the opt-in check above.  They still pass
+## through the same canonicalization seam before becoming Docker arguments.
+VALIDATED_GUI_VOLUMES=()
+for volume in "${GUI_VOLUMES[@]}"; do
+    VALIDATED_CUSTOM_VOLUMES=()
+    validate_bind_volume "$volume"
+    VALIDATED_GUI_VOLUMES+=("${VALIDATED_CUSTOM_VOLUMES[0]}")
+done
+GUI_VOLUMES=("${VALIDATED_GUI_VOLUMES[@]}")
 
-## Run the container
+GPU_ENV_ARGS=()
+for entry in "${GPU_ENVS[@]}"; do GPU_ENV_ARGS+=(--env "$entry"); done
+GUI_VOLUME_ARGS=()
+for entry in "${GUI_VOLUMES[@]}"; do GUI_VOLUME_ARGS+=(--volume "$entry"); done
+GUI_ENV_ARGS=()
+for entry in "${GUI_ENVS[@]}"; do GUI_ENV_ARGS+=(--env "$entry"); done
+CUSTOM_VOLUME_ARGS=()
+for entry in "${CUSTOM_VOLUMES[@]}"; do CUSTOM_VOLUME_ARGS+=(--volume "$entry"); done
+CUSTOM_ENV_ARGS=()
+for entry in "${CUSTOM_ENVS[@]}"; do CUSTOM_ENV_ARGS+=(--env "$entry"); done
+
 DOCKER_RUN_CMD=(
     "${WITH_SUDO[@]}"
     docker run
@@ -231,13 +435,22 @@ DOCKER_RUN_CMD=(
     "${GUI_ENV_ARGS[@]}"
     "${CUSTOM_VOLUME_ARGS[@]}"
     "${CUSTOM_ENV_ARGS[@]}"
-    "${IMAGE_NAME}"
+    "$IMAGE_NAME"
     "${CMD[@]}"
 )
-echo -e "\033[1;90m${DOCKER_RUN_CMD[*]}\033[0m"
-# Dry-run (regression-probe seam): print the exact argv, one element per line, and exit
-if [[ "${BLR_WRAPPER_DRY_RUN,,}" = true ]]; then
-    printf "%s\n" "${DOCKER_RUN_CMD[@]}"
+printf '\033[1;90m%s\033[0m\n' "${DOCKER_RUN_CMD[*]}"
+if [[ "$DRY_RUN" == true || "$DRY_RUN" == TRUE ]]; then
+    printf '%s\n' "${DOCKER_RUN_CMD[@]}"
     exit 0
+fi
+if [[ -n "$XAUTH" ]]; then
+    if "${DOCKER_RUN_CMD[@]}"; then
+        DOCKER_STATUS=0
+    else
+        DOCKER_STATUS=$?
+    fi
+    cleanup_xauth
+    trap - EXIT
+    exit "$DOCKER_STATUS"
 fi
 exec "${DOCKER_RUN_CMD[@]}"

@@ -1,20 +1,26 @@
 //! Cloth / collision / soft-body ergonomics. Cloth settings live on the modifier
-//! (`ClothModifier::settings`); collision/soft-body settings are on the object
-//! (`ObjectMethods::collision` / `soft_body`, `None` until the modifier is added).
-use blr_sys::bpy::types::{
-    ClothModifierMethods, ClothSettings, ClothSettingsMethods, CollisionSettings,
-    CollisionSettingsMethods, Modifier, ModifierMethods, Modifier_type, Object, ObjectMethods,
-    SoftBodySettings, SoftBodySettingsMethods,
-};
-use blr_sys::{PyObjectBase, PyTypeMarker};
-use pyo3::{intern, types::PyAnyMethods};
+//! (`ClothModifier::settings`); collision settings are exposed through the shared object
+//! (`ObjectMethods::collision` / `Object.pd`), while soft-body settings use the separate
+//! `Object.soft` storage (exposed by Blender as `Object.soft_body`).
+//! Blender may retain collision settings after a role is removed, so the hand-layer collision
+//! getter returns `None` unless the owning modifier exists.
+use std::collections::BTreeSet;
 
 use crate::runtime::SessionAccess;
 use crate::types::objects::modifier::ModifierExt;
 use crate::types::objects::object::ObjectExt;
+use crate::utils::pyx::{finish_with_cleanup, rna_pointer};
+use crate::utils::transaction::RollbackRunner;
 use crate::{error::BlError, result::Result};
+use blr_sys::bpy::types::{
+    ClothModifierMethods, ClothSettings, ClothSettingsMethods, CollisionModifier,
+    CollisionModifierMethods, CollisionSettings, CollisionSettingsMethods, Modifier,
+    ModifierMethods, Modifier_type, Object, ObjectMethods, SoftBodySettings,
+    SoftBodySettingsMethods,
+};
+use blr_sys::{PyObjectBase, PyTypeMarker};
 
-use super::transactional::configure_created;
+use super::transactional::{configure_created, run_first_shared_pd_allocation};
 
 /// Common cloth settings.
 #[derive(Clone, Debug)]
@@ -340,23 +346,197 @@ pub(crate) fn cloth_settings(
     Ok(None)
 }
 
+fn has_modifier_type(
+    object: &Object,
+    access: SessionAccess<'_, '_>,
+    wanted: Modifier_type,
+) -> Result<bool> {
+    let py = access.raw_python();
+    for modifier in object.modifiers(py)?.iter(py)? {
+        if modifier.r#type(py)? == wanted {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn collision_modifier_state(
+    object: &Object,
+    py: pyo3::Python<'_>,
+) -> Result<Vec<(usize, Modifier)>> {
+    object
+        .modifiers(py)?
+        .iter(py)?
+        .into_iter()
+        .filter_map(|modifier| match modifier.r#type(py) {
+            Ok(Modifier_type::Collision) => {
+                Some(rna_pointer(modifier.bind(py).as_any()).map(|pointer| (pointer, modifier)))
+            }
+            Ok(_) => None,
+            Err(error) => Some(Err(error.into())),
+        })
+        .collect()
+}
+
+fn collision_modifier_delta(
+    object: &Object,
+    py: pyo3::Python<'_>,
+    before: &BTreeSet<usize>,
+) -> Result<Vec<Modifier>> {
+    Ok(collision_modifier_state(object, py)?
+        .into_iter()
+        .filter_map(|(pointer, modifier)| (!before.contains(&pointer)).then_some(modifier))
+        .collect())
+}
+
+fn remove_collision_modifier_delta(
+    object: &Object,
+    access: SessionAccess<'_, '_>,
+    before: &BTreeSet<usize>,
+) -> Result<()> {
+    let py = access.raw_python();
+    let modifiers = collision_modifier_delta(object, py, before)?;
+    let mut result = Ok(());
+    for modifier in modifiers {
+        result = finish_with_cleanup(result, object.remove_modifier(access, &modifier));
+    }
+    result
+}
+
+fn create_collision_modifier<'a>(
+    object: &Object,
+    access: SessionAccess<'a, 'a>,
+    runner: &mut RollbackRunner<'a>,
+    shared_pd_exists: bool,
+) -> Result<Modifier> {
+    let py = access.raw_python();
+    let before_state = collision_modifier_state(object, py)?;
+    let before: BTreeSet<_> = before_state.iter().map(|(pointer, _)| *pointer).collect();
+    let cleanup_before = before.clone();
+    let cleanup_object = object.clone_ref(py);
+
+    if shared_pd_exists {
+        runner.register_rollback(move || {
+            remove_collision_modifier_delta(&cleanup_object, access, &cleanup_before)
+        });
+        runner.non_restorable_step(|| {
+            object
+                .add_modifier(access, Modifier_type::Collision)
+                .map(|_| ())
+        })?;
+    } else {
+        run_first_shared_pd_allocation(
+            runner,
+            || {
+                object
+                    .add_modifier(access, Modifier_type::Collision)
+                    .map(|_| ())
+            },
+            || Ok(object.field(py)?.is_some()),
+            move || remove_collision_modifier_delta(&cleanup_object, access, &cleanup_before),
+        )?;
+    }
+
+    let after = runner.non_restorable_step(|| collision_modifier_state(object, py))?;
+    let mut created = after
+        .into_iter()
+        .filter(|(pointer, _)| !before.contains(pointer));
+    let Some((_, modifier)) = created.next() else {
+        return runner.non_restorable_step(|| {
+            Err(BlError::ValueError(
+                "collision modifier creation produced no new collision modifier".to_owned(),
+            ))
+        });
+    };
+    if created.next().is_some() {
+        return runner.non_restorable_step(|| {
+            Err(BlError::ValueError(
+                "collision modifier creation produced more than one new collision modifier"
+                    .to_owned(),
+            ))
+        });
+    }
+    Ok(modifier)
+}
+
+struct CollisionSnapshot {
+    enabled: bool,
+    damping: f64,
+    thickness_outer: f64,
+    thickness_inner: f64,
+    cloth_friction: f64,
+    stickiness: f64,
+    permeability: f64,
+}
+
+fn snapshot_collision(
+    settings: &CollisionSettings,
+    py: pyo3::Python<'_>,
+) -> Result<CollisionSnapshot> {
+    Ok(CollisionSnapshot {
+        enabled: settings.r#use(py)?,
+        damping: settings.damping(py)?,
+        thickness_outer: settings.thickness_outer(py)?,
+        thickness_inner: settings.thickness_inner(py)?,
+        cloth_friction: settings.cloth_friction(py)?,
+        stickiness: settings.stickiness(py)?,
+        permeability: settings.permeability(py)?,
+    })
+}
+
+fn restore_collision(
+    settings: &CollisionSettings,
+    py: pyo3::Python<'_>,
+    snapshot: CollisionSnapshot,
+) -> Result<()> {
+    let mut result = settings.set_use(py, snapshot.enabled).map_err(Into::into);
+    for step in [
+        settings
+            .set_damping(py, snapshot.damping)
+            .map_err(Into::into),
+        settings
+            .set_thickness_outer(py, snapshot.thickness_outer)
+            .map_err(Into::into),
+        settings
+            .set_thickness_inner(py, snapshot.thickness_inner)
+            .map_err(Into::into),
+        settings
+            .set_cloth_friction(py, snapshot.cloth_friction)
+            .map_err(Into::into),
+        settings
+            .set_stickiness(py, snapshot.stickiness)
+            .map_err(Into::into),
+        settings
+            .set_permeability(py, snapshot.permeability)
+            .map_err(Into::into),
+    ] {
+        result = crate::utils::pyx::finish_with_cleanup(result, step);
+    }
+    result
+}
+
 pub(crate) fn enable_collision(
     object: &Object,
     access: SessionAccess<'_, '_>,
     spec: &CollisionSpec,
 ) -> Result<CollisionSettings> {
     let py = access.raw_python();
+    // Collision and force fields share `Object.pd`. Blender does not release that allocation when
+    // a collision modifier is removed, so an operation that creates the first `pd` cannot promise
+    // exact absence restoration if a later settings write fails.
+    let shared_pd_exists = object.field(py)?.is_some();
     let (_, settings) = configure_created(
         "enable collision physics",
-        |runner| {
-            runner.non_restorable_step(|| object.add_modifier(access, Modifier_type::Collision))
-        },
+        move |runner| create_collision_modifier(object, access, runner, shared_pd_exists),
         |modifier: &Modifier| modifier.clone_ref(py),
         |modifier| object.remove_modifier(access, &modifier),
-        |runner, _| {
-            let settings = collision_settings(object, access)?.ok_or_else(|| {
-                BlError::ValueError("collision modifier did not create settings".to_owned())
-            })?;
+        |runner, modifier| {
+            let collision_modifier =
+                runner.non_restorable_step(|| Ok(modifier.downcast::<CollisionModifier>(py)?))?;
+            let settings = runner.non_restorable_step(|| Ok(collision_modifier.settings(py)?))?;
+            let snapshot = runner.non_restorable_step(|| snapshot_collision(&settings, py))?;
+            let rollback_settings = settings.clone_ref(py);
+            runner.register_rollback(move || restore_collision(&rollback_settings, py, snapshot));
             runner
                 .non_restorable_step(|| settings.set_use(py, spec.enabled).map_err(Into::into))?;
             runner.non_restorable_step(|| {
@@ -398,11 +578,13 @@ pub(crate) fn collision_settings(
     access: SessionAccess<'_, '_>,
 ) -> Result<Option<CollisionSettings>> {
     let py = access.raw_python();
-    let value = object.bind(py).getattr(intern!(py, "collision"))?;
-    if value.is_none() {
+    // Blender keeps the shared `Object.pd` allocation after removing a collision modifier. The
+    // generated pointer getter therefore reports a value even though collision is no longer an
+    // active role; expose settings only while the owning modifier is present.
+    if !has_modifier_type(object, access, Modifier_type::Collision)? {
         return Ok(None);
     }
-    Ok(Some(value.extract()?))
+    Ok(object.collision(py)?)
 }
 
 pub(crate) fn enable_soft_body(
@@ -460,9 +642,146 @@ pub(crate) fn soft_body_settings(
     access: SessionAccess<'_, '_>,
 ) -> Result<Option<SoftBodySettings>> {
     let py = access.raw_python();
-    let value = object.bind(py).getattr(intern!(py, "soft_body"))?;
-    if value.is_none() {
+    // Keep the getter role-aware even if Blender retains a soft-body pointer after a failed or
+    // externally managed modifier transition.
+    if !has_modifier_type(object, access, Modifier_type::SoftBody)? {
         return Ok(None);
     }
-    Ok(Some(value.extract()?))
+    Ok(object.soft_body(py)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::RefCell, rc::Rc};
+
+    use super::*;
+
+    #[derive(Debug, Default, PartialEq, Eq)]
+    struct FakeCollisionPd {
+        allocated: bool,
+        collision_role_active: bool,
+    }
+
+    #[test]
+    fn first_collision_pd_allocation_failure_reports_partial_and_retains_pd() {
+        let state = Rc::new(RefCell::new(FakeCollisionPd::default()));
+        let allocation_state = Rc::clone(&state);
+        let cleanup_state = Rc::clone(&state);
+        let probe_state = Rc::clone(&state);
+        let configuration_state = Rc::clone(&state);
+        let result = crate::utils::transaction::run("enable collision physics", |runner| {
+            run_first_shared_pd_allocation(
+                runner,
+                move || {
+                    let mut state = allocation_state.borrow_mut();
+                    state.allocated = true;
+                    state.collision_role_active = true;
+                    Ok(())
+                },
+                move || Ok(probe_state.borrow().allocated),
+                move || {
+                    cleanup_state.borrow_mut().collision_role_active = false;
+                    Ok(())
+                },
+            )?;
+            runner.non_restorable_step(|| {
+                configuration_state.borrow_mut().collision_role_active = true;
+                Err(BlError::ValueError(
+                    "injected collision settings failure".to_owned(),
+                ))
+            })?;
+            Ok(())
+        });
+
+        assert!(matches!(
+            result,
+            Err(BlError::PartialMutation {
+                operation: "enable collision physics",
+                completed_steps: 1,
+                source,
+            }) if matches!(&*source, BlError::ValueError(message) if message == "injected collision settings failure")
+        ));
+        assert_eq!(
+            *state.borrow(),
+            FakeCollisionPd {
+                allocated: true,
+                collision_role_active: false,
+            }
+        );
+    }
+
+    #[test]
+    fn first_collision_pd_allocator_error_is_partial_after_dispatch() {
+        let state = Rc::new(RefCell::new(FakeCollisionPd::default()));
+        let probe_state = Rc::clone(&state);
+        let cleanup_state = Rc::clone(&state);
+        let result = crate::utils::transaction::run("enable collision physics", |runner| {
+            run_first_shared_pd_allocation(
+                runner,
+                || {
+                    Err::<(), _>(BlError::ValueError(
+                        "injected collision allocation failure".to_owned(),
+                    ))
+                },
+                move || Ok(probe_state.borrow().allocated),
+                move || {
+                    cleanup_state.borrow_mut().collision_role_active = false;
+                    Ok(())
+                },
+            )
+        });
+
+        assert!(matches!(
+            result,
+            Err(BlError::PartialMutation {
+                operation: "enable collision physics",
+                completed_steps: 0,
+                source,
+            }) if matches!(&*source, BlError::ValueError(message)
+                if message == "injected collision allocation failure")
+        ));
+        assert_eq!(*state.borrow(), FakeCollisionPd::default());
+    }
+
+    #[test]
+    fn first_collision_pd_allocator_error_after_allocation_is_partial() {
+        let state = Rc::new(RefCell::new(FakeCollisionPd::default()));
+        let allocation_state = Rc::clone(&state);
+        let probe_state = Rc::clone(&state);
+        let cleanup_state = Rc::clone(&state);
+        let result = crate::utils::transaction::run("enable collision physics", |runner| {
+            run_first_shared_pd_allocation(
+                runner,
+                move || {
+                    let mut state = allocation_state.borrow_mut();
+                    state.allocated = true;
+                    state.collision_role_active = true;
+                    Err::<(), _>(BlError::ValueError(
+                        "injected collision allocation failure".to_owned(),
+                    ))
+                },
+                move || Ok(probe_state.borrow().allocated),
+                move || {
+                    cleanup_state.borrow_mut().collision_role_active = false;
+                    Ok(())
+                },
+            )
+        });
+
+        assert!(matches!(
+            result,
+            Err(BlError::PartialMutation {
+                operation: "enable collision physics",
+                completed_steps: 0,
+                source,
+            }) if matches!(&*source, BlError::ValueError(message) if message == "injected collision allocation failure")
+        ));
+        assert_eq!(
+            *state.borrow(),
+            FakeCollisionPd {
+                allocated: true,
+                collision_role_active: false,
+            }
+        );
+    }
 }

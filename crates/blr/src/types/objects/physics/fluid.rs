@@ -402,10 +402,12 @@ fn configure_domain(
                 .map_err(Into::into)
         })?;
     }
-    let settings = fluid.domain_settings(py)?.ok_or_else(|| {
-        BlError::ValueError(
-            "Fluid modifier has no domain settings after switching to DOMAIN".to_owned(),
-        )
+    let settings = runner.non_restorable_step(|| {
+        fluid.domain_settings(py)?.ok_or_else(|| {
+            BlError::ValueError(
+                "Fluid modifier has no domain settings after switching to DOMAIN".to_owned(),
+            )
+        })
     })?;
     runner.non_restorable_step(|| {
         settings
@@ -455,10 +457,12 @@ fn configure_flow(
                 .map_err(Into::into)
         })?;
     }
-    let settings = fluid.flow_settings(py)?.ok_or_else(|| {
-        BlError::ValueError(
-            "Fluid modifier has no flow settings after switching to FLOW".to_owned(),
-        )
+    let settings = runner.non_restorable_step(|| {
+        fluid.flow_settings(py)?.ok_or_else(|| {
+            BlError::ValueError(
+                "Fluid modifier has no flow settings after switching to FLOW".to_owned(),
+            )
+        })
     })?;
     runner.non_restorable_step(|| {
         settings
@@ -503,10 +507,12 @@ fn configure_effector(
                 .map_err(Into::into)
         })?;
     }
-    let settings = fluid.effector_settings(py)?.ok_or_else(|| {
-        BlError::ValueError(
-            "Fluid modifier has no effector settings after switching to EFFECTOR".to_owned(),
-        )
+    let settings = runner.non_restorable_step(|| {
+        fluid.effector_settings(py)?.ok_or_else(|| {
+            BlError::ValueError(
+                "Fluid modifier has no effector settings after switching to EFFECTOR".to_owned(),
+            )
+        })
     })?;
     runner.non_restorable_step(|| {
         settings
@@ -564,7 +570,7 @@ pub(crate) fn enable_fluid_domain(
         |modifier: &Modifier| modifier.clone_ref(py),
         |modifier| object.remove_modifier(access, &modifier),
         |runner, modifier| {
-            let fluid = modifier.as_fluid(access)?;
+            let fluid = runner.non_restorable_step(|| modifier.as_fluid(access))?;
             configure_domain(runner, &fluid, access, spec, true)
         },
     )?;
@@ -602,7 +608,7 @@ pub(crate) fn enable_fluid_flow(
         |modifier: &Modifier| modifier.clone_ref(py),
         |modifier| object.remove_modifier(access, &modifier),
         |runner, modifier| {
-            let fluid = modifier.as_fluid(access)?;
+            let fluid = runner.non_restorable_step(|| modifier.as_fluid(access))?;
             configure_flow(runner, &fluid, access, spec, true)
         },
     )?;
@@ -640,7 +646,7 @@ pub(crate) fn enable_fluid_effector(
         |modifier: &Modifier| modifier.clone_ref(py),
         |modifier| object.remove_modifier(access, &modifier),
         |runner, modifier| {
-            let fluid = modifier.as_fluid(access)?;
+            let fluid = runner.non_restorable_step(|| modifier.as_fluid(access))?;
             configure_effector(runner, &fluid, access, spec, true)
         },
     )?;

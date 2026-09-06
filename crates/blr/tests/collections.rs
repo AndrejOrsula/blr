@@ -10,6 +10,8 @@ mod tests {
     use blr::prelude::*;
     use blr::{Collection, Object};
     use pyo3::{intern, prelude::*};
+    use std::collections::HashSet;
+    use tempfile::tempdir;
 
     #[test]
     #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
@@ -111,6 +113,254 @@ mod tests {
                 "instance_collection should be Props"
             );
 
+            Ok(())
+        })
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
+    fn safe_unlink_invalidates_mode_context_and_uid_survives_relink_only() -> BlResult<()> {
+        Python::initialize();
+        Python::attach(|py| -> BlResult<()> {
+            let session = BlenderSession::from_attached(py)?;
+            let access = session.access(py)?;
+            let _blend = BlendProject::empty(&session)?;
+            let props = Collection::new(access, "ModeUnlinkProps")?;
+            props.link_to_scene(access)?;
+            let receiver =
+                Object::new_mesh_primitive_cube(access, 1.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
+            let other = Object::new_mesh_primitive_cube(
+                access,
+                1.0,
+                true,
+                [3.0, 0.0, 0.0],
+                [0.0; 3],
+                [1.0; 3],
+            )?;
+            props.link_object(access, &receiver)?;
+            let view_layer = bpy::context::view_layer(py)?.ok_or_else(|| {
+                BlError::ValueError("test requires an active view layer".to_owned())
+            })?;
+            let select = |object: &Object, state: bool| -> BlResult<()> {
+                let kwargs = pyo3::types::PyDict::new(py);
+                kwargs.set_item(intern!(py, "state"), state)?;
+                kwargs.set_item(intern!(py, "view_layer"), view_layer.bind(py))?;
+                object
+                    .bind(py)
+                    .call_method(intern!(py, "select_set"), (), Some(&kwargs))?;
+                Ok(())
+            };
+            for selected in bpy::context_manifest::selected_objects(py)? {
+                select(&selected, false)?;
+            }
+            select(&receiver, true)?;
+            select(&other, true)?;
+            view_layer
+                .objects(py)?
+                .bind(py)
+                .setattr(intern!(py, "active"), other.bind(py))?;
+            let receiver_uid = receiver.session_uid(py)?;
+            let other_uid = other.session_uid(py)?;
+
+            receiver.set_mode(access, Object_mode::Edit)?;
+            // The receiver remains linked through the scene root, so removing it from this
+            // secondary collection is a valid safe unlink while Edit mode is active. The safe
+            // API must discard the deferred [receiver, other] selection before this relink.
+            props.unlink_object(access, &receiver)?;
+            props.link_object(access, &receiver)?;
+            assert_eq!(
+                receiver.session_uid(py)?,
+                receiver_uid,
+                "safe relinking must retain the receiver's UID"
+            );
+            receiver.set_mode(access, Object_mode::Object)?;
+
+            let selected_uids = bpy::context_manifest::selected_objects(py)?
+                .iter()
+                .map(|object| object.session_uid(py).map_err(BlError::from))
+                .collect::<BlResult<HashSet<_>>>()?;
+            assert_eq!(
+                selected_uids,
+                HashSet::from([receiver_uid]),
+                "unlink/relink must not restore a retained pre-unlink selection"
+            );
+
+            other.delete(access)?;
+            let replacement =
+                Object::new_mesh_primitive_cube(access, 6.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
+            assert_ne!(
+                replacement.session_uid(py)?,
+                other_uid,
+                "a deleted object and a later object must not share the safe UID"
+            );
+            Ok(())
+        })
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
+    fn safe_unlink_rejects_wrong_collection_and_repeated_unlink() -> BlResult<()> {
+        Python::initialize();
+        Python::attach(|py| -> BlResult<()> {
+            let session = BlenderSession::from_attached(py)?;
+            let access = session.access(py)?;
+            let _blend = BlendProject::empty(&session)?;
+            let owner = Collection::new(access, "UnlinkOwner")?;
+            let wrong = Collection::new(access, "UnlinkWrong")?;
+            owner.link_to_scene(access)?;
+            wrong.link_to_scene(access)?;
+            let object =
+                Object::new_mesh_primitive_cube(access, 1.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
+            owner.link_object(access, &object)?;
+
+            assert!(matches!(
+                wrong.unlink_object(access, &object),
+                Err(BlError::ValueError(message)) if message.contains("not a member")
+            ));
+            assert_eq!(owner.bind(py).getattr("objects")?.len()?, 1);
+            assert_eq!(wrong.bind(py).getattr("objects")?.len()?, 0);
+
+            owner.unlink_object(access, &object)?;
+            assert!(matches!(
+                owner.unlink_object(access, &object),
+                Err(BlError::ValueError(message)) if message.contains("not a member")
+            ));
+
+            let child = Collection::new(access, "UnlinkChild")?;
+            let child_wrong = Collection::new(access, "UnlinkChildWrong")?;
+            owner.link_child(access, &child)?;
+            child_wrong.link_to_scene(access)?;
+            assert!(matches!(
+                child_wrong.unlink_child(access, &child),
+                Err(BlError::ValueError(message)) if message.contains("not a member")
+            ));
+            assert_eq!(owner.bind(py).getattr("children")?.len()?, 1);
+            owner.unlink_child(access, &child)?;
+            assert!(matches!(
+                owner.unlink_child(access, &child),
+                Err(BlError::ValueError(message)) if message.contains("not a member")
+            ));
+            Ok(())
+        })
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
+    fn deleting_a_selected_snapshot_reference_discards_the_deferred_context() -> BlResult<()> {
+        Python::initialize();
+        Python::attach(|py| -> BlResult<()> {
+            let session = BlenderSession::from_attached(py)?;
+            let _blend = BlendProject::empty(&session)?;
+            let access = session.access(py)?;
+            let receiver =
+                Object::new_mesh_primitive_cube(access, 1.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
+            let removed = Object::new_mesh_primitive_cube(
+                access,
+                1.0,
+                true,
+                [3.0, 0.0, 0.0],
+                [0.0; 3],
+                [1.0; 3],
+            )?;
+            let secondary = Collection::new(access, "CrossReferenceSecondary")?;
+            secondary.link_to_scene(access)?;
+            secondary.link_object(access, &removed)?;
+
+            let view_layer = bpy::context::view_layer(py)?.ok_or_else(|| {
+                BlError::ValueError("test requires an active view layer".to_owned())
+            })?;
+            for selected in bpy::context_manifest::selected_objects(py)? {
+                selected
+                    .bind(py)
+                    .call_method1(intern!(py, "select_set"), (false,))?;
+            }
+            receiver
+                .bind(py)
+                .call_method1(intern!(py, "select_set"), (true,))?;
+            removed
+                .bind(py)
+                .call_method1(intern!(py, "select_set"), (true,))?;
+            view_layer
+                .objects(py)?
+                .bind(py)
+                .setattr(intern!(py, "active"), receiver.bind(py))?;
+
+            receiver.set_mode(access, Object_mode::Edit)?;
+            // The saved deferred snapshot names `removed` in its selected set. Unlinking that
+            // identity while the receiver remains in Edit mode must consume the whole snapshot;
+            // an Object-mode exit must not attempt to restore a stale cross-referenced object.
+            secondary.unlink_object(access, &removed)?;
+            receiver.set_mode(access, Object_mode::Object)?;
+            let selected_after_unlink = bpy::context_manifest::selected_objects(py)?
+                .iter()
+                .map(|object| object.session_uid(py).map_err(BlError::from))
+                .collect::<BlResult<HashSet<_>>>()?;
+            assert_eq!(
+                selected_after_unlink,
+                HashSet::from([receiver.session_uid(py)?]),
+                "unlinking a selected snapshot reference must not restore it after mode exit"
+            );
+
+            // Recreate the same cross-reference and then delete it. Deletion also removes the
+            // identity from bpy.data.objects, so the deferred snapshot must be consumed before
+            // the surviving receiver exits Edit mode.
+            removed
+                .bind(py)
+                .call_method1(intern!(py, "select_set"), (true,))?;
+            receiver.set_active(access)?;
+            receiver.set_mode(access, Object_mode::Edit)?;
+            removed.delete(access)?;
+            receiver.set_mode(access, Object_mode::Object)?;
+
+            let selected_uids = bpy::context_manifest::selected_objects(py)?
+                .iter()
+                .map(|object| object.session_uid(py).map_err(BlError::from))
+                .collect::<BlResult<HashSet<_>>>()?;
+            assert_eq!(
+                selected_uids,
+                HashSet::from([receiver.session_uid(py)?]),
+                "deleting a selected snapshot reference must not restore it after mode exit"
+            );
+            let active = bpy::context_manifest::active_object(py)?
+                .ok_or_else(|| BlError::ValueError("receiver lost active context".to_owned()))?;
+            assert_eq!(
+                active.session_uid(py)?,
+                receiver.session_uid(py)?,
+                "mode exit must leave the surviving receiver active"
+            );
+            Ok(())
+        })
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
+    fn document_reset_and_open_discard_deferred_mode_context() -> BlResult<()> {
+        Python::initialize();
+        Python::attach(|py| -> BlResult<()> {
+            let session = BlenderSession::from_attached(py)?;
+            let first = BlendProject::empty(&session)?;
+            let access = session.access(py)?;
+            let receiver =
+                Object::new_mesh_primitive_cube(access, 1.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
+            let directory = tempdir()?;
+            let source = directory.path().join("deferred-context-source.blend");
+            first.save(&source)?;
+
+            receiver.set_mode(access, Object_mode::Edit)?;
+            // A successful factory load replaces the document while the old receiver is still in
+            // Edit mode. The load-pre callback must clear the deferred snapshot before Blender
+            // destroys its IDs.
+            let _reset = BlendProject::empty(&session)?;
+            let fresh_after_reset = Object::new_mesh(access, [0.0; 3], [0.0; 3])?;
+            fresh_after_reset.set_mode(access, Object_mode::Edit)?;
+            fresh_after_reset.set_mode(access, Object_mode::Object)?;
+
+            // Repeat the proof across an open transition. A stale pre-open snapshot would reject
+            // this fresh receiver before any selection/active mutation.
+            let _opened = BlendProject::open(&session, &source)?;
+            let fresh_after_open = Object::new_mesh(access, [0.0; 3], [0.0; 3])?;
+            fresh_after_open.set_mode(access, Object_mode::Edit)?;
+            fresh_after_open.set_mode(access, Object_mode::Object)?;
             Ok(())
         })
     }

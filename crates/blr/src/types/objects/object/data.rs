@@ -6,7 +6,29 @@ use blr_sys::bpy::types::{
 use blr_sys::PyObjectBase;
 use pyo3::{intern, prelude::*, types::PyDict};
 
-use crate::{result::Result, runtime::SessionAccess, utils::pyx::get_opt};
+use crate::{
+    error::BlError,
+    result::Result,
+    runtime::SessionAccess,
+    utils::pyx::{get_opt, rna_pointer},
+};
+
+fn ensure_collection_member(
+    collection: &Bound<'_, PyAny>,
+    requested: &Bound<'_, PyAny>,
+    resource: &str,
+) -> Result<()> {
+    let requested_pointer = rna_pointer(requested)?;
+    for candidate in collection.try_iter()? {
+        let candidate = candidate?;
+        if rna_pointer(&candidate)? == requested_pointer {
+            return Ok(());
+        }
+    }
+    Err(BlError::ValueError(format!(
+        "{resource} does not belong to this object"
+    )))
+}
 
 pub(super) fn add_constraint(
     object: &Object,
@@ -14,10 +36,11 @@ pub(super) fn add_constraint(
     constraint_type: Constraint_type,
 ) -> Result<Constraint> {
     let py = access.raw_python();
-    let constraint = object
+    let result = object
         .bind(py)
         .getattr(intern!(py, "constraints"))?
-        .call_method1(intern!(py, "new"), (constraint_type.as_py_name(),))?;
+        .call_method1(intern!(py, "new"), (constraint_type.as_py_name(),));
+    let constraint = crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
     Ok(constraint.extract()?)
 }
 
@@ -27,19 +50,21 @@ pub(super) fn remove_constraint(
     constraint: &Constraint,
 ) -> Result<()> {
     let py = access.raw_python();
-    object
-        .bind(py)
-        .getattr(intern!(py, "constraints"))?
-        .call_method1(intern!(py, "remove"), (constraint.bind(py),))?;
+    let constraints = object.bind(py).getattr(intern!(py, "constraints"))?;
+    let requested = constraint.bind(py).as_any();
+    ensure_collection_member(&constraints, requested, "constraint")?;
+    let result = constraints.call_method1(intern!(py, "remove"), (requested,));
+    crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
     Ok(())
 }
 
 pub(super) fn clear_constraints(object: &Object, access: SessionAccess<'_, '_>) -> Result<()> {
     let py = access.raw_python();
-    object
+    let result = object
         .bind(py)
         .getattr(intern!(py, "constraints"))?
-        .call_method0(intern!(py, "clear"))?;
+        .call_method0(intern!(py, "clear"));
+    crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
     Ok(())
 }
 
@@ -51,10 +76,11 @@ pub(super) fn add_vertex_group(
     let py = access.raw_python();
     let kwargs = PyDict::new(py);
     kwargs.set_item(intern!(py, "name"), name)?;
-    let group = object
+    let result = object
         .bind(py)
         .getattr(intern!(py, "vertex_groups"))?
-        .call_method(intern!(py, "new"), (), Some(&kwargs))?;
+        .call_method(intern!(py, "new"), (), Some(&kwargs));
+    let group = crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
     Ok(group.extract()?)
 }
 
@@ -77,19 +103,21 @@ pub(super) fn remove_vertex_group(
     group: &VertexGroup,
 ) -> Result<()> {
     let py = access.raw_python();
-    object
-        .bind(py)
-        .getattr(intern!(py, "vertex_groups"))?
-        .call_method1(intern!(py, "remove"), (group.bind(py),))?;
+    let groups = object.bind(py).getattr(intern!(py, "vertex_groups"))?;
+    let requested = group.bind(py).as_any();
+    ensure_collection_member(&groups, requested, "vertex group")?;
+    let result = groups.call_method1(intern!(py, "remove"), (requested,));
+    crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
     Ok(())
 }
 
 pub(super) fn clear_vertex_groups(object: &Object, access: SessionAccess<'_, '_>) -> Result<()> {
     let py = access.raw_python();
-    object
+    let result = object
         .bind(py)
         .getattr(intern!(py, "vertex_groups"))?
-        .call_method0(intern!(py, "clear"))?;
+        .call_method0(intern!(py, "clear"));
+    crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
     Ok(())
 }
 
@@ -116,9 +144,10 @@ pub(super) fn add_shape_key(
     let kwargs = PyDict::new(py);
     kwargs.set_item(intern!(py, "name"), name)?;
     kwargs.set_item(intern!(py, "from_mix"), from_mix)?;
-    let key = object
+    let result = object
         .bind(py)
-        .call_method(intern!(py, "shape_key_add"), (), Some(&kwargs))?;
+        .call_method(intern!(py, "shape_key_add"), (), Some(&kwargs));
+    let key = crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
     Ok(key.extract()?)
 }
 
@@ -143,12 +172,27 @@ pub(super) fn remove_shape_key(
     access: SessionAccess<'_, '_>,
     key: &ShapeKey,
 ) -> Result<()> {
-    object.shape_key_remove(access.raw_python(), key)?;
+    let py = access.raw_python();
+    let shape_keys = object
+        .bind(py)
+        .getattr(intern!(py, "data"))?
+        .getattr(intern!(py, "shape_keys"))?;
+    if shape_keys.is_none() {
+        return Err(BlError::ValueError(
+            "shape key does not belong to this object".to_owned(),
+        ));
+    }
+    let key_blocks = shape_keys.getattr(intern!(py, "key_blocks"))?;
+    let requested = key.bind(py).as_any();
+    ensure_collection_member(&key_blocks, requested, "shape key")?;
+    let result = object.shape_key_remove(access.raw_python(), key);
+    crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
     Ok(())
 }
 
 pub(super) fn clear_shape_keys(object: &Object, access: SessionAccess<'_, '_>) -> Result<()> {
-    object.shape_key_clear(access.raw_python())?;
+    let result = object.shape_key_clear(access.raw_python());
+    crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
     Ok(())
 }
 
@@ -174,10 +218,59 @@ pub(super) fn add_material(
     material: &Material,
 ) -> Result<()> {
     let py = access.raw_python();
-    object
+    let result = object
         .bind(py)
         .getattr(intern!(py, "data"))?
         .getattr(intern!(py, "materials"))?
-        .call_method1(intern!(py, "append"), (material.bind(py),))?;
+        .call_method1(intern!(py, "append"), (material.bind(py),));
+    crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::CString;
+
+    #[test]
+    fn collection_membership_uses_rna_identity_not_same_name() {
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            let globals = PyDict::new(py);
+            py.run(
+                CString::new(concat!(
+                    "class FakeMember:\n",
+                    "    def __init__(self, pointer):\n",
+                    "        self.name = 'Shared'\n",
+                    "        self.pointer = pointer\n",
+                    "    def as_pointer(self): return self.pointer\n",
+                    "members = [FakeMember(11)]\n",
+                    "local = members[0]\n",
+                    "foreign = FakeMember(22)\n",
+                ))
+                .expect("fake member source has no interior NUL")
+                .as_c_str(),
+                Some(&globals),
+                None,
+            )?;
+            let members = globals
+                .get_item("members")?
+                .ok_or_else(|| BlError::ValueError("members missing".to_owned()))?;
+            let local = globals
+                .get_item("local")?
+                .ok_or_else(|| BlError::ValueError("local missing".to_owned()))?;
+            let foreign = globals
+                .get_item("foreign")?
+                .ok_or_else(|| BlError::ValueError("foreign missing".to_owned()))?;
+
+            assert!(ensure_collection_member(&members, &local, "vertex group").is_ok());
+            assert!(matches!(
+                ensure_collection_member(&members, &foreign, "vertex group"),
+                Err(BlError::ValueError(message))
+                    if message == "vertex group does not belong to this object"
+            ));
+            Ok(())
+        })
+        .expect("initialized test interpreter should be attachable");
+    }
 }

@@ -7,11 +7,17 @@
 //! [`find_node_of`](crate::types::nodes::NodeTreeExt::find_node_of).
 use crate::types::{
     nodes::{NodeExt, NodeTreeExt},
-    shading_transaction::{install_texture, TexturePlan},
+    shading_transaction::{
+        execute_shader_writes, install_texture, require_shader_readback, ShaderInputWrite,
+        TexturePlan,
+    },
 };
 use crate::{error::BlError, result::Result, runtime::SessionAccess};
-use blr_sys::bpy::types::{Node, ShaderNodeBackground, ShaderNodeTree, World, WorldMethods};
-use blr_sys::PyObjectBase;
+use blr_sys::bpy::types::{
+    Node, NodeSocketColorMethods, NodeSocketFloatMethods, ShaderNodeBackground, ShaderNodeTree,
+    World, WorldMethods,
+};
+use blr_sys::{PyObjectBase, PyTypeMarker};
 use pyo3::prelude::*;
 use std::path::Path;
 
@@ -22,6 +28,12 @@ pub trait WorldExt: Sized {
     fn shader_node_tree(&self, access: SessionAccess<'_, '_>) -> Result<ShaderNodeTree>;
     /// Sets the world Background node's "Color" (RGBA) and "Strength" inputs — the environment
     /// light that lit surfaces receive from every direction.
+    ///
+    /// If a setter fails after mutation may have begun, restoration of the prior values is
+    /// attempted through the exact RNA sockets and the result reports
+    /// [`crate::error::BlError::PartialMutation`]. A successful setter must also read back the
+    /// requested value; Blender-side clamping or normalization is reported as a partial
+    /// mutation and triggers restoration.
     fn set_background(
         &self,
         access: SessionAccess<'_, '_>,
@@ -30,6 +42,13 @@ pub trait WorldExt: Sized {
     ) -> Result<()>;
     /// Loads an image (e.g. an HDRI) from `image_path`, adds an environment-texture node, and links
     /// its color to the Background node's "Color" input. Requires a node-based world.
+    ///
+    /// Each call passes Blender 5.2's `check_existing=false`. A datablock is owned by this call
+    /// only when its exact returned RNA identity, or a unique before/after pointer delta, proves
+    /// it was created here; pre-existing and ambiguous datablocks are never removed. If a later
+    /// graph step fails, rollback removes only that call's exact image and nodes. Failures after
+    /// Blender mutation begins return [`crate::error::BlError::PartialMutation`]; if cleanup also
+    /// fails, [`crate::error::BlError::PrimaryAndCleanup`] retains both errors and any residual.
     fn set_environment_texture(
         &self,
         access: SessionAccess<'_, '_>,
@@ -54,12 +73,67 @@ impl WorldExt for World {
         color: [f64; 4],
         strength: f64,
     ) -> Result<()> {
+        let py = access.raw_python();
         let background = self
             .shader_node_tree(access)?
             .find_node_of::<ShaderNodeBackground>(access)?;
-        background.set_input(access, "Color", color)?;
-        background.set_input(access, "Strength", strength)?;
-        Ok(())
+        let color_socket =
+            background.input_as::<blr_sys::bpy::types::NodeSocketColor>(access, "Color")?;
+        let color_previous = color_socket.default_value(py)?;
+        let color_apply = color_socket.clone_ref(py);
+        let color_rollback = color_socket.clone_ref(py);
+
+        let strength_socket =
+            background.input_as::<blr_sys::bpy::types::NodeSocketFloat>(access, "Strength")?;
+        let strength_previous = strength_socket.default_value(py)?;
+        let strength_apply = strength_socket.clone_ref(py);
+        let strength_rollback = strength_socket.clone_ref(py);
+
+        execute_shader_writes(
+            "set world background",
+            [
+                ShaderInputWrite::new(
+                    move || {
+                        color_apply.set_default_value(py, &color)?;
+                        require_shader_readback(
+                            "set world background",
+                            "Color",
+                            &color,
+                            color_apply.default_value(py)?,
+                        )
+                    },
+                    move || {
+                        color_rollback.set_default_value(py, &color_previous)?;
+                        require_shader_readback(
+                            "restore world background",
+                            "Color",
+                            &color_previous,
+                            color_rollback.default_value(py)?,
+                        )
+                    },
+                ),
+                ShaderInputWrite::new(
+                    move || {
+                        strength_apply.set_default_value(py, strength)?;
+                        require_shader_readback(
+                            "set world background",
+                            "Strength",
+                            &strength,
+                            strength_apply.default_value(py)?,
+                        )
+                    },
+                    move || {
+                        strength_rollback.set_default_value(py, strength_previous)?;
+                        require_shader_readback(
+                            "restore world background",
+                            "Strength",
+                            &strength_previous,
+                            strength_rollback.default_value(py)?,
+                        )
+                    },
+                ),
+            ],
+        )
     }
 
     fn set_environment_texture(
@@ -69,11 +143,9 @@ impl WorldExt for World {
     ) -> Result<()> {
         let py = access.raw_python();
         let tree = self.shader_node_tree(access)?;
-        // Intentionally NOT `check_existing=true`: image colorspace is assigned per role (see
-        // `material.rs`'s `load_image`), so reusing one datablock for a path already loaded in a
-        // different role would let a later "Non-Color" assignment corrupt an earlier sRGB texture
-        // that shares the path. Distinct datablocks are required for correctness; safe role-aware
-        // reuse is a tracked future enhancement.
+        // The shared texture backend explicitly passes `check_existing=false`: image colorspace is
+        // assigned per role, so reusing one datablock for a path already loaded in a different
+        // role would let a later "Non-Color" assignment corrupt an earlier sRGB texture.
         let background = tree.find_node_of::<ShaderNodeBackground>(access)?;
         let target: Node = background.bind(py).extract()?;
         install_texture(access, &tree, target, image_path, TexturePlan::Environment)

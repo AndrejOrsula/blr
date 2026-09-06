@@ -67,3 +67,33 @@ fn sim_modifiers_round_trip() {
         assert!(plain.cloth_settings(access).unwrap().is_none());
     });
 }
+
+#[test]
+#[ignore = "requires a Blender runtime"]
+fn collision_getter_hides_retained_settings_after_modifier_removal() {
+    Python::initialize();
+    Python::attach(|py| {
+        let session = BlenderSession::from_attached(py).unwrap();
+        let access = session.access(py).unwrap();
+        let object =
+            Object::new_mesh_primitive_cube(access, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])
+                .unwrap();
+        object
+            .enable_collision(access, &CollisionSpec::default())
+            .unwrap();
+        let collision_modifier = object
+            .modifiers(py)
+            .unwrap()
+            .iter(py)
+            .unwrap()
+            .into_iter()
+            .find(|modifier| matches!(modifier.r#type(py), Ok(Modifier_type::Collision)))
+            .expect("collision modifier");
+
+        object.remove_modifier(access, &collision_modifier).unwrap();
+
+        // `Object.collision` still sees the shared `Object.pd`, but no collision role is active.
+        assert!(object.collision(py).unwrap().is_some());
+        assert!(object.collision_settings(access).unwrap().is_none());
+    });
+}

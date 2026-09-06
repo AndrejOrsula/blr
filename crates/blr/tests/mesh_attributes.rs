@@ -8,6 +8,70 @@ mod tests {
     use pyo3::intern;
     use pyo3::prelude::*;
 
+    fn rna_pointer(py: Python<'_>, value: &Bound<'_, PyAny>) -> BlResult<usize> {
+        Ok(value.call_method0(intern!(py, "as_pointer"))?.extract()?)
+    }
+
+    fn foreach_get_f32(
+        py: Python<'_>,
+        collection: &Bound<'_, PyAny>,
+        elem: &str,
+        len: usize,
+    ) -> BlResult<Vec<f32>> {
+        let buffer = py
+            .import(intern!(py, "array"))?
+            .call_method1(intern!(py, "array"), ("f", vec![0.0_f32; len]))?;
+        collection.call_method1(intern!(py, "foreach_get"), (elem, &buffer))?;
+        Ok(buffer.extract()?)
+    }
+
+    fn foreach_get_i32(
+        py: Python<'_>,
+        collection: &Bound<'_, PyAny>,
+        elem: &str,
+        len: usize,
+    ) -> BlResult<Vec<i32>> {
+        let buffer = py
+            .import(intern!(py, "array"))?
+            .call_method1(intern!(py, "array"), ("i", vec![0_i32; len]))?;
+        collection.call_method1(intern!(py, "foreach_get"), (elem, &buffer))?;
+        Ok(buffer.extract()?)
+    }
+
+    fn foreach_get_bool(
+        py: Python<'_>,
+        collection: &Bound<'_, PyAny>,
+        elem: &str,
+        len: usize,
+    ) -> BlResult<Vec<bool>> {
+        let buffer = py
+            .import(intern!(py, "array"))?
+            .call_method1(intern!(py, "array"), ("b", vec![0_i8; len]))?;
+        collection.call_method1(intern!(py, "foreach_get"), (elem, &buffer))?;
+        let values: Vec<i8> = buffer.extract()?;
+        values
+            .into_iter()
+            .enumerate()
+            .map(|(index, value)| match value {
+                0 => Ok(false),
+                1 => Ok(true),
+                value => Err(BlError::ValueError(format!(
+                    "boolean readback at index {index} returned {value}"
+                ))),
+            })
+            .collect()
+    }
+
+    fn assert_f32_readback(actual: &[f32], expected: &[f32], what: &str) {
+        assert_eq!(actual.len(), expected.len(), "{what} readback length");
+        for (index, (&actual, &expected)) in actual.iter().zip(expected).enumerate() {
+            assert!(
+                expected.is_finite() && actual.is_finite() && (actual - expected).abs() <= 1.0e-6,
+                "{what} readback mismatch at {index}: got {actual}, expected {expected}"
+            );
+        }
+    }
+
     #[test]
     #[ignore = "requires a live bpy interpreter; run in the bpy container"]
     fn mesh_attributes_round_trip() {
@@ -17,9 +81,10 @@ mod tests {
             let _blend = BlendProject::empty(&session).expect("factory reset");
             let access = session.access(py).expect("access");
             let _cube =
-                Object::new_mesh_primitive_cube(access, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])
+                Object::new_mesh_primitive_cube(access, 2.0, false, [0.0; 3], [0.0; 3], [1.0; 3])
                     .expect("cube");
             let mesh = Mesh::from_active(access).expect("active mesh");
+            let attributes = mesh.bind(py).getattr(intern!(py, "attributes")).unwrap();
 
             let n_verts = mesh
                 .bind(py)
@@ -66,17 +131,64 @@ mod tests {
                 .extract()
                 .unwrap();
             assert!((v3 - 1.5).abs() < 1e-6);
+            let float_data = float_attr.bind(py).getattr(intern!(py, "data")).unwrap();
+            assert_f32_readback(
+                &foreach_get_f32(py, &float_data, "value", n_verts).unwrap(),
+                &temps,
+                "float attribute",
+            );
 
             // Vector attribute on POINT.
             let vecs: Vec<[f32; 3]> = (0..n_verts).map(|i| [i as f32, 0.0, 0.0]).collect();
-            mesh.set_vector_attribute(access, "vel", Attribute_domain::Point, &vecs)
+            let vector_attr = mesh
+                .set_vector_attribute(access, "vel", Attribute_domain::Point, &vecs)
                 .expect("set vector");
+            let vector_data = vector_attr.bind(py).getattr(intern!(py, "data")).unwrap();
+            let vector_expected: Vec<f32> = vecs.iter().flatten().copied().collect();
+            assert_f32_readback(
+                &foreach_get_f32(py, &vector_data, "vector", vector_expected.len()).unwrap(),
+                &vector_expected,
+                "vector attribute",
+            );
+
+            let ints: Vec<i32> = (0..n_verts)
+                .map(|i| (i32::try_from(i).expect("cube vertex index fits i32") * 7) - 3)
+                .collect();
+            let int_attr = mesh
+                .set_int_attribute(access, "ids", Attribute_domain::Point, &ints)
+                .expect("set int");
+            let int_data = int_attr.bind(py).getattr(intern!(py, "data")).unwrap();
+            assert_eq!(
+                foreach_get_i32(py, &int_data, "value", n_verts).unwrap(),
+                ints,
+                "integer attribute readback"
+            );
+
+            let bools: Vec<bool> = (0..n_verts).map(|i| i % 2 == 0).collect();
+            let bool_attr = mesh
+                .set_bool_attribute(access, "flags", Attribute_domain::Point, &bools)
+                .expect("set bool");
+            let bool_data = bool_attr.bind(py).getattr(intern!(py, "data")).unwrap();
+            assert_eq!(
+                foreach_get_bool(py, &bool_data, "value", n_verts).unwrap(),
+                bools,
+                "boolean attribute readback"
+            );
 
             // Color attribute on CORNER — must become the active color.
-            let cols: Vec<[f32; 4]> = vec![[1.0, 0.0, 0.0, 1.0]; n_loops];
+            let cols: Vec<[f32; 4]> = vec![[0.125, 0.25, 0.5, 1.0]; n_loops];
             let col_attr = mesh
                 .set_color_attribute(access, "Col", Attribute_domain::Corner, &cols)
                 .expect("set color");
+            let colors = mesh
+                .bind(py)
+                .getattr(intern!(py, "color_attributes"))
+                .unwrap();
+            assert_eq!(
+                colors.len().unwrap(),
+                1,
+                "color write creates one color attribute"
+            );
             let active_name: String = mesh
                 .bind(py)
                 .getattr(intern!(py, "color_attributes"))
@@ -89,6 +201,20 @@ mod tests {
                 .unwrap();
             assert_eq!(active_name, "Col");
             assert_eq!(
+                colors
+                    .getattr(intern!(py, "active_color_index"))
+                    .unwrap()
+                    .extract::<i64>()
+                    .unwrap(),
+                0,
+                "the sole color attribute must be active at index zero"
+            );
+            assert_eq!(
+                rna_pointer(py, &colors.getattr(intern!(py, "active_color")).unwrap()).unwrap(),
+                rna_pointer(py, col_attr.bind(py).as_any()).unwrap(),
+                "active color pointer must be the returned attribute"
+            );
+            assert_eq!(
                 col_attr
                     .bind(py)
                     .getattr(intern!(py, "data_type"))
@@ -97,28 +223,94 @@ mod tests {
                     .unwrap(),
                 "FLOAT_COLOR"
             );
+            let color_data = col_attr.bind(py).getattr(intern!(py, "data")).unwrap();
+            let color_expected: Vec<f32> = cols.iter().flatten().copied().collect();
+            assert_f32_readback(
+                &foreach_get_f32(py, &color_data, "color", color_expected.len()).unwrap(),
+                &color_expected,
+                "color attribute",
+            );
 
             // UV map — must appear in uv_layers and become the active render UV.
             let uvs: Vec<[f32; 2]> = vec![[0.25, 0.75]; n_loops];
+            let uv_layers_before = mesh.bind(py).getattr(intern!(py, "uv_layers")).unwrap();
+            let uv_count_before = uv_layers_before.len().unwrap();
             mesh.set_uv_map(access, "UVMap", &uvs).expect("set uv");
-            let render_uv: String = mesh
-                .bind(py)
-                .getattr(intern!(py, "uv_layers"))
-                .unwrap()
+            let uv_layers = mesh.bind(py).getattr(intern!(py, "uv_layers")).unwrap();
+            assert_eq!(
+                uv_layers.len().unwrap(),
+                uv_count_before + 1,
+                "new UV map adds exactly one layer"
+            );
+            let first_uv = uv_layers
+                .call_method1(intern!(py, "get"), ("UVMap",))
+                .unwrap();
+            let first_uv_pointer = rna_pointer(py, &first_uv).unwrap();
+            let display_uv: String = uv_layers
                 .getattr(intern!(py, "active"))
                 .unwrap()
                 .getattr(intern!(py, "name"))
                 .unwrap()
                 .extract()
                 .unwrap();
+            assert_eq!(display_uv, "UVMap");
+            let render_uv: String = uv_layers
+                .getattr(intern!(py, "active_render"))
+                .unwrap()
+                .getattr(intern!(py, "name"))
+                .unwrap()
+                .extract()
+                .unwrap();
             assert_eq!(render_uv, "UVMap");
+            assert_eq!(
+                rna_pointer(
+                    py,
+                    &uv_layers.getattr(intern!(py, "active_render")).unwrap()
+                )
+                .unwrap(),
+                first_uv_pointer,
+                "new UV map becomes the exact active-render layer"
+            );
+            assert_eq!(
+                uv_layers
+                    .getattr(intern!(py, "active_render_index"))
+                    .unwrap()
+                    .extract::<i64>()
+                    .unwrap(),
+                0,
+                "new UV map must be active-render at its collection index"
+            );
+            let first_uv_data = first_uv.getattr(intern!(py, "data")).unwrap();
+            let uv_expected: Vec<f32> = uvs.iter().flatten().copied().collect();
+            assert_f32_readback(
+                &foreach_get_f32(py, &first_uv_data, "uv", uv_expected.len()).unwrap(),
+                &uv_expected,
+                "UV map",
+            );
 
             // A second, previously-absent UV map exercises the create branch (uv_layers.new)
             // and must become the sole active-render UV (active_render is exclusive).
             let uvs2: Vec<[f32; 2]> = vec![[0.1, 0.2]; n_loops];
+            let uv_count_before_second = uv_layers.len().unwrap();
             mesh.set_uv_map(access, "Secondary", &uvs2)
                 .expect("set second uv");
             let uv_layers = mesh.bind(py).getattr(intern!(py, "uv_layers")).unwrap();
+            assert_eq!(
+                uv_layers.len().unwrap(),
+                uv_count_before_second + 1,
+                "second UV map adds exactly one layer"
+            );
+            assert_eq!(
+                rna_pointer(
+                    py,
+                    &uv_layers
+                        .call_method1(intern!(py, "get"), ("UVMap",))
+                        .unwrap()
+                )
+                .unwrap(),
+                first_uv_pointer,
+                "existing UV layer retains its RNA identity"
+            );
             let secondary_render: bool = uv_layers
                 .call_method1(intern!(py, "get"), ("Secondary",))
                 .unwrap()
@@ -141,6 +333,121 @@ mod tests {
                 !first_render,
                 "prior UV map must no longer be the active render UV"
             );
+            assert_eq!(
+                rna_pointer(
+                    py,
+                    &uv_layers.getattr(intern!(py, "active_render")).unwrap()
+                )
+                .unwrap(),
+                rna_pointer(
+                    py,
+                    &uv_layers
+                        .call_method1(intern!(py, "get"), ("Secondary",))
+                        .unwrap()
+                )
+                .unwrap(),
+                "active-render collection pointer follows the selected layer"
+            );
+            assert_eq!(
+                uv_layers
+                    .getattr(intern!(py, "active_render_index"))
+                    .unwrap()
+                    .extract::<i64>()
+                    .unwrap(),
+                1,
+                "second UV map must be active-render at index one"
+            );
+            let secondary_data = uv_layers
+                .call_method1(intern!(py, "get"), ("Secondary",))
+                .unwrap()
+                .getattr(intern!(py, "data"))
+                .unwrap();
+            let uv_expected2: Vec<f32> = uvs2.iter().flatten().copied().collect();
+            assert_f32_readback(
+                &foreach_get_f32(py, &secondary_data, "uv", uv_expected2.len()).unwrap(),
+                &uv_expected2,
+                "second UV map",
+            );
+
+            // Display-active and render-active UVs are independent in Blender 5.2. Re-select
+            // the first layer for display while keeping the second layer as the render default,
+            // then exercise the existing-layer branch without allowing it to clobber either
+            // display identity/index.
+            let display_uv = uv_layers
+                .call_method1(intern!(py, "get"), ("UVMap",))
+                .unwrap();
+            let secondary_uv = uv_layers
+                .call_method1(intern!(py, "get"), ("Secondary",))
+                .unwrap();
+            uv_layers
+                .setattr(intern!(py, "active"), display_uv.clone())
+                .unwrap();
+            uv_layers
+                .setattr(intern!(py, "active_index"), 0_i64)
+                .unwrap();
+            let display_pointer_before = rna_pointer(py, &display_uv).unwrap();
+            let display_index_before: i64 = uv_layers
+                .getattr(intern!(py, "active_index"))
+                .unwrap()
+                .extract()
+                .unwrap();
+            let render_pointer_before = rna_pointer(
+                py,
+                &uv_layers.getattr(intern!(py, "active_render")).unwrap(),
+            )
+            .unwrap();
+            let render_index_before: i64 = uv_layers
+                .getattr(intern!(py, "active_render_index"))
+                .unwrap()
+                .extract()
+                .unwrap();
+            assert_eq!(
+                render_pointer_before,
+                rna_pointer(py, &secondary_uv).unwrap()
+            );
+            mesh.set_uv_map(access, "Secondary", &uvs2)
+                .expect("reuse existing uv with distinct display/render state");
+            let uv_layers_after_reuse = mesh.bind(py).getattr(intern!(py, "uv_layers")).unwrap();
+            assert_eq!(
+                rna_pointer(
+                    py,
+                    &uv_layers_after_reuse
+                        .getattr(intern!(py, "active"))
+                        .unwrap()
+                )
+                .unwrap(),
+                display_pointer_before,
+                "existing UV write preserves display-active identity"
+            );
+            assert_eq!(
+                uv_layers_after_reuse
+                    .getattr(intern!(py, "active_index"))
+                    .unwrap()
+                    .extract::<i64>()
+                    .unwrap(),
+                display_index_before,
+                "existing UV write preserves display-active index"
+            );
+            assert_eq!(
+                rna_pointer(
+                    py,
+                    &uv_layers_after_reuse
+                        .getattr(intern!(py, "active_render"))
+                        .unwrap()
+                )
+                .unwrap(),
+                render_pointer_before,
+                "existing UV write retains active-render identity"
+            );
+            assert_eq!(
+                uv_layers_after_reuse
+                    .getattr(intern!(py, "active_render_index"))
+                    .unwrap()
+                    .extract::<i64>()
+                    .unwrap(),
+                render_index_before,
+                "existing UV write retains active-render index"
+            );
 
             // Generic create + idempotent remove.
             let _ids = mesh
@@ -156,9 +463,15 @@ mod tests {
 
             // Length mismatch -> ValueError, and the mesh is untouched (validate-before-create:
             // no "bad" attribute is left behind).
+            let attribute_count_before_bad = attributes.len().unwrap();
             let bad =
                 mesh.set_float_attribute(access, "bad", Attribute_domain::Point, &[0.0f32, 1.0]);
             assert!(matches!(bad, Err(BlError::ValueError(_))));
+            assert_eq!(
+                attributes.len().unwrap(),
+                attribute_count_before_bad,
+                "length mismatch leaves generic attribute collection unchanged"
+            );
             let bad_absent: bool = mesh
                 .bind(py)
                 .getattr(intern!(py, "attributes"))
@@ -171,6 +484,125 @@ mod tests {
                 "a length-mismatch error must not create an attribute"
             );
 
+            // Color length mismatch must also preserve both collection size and the exact active
+            // color handle established above.
+            let colors = mesh
+                .bind(py)
+                .getattr(intern!(py, "color_attributes"))
+                .unwrap();
+            let color_count = colors.len().unwrap();
+            let default_color_before: String = colors
+                .getattr(intern!(py, "default_color_name"))
+                .unwrap()
+                .extract()
+                .unwrap();
+            let active_color_before = colors.getattr(intern!(py, "active_color")).unwrap();
+            let active_color_pointer = rna_pointer(py, &active_color_before).unwrap();
+            let bad_color = mesh.set_color_attribute(
+                access,
+                "bad_color",
+                Attribute_domain::Corner,
+                &[[0.0, 0.0, 0.0, 1.0]],
+            );
+            assert!(matches!(bad_color, Err(BlError::ValueError(_))));
+            let colors_after = mesh
+                .bind(py)
+                .getattr(intern!(py, "color_attributes"))
+                .unwrap();
+            assert_eq!(colors_after.len().unwrap(), color_count);
+            assert_eq!(
+                colors_after
+                    .getattr(intern!(py, "default_color_name"))
+                    .unwrap()
+                    .extract::<String>()
+                    .unwrap(),
+                default_color_before,
+                "color length mismatch preserves exact default color name"
+            );
+            assert_eq!(
+                rna_pointer(
+                    py,
+                    &colors_after.getattr(intern!(py, "active_color")).unwrap()
+                )
+                .unwrap(),
+                active_color_pointer,
+                "color length mismatch preserves active RNA identity"
+            );
+
+            // UV length mismatch must preserve the collection and active-render flags exactly.
+            let secondary = uv_layers
+                .call_method1(intern!(py, "get"), ("Secondary",))
+                .unwrap();
+            let uv_count = uv_layers.len().unwrap();
+            let secondary_pointer = rna_pointer(py, &secondary).unwrap();
+            let active_pointer =
+                rna_pointer(py, &uv_layers.getattr(intern!(py, "active")).unwrap()).unwrap();
+            let active_index: i64 = uv_layers
+                .getattr(intern!(py, "active_index"))
+                .unwrap()
+                .extract()
+                .unwrap();
+            let active_render_pointer = rna_pointer(
+                py,
+                &uv_layers.getattr(intern!(py, "active_render")).unwrap(),
+            )
+            .unwrap();
+            let active_render_index: i64 = uv_layers
+                .getattr(intern!(py, "active_render_index"))
+                .unwrap()
+                .extract()
+                .unwrap();
+            let bad_uv = mesh.set_uv_map(access, "bad_uv", &[[0.0, 0.0]; 1]);
+            assert!(matches!(bad_uv, Err(BlError::ValueError(_))));
+            let uv_layers_after = mesh.bind(py).getattr(intern!(py, "uv_layers")).unwrap();
+            assert_eq!(uv_layers_after.len().unwrap(), uv_count);
+            let secondary_after = uv_layers_after
+                .call_method1(intern!(py, "get"), ("Secondary",))
+                .unwrap();
+            assert_eq!(
+                rna_pointer(py, &secondary_after).unwrap(),
+                secondary_pointer
+            );
+            assert_eq!(
+                rna_pointer(
+                    py,
+                    &uv_layers_after
+                        .getattr(intern!(py, "active_render"))
+                        .unwrap()
+                )
+                .unwrap(),
+                active_render_pointer,
+                "UV length mismatch preserves active-render RNA identity"
+            );
+            assert_eq!(
+                rna_pointer(py, &uv_layers_after.getattr(intern!(py, "active")).unwrap()).unwrap(),
+                active_pointer,
+                "UV length mismatch preserves display-active RNA identity"
+            );
+            assert_eq!(
+                uv_layers_after
+                    .getattr(intern!(py, "active_index"))
+                    .unwrap()
+                    .extract::<i64>()
+                    .unwrap(),
+                active_index,
+                "UV length mismatch preserves display-active index"
+            );
+            assert_eq!(
+                uv_layers_after
+                    .getattr(intern!(py, "active_render_index"))
+                    .unwrap()
+                    .extract::<i64>()
+                    .unwrap(),
+                active_render_index,
+                "UV length mismatch preserves active-render index"
+            );
+            assert!(secondary_after
+                .getattr(intern!(py, "active_render"))
+                .unwrap()
+                .extract::<bool>()
+                .unwrap());
+
             // Upsert reuse -> still exactly one "temp" attribute (no ".001").
             mesh.set_float_attribute(access, "temp", Attribute_domain::Point, &temps)
                 .expect("upsert");
@@ -182,6 +614,120 @@ mod tests {
                 .unwrap()
                 .is_none();
             assert!(no_dup, "upsert must not create a duplicate .001 attribute");
+        });
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy interpreter; run in the bpy container"]
+    fn non_finite_bulk_inputs_leave_attribute_collections_unchanged() {
+        Python::initialize();
+        Python::attach(|py| {
+            let session = BlenderSession::from_attached(py).expect("session");
+            let _blend = BlendProject::empty(&session).expect("factory reset");
+            let access = session.access(py).expect("access");
+            let _cube =
+                Object::new_mesh_primitive_cube(access, 2.0, false, [0.0; 3], [0.0; 3], [1.0; 3])
+                    .expect("cube");
+            let mesh = Mesh::from_active(access).expect("active mesh");
+            let n_verts: usize = mesh
+                .bind(py)
+                .getattr(intern!(py, "attributes"))
+                .unwrap()
+                .call_method1(intern!(py, "domain_size"), ("POINT",))
+                .unwrap()
+                .extract::<i64>()
+                .unwrap()
+                .try_into()
+                .unwrap();
+            let n_loops: usize = mesh
+                .bind(py)
+                .getattr(intern!(py, "attributes"))
+                .unwrap()
+                .call_method1(intern!(py, "domain_size"), ("CORNER",))
+                .unwrap()
+                .extract::<i64>()
+                .unwrap()
+                .try_into()
+                .unwrap();
+
+            let attributes = mesh.bind(py).getattr(intern!(py, "attributes")).unwrap();
+            let colors = mesh
+                .bind(py)
+                .getattr(intern!(py, "color_attributes"))
+                .unwrap();
+            let uv_layers = mesh.bind(py).getattr(intern!(py, "uv_layers")).unwrap();
+            let counts = (
+                attributes.len().unwrap(),
+                colors.len().unwrap(),
+                uv_layers.len().unwrap(),
+            );
+
+            let mut float_values = vec![0.0_f32; n_verts];
+            float_values[n_verts / 2] = f32::NAN;
+            assert!(matches!(
+                mesh.set_float_attribute(
+                    access,
+                    "bad_float",
+                    Attribute_domain::Point,
+                    &float_values
+                ),
+                Err(BlError::ValueError(_))
+            ));
+
+            let mut vector_values = vec![[0.0_f32; 3]; n_verts];
+            vector_values[n_verts / 2][1] = f32::INFINITY;
+            assert!(matches!(
+                mesh.set_vector_attribute(
+                    access,
+                    "bad_vector",
+                    Attribute_domain::Point,
+                    &vector_values
+                ),
+                Err(BlError::ValueError(_))
+            ));
+
+            let mut color_values = vec![[0.0_f32; 4]; n_loops];
+            color_values[n_loops / 2][2] = f32::NEG_INFINITY;
+            assert!(matches!(
+                mesh.set_color_attribute(
+                    access,
+                    "bad_color",
+                    Attribute_domain::Corner,
+                    &color_values
+                ),
+                Err(BlError::ValueError(_))
+            ));
+
+            let mut uv_values = vec![[0.0_f32; 2]; n_loops];
+            uv_values[n_loops / 2][0] = f32::NAN;
+            assert!(matches!(
+                mesh.set_uv_map(access, "bad_uv", &uv_values),
+                Err(BlError::ValueError(_))
+            ));
+
+            assert_eq!(
+                (
+                    attributes.len().unwrap(),
+                    colors.len().unwrap(),
+                    uv_layers.len().unwrap()
+                ),
+                counts,
+                "non-finite preflight must not create or remove collection members"
+            );
+            for (collection, name) in [
+                (&attributes, "bad_float"),
+                (&attributes, "bad_vector"),
+                (&colors, "bad_color"),
+                (&uv_layers, "bad_uv"),
+            ] {
+                assert!(
+                    collection
+                        .call_method1(intern!(py, "get"), (name,))
+                        .unwrap()
+                        .is_none(),
+                    "failed {name} input must not leave a collection member"
+                );
+            }
         });
     }
 

@@ -15,7 +15,15 @@ version.workspace = true
 # The pinned RNA dump and the regeneration tooling are only needed to *re*generate
 # `generated/blr.rs` (which is itself committed and shipped); downstream consumers do
 # not need them, so keep them out of the published package.
-exclude = ["schema/", "tools/", "generated/blr.report.json"]
+exclude = [
+    "schema/",
+    "tools/",
+    "generated/blr.report.json",
+    "examples/generate.rs",
+    "tests/codegen_contract.rs",
+    "tests/generated_drift.rs",
+    "tests/support/provenance.rs",
+]
 
 [dependencies]
 # Optional: the generated bindings call into pyo3 at runtime. Behind the `python`
@@ -39,3 +47,6 @@ python = ["dep:pyo3"]
 # The generated bindings only exist under the `python` feature; document them on docs.rs.
 features = ["python"]
 rustdoc-args = ["--cfg", "docsrs"]
+
+[lints]
+workspace = true

@@ -13,7 +13,6 @@ use pyo3::{
 };
 
 use crate::runtime::SessionAccess;
-use crate::types::objects::object::ObjectExt;
 use crate::types::scene::scene_ext::SceneExt;
 use crate::types::temp_override::TempOverride;
 use crate::utils::{
@@ -362,17 +361,196 @@ fn restore_constraint(
     result
 }
 
+fn object_role_pointer(
+    object: &Object,
+    py: pyo3::Python<'_>,
+    role: &'static str,
+) -> Result<Option<usize>> {
+    let value = object.bind(py).getattr(role)?;
+    if value.is_none() {
+        Ok(None)
+    } else {
+        Ok(Some(crate::utils::pyx::rna_pointer(value.as_any())?))
+    }
+}
+
+fn partial(operation: &'static str, completed_steps: usize, source: BlError) -> BlError {
+    BlError::PartialMutation {
+        operation,
+        completed_steps,
+        source: Box::new(source),
+    }
+}
+
+fn with_secondary(primary: BlError, secondary: BlError) -> BlError {
+    BlError::PrimaryAndCleanup {
+        primary: Box::new(primary),
+        cleanup: Box::new(secondary),
+    }
+}
+
+/// An override exit happens after the rigid-body operator.  Preserve structural uncertainty when
+/// that exit fails after the operator itself returned success.
+fn finish_with_mutation_cleanup<T>(
+    operation: &'static str,
+    primary: Result<T>,
+    cleanup: Result<()>,
+) -> Result<T> {
+    match primary {
+        Ok(value) => match cleanup {
+            Ok(()) => Ok(value),
+            Err(cleanup) => Err(partial(operation, 1, cleanup)),
+        },
+        Err(primary) => finish_with_cleanup(Err(primary), cleanup),
+    }
+}
+
+fn classify_add_rigidbody_role<Cleanup>(
+    operator: &'static str,
+    role: &'static str,
+    operation: &'static str,
+    operator_result: Result<()>,
+    after: Result<Option<usize>>,
+    cleanup: Cleanup,
+) -> Result<usize>
+where
+    Cleanup: FnOnce(usize) -> Result<()>,
+{
+    match (operator_result, after) {
+        (Err(source), Err(probe)) => Err(partial(operation, 0, with_secondary(source, probe))),
+        (Err(source), Ok(None)) => {
+            // The exact pre/post RNA state proves that no new role is visible, but the dispatched
+            // operator may still have changed hidden state.
+            Err(partial(operation, 0, source))
+        }
+        (Err(source), Ok(Some(pointer))) => {
+            // The operator failed after creating a role. The pointer delta proves ownership of
+            // this exact value; cleanup must not resolve a name or touch a foreign handle.
+            let source = partial(operation, 0, source);
+            match cleanup(pointer) {
+                Ok(()) => Err(source),
+                Err(cleanup) => Err(with_secondary(source, cleanup)),
+            }
+        }
+        (Ok(()), Err(probe)) => Err(partial(operation, 0, probe)),
+        (Ok(()), Ok(Some(pointer))) => Ok(pointer),
+        (Ok(()), Ok(None)) => Err(partial(
+            operation,
+            0,
+            BlError::ValueError(format!(
+                "{operator}. operator reported success but did not create {role}"
+            )),
+        )),
+    }
+}
+
+fn add_rigidbody_role(
+    object: &Object,
+    access: SessionAccess<'_, '_>,
+    operator: &'static str,
+    remove_operator: &'static str,
+    role: &'static str,
+    operation: &'static str,
+) -> Result<usize> {
+    let py = access.raw_python();
+    let before = object_role_pointer(object, py, role)?;
+    if before.is_some() {
+        return Err(BlError::ValueError(format!(
+            "cannot add {role}: the object already has this role"
+        )));
+    }
+
+    let operator_result = rigidbody_operator(object, access, operator, operation);
+    let after = object_role_pointer(object, py, role);
+    classify_add_rigidbody_role(
+        operator,
+        role,
+        operation,
+        operator_result,
+        after,
+        |pointer| {
+            remove_rigidbody_role(
+                object,
+                access,
+                remove_operator,
+                role,
+                Some(pointer),
+                operation,
+            )
+        },
+    )
+}
+
+fn classify_remove_rigidbody_role(
+    before: Option<usize>,
+    operator_result: Result<()>,
+    after: Result<Option<usize>>,
+    operation: &'static str,
+) -> Result<()> {
+    match (operator_result, after) {
+        (Err(source), Err(probe)) => Err(partial(operation, 0, with_secondary(source, probe))),
+        (Err(source), Ok(_)) => {
+            // Rigid-body removal has no inverse. Any operator error is therefore structural even
+            // when the pointer happens to remain unchanged; hidden settings may have changed.
+            Err(partial(operation, 0, source))
+        }
+        (Ok(()), Err(probe)) => Err(partial(operation, 0, probe)),
+        (Ok(()), Ok(after)) => {
+            if before.is_some() && after.is_none() {
+                Ok(())
+            } else {
+                Err(partial(
+                    operation,
+                    0,
+                    BlError::ValueError(format!(
+                        "operator did not remove rigid-body role: before {before:?}, after {after:?}"
+                    )),
+                ))
+            }
+        }
+    }
+}
+
+fn remove_rigidbody_role(
+    object: &Object,
+    access: SessionAccess<'_, '_>,
+    operator: &'static str,
+    role: &'static str,
+    expected: Option<usize>,
+    operation: &'static str,
+) -> Result<()> {
+    let py = access.raw_python();
+    let before = object_role_pointer(object, py, role)?;
+    if let Some(expected) = expected {
+        if before != Some(expected) {
+            // A rollback is idempotent only when the exact value is already gone. Never remove a
+            // different role value that could have been installed by another owner.
+            if before.is_none() {
+                return Ok(());
+            }
+            return Err(BlError::ValueError(format!(
+                "refusing to remove a different {role} during rollback: expected {expected}, got {before:?}"
+            )));
+        }
+    }
+
+    let operator_result = rigidbody_operator(object, access, operator, operation);
+    let after = object_role_pointer(object, py, role);
+    classify_remove_rigidbody_role(before, operator_result, after, operation)
+}
+
 fn rigidbody_operator(
     object: &Object,
     access: SessionAccess<'_, '_>,
     operator: &'static str,
+    operation: &'static str,
 ) -> Result<()> {
     let py = access.raw_python();
-    object.set_active(access)?;
     let overrides = single_object_override(py, object.bind(py).as_any())?;
     let mut guard = TempOverride::new(access, &overrides)?;
     let primary = bpy::ops_call(py, "rigidbody", operator, &PyDict::new(py)).map(|_| ());
-    finish_with_cleanup(primary, guard.close(access))
+    crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
+    finish_with_mutation_cleanup(operation, primary, guard.close(access))
 }
 
 pub(crate) fn enable_rigid_body(
@@ -405,10 +583,39 @@ pub(crate) fn enable_rigid_body(
         if world_missing {
             runner.irreversible_step(|| scene.ensure_rigidbody_world(access))?;
         }
-        runner.non_restorable_step(|| rigidbody_operator(object, access, "object_add"))?;
-        runner.register_rollback(move || remove_rigid_body(object, access));
-        let rb = rigid_body_object(object, access)?.ok_or_else(|| {
-            BlError::ValueError("rigidbody.object_add did not add a rigid body".to_owned())
+        let pointer = runner.non_restorable_step(|| {
+            add_rigidbody_role(
+                object,
+                access,
+                "object_add",
+                "object_remove",
+                "rigid_body",
+                "enable rigid body",
+            )
+        })?;
+        let rollback_object = object.clone_ref(py);
+        runner.register_rollback(move || {
+            remove_rigidbody_role(
+                &rollback_object,
+                access,
+                "object_remove",
+                "rigid_body",
+                Some(pointer),
+                "rollback rigid body",
+            )
+        });
+        let rb = runner.non_restorable_step(|| {
+            let actual = object_role_pointer(object, py, "rigid_body")?;
+            if actual != Some(pointer) {
+                return Err(BlError::ValueError(format!(
+                    "rigidbody.object_add returned an unexpected rigid-body identity: expected {pointer}, got {actual:?}"
+                )));
+            }
+            object
+                .bind(py)
+                .getattr(intern!(py, "rigid_body"))?
+                .extract::<RigidBodyObject>()
+                .map_err(Into::into)
         })?;
         apply_rigid_body(runner, &rb, access, spec)?;
         Ok(rb)
@@ -428,7 +635,15 @@ pub(crate) fn rigid_body_object(
 }
 
 pub(crate) fn remove_rigid_body(object: &Object, access: SessionAccess<'_, '_>) -> Result<()> {
-    rigidbody_operator(object, access, "object_remove")
+    let expected = object_role_pointer(object, access.raw_python(), "rigid_body")?;
+    remove_rigidbody_role(
+        object,
+        access,
+        "object_remove",
+        "rigid_body",
+        expected,
+        "remove rigid body",
+    )
 }
 
 pub(crate) fn enable_rigid_body_constraint(
@@ -463,10 +678,39 @@ pub(crate) fn enable_rigid_body_constraint(
         if world_missing {
             runner.irreversible_step(|| scene.ensure_rigidbody_world(access))?;
         }
-        runner.non_restorable_step(|| rigidbody_operator(object, access, "constraint_add"))?;
-        runner.register_rollback(move || remove_rigid_body_constraint(object, access));
-        let constraint = rigid_body_constraint_object(object, access)?.ok_or_else(|| {
-            BlError::ValueError("rigidbody.constraint_add did not add a constraint".to_owned())
+        let pointer = runner.non_restorable_step(|| {
+            add_rigidbody_role(
+                object,
+                access,
+                "constraint_add",
+                "constraint_remove",
+                "rigid_body_constraint",
+                "enable rigid-body constraint",
+            )
+        })?;
+        let rollback_object = object.clone_ref(py);
+        runner.register_rollback(move || {
+            remove_rigidbody_role(
+                &rollback_object,
+                access,
+                "constraint_remove",
+                "rigid_body_constraint",
+                Some(pointer),
+                "rollback rigid-body constraint",
+            )
+        });
+        let constraint = runner.non_restorable_step(|| {
+            let actual = object_role_pointer(object, py, "rigid_body_constraint")?;
+            if actual != Some(pointer) {
+                return Err(BlError::ValueError(format!(
+                    "rigidbody.constraint_add returned an unexpected constraint identity: expected {pointer}, got {actual:?}"
+                )));
+            }
+            object
+                .bind(py)
+                .getattr(intern!(py, "rigid_body_constraint"))?
+                .extract::<RigidBodyConstraint>()
+                .map_err(Into::into)
         })?;
         apply_constraint(runner, &constraint, access, spec, object1, object2)?;
         Ok(constraint)
@@ -491,5 +735,167 @@ pub(crate) fn remove_rigid_body_constraint(
     object: &Object,
     access: SessionAccess<'_, '_>,
 ) -> Result<()> {
-    rigidbody_operator(object, access, "constraint_remove")
+    let expected = object_role_pointer(object, access.raw_python(), "rigid_body_constraint")?;
+    remove_rigidbody_role(
+        object,
+        access,
+        "constraint_remove",
+        "rigid_body_constraint",
+        expected,
+        "remove rigid-body constraint",
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{cell::RefCell, rc::Rc};
+
+    fn has_partial(error: &BlError) -> bool {
+        match error {
+            BlError::PartialMutation { .. } => true,
+            BlError::PrimaryAndCleanup { primary, cleanup } => {
+                has_partial(primary) || has_partial(cleanup)
+            }
+            _ => false,
+        }
+    }
+
+    #[derive(Debug, Default, PartialEq, Eq)]
+    struct FakeRoleState {
+        role: Option<usize>,
+        events: Vec<&'static str>,
+    }
+
+    #[test]
+    fn add_role_failure_matrix_preserves_exact_visible_role_delta() {
+        let dispatch_error = || Err(BlError::ValueError("operator failed".to_owned()));
+
+        let state = Rc::new(RefCell::new(FakeRoleState::default()));
+        let result = classify_add_rigidbody_role(
+            "object_add",
+            "rigid_body",
+            "fake add",
+            dispatch_error(),
+            Ok(None),
+            |_| panic!("no visible role must not be removed"),
+        );
+        assert!(result.as_ref().is_err_and(has_partial));
+        assert_eq!(*state.borrow(), FakeRoleState::default());
+
+        let state = Rc::new(RefCell::new(FakeRoleState {
+            role: Some(17),
+            events: vec!["operator"],
+        }));
+        let cleanup_state = Rc::clone(&state);
+        let result = classify_add_rigidbody_role(
+            "object_add",
+            "rigid_body",
+            "fake add",
+            dispatch_error(),
+            Ok(Some(17)),
+            move |pointer| {
+                assert_eq!(pointer, 17);
+                let mut state = cleanup_state.borrow_mut();
+                state.events.push("remove");
+                state.role = None;
+                Ok(())
+            },
+        );
+        assert!(result.as_ref().is_err_and(has_partial));
+        assert_eq!(state.borrow().role, None);
+        assert_eq!(state.borrow().events, ["operator", "remove"]);
+
+        let state = Rc::new(RefCell::new(FakeRoleState {
+            role: Some(23),
+            ..Default::default()
+        }));
+        let cleanup_state = Rc::clone(&state);
+        let result = classify_add_rigidbody_role(
+            "object_add",
+            "rigid_body",
+            "fake add",
+            dispatch_error(),
+            Ok(Some(23)),
+            move |_| {
+                cleanup_state.borrow_mut().events.push("remove");
+                Err(BlError::ValueError("remove failed".to_owned()))
+            },
+        );
+        let error = result.expect_err("cleanup failure must fail");
+        assert!(has_partial(&error));
+        assert!(matches!(error, BlError::PrimaryAndCleanup { .. }));
+        assert_eq!(state.borrow().role, Some(23));
+
+        let result = classify_add_rigidbody_role(
+            "object_add",
+            "rigid_body",
+            "fake add",
+            Ok(()),
+            Ok(None),
+            |_| panic!("success without a role has no cleanup identity"),
+        );
+        assert!(result.as_ref().is_err_and(has_partial));
+
+        let result = classify_add_rigidbody_role(
+            "object_add",
+            "rigid_body",
+            "fake add",
+            Ok(()),
+            Ok(Some(31)),
+            |_| panic!("successful role creation needs no cleanup"),
+        );
+        assert_eq!(result.expect("successful visible role"), 31);
+
+        let state = Rc::new(RefCell::new(FakeRoleState {
+            role: Some(41),
+            ..Default::default()
+        }));
+        let result = classify_add_rigidbody_role(
+            "object_add",
+            "rigid_body",
+            "fake add",
+            Ok(()),
+            Err(BlError::ValueError("post-dispatch probe failed".to_owned())),
+            |_| panic!("probe failure has no proven identity"),
+        );
+        assert!(result.as_ref().is_err_and(has_partial));
+        assert_eq!(state.borrow().role, Some(41));
+    }
+
+    #[test]
+    fn remove_role_failure_matrix_never_returns_an_ordinary_dispatch_error() {
+        let cases = [
+            (
+                Some(7),
+                Err(BlError::ValueError("operator failed".to_owned())),
+                Ok(Some(7)),
+            ),
+            (
+                Some(7),
+                Err(BlError::ValueError("operator failed".to_owned())),
+                Ok(None),
+            ),
+            (
+                Some(7),
+                Ok(()),
+                Err(BlError::ValueError("post-dispatch probe failed".to_owned())),
+            ),
+            (Some(7), Ok(()), Ok(Some(7))),
+            (None, Ok(()), Ok(None)),
+        ];
+        for (before, operator, after) in cases {
+            let result = classify_remove_rigidbody_role(before, operator, after, "fake remove");
+            assert!(
+                result.is_err(),
+                "role removal without a visible before/after delta must fail"
+            );
+            assert!(
+                result.as_ref().is_err_and(has_partial),
+                "dispatched removal failure must be structural"
+            );
+        }
+
+        assert!(classify_remove_rigidbody_role(Some(7), Ok(()), Ok(None), "fake remove").is_ok());
+    }
 }

@@ -8,6 +8,52 @@ All notable changes to this project are documented here. The format is based on
 
 ### Changed
 
+- Bulk `foreach_set` writes now hand Blender a native `array.array` built from the values'
+  machine bytes instead of a Python list holding one float object per value. Image pixel writes,
+  shape-key positions, and float/vector/colour/UV attribute writes all share the helper; the data
+  written is identical. Measured 2026-09-03: a 2,048 x 2,048 RGBA float image write fell from
+  421 ms to 66 ms, and smaller writes improved by up to 21x.
+- Receiver-context restoration now indexes the view layer by `session_uid` once per call instead of
+  re-iterating the whole layer for each saved selection token. Behavior is unchanged — tombstones
+  are still skipped, the not-a-member error text is the same, selection writes keep their order,
+  and the exact whole-set readback still runs — but restoring a fully selected 1,024-object layer
+  fell from 707 ms to 10.9 ms.
+- Bulk `foreach_get` read-back now allocates its `array.array` from a zeroed byte buffer and reads
+  it back with `tobytes` instead of building a Python list of N numbers and extracting element by
+  element. `array.array` stores machine-native values, so the returned data is identical; only the
+  plumbing changed. Every bulk read inherits it — vertex positions and normals, triangle indices,
+  image pixels, and every mesh-attribute readback. The 2026-09-03 measurement recorded
+  4.7x-5.4x faster position reads, 131 ms to 27 ms for 1,048,576 vertices.
+- Library link/append name validation now builds one membership set per call instead of scanning
+  the available-name list once per requested name. Behavior is unchanged — requested order,
+  duplicates, missing-name occurrence order, the available-list diagnostic order, and the exact
+  error string are all preserved — but the check no longer costs `O(requested x available)`. The
+  authorized 2026-09-03 baseline measured 29.7 ms for 4,096 requested names against 4,096 available
+  and 73 us for the replacement.
+- Library link/append failures after `data_to` assignment now treat Blender's `__exit__` and
+  post-exit typed extraction as mutation-boundary errors. The loader removes only datablocks proved
+  new by a complete `bpy.data` RNA-identity delta; unknown ownership or failed cleanup returns
+  structural `BlError::PartialMutation` while retaining primary and cleanup diagnostics, and every
+  entered context still closes exactly once.
+- Shader texture helpers now pass Blender 5.2's `check_existing=false` on every image load. A call
+  removes only an image proven new by its exact returned RNA identity or a unique before/after
+  pointer delta; pre-existing, shared, and ambiguous datablocks are never removed. Roughness and
+  normal-map helpers reject a pre-existing/shared image before assigning `Non-Color`; uncertain
+  mutation or ownership-proof failures report `PartialMutation`, and primary plus cleanup failures
+  remain paired with residual state preserved.
+- **Breaking:** `MeshExt::from_data` now borrows its existing mesh receiver (`&self`), clears and
+  replaces its geometry before calling Blender's append-oriented `from_pydata`, and never deletes
+  or replaces that caller-owned data-block. Knowable structural, index, finite-Blender-`f32`,
+  repeated-face-index, non-editable-ID, linked-data-block, library-override, shape-key, and
+  mesh-animation errors are rejected before mutation. Clearing also removes geometry-derived state
+  such as UV layers, attributes, and vertex-group weights; failures after the clear begins,
+  including populate, validation, and repair reports, return structural
+  `BlError::PartialMutation` evidence.
+- Saving preserves an existing case-insensitive `.blend` extension (including `.BLEND`). A lone
+  filename exactly `.blend` (case-insensitively) is also preserved, even though Rust reports no
+  extension; other extensionless paths receive lowercase `.blend`. A trailing dot is an explicitly
+  present empty extension and is rejected. The crate root re-exports `semver` so callers can name
+  the `Version` returned by `blr::bpy_version` as `blr::semver::Version`.
 - **Breaking:** generated `PyCollection::get` now converts only Python
   `IndexError` to `None` (was `IndexError`/`KeyError`) and `get_by_key` only `KeyError` (was
   `KeyError`/`IndexError`/`TypeError`); other Python errors propagate instead of being
@@ -28,6 +74,11 @@ All notable changes to this project are documented here. The format is based on
 - **Breaking:** safe hand-layer Blender access now requires an explicit process-lifetime
   `BlenderSession`/owner-checked `SessionAccess`; safe APIs no longer accept an unconstrained
   `Python` token, and `BlendProject::Default` was removed.
+- `BlenderSession` instances now share process-wide runtime liveness and document generations;
+  persistent Blender load handlers invalidate old `BlendProject` epochs before replacement.
+  Pre-dispatch path, encoding, argument, and poll failures preserve the current ready document;
+  failures after dispatch or an ambiguous callback boundary remain document-invalidated until
+  explicit reattachment.
 - Import/export builder facades are fallible and dynamic operators return validated
   `OperatorOutcome` values. Only Blender's `{FINISHED}` status is normal success.
 - **Breaking:** `OperatorExecutor::execute` now returns the PyO3-free `OperatorResult`; typed
@@ -69,21 +120,40 @@ All notable changes to this project are documented here. The format is based on
 - Element-typed RNA collection properties bind as the typed read surface
   `PyCollection<Element>` (`len`/`get`/`iter`), re-exported by the prelude; hand-layer
   internals adopted it (public signatures unchanged).
-- Release workflow: crate uploads now skip versions already on crates.io, require the release
-  commit's Docker (live-suite) workflow to be green, and annotate drift-check skips.
+- Release workflow: secretless PR validation is separated from trusted generated drift and release
+  jobs; all checkouts disable credential persistence. Crate uploads classify exact crates.io
+  versions, fail on ambiguous registry responses or a missing token for pending versions, and remain
+  idempotent when both versions are already published. Publication installs the same immutable Rust
+  action and exact toolchain used by its package gate before invoking Cargo. Semantic workflow
+  policy rejects whole-context, dynamically indexed, and inherited secrets from untrusted workflows.
+  Extracted archives now run locked feature-matrix package checks before credentials are exposed.
+  Live runners enforce a versioned nonzero runnable-test baseline and strict quarantine metadata.
+  Pinned line and branch coverage jobs publish revision-bound artifacts without imposing an
+  arbitrary threshold; their text artifacts capture the default summary table instead of annotated
+  source.
 
 ### Added
 
-- `PlyImporterBuilder::build` and `SvgImporterBuilder::build`. Both formats expose no
-  operator-level options in Blender 5.2, so their configurations are empty; the builders now match
-  every other format instead of leaving the type without a public `build`.
+- **Breaking:** `BlendProject::attach_current` explicitly attaches a safe handle to the current Blender document
+  after a failed or ambiguous load, or after a successful raw/external load callback advanced an
+  otherwise unowned epoch. External ready epochs can be claimed exactly once; project-owned ready
+  epochs reject duplicate attachment. Document-bound facade operations return the public
+  `BlError::StaleDocument` error when their captured epoch is no longer current.
+- **Breaking:** `PlyImporter` now carries Blender 5.2's scale, unit, axis, vertex-merge, color,
+  and attribute-import options; callers using the former fieldless `PlyImporter {}` must use
+  `PlyImporter::default()` or its builder. Defaults are scale `1.0`, scene-unit conversion off,
+  forward `Y`, up `Z`, vertex merging off, `SRGB` colors, and attribute import on. Scale must be
+  finite in `[1e-6, 1e6]`, forward/up must use distinct base axes, and colors accept only
+  `NONE`/`SRGB`/`LINEAR`. `SvgImporterBuilder::build` remains an empty configuration builder for
+  its optionless operator.
 - Wire-neutral `domain::OperatorRequest` values plus the object-safe `runtime::OperatorExecutor`
   seam. Import/export configurations can now be planned and tested without Python, while
   `BlenderOperatorExecutor` preserves the existing live `bpy.ops` path.
 - Structured `tracing` spans/events for project, asset-I/O, operator, library, context-override,
   and cleanup lifecycles. The library does not install a global subscriber.
-- Generated coverage of the hand-layer-reachable `bpy.types` closure (`blr_sys`: 215 classes,
-  427 enums, typed collections/inheritance, no generated operators), plus dynamic `bpy.ops`
+- Generated coverage of the `bpy.types` closure reached by the hand-written layer and committed
+  tests (`blr_sys`: 215 classes, 427 enums, typed collections/inheritance, no generated operators),
+  plus dynamic `bpy.ops`
   dispatch and hand ergonomics for objects, meshes, curves/text, modifiers/constraints, scenes,
   materials, and `bmesh`.
 - Datablock and ID ergonomics: custom ID properties (`IdExt`), typed collection membership
@@ -120,19 +190,60 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
-- Replaced invalidatable node-item handles with collection-qualified generation keys that reject
-  stale access before touching Blender.
+- glTF export now validates Blender 5.2's exact `export_format` tokens ("GLB" and
+  "GLTF_SEPARATE") at every dispatch seam instead of guessing an extension for invalid input.
+- ABC, FBX, OBJ, PLY, and STL exporters now reject unknown or case-mismatched public
+  string-backed enum tokens before request dispatch. Validation covers ABC triangulation/evaluation,
+  FBX scale/object/smoothing/color/armature/path/batch, OBJ evaluation/path, PLY color, and STL
+  evaluation options; accepted values follow the pinned Blender 5.2 RNA.
+- Mesh primitive constructors and Edit-mode adders now prevalidate Blender 5.2 per-operator bounds
+  and enums, including the rounded f32 object-add cap and torus `FloatVectorProperty` range;
+  Edit-mode adders report uncertain post-entry operator failures as `BlError::PartialMutation`
+  while preserving Object-mode cleanup diagnostics.
+- Mesh attribute and UV bulk setters now reject every non-finite float component before touching
+  Blender. Color and view-layer rollback checks now verify exact RNA identity/order/index and
+  collateral collection state instead of proving only counts and active pointers; unverifiable
+  restoration remains structural `BlError::PartialMutation` evidence.
+- View-layer creation now requires a coherent active scene, view layer, and window; identifies the
+  sole new layer by RNA identity; and restores the exact prior active layer, count, and order on
+  rollback. Direct collection and armature linking synchronizes the active view layer, with a
+  post-link synchronization failure reported as `BlError::PartialMutation`.
+- Physics getters now distinguish active force-field and collision roles from Blender's retained
+  shared `Object.pd` settings, while soft-body access stays tied to its modifier and separate
+  `Object.soft` settings; retained field allocations are reused without changing caller context,
+  and every dispatched first-allocation failure is classified as `PartialMutation` with exact
+  before/after modifier cleanup. Force-field transitions snapshot texture/display state, track
+  facade-created `Surface` modifiers by document/object identity, reject foreign or ambiguous
+  Surface removal preflight, and reject `ForceFieldSpec::kind(None)` in favor of `clear_force_field`.
+  Direct raw field/modifier mutation remains outside the same-epoch ownership guarantee; callers
+  must reattach after a document transition before returning to the safe facade.
+- Direct `NodeGroupInstance::assign_node_tree` calls now prevalidate owner, family, and recursion;
+  snapshot the prior assignment; invalidate evaluated-mesh reservations at dispatch; and require
+  exact RNA-identity readback. Failed, unreadable, or mismatched post-dispatch assignments receive a
+  guarded exact restore and structural partial-mutation diagnostics, with restore failures paired.
+- Replaced invalidatable node-item handles with keys carrying document epoch, owning node-tree
+  `session_uid`, a validated node-pointer locator and type/membership witness, collection
+  attribute, generation, and index. Stale keys reject before Python item access; address reuse
+  caused through raw Python or undo remains outside the safe guarantee.
+- Node-item property setters now snapshot the old value, invalidate evaluated-mesh reservations at
+  dispatch, verify the requested readback, and restore exactly after a failed or mismatched write.
+  A changed or unreadable post-dispatch observation is structural `BlError::PartialMutation`;
+  restore failures preserve paired `BlError::PrimaryAndCleanup` diagnostics.
 - Made BMesh, temporary context overrides, and evaluated meshes owner-aware, explicitly closable,
-  and non-panicking during best-effort drop; callback panics still trigger cleanup.
-- Enforced RNA-pointer ownership for modifier/particle removal and isolated receiver-scoped object
-  operators from unrelated selection while restoring caller context.
+  and non-panicking during best-effort drop. Explicit cleanup releases cached handles, attempts
+  teardown at most once, and never retries an uncertain free; `BlError::PrimaryAndCleanup`
+  preserves paired failures. Evaluated-mesh clear failures poison the temporary slot until a
+  lifecycle invalidation, while stale epochs, wrong owners, unavailable Python, and already
+  terminal slots do not claim a teardown attempt.
+- Enforced RNA-pointer ownership for modifier/particle removal and modifier creation, requiring an
+  exact ordered identity delta plus RNA type readback before a modifier is returned; malformed
+  post-dispatch deltas are structural partial mutations and never clean an unproven identity.
+  Receiver-scoped object operators remain isolated from unrelated selection while restoring caller
+  context.
 - Preserved exact world transforms during reparenting, exposed per-channel keyframe outcomes, and
   prevalidated complete armature graphs before mutation.
 - Narrowed Python exception suppression, checked geometry/index arithmetic, rejected invalid
   axis-angle inputs, and preserved primary plus cleanup/partial-mutation failures structurally.
-- `MeshExt::from_data` no longer claims the repaired data-block "has been discarded" when the
-  best-effort `bpy.data.meshes.remove` fails; the returned error now states which of the two
-  outcomes actually happened.
 
 ## blr_sys \[0.1.0\] - unreleased
 

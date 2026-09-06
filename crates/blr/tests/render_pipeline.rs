@@ -51,9 +51,26 @@ mod tests {
             light.set_color(py, &[1.0, 0.95, 0.9])?;
 
             // 4. World (slice: world) — create + assign an environment and set its background.
-            scene
-                .ensure_world(access)?
-                .set_background(access, [0.05, 0.05, 0.08, 1.0], 1.0)?;
+            let worlds = py
+                .import(pyo3::intern!(py, "bpy"))?
+                .getattr(pyo3::intern!(py, "data"))?
+                .getattr(pyo3::intern!(py, "worlds"))?;
+            let world_count = worlds.len()?;
+            let world = scene.ensure_world(access)?;
+            assert_eq!(worlds.len()?, world_count + 1);
+            let scene_world = scene.bind(py).getattr(pyo3::intern!(py, "world"))?;
+            assert_eq!(
+                scene_world
+                    .call_method0(pyo3::intern!(py, "as_pointer"))?
+                    .extract::<usize>()?,
+                world
+                    .bind(py)
+                    .call_method0(pyo3::intern!(py, "as_pointer"))?
+                    .extract::<usize>()?,
+                "scene retains the exact world returned by ensure_world"
+            );
+            assert!(world.use_nodes(py)?);
+            world.set_background(access, [0.05, 0.05, 0.08, 1.0], 1.0)?;
 
             // 5. Camera (slice: camera) — intrinsics via the data-block, then made the scene camera.
             let camera = Object::new_camera(access, [7.0, -7.0, 5.0], [1.1, 0.0, 0.785])?;

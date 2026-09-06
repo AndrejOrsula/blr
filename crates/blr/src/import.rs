@@ -7,7 +7,7 @@
 
 use crate::{
     domain::{OperatorArguments, OperatorId, OperatorRequest},
-    enums::{AxisEnum, DirectionXYZ},
+    enums::{AxisEnum, DirectionXYZ, PlyImportColors},
     error::BlError,
     macros::{enum_wrap_inner_fn, operator_config},
     result::Result,
@@ -17,6 +17,28 @@ use builder_derive_more::IntoBuilder;
 use derive_builder::Builder;
 use pyo3::{prelude::*, types::PyDict};
 use std::{convert::From, fmt::Debug, path::Path};
+
+const PLY_IMPORT_COLOR_TOKENS: &[&str] = &["NONE", "SRGB", "LINEAR"];
+const PLY_IMPORT_GLOBAL_SCALE_MIN: f32 = 1e-6;
+const PLY_IMPORT_GLOBAL_SCALE_MAX: f32 = 1e6;
+
+fn direction_base_axis(direction: DirectionXYZ) -> u8 {
+    match direction {
+        DirectionXYZ::PosX | DirectionXYZ::NegX => 0,
+        DirectionXYZ::PosY | DirectionXYZ::NegY => 1,
+        DirectionXYZ::PosZ | DirectionXYZ::NegZ => 2,
+    }
+}
+
+fn validate_enum_token(field: &str, value: &str, accepted: &[&str]) -> Result<()> {
+    if accepted.contains(&value) {
+        Ok(())
+    } else {
+        Err(BlError::ValueError(format!(
+            "Invalid {field} token `{value}` (expected one of: {accepted:?})"
+        )))
+    }
+}
 
 /// Common interface for all Blender import formats.
 ///
@@ -38,12 +60,22 @@ pub trait BlendImport: Sized {
     /// by [`operator_request`](Self::operator_request)).
     fn operator_arguments(&self) -> OperatorArguments;
 
+    /// Validates public operator fields before an operator request is dispatched.
+    ///
+    /// The default accepts configurations without extra validation. Concrete importers override
+    /// this method for Blender enum, numeric, or cross-field constraints; builders call the same
+    /// check so direct struct literals cannot bypass it at the runtime request seam.
+    fn validate(&self) -> Result<()> {
+        Ok(())
+    }
+
     /// Converts this configuration to raw Python kwargs using the production wire adapter.
     ///
     /// Prefer [`operator_arguments`](Self::operator_arguments) or
     /// [`operator_request`](Self::operator_request) in domain and test code. This compatibility
     /// bridge keeps direct kwargs inspection available at the explicitly raw PyO3 edge.
     fn to_kwargs_raw<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
+        self.validate()?;
         arguments_to_kwargs(py, &self.operator_arguments())
     }
 
@@ -51,6 +83,7 @@ pub trait BlendImport: Sized {
     fn operator_request(&self, filepath: impl AsRef<Path>) -> Result<OperatorRequest> {
         let filepath = filepath.as_ref();
         self.check_import_filepath(filepath)?;
+        self.validate()?;
         let mut arguments = self.operator_arguments();
         let _ = arguments.insert("filepath", filepath.to_path_buf());
         Ok(OperatorRequest::new(self.operator()?, arguments))
@@ -574,20 +607,55 @@ impl BlendImport for ObjImporter {
 }
 
 operator_config! {
-/// <https://docs.blender.org/api/latest/bpy.ops.import_mesh.html>
+/// Blender operator [`bpy.ops.wm.ply_import`](https://docs.blender.org/api/current/bpy.ops.wm.html#bpy.ops.wm.ply_import).
 #[allow(missing_docs)] // `IntoBuilder` generates `builder()` which cannot be documented in source
-#[derive(Debug, Clone, Builder, IntoBuilder, Default)]
+#[derive(Debug, Clone, Builder, IntoBuilder)]
 #[builder(default, build_fn(private, name = "fallible_build", error = "BlError"))]
-pub struct PlyImporter {}
+pub struct PlyImporter {
+    /// Global scale factor, finite and in the inclusive range `1e-6..=1e6`.
+    pub global_scale: f32,
+    /// Apply the scene unit scale when importing.
+    pub use_scene_unit: bool,
+    /// Forward axis for the imported coordinate system; its base must differ from `up_axis`.
+    #[builder(setter(into))]
+    pub forward_axis: AxisEnum,
+    /// Up axis for the imported coordinate system; its base must differ from `forward_axis`.
+    #[builder(setter(into))]
+    pub up_axis: AxisEnum,
+    /// Merge vertices with identical positions.
+    pub merge_verts: bool,
+    /// How vertex colors are interpreted (`"NONE"`, `"SRGB"`, `"LINEAR"`); use
+    /// [`PlyImportColors`] for the known Blender 5.2 tokens.
+    #[builder(setter(into))]
+    pub import_colors: String,
+    /// Import non-color attributes from the PLY file.
+    pub import_attributes: bool,
+}
+}
+
+impl Default for PlyImporter {
+    fn default() -> Self {
+        Self {
+            global_scale: 1.0,
+            use_scene_unit: false,
+            forward_axis: AxisEnum(DirectionXYZ::PosY),
+            up_axis: AxisEnum(DirectionXYZ::PosZ),
+            merge_verts: false,
+            import_colors: PlyImportColors::Srgb.to_string(),
+            import_attributes: true,
+        }
+    }
 }
 
 impl PlyImporterBuilder {
     /// Builds a [`PlyImporter`] from the current builder state.
     ///
-    /// Blender 5.2's PLY importer exposes no operator-level options, so the configuration is
-    /// empty; the builder exists for parity with the other formats.
+    /// Blender 5.2's PLY importer exposes scale, units, axes, vertex merging, color handling,
+    /// and generic-attribute import controls.
     pub fn build(&self) -> Result<PlyImporter> {
-        self.fallible_build()
+        let importer = self.fallible_build()?;
+        importer.validate()?;
+        Ok(importer)
     }
 }
 
@@ -596,6 +664,32 @@ impl BlendImport for PlyImporter {
 
     fn operator(&self) -> Result<OperatorId> {
         Ok(OperatorId::new("wm", "ply_import"))
+    }
+
+    fn validate(&self) -> Result<()> {
+        if !self.global_scale.is_finite()
+            || !(PLY_IMPORT_GLOBAL_SCALE_MIN..=PLY_IMPORT_GLOBAL_SCALE_MAX)
+                .contains(&self.global_scale)
+        {
+            return Err(BlError::ValueError(format!(
+                "Invalid global_scale `{}` (expected a finite value in [{PLY_IMPORT_GLOBAL_SCALE_MIN}, {PLY_IMPORT_GLOBAL_SCALE_MAX}])",
+                self.global_scale
+            )));
+        }
+
+        if direction_base_axis(self.forward_axis.0) == direction_base_axis(self.up_axis.0) {
+            return Err(BlError::ValueError(format!(
+                "Invalid PLY axis pair: forward_axis `{}` and up_axis `{}` must use different base axes",
+                self.forward_axis.0.as_axis_enum(),
+                self.up_axis.0.as_axis_enum()
+            )));
+        }
+
+        validate_enum_token(
+            "import_colors",
+            &self.import_colors,
+            PLY_IMPORT_COLOR_TOKENS,
+        )
     }
 
     fn operator_arguments(&self) -> OperatorArguments {

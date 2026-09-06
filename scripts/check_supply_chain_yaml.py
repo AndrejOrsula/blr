@@ -1,0 +1,2096 @@
+#!/usr/bin/env python3
+"""Semantic supply-chain checks used by ``check_supply_chain.sh``.
+
+The host gate deliberately does not download a parser.  PyYAML is an explicit
+runtime prerequisite: an unavailable or too-old parser is an error, never a
+reason to fall back to a text scan.  The loader below keeps YAML merge support,
+but removes YAML 1.1 scalar coercions so quoted and unquoted keys have the same
+meaning for duplicate-key detection.
+"""
+
+from __future__ import annotations
+
+import re
+import shlex
+import sys
+from pathlib import Path
+from typing import Iterable
+
+try:
+    import yaml
+    from yaml.constructor import ConstructorError
+    from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
+except Exception as error:  # pragma: no cover - exercised by the shell gate
+    print(
+        "ERROR: strict supply-chain YAML parser unavailable: "
+        f"{error}. Install the repository-approved PyYAML runtime before running "
+        "this gate; no parser fallback is permitted.",
+        file=sys.stderr,
+    )
+    raise SystemExit(2)
+
+
+def version_tuple(value: str) -> tuple[int, ...]:
+    try:
+        return tuple(int(part) for part in value.split("."))
+    except ValueError:
+        return ()
+
+
+if version_tuple(getattr(yaml, "__version__", "")) < (5, 4, 1):
+    print(
+        "ERROR: strict supply-chain YAML parser requires PyYAML >= 5.4.1; "
+        f"found {getattr(yaml, '__version__', '<unknown>')}",
+        file=sys.stderr,
+    )
+    raise SystemExit(2)
+
+
+MERGE_TAG = "tag:yaml.org,2002:merge"
+
+
+class StrictLoader(yaml.SafeLoader):
+    """Safe loader with YAML merge support and duplicate-key rejection."""
+
+    # PyYAML's default resolver follows YAML 1.1 and turns ``on`` into a bool.
+    # Retain only the merge resolver: workflow policy values are strings, and
+    # this makes quoted/unquoted key spellings compare semantically.
+    yaml_implicit_resolvers = {
+        key: [entry for entry in entries if entry[0] == MERGE_TAG]
+        for key, entries in yaml.SafeLoader.yaml_implicit_resolvers.items()
+        if any(entry[0] == MERGE_TAG for entry in entries)
+    }
+
+    def construct_mapping(self, node: Node, deep: bool = False) -> dict[object, object]:
+        if not isinstance(node, MappingNode):
+            raise ConstructorError(
+                None,
+                None,
+                "expected a mapping",
+                node.start_mark,
+            )
+        self.flatten_mapping(node)
+        result: dict[object, object] = {}
+        for key_node, value_node in node.value:
+            key = self.construct_object(key_node, deep=deep)
+            try:
+                duplicate = key in result
+            except TypeError as error:
+                raise ConstructorError(
+                    "while constructing a mapping",
+                    node.start_mark,
+                    f"unhashable key: {error}",
+                    key_node.start_mark,
+                ) from error
+            if duplicate:
+                raise ConstructorError(
+                    "while constructing a mapping",
+                    node.start_mark,
+                    f"found duplicate key {key!r}",
+                    key_node.start_mark,
+                )
+            result[key] = self.construct_object(value_node, deep=deep)
+        return result
+
+
+SHA_RE = re.compile(r"[0-9a-f]{40}\Z")
+TOOLCHAIN_RE = re.compile(
+    r"(?:[0-9]+\.[0-9]+\.[0-9]+(?:[+-][0-9A-Za-z.-]+)?|nightly-[0-9]{4}-[0-9]{2}-[0-9]{2})\Z"
+)
+PYTHON_RE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+\Z")
+REQUIREMENT_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")
+REQUIREMENT_VERSION_RE = re.compile(r"[0-9]+(?:\.[0-9]+){1,3}(?:[A-Za-z0-9.+-]*)?\Z")
+REQUIREMENT_HASH_RE = re.compile(r"--hash=sha256:[0-9a-f]{64}\Z")
+ACTION_RE = re.compile(r"([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)@([0-9a-f]{40})\Z")
+
+# These refs were annotated Git tag objects, not commits.  Keep the peeled
+# commit identity here so a future update cannot silently restore the tag SHA.
+PEELED_ACTIONS = {
+    "Swatinem/rust-cache": "6323deb102c322ba6fcbdcafc7e3dddab59af2b6",
+    "codecov/codecov-action": "fb8b3582c8e4def4969c97caa2f19720cb33a72f",
+}
+
+RESOLVER_CARGO_COMMANDS = {
+    "build",
+    "check",
+    "clippy",
+    "doc",
+    "llvm-cov",
+    "metadata",
+    "package",
+    "publish",
+    "pkgid",
+    "test",
+    "tree",
+    "update",
+}
+ALLOWED_CARGO_COMMANDS_WITHOUT_LOCK = {"deny", "fmt"}
+APPROVED_TOOLCHAIN_EXPRESSIONS = {
+    "${{ env.MSRV }}",
+    "${{ env.STABLE_TOOLCHAIN }}",
+    "${{ env.BETA_TOOLCHAIN }}",
+    "${{ matrix.toolchain }}",
+}
+APPROVED_PYTHON_EXPRESSIONS = {"${{ env.PYTHON_VERSION }}"}
+
+
+class Policy:
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.errors: list[str] = []
+
+    def error(self, path: Path, line: int | None, message: str) -> None:
+        relative = path.relative_to(self.root)
+        location = f":{line}" if line is not None else ""
+        self.errors.append(f"{relative}{location}: {message}")
+
+    @staticmethod
+    def scalar(node: Node | None) -> str | None:
+        return node.value if isinstance(node, ScalarNode) else None
+
+    @staticmethod
+    def pairs(node: Node | None) -> Iterable[tuple[Node, Node]]:
+        if isinstance(node, MappingNode):
+            return node.value
+        return ()
+
+    @staticmethod
+    def value_for(node: Node | None, wanted: str) -> Node | None:
+        for key, value in Policy.pairs(node):
+            if isinstance(key, ScalarNode) and key.value == wanted:
+                return value
+        return None
+
+    @staticmethod
+    def comment_on_line(lines: list[str], line: int) -> str:
+        """Return a YAML comment outside quotes on the given zero-based line."""
+
+        if line < 0 or line >= len(lines):
+            return ""
+        text = lines[line]
+        quote: str | None = None
+        index = 0
+        while index < len(text):
+            char = text[index]
+            if quote == "'":
+                if char == "'" and index + 1 < len(text) and text[index + 1] == "'":
+                    index += 2
+                    continue
+                if char == "'":
+                    quote = None
+            elif quote == '"':
+                if char == "\\":
+                    index += 2
+                    continue
+                if char == '"':
+                    quote = None
+            elif char in {"'", '"'}:
+                quote = char
+            elif char == "#":
+                return text[index + 1 :].strip()
+            index += 1
+        return ""
+
+    @staticmethod
+    def has_release_identity(comment: str) -> bool:
+        return bool(comment.strip()) and (
+            bool(re.search(r"[0-9]", comment))
+            or bool(re.search(r"\b(?:master|tag)\b", comment, re.IGNORECASE))
+        )
+
+    def load(self, path: Path) -> tuple[Node | None, str | None]:
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError as error:
+            self.error(path, None, f"cannot read YAML: {error}")
+            return None, None
+
+        loader = StrictLoader(text)
+        try:
+            node = loader.get_single_node()
+            if node is None:
+                self.error(path, None, "empty YAML document")
+                return None, text
+            # Construction is separate from node traversal so all duplicate
+            # keys, including keys introduced through YAML merges, are checked.
+            loader.construct_document(node)
+            return node, text
+        except yaml.YAMLError as error:
+            mark = getattr(error, "problem_mark", None)
+            line = mark.line + 1 if mark is not None else None
+            self.error(path, line, f"strict YAML parse failed: {error}")
+            return None, text
+        finally:
+            loader.dispose()
+
+    def action(
+        self, path: Path, lines: list[str], key: ScalarNode, value: Node
+    ) -> str | None:
+        line = key.start_mark.line + 1
+        raw = self.scalar(value)
+        if raw is None:
+            self.error(
+                path, line, "uses must be a scalar owner/repository@commit reference"
+            )
+            return None
+        match = ACTION_RE.fullmatch(raw.strip())
+        if match is None:
+            self.error(
+                path, line, f"uses must use a full lowercase commit SHA: {raw!r}"
+            )
+            return None
+        action = f"{match.group(1)}/{match.group(2)}"
+        revision = match.group(3)
+        comment = self.comment_on_line(lines, key.start_mark.line)
+        if not self.has_release_identity(comment):
+            self.error(
+                path,
+                line,
+                f"{action}@{revision} needs a trailing release/version comment",
+            )
+        expected = PEELED_ACTIONS.get(action)
+        if expected is not None and revision != expected:
+            self.error(
+                path,
+                line,
+                f"{action} must use peeled commit {expected}, got {revision}",
+            )
+        if action == "pre-commit/action":
+            self.error(
+                path,
+                line,
+                "pre-commit/action is forbidden: install the pinned pre-commit package directly",
+            )
+        return action
+
+    def exact_toolchain(self, path: Path, key: ScalarNode, value: Node) -> None:
+        line = key.start_mark.line + 1
+        raw = self.scalar(value)
+        if raw is None:
+            self.error(path, line, f"{key.value} must be a scalar exact Rust release")
+        elif not TOOLCHAIN_RE.fullmatch(raw.strip()):
+            self.error(
+                path, line, f"{key.value} must be an exact Rust release: {raw!r}"
+            )
+
+    def toolchain_input(self, path: Path, key: ScalarNode, value: Node) -> None:
+        if isinstance(value, SequenceNode):
+            for item in value.value:
+                self.toolchain_input(path, key, item)
+            return
+        line = key.start_mark.line + 1
+        raw = self.scalar(value)
+        if raw is None:
+            self.error(
+                path,
+                line,
+                "toolchain must be a scalar exact release or approved expression",
+            )
+        elif (
+            raw.strip() not in APPROVED_TOOLCHAIN_EXPRESSIONS
+            and not TOOLCHAIN_RE.fullmatch(raw.strip())
+        ):
+            self.error(
+                path,
+                line,
+                f"toolchain must be exact or one of {sorted(APPROVED_TOOLCHAIN_EXPRESSIONS)}: {raw!r}",
+            )
+
+    def python_input(self, path: Path, key: ScalarNode, value: Node) -> None:
+        line = key.start_mark.line + 1
+        raw = self.scalar(value)
+        if raw is None:
+            self.error(
+                path, line, "python-version must be a scalar exact patch release"
+            )
+        elif raw.strip() not in APPROVED_PYTHON_EXPRESSIONS and not PYTHON_RE.fullmatch(
+            raw.strip()
+        ):
+            self.error(
+                path,
+                line,
+                f"python-version must be exact or {sorted(APPROVED_PYTHON_EXPRESSIONS)}: {raw!r}",
+            )
+
+    def cargo_commands(self, path: Path, line: int, value: str) -> None:
+        # A run scalar may contain several shell commands. Stop at shell
+        # separators so a later --locked cannot bless an earlier command. Tokenize
+        # each segment so quoted text such as ``echo 'cargo test'`` is not treated
+        # as an invocation, while global Cargo flags (including ``--locked``)
+        # before the subcommand remain visible to the check.
+        #
+        # This is intentionally a small shell lexer, not a shell interpreter. A
+        # regular-expression-only check cannot see Cargo hidden behind command
+        # substitutions, eval, arrays, process substitutions, or a continued
+        # line. Those constructs are either rejected or admitted only for the
+        # reviewed, literal forms used by the repository's runners.
+        value = re.sub(r"\\(?:\r\n|\n)", " ", value)
+        global_options_with_values = {"--color", "--config", "-C"}
+
+        def strip_shell_comment(text: str) -> str:
+            quote: str | None = None
+            escaped = False
+            for index, char in enumerate(text):
+                if quote == "'":
+                    if char == "'":
+                        quote = None
+                    continue
+                if quote == '"':
+                    if escaped:
+                        escaped = False
+                    elif char == "\\":
+                        escaped = True
+                    elif char == '"':
+                        quote = None
+                    continue
+                if char in {"'", '"'}:
+                    quote = char
+                elif char == "#" and (
+                    index == 0
+                    or text[index - 1].isspace()
+                    or text[index - 1] in ";|&()"
+                ):
+                    return text[:index]
+            return text
+
+        reviewed_argument_variables = {
+            "pkg",
+            "target",
+            "name",
+            "BLR_PACKAGE_ARGS",
+            "LIB_PACKAGE_NAME",
+            "CARGO_REGISTRY_TOKEN",
+        }
+        # These are the only executable expansions admitted by the reviewed
+        # package runner. `prefix` is an argv array assembled from the
+        # selected Cargo path; `CARGO_BIN` is populated by `type -P cargo`.
+        reviewed_command_variables = {"prefix", "CARGO_BIN"}
+
+        def shell_segments(script: str) -> list[tuple[int, str]]:
+            """Split top-level shell commands while retaining substitutions."""
+
+            segments: list[tuple[int, str]] = []
+            start = 0
+            line_offset = 0
+            quote: str | None = None
+            escaped = False
+            substitution_depth = 0
+            index = 0
+            while index < len(script):
+                char = script[index]
+                if escaped:
+                    escaped = False
+                    index += 1
+                    continue
+                if char == "\\":
+                    escaped = True
+                    index += 1
+                    continue
+                if quote == "'":
+                    if char == "'":
+                        quote = None
+                    index += 1
+                    continue
+                if quote == '"':
+                    if script.startswith("$(", index):
+                        substitution_depth += 1
+                        index += 2
+                        continue
+                    if substitution_depth and char == ")":
+                        substitution_depth -= 1
+                        index += 1
+                        continue
+                    if char == '"':
+                        quote = None
+                    index += 1
+                    continue
+                if char in {"'", '"'}:
+                    quote = char
+                    index += 1
+                    continue
+                if (
+                    script.startswith("$(", index)
+                    or script.startswith("<(", index)
+                    or script.startswith(">(", index)
+                ):
+                    substitution_depth += 1
+                    index += 2
+                    continue
+                if substitution_depth and char == ")":
+                    substitution_depth -= 1
+                    index += 1
+                    continue
+                if substitution_depth == 0 and (char == "\n" or char in ";|&"):
+                    segments.append((line_offset, script[start:index]))
+                    line_offset += script[start : index + 1].count("\n")
+                    start = index + 1
+                index += 1
+            segments.append((line_offset, script[start:]))
+            return segments
+
+        def matching_substitution(text: str, start: int) -> int:
+            """Return the end of a ``$(...)``/``<(...)`` region, or len(text)."""
+
+            depth = 1
+            quote: str | None = None
+            escaped = False
+            index = start + 2
+            while index < len(text):
+                char = text[index]
+                if escaped:
+                    escaped = False
+                    index += 1
+                    continue
+                if char == "\\":
+                    escaped = True
+                    index += 1
+                    continue
+                if quote == "'":
+                    if char == "'":
+                        quote = None
+                    index += 1
+                    continue
+                if quote == '"':
+                    if char == "\\":
+                        escaped = True
+                    elif char == '"':
+                        quote = None
+                    index += 1
+                    continue
+                if char in {"'", '"'}:
+                    quote = char
+                    index += 1
+                    continue
+                if (
+                    text.startswith("$(", index)
+                    or text.startswith("<(", index)
+                    or text.startswith(">(", index)
+                ):
+                    depth += 1
+                    index += 2
+                    continue
+                if char == ")":
+                    depth -= 1
+                    if depth == 0:
+                        return index + 1
+                index += 1
+            return len(text)
+
+        def dynamic_spans(text: str) -> list[tuple[str, str]]:
+            """Find active shell dynamic constructs and their source text."""
+
+            spans: list[tuple[str, str]] = []
+            quote: str | None = None
+            escaped = False
+            index = 0
+            while index < len(text):
+                char = text[index]
+                if escaped:
+                    escaped = False
+                    index += 1
+                    continue
+                if char == "\\":
+                    escaped = True
+                    index += 1
+                    continue
+                if quote == "'":
+                    if char == "'":
+                        quote = None
+                    index += 1
+                    continue
+                if quote == '"':
+                    if char == "\\":
+                        escaped = True
+                    elif char == '"':
+                        quote = None
+                    elif text.startswith("$(", index):
+                        end = matching_substitution(text, index)
+                        spans.append(("command substitution", text[index:end]))
+                        index = end
+                        continue
+                    elif char == "`":
+                        end = index + 1
+                        while end < len(text):
+                            if text[end] == "`" and text[end - 1] != "\\":
+                                end += 1
+                                break
+                            end += 1
+                        spans.append(("backtick substitution", text[index:end]))
+                        index = end
+                        continue
+                    elif char == "$":
+                        if index + 1 < len(text) and text[index + 1] == "{":
+                            end = index + 2
+                            depth = 1
+                            while end < len(text) and depth:
+                                if text[end] == "{":
+                                    depth += 1
+                                elif text[end] == "}":
+                                    depth -= 1
+                                end += 1
+                            spans.append(("parameter expansion", text[index:end]))
+                            index = end
+                            continue
+                        match = re.match(
+                            r"\$[A-Za-z_][A-Za-z0-9_]*|\$[@*#?$!-]", text[index:]
+                        )
+                        if match:
+                            spans.append(("parameter expansion", match.group(0)))
+                            index += len(match.group(0))
+                            continue
+                    index += 1
+                    continue
+                if char in {"'", '"'}:
+                    quote = char
+                    index += 1
+                    continue
+                if text.startswith("$(", index):
+                    end = matching_substitution(text, index)
+                    spans.append(("command substitution", text[index:end]))
+                    index = end
+                    continue
+                if text.startswith("<(", index) or text.startswith(">(", index):
+                    end = matching_substitution(text, index)
+                    spans.append(("process substitution", text[index:end]))
+                    index = end
+                    continue
+                if char == "`":
+                    end = index + 1
+                    while end < len(text):
+                        if text[end] == "`" and text[end - 1] != "\\":
+                            end += 1
+                            break
+                        end += 1
+                    spans.append(("backtick substitution", text[index:end]))
+                    index = end
+                    continue
+                if char == "$":
+                    if index + 1 < len(text) and text[index + 1] == "{":
+                        end = index + 2
+                        depth = 1
+                        while end < len(text) and depth:
+                            if text[end] == "{":
+                                depth += 1
+                            elif text[end] == "}":
+                                depth -= 1
+                            end += 1
+                        spans.append(("parameter expansion", text[index:end]))
+                        index = end
+                        continue
+                    match = re.match(
+                        r"\$[A-Za-z_][A-Za-z0-9_]*|\$[@*#?$!-]", text[index:]
+                    )
+                    if match:
+                        spans.append(("parameter expansion", match.group(0)))
+                        index += len(match.group(0))
+                        continue
+                index += 1
+            return spans
+
+        def expansion_name(raw: str) -> tuple[str | None, bool]:
+            match = re.fullmatch(
+                r"\$\{([A-Za-z_][A-Za-z0-9_]*)([^}]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)", raw
+            )
+            if match is None:
+                return None, False
+            name = match.group(1) or match.group(3)
+            suffix = match.group(2) or ""
+            # Operators/defaults are not reviewed; only a plain variable or a
+            # reviewed array expansion can be admitted as a Cargo argument.
+            plain = not suffix or suffix in {"[@]", "[*]"}
+            return name, plain
+
+        def cargo_invocations(
+            tokens: list[str],
+        ) -> list[tuple[int, str, list[str], bool]]:
+            invocations: list[tuple[int, str, list[str], bool]] = []
+            for cargo_index, token in enumerate(tokens):
+                if token != "cargo" and not token.endswith("/cargo"):
+                    continue
+                path_qualified = token.endswith("/cargo") and token != "cargo"
+                index = cargo_index + 1
+                if index < len(tokens) and tokens[index].startswith("+"):
+                    index += 1
+                while index < len(tokens):
+                    option = tokens[index]
+                    if option in global_options_with_values:
+                        index += 2
+                    elif option.startswith("-"):
+                        index += 1
+                    else:
+                        break
+                if index < len(tokens):
+                    invocations.append(
+                        (
+                            cargo_index,
+                            tokens[index],
+                            tokens[cargo_index + 1 :],
+                            path_qualified,
+                        )
+                    )
+            return invocations
+
+        def cargo_lock_before_passthrough(cargo_args: list[str]) -> bool:
+            """`--locked` after Cargo's `--` belongs to the child command."""
+
+            try:
+                passthrough = cargo_args.index("--")
+            except ValueError:
+                passthrough = len(cargo_args)
+            return "--locked" in cargo_args[:passthrough]
+
+        def cargo_text_is_locked(text: str) -> bool:
+            try:
+                tokens = shlex.split(
+                    strip_shell_comment(text), comments=False, posix=True
+                )
+            except ValueError:
+                return False
+            return any(
+                cargo_lock_before_passthrough(args)
+                for _, _, args, _ in cargo_invocations(tokens)
+            )
+
+        def resolver_is_locked(name: str, cargo_args: list[str]) -> bool:
+            if name == "llvm-cov" and cargo_args[1:2] == ["clean"]:
+                return (
+                    not cargo_lock_before_passthrough(cargo_args)
+                    and "--workspace" in cargo_args[2:]
+                )
+            return cargo_lock_before_passthrough(cargo_args)
+
+        def reviewed_substitution(body: str) -> bool:
+            for kind, raw in dynamic_spans(body):
+                if kind != "parameter expansion":
+                    return False
+                name, plain = expansion_name(raw)
+                if name not in reviewed_argument_variables or not plain:
+                    return False
+            try:
+                body_tokens = shlex.split(
+                    strip_shell_comment(body), comments=False, posix=True
+                )
+            except ValueError:
+                return False
+            invocations = cargo_invocations(body_tokens)
+            if not invocations:
+                # package_gate.sh resolves the selected Cargo executable with
+                # ``type -P cargo``. That is a reviewed lookup, not an
+                # invocation; no other command substitution containing Cargo is
+                # admitted without a direct, locked Cargo command.
+                return bool(
+                    re.fullmatch(
+                        r"(?:type|command)\s+-(?:P|v)\s+['\"]?cargo['\"]?",
+                        strip_shell_comment(body).strip(),
+                    )
+                )
+            if len(invocations) != 1:
+                return False
+            _, name, args, path_qualified = invocations[0]
+            if path_qualified or name not in RESOLVER_CARGO_COMMANDS:
+                return False
+            return resolver_is_locked(name, args)
+
+        def preflight_dynamic_segment(segment: str, offset: int) -> None:
+            clean = strip_shell_comment(segment).strip()
+            if not clean:
+                return
+            spans = dynamic_spans(clean)
+            dynamic_parameter_names: list[tuple[str, bool]] = []
+            cargo_word = re.search(r"(?<![A-Za-z0-9_-])cargo(?![A-Za-z0-9_-])", clean)
+            span_cursor = 0
+
+            def substitution_is_command_position(prefix: str) -> bool:
+                prefix = prefix.strip()
+                if not prefix:
+                    return True
+                assignment = r"[A-Za-z_][A-Za-z0-9_]*=(?:'[^']*'|\"[^\"]*\"|[^\s]+)"
+                if re.fullmatch(rf"(?:{assignment}\s*)+", prefix):
+                    return True
+                if re.fullmatch(
+                    rf"(?:env|command|exec|builtin)(?:\s+|$)(?:{assignment}\s*)*",
+                    prefix,
+                ):
+                    return True
+                return bool(re.fullmatch(r"(?:if|then|while|until|do|!)\s*", prefix))
+
+            for kind, raw in spans:
+                span_start = clean.find(raw, span_cursor)
+                if span_start < 0:
+                    span_start = span_cursor
+                span_cursor = span_start + len(raw)
+                if kind == "parameter expansion":
+                    name, plain = expansion_name(raw)
+                    if name is None:
+                        if cargo_word is not None:
+                            self.error(
+                                path,
+                                line + offset,
+                                "unreviewed shell parameter expansion near Cargo",
+                            )
+                    elif cargo_word is None or clean.find(raw) > cargo_word.start():
+                        dynamic_parameter_names.append((name, plain))
+                    continue
+                body = raw[2:-1] if raw.startswith(("$(", "<(", ">(")) else raw[1:-1]
+                body_has_cargo = re.search(
+                    r"(?<![A-Za-z0-9_-])cargo(?![A-Za-z0-9_-])", body
+                )
+                if not body_has_cargo:
+                    continue
+                if kind == "command substitution" and substitution_is_command_position(
+                    clean[:span_start]
+                ):
+                    self.error(
+                        path,
+                        line + offset,
+                        "Cargo executable cannot be selected by a command substitution",
+                    )
+                nested = any(
+                    nested_kind != "parameter expansion"
+                    for nested_kind, _ in dynamic_spans(body)
+                )
+                if (
+                    kind != "command substitution"
+                    or nested
+                    or re.search(r"\bprintf\b", body)
+                    or not reviewed_substitution(body)
+                ):
+                    self.error(
+                        path,
+                        line + offset,
+                        f"Cargo in {kind} is not a reviewed static invocation",
+                    )
+
+            try:
+                tokens = shlex.split(clean, comments=False, posix=True)
+            except ValueError:
+                tokens = []
+            invocations = cargo_invocations(tokens)
+            resolver_invocations = [
+                invocation
+                for invocation in invocations
+                if invocation[1] in RESOLVER_CARGO_COMMANDS
+            ]
+            # Do not let an expansion splice itself into the executable word
+            # (``cargo${IFS}test``) or otherwise change the Cargo tokenization
+            # after this lexer has inspected it.
+            if re.search(
+                r"(?<![A-Za-z0-9_-])cargo(?=(?:\$|`|<\(|>\())",
+                clean,
+            ) or re.search(
+                r"(?:\$\{[^}\n]*\}|\$[A-Za-z_][A-Za-z0-9_]*|`[^`]*`|\$\([^)]*\)|<\([^)]*\)|>\([^)]*\))cargo(?![A-Za-z0-9_-])",
+                clean,
+            ):
+                self.error(
+                    path,
+                    line + offset,
+                    "Cargo executable cannot be adjacent to a shell expansion",
+                )
+            if resolver_invocations:
+                # A substitution attached to a resolver command is a dynamic
+                # argument even when its body does not spell ``cargo``. The
+                # command's lock flag cannot make data-producing shell code
+                # reviewable. Direct substitutions containing one reviewed,
+                # locked Cargo command remain allowed when no outer resolver
+                # command is present (for example, the live runner captures
+                # ``$(cargo test --locked ...)``).
+                for kind, _ in spans:
+                    if kind in {
+                        "command substitution",
+                        "process substitution",
+                        "backtick substitution",
+                    }:
+                        self.error(
+                            path,
+                            line + offset,
+                            f"dynamic {kind} attached to resolver-backed Cargo is not reviewed",
+                        )
+            array_assignment = re.search(
+                r"(?:^|[;&|\s])(?:[A-Za-z_][A-Za-z0-9_]*\s*=\s*)\((?P<body>[^)]*)\)",
+                clean,
+            )
+            if array_assignment and re.search(
+                r"(?<![A-Za-z0-9_-])cargo(?![A-Za-z0-9_-])",
+                array_assignment.group("body"),
+            ):
+                self.error(
+                    path,
+                    line + offset,
+                    "Cargo executable or resolver cannot be constructed through a shell array",
+                )
+            if any("[" in raw and "]" in raw for _, raw in spans) and invocations:
+                for name, _ in dynamic_parameter_names:
+                    if name not in reviewed_argument_variables:
+                        self.error(
+                            path,
+                            line + offset,
+                            f"dynamic Cargo argument expansion {name!r} is not reviewed",
+                        )
+            for _, name, args, path_qualified in invocations:
+                if path_qualified:
+                    self.error(
+                        path,
+                        line + offset,
+                        "path-qualified cargo executable is not an approved tool identity",
+                    )
+                if name.startswith(("$", "$(", "`")) or "[" in name:
+                    self.error(
+                        path,
+                        line + offset,
+                        "dynamic Cargo subcommand is not reviewed",
+                    )
+                if name not in RESOLVER_CARGO_COMMANDS:
+                    continue
+                if any(
+                    name not in reviewed_argument_variables or not plain
+                    for name, plain in dynamic_parameter_names
+                ):
+                    self.error(
+                        path,
+                        line + offset,
+                        f"dynamic arguments for cargo {name} are not reviewed",
+                    )
+                # A direct Cargo command embedded in an array or substitution is
+                # dynamic even when it carries a literal lock flag. The reviewed
+                # runner exception is handled only for a single direct command
+                # substitution above.
+
+            # ``printf 'cargo test' | bash`` and its equivalent with a shell
+            # wrapper are command construction, even though shlex correctly
+            # treats the quoted text as one argument. No lock flag can make
+            # generated shell source reviewable.
+            if re.search(r"(?:^|[;&|\s])printf(?:\s|$)", clean) and re.search(
+                r"(?<![A-Za-z0-9_-])cargo(?![A-Za-z0-9_-])", clean
+            ):
+                self.error(
+                    path,
+                    line + offset,
+                    "printf-generated Cargo command is not reviewed",
+                )
+
+            dynamic_command = re.compile(
+                r"(?<![\w$])['\"]?\$(?:\{(?P<variable>[A-Za-z_][A-Za-z0-9_]*)(?:[^}\n]*)\}|(?P<plain_variable>[A-Za-z_][A-Za-z0-9_]*))['\"]?\s+"
+                r"(?:(?:--[^\s;&|]+|-[^\s;&|]+|\+[^\s;&|]+)\s+)*(?P<name>[A-Za-z][A-Za-z0-9_-]*)"
+            )
+
+            def dynamic_command_position(prefix: str) -> bool:
+                prefix = prefix.strip()
+                if not prefix:
+                    return True
+                assignment = r"[A-Za-z_][A-Za-z0-9_]*=(?:'[^']*'|\"[^\"]*\"|[^\s]+)"
+                return bool(
+                    re.fullmatch(rf"(?:{assignment}\s*)+", prefix)
+                    or re.fullmatch(
+                        rf"(?:env(?:\s+|$))?(?:{assignment}\s*)*(?:(?:command|exec|builtin)(?:\s+|$))?(?:{assignment}\s*)*",
+                        prefix,
+                    )
+                    or re.fullmatch(r"(?:if|then|while|until|do|!)\s*", prefix)
+                )
+
+            for match in dynamic_command.finditer(clean):
+                prefix = clean[: match.start()].rstrip().rstrip("'\"")
+                if (
+                    dynamic_command_position(prefix)
+                    and match.group("name") in RESOLVER_CARGO_COMMANDS
+                    and (match.group("variable") or match.group("plain_variable"))
+                    not in reviewed_command_variables
+                ):
+                    self.error(
+                        path,
+                        line + offset,
+                        f"dynamic Cargo command {match.group('name')} is not reviewed",
+                    )
+
+            # eval and shell -c execute data as a second shell program. There is
+            # no sound way to prove that an expansion cannot select Cargo, so the
+            # command is rejected even when a visible --locked appears.
+            if re.search(r"(?:^|[;&|\s])eval(?:\s|$)", clean):
+                self.error(
+                    path,
+                    line + offset,
+                    "eval is forbidden around resolver-backed Cargo",
+                )
+            if re.search(
+                r"(?:^|[;&|\s])(?:[^;&|\s]*/)?(?:bash|dash|sh|zsh)"
+                r"(?:\s+[^;&|]*)?\s(?:-[^-;&|]*c|--command)(?:\s|$)",
+                clean,
+            ):
+                self.error(
+                    path, line + offset, "opaque shell -c execution is not reviewed"
+                )
+            if re.search(
+                r"(?<![A-Za-z0-9_-])(?:[^;&|\s]*/)?(?:python3?|perl|ruby)"
+                r"(?:\s+[^;&|]*)*\s+"
+                r"(?:-[^\s;&|]*[ce]|--(?:command|eval))(?=\s|$)",
+                clean,
+            ):
+                self.error(
+                    path,
+                    line + offset,
+                    "opaque interpreter payload is not reviewed",
+                )
+
+        # A shell can hide a second program behind a pipeline even when the
+        # generated text contains a visible `--locked` flag. There is no
+        # reviewable Cargo invocation in `echo 'cargo test' | bash`, so reject
+        # every top-level pipeline whose consumer is a shell interpreter.
+        opaque_shell_pipeline = re.compile(
+            r"(?im)(?:^|[;&\n])\s*[^;&\n|]+\|\s*"
+            r"(?:(?:/?[A-Za-z0-9_.-]+/)*)(?:bash|dash|sh|zsh|python3?|perl|ruby)(?=\s|$)"
+        )
+        for pipeline in opaque_shell_pipeline.finditer(value):
+            self.error(
+                path,
+                line + value[: pipeline.start()].count("\n"),
+                "opaque shell pipeline is not reviewed",
+            )
+
+        # A variable containing complete shell source is an executable, not a
+        # reviewed Cargo argument. Reject it when expanded as the command word,
+        # including quoted forms such as `x="cargo test"; "$x"`. The two
+        # reviewed executable variables are retained for package_gate.sh; a
+        # direct literal assignment to either variable is not trusted.
+        literal_command_variables: set[str] = set()
+        literal_command_assignment = re.compile(
+            r"""(?:^|[;&|\n])\s*(?:export\s+)?
+                (?P<name>[A-Za-z_][A-Za-z0-9_]*)\s*=\s*
+                (?P<value>
+                    "(?:[^"\\\n]|\\.)*\bcargo\b(?:[^"\\\n]|\\.)*"
+                    |'(?:[^'\n]|'')*\bcargo\b(?:[^'\n]|'')*'
+                    |cargo(?=\s*(?:[;&|\n]|$))
+                )""",
+            re.VERBOSE,
+        )
+        for assignment in literal_command_assignment.finditer(value):
+            assigned = assignment.group("value")
+            # `CARGO_BIN="$(type -P cargo)"` is the reviewed executable
+            # lookup used by package_gate.sh, not literal shell source.
+            if "$(" not in assigned and "`" not in assigned and "$" not in assigned:
+                literal_command_variables.add(assignment.group("name"))
+
+        command_expansion = re.compile(
+            r"""^(?:(?:[A-Za-z_][A-Za-z0-9_]*=
+                    (?:'[^']*'|"[^"]*"|[^"'\s;&|]+))\s*)*
+                (?:(?:env|command|exec|builtin)\s+)?
+                ["']?\$\{
+                    (?P<braced>[A-Za-z_][A-Za-z0-9_]*)(?P<suffix>[^}\n]*)
+                \}["']?
+                (?=\s|$)
+                |
+                ^(?:(?:[A-Za-z_][A-Za-z0-9_]*=
+                    (?:'[^']*'|"[^"]*"|[^"'\s;&|]+))\s*)*
+                (?:(?:env|command|exec|builtin)\s+)?
+                ["']?\$(?P<plain>[A-Za-z_][A-Za-z0-9_]*)["']?
+                (?=\s|$)""",
+            re.VERBOSE,
+        )
+
+        for offset, segment in shell_segments(value):
+            preflight_dynamic_segment(segment, offset)
+            clean = strip_shell_comment(segment).strip()
+            # `shell_segments` intentionally splits `&&` and `||` so each
+            # command is checked independently. A test fragment after that
+            # split can begin with a quoted parameter expansion; it is a
+            # condition operand, not an executable word.
+            if re.search(
+                r"(?:^|\s)(?:==|!=|=~|-eq|-ne|-lt|-le|-gt|-ge)(?:\s|$)",
+                clean,
+            ):
+                continue
+            # Do not treat parameter expansions nested inside a command
+            # substitution as the outer command word. `shell_segments` keeps
+            # substitutions intact so the dedicated dynamic-span checks can
+            # inspect them as a unit.
+            if "$(" in clean or "`" in clean:
+                continue
+            expansion = command_expansion.match(clean)
+            if expansion is None:
+                continue
+            name = expansion.group("braced") or expansion.group("plain")
+            suffix = expansion.group("suffix") or ""
+            if (
+                name not in reviewed_command_variables
+                or name in literal_command_variables
+                or suffix not in {"", "[@]", "[*]"}
+            ):
+                self.error(
+                    path,
+                    line + offset,
+                    "dynamic shell expansion cannot select a Cargo executable",
+                )
+
+        def allows_unlocked(name: str, cargo_args: list[str]) -> bool:
+            return name in ALLOWED_CARGO_COMMANDS_WITHOUT_LOCK or (
+                name == "llvm-cov"
+                and cargo_args[1:2] == ["clean"]
+                and "--workspace" in cargo_args[2:]
+            )
+
+        fallback_pattern = re.compile(
+            r"\bcargo(?:\s+\+[^\s;&|]+)?(?:\s+--[^\s;&|]+)*\s+"
+            r"(?P<name>[A-Za-z0-9][A-Za-z0-9_-]*)(?P<tail>[^\n;&|]*)"
+        )
+        opaque_cargo_pattern = re.compile(
+            r"""\$\(\s*(?:[A-Za-z0-9_./-]+/)?cargo(?:\s|\))"""
+            r"""|\x60\s*(?:[A-Za-z0-9_./-]+/)?cargo(?:\s|\x60)"""
+            r"""|\b(?:bash|dash|sh|zsh)\b[^;&|]*\s"""
+            r"""(?:-[^-;&|]*c|--command)\s+['"]\s*"""
+            r"""(?:[A-Za-z0-9_./-]+/)?cargo(?:\s|['"])"""
+        )
+
+        def opaque_policy_texts(text: str) -> list[str]:
+            pieces: list[str] = []
+            for match in re.finditer(
+                r"""(?:-[^-;&|]*c|--command)\s+(['"])(?P<script>.*?)\1""",
+                text,
+            ):
+                pieces.append(strip_shell_comment(match.group("script")))
+            for match in re.finditer(r"\$\((?P<script>[^()]*)\)", text):
+                pieces.append(strip_shell_comment(match.group("script")))
+            for match in re.finditer(r"`(?P<script>[^`]*)`", text):
+                pieces.append(strip_shell_comment(match.group("script")))
+            return pieces or [strip_shell_comment(text)]
+
+        # Shell variables and aliases can hide the executable from shlex's
+        # literal ``cargo`` check. Resolve known Cargo-named or locally assigned
+        # variables; an unrecognized shell expansion is left to the surrounding
+        # command checks to avoid treating ordinary message text as Cargo.
+        cargo_option_prefix = r"""(?:(?:--(?:color|config)|-C)(?:\s+[^\s;&|]+)?|\+[^\s;&|]+|--[^\s;&|]+|-[^\s;&|]+)\s+"""
+        dynamic_command_pattern = re.compile(
+            r"""(?<![\w$])['"]?\$(?:
+                \{!? (?P<braced>[A-Za-z_][A-Za-z0-9_]*)(?:[^}\n]*)\}
+                |(?P<plain>[A-Za-z_][A-Za-z0-9_]*)
+            )['"]?\s+
+            (?P<options>(?:"""
+            + cargo_option_prefix
+            + r""" )*)
+            (?P<name>[A-Za-z][A-Za-z0-9_-]*)(?P<tail>[^\n;&|]*)""",
+            re.VERBOSE,
+        )
+        alias_command_pattern = re.compile(
+            r"""(?<![\w$])(?P<alias>[A-Za-z_][A-Za-z0-9_]*)\s+
+                (?P<options>(?:"""
+            + cargo_option_prefix
+            + r""" )*)
+                (?P<name>[A-Za-z][A-Za-z0-9_-]*)(?P<tail>[^\n;&|]*)""",
+            re.VERBOSE,
+        )
+        alias_assignment_pattern = re.compile(
+            r"""(?:^|[;&|\s])(?:export\s+)?
+                (?P<name>[A-Za-z_][A-Za-z0-9_]*)\s*=\s*
+                ['"]?cargo['"]?(?=\s|[;&|\n]|$)""",
+            re.VERBOSE,
+        )
+        alias_definition_pattern = re.compile(
+            r"""(?:^|[;&|\s])alias\s+
+                (?P<name>[A-Za-z_][A-Za-z0-9_]*)\s*=\s*
+                ['"]?cargo['"]?(?=\s|[;&|\n]|$)""",
+            re.VERBOSE,
+        )
+        assignment_pattern = re.compile(
+            r"""(?:^|[;&|\s])(?:export\s+)?
+                (?P<name>[A-Za-z_][A-Za-z0-9_]*)\s*=\s*
+                (?P<value>[^;&|\n]+)""",
+            re.VERBOSE,
+        )
+        function_pattern = re.compile(
+            r"""(?:function\s+)?(?P<name>[A-Za-z_][A-Za-z0-9_]*)\s*
+                (?:\(\s*\))?\s*\{(?P<body>[^}]*)\}""",
+            re.VERBOSE | re.DOTALL,
+        )
+        alias_vars: set[str] = set()
+        alias_vars.update(
+            match.group("name")
+            for match in function_pattern.finditer(value)
+            if re.search(r"\bcargo\b", match.group("body"))
+        )
+        for shell_line in value.splitlines():
+            if shell_line.lstrip().startswith("#"):
+                continue
+            alias_vars.update(
+                match.group("name")
+                for match in alias_assignment_pattern.finditer(shell_line)
+            )
+            alias_vars.update(
+                match.group("name")
+                for match in alias_definition_pattern.finditer(shell_line)
+            )
+            for match in assignment_pattern.finditer(shell_line):
+                if match.group("name").upper().startswith("CARGO") or re.search(
+                    r"\bcargo\b", match.group("value"), re.IGNORECASE
+                ):
+                    alias_vars.add(match.group("name"))
+
+        def check_dynamic_command(
+            name: str,
+            options: str,
+            tail: str,
+            command_kind: str,
+            offset: int,
+        ) -> None:
+            if name in ALLOWED_CARGO_COMMANDS_WITHOUT_LOCK:
+                return
+            command_text = strip_shell_comment(f"{options}{name}{tail}")
+            try:
+                tail_args = shlex.split(
+                    strip_shell_comment(tail), comments=False, posix=True
+                )
+            except ValueError:
+                tail_args = tail.split()
+            dynamic_args = [
+                name,
+                *[token.rstrip(")]}'\"`") for token in tail_args],
+            ]
+            if not dynamic_args:
+                return
+            if name not in RESOLVER_CARGO_COMMANDS:
+                return
+            if name == "llvm-cov" and dynamic_args[1:2] == ["clean"]:
+                if (
+                    cargo_text_is_locked(f"cargo {command_text}")
+                    or "--workspace" not in dynamic_args[2:]
+                ):
+                    self.error(
+                        path,
+                        line + offset,
+                        "cargo llvm-cov clean must be exactly workspace-scoped and unlocked",
+                    )
+                return
+            if cargo_text_is_locked(f"cargo {command_text}"):
+                return
+            self.error(
+                path,
+                line + offset,
+                f"dynamic Cargo {command_kind} {name} command lacks --locked",
+            )
+
+        def dynamic_is_command_position(segment: str, match: re.Match[str]) -> bool:
+            prefix = segment[: match.start()].strip()
+            if not prefix:
+                return True
+            assignment = r"[A-Za-z_][A-Za-z0-9_]*=(?:'[^']*'|\"[^\"]*\"|[^\s]+)"
+            if re.fullmatch(rf"(?:{assignment}\s*)+", prefix):
+                return True
+            if re.fullmatch(
+                rf"(?:env|command|exec|builtin)\s+(?:{assignment}\s*)*", prefix
+            ):
+                return True
+            if re.fullmatch(r"(?:if|then|while|until|do|!)\s*", prefix):
+                return True
+            if re.search(r"\b(?:eval)\s+[\"']?$", prefix):
+                return True
+            if re.search(
+                r"\b(?:bash|dash|sh|zsh)\b.*\s(?:-[^-;&|]*c|--command)\s+[\"']?$",
+                prefix,
+            ):
+                return True
+            if re.search(
+                r"\b(?:bash|dash|sh|zsh)\b.*(?:-[^-;&|]*c|--command)\s*$",
+                prefix,
+            ):
+                return True
+            if prefix.rfind("$(") > prefix.rfind(")"):
+                return True
+            return prefix.count("`") % 2 == 1
+
+        for offset, raw_segment in shell_segments(value):
+            if raw_segment.lstrip().startswith("#"):
+                continue
+            segment = strip_shell_comment(raw_segment)
+            # One iteration keeps the legacy token checks scoped to this
+            # segment while the top-level splitter now handles shell nesting.
+            for _ in (None,):
+                dynamic_match = dynamic_command_pattern.search(segment)
+                alias_match = alias_command_pattern.search(segment)
+                known_alias_match = (
+                    alias_match is not None and alias_match.group("alias") in alias_vars
+                )
+                if (
+                    not re.search(r"\bcargo\b", segment)
+                    and dynamic_match is None
+                    and not known_alias_match
+                ):
+                    continue
+                if dynamic_match is not None:
+                    variable_name = dynamic_match.group(
+                        "braced"
+                    ) or dynamic_match.group("plain")
+                    if (
+                        variable_name in alias_vars
+                        or variable_name.upper().startswith("CARGO")
+                        or dynamic_is_command_position(segment, dynamic_match)
+                    ):
+                        check_dynamic_command(
+                            dynamic_match.group("name"),
+                            dynamic_match.group("options") or "",
+                            dynamic_match.group("tail"),
+                            "variable",
+                            offset,
+                        )
+                if known_alias_match and alias_match is not None:
+                    check_dynamic_command(
+                        alias_match.group("name"),
+                        alias_match.group("options") or "",
+                        alias_match.group("tail"),
+                        "alias",
+                        offset,
+                    )
+                opaque_match = opaque_cargo_pattern.search(segment)
+                if opaque_match is not None:
+                    opaque_text = segment[opaque_match.start() :]
+                    if any(
+                        not cargo_text_is_locked(policy_text)
+                        for policy_text in opaque_policy_texts(opaque_text)
+                    ):
+                        self.error(
+                            path,
+                            line + offset,
+                            "Cargo command in a shell wrapper/substitution lacks --locked",
+                        )
+                    continue
+                try:
+                    tokens = shlex.split(segment, comments=False, posix=True)
+                except ValueError:
+                    # A command substitution can span a YAML block-scalar line,
+                    # so tokenizing one line may see an intentionally continued
+                    # quote. Retain a conservative lexical fallback for these
+                    # cases; it still requires --locked on the complete match.
+                    matches = list(fallback_pattern.finditer(segment))
+                    if not matches:
+                        self.error(
+                            path, line + offset, "Cargo command cannot be tokenized"
+                        )
+                        continue
+                    for match in matches:
+                        if match.group("name") == "llvm-cov" and re.search(
+                            r"\bllvm-cov\s+clean(?:\s|$)", match.group(0)
+                        ):
+                            words = match.group(0).split()
+                            if (
+                                cargo_lock_before_passthrough(words[1:])
+                                or "--workspace" not in words
+                            ):
+                                self.error(
+                                    path,
+                                    line + offset,
+                                    "cargo llvm-cov clean must be exactly workspace-scoped and unlocked",
+                                )
+                            continue
+                        if match.group(
+                            "name"
+                        ) in RESOLVER_CARGO_COMMANDS and not cargo_lock_before_passthrough(
+                            match.group(0).split()[1:]
+                        ):
+                            self.error(
+                                path,
+                                line + offset,
+                                f"cargo {match.group('name')} command lacks --locked",
+                            )
+                    continue
+                for cargo_index, token in enumerate(tokens):
+                    if token != "cargo" and token.rsplit("/", 1)[-1] != "cargo":
+                        continue
+                    index = cargo_index + 1
+                    if index < len(tokens) and tokens[index].startswith("+"):
+                        index += 1
+                    while index < len(tokens):
+                        option = tokens[index]
+                        if option in global_options_with_values:
+                            index += 2
+                        elif option.startswith("-"):
+                            index += 1
+                        else:
+                            break
+                    if index >= len(tokens):
+                        continue
+                    name = tokens[index]
+                    cargo_args = tokens[cargo_index + 1 :]
+                    if name.startswith(("$", "$(", "`")) or "[" in name:
+                        self.error(
+                            path,
+                            line + offset,
+                            "dynamic Cargo subcommand is not reviewed",
+                        )
+                    if name not in RESOLVER_CARGO_COMMANDS:
+                        continue
+                    if name == "llvm-cov" and cargo_args[1:2] == ["clean"]:
+                        if (
+                            cargo_lock_before_passthrough(cargo_args)
+                            or "--workspace" not in cargo_args[2:]
+                        ):
+                            self.error(
+                                path,
+                                line + offset,
+                                "cargo llvm-cov clean must be exactly workspace-scoped and unlocked",
+                            )
+                        continue
+                    if cargo_lock_before_passthrough(cargo_args):
+                        continue
+                    if not allows_unlocked(name, cargo_args):
+                        self.error(
+                            path, line + offset, f"cargo {name} command lacks --locked"
+                        )
+
+    def walk_workflow(self, path: Path, text: str, node: Node) -> None:
+        lines = text.splitlines()
+        seen: set[int] = set()
+        setup_python_steps: list[tuple[MappingNode, ScalarNode]] = []
+        checkout_steps: list[tuple[MappingNode, ScalarNode]] = []
+
+        def walk(current: Node) -> None:
+            identity = id(current)
+            if identity in seen:
+                return
+            seen.add(identity)
+            if isinstance(current, MappingNode):
+                for key, value in current.value:
+                    if not isinstance(key, ScalarNode):
+                        walk(key)
+                        walk(value)
+                        continue
+                    name = key.value
+                    if name == "uses":
+                        action = self.action(path, lines, key, value)
+                        if action == "actions/setup-python" and isinstance(
+                            current, MappingNode
+                        ):
+                            setup_python_steps.append((current, key))
+                        elif action == "actions/checkout" and isinstance(
+                            current, MappingNode
+                        ):
+                            checkout_steps.append((current, key))
+                    elif name in {"MSRV", "STABLE_TOOLCHAIN", "BETA_TOOLCHAIN"}:
+                        self.exact_toolchain(path, key, value)
+                    elif name == "toolchain":
+                        self.toolchain_input(path, key, value)
+                    elif name == "PYTHON_VERSION":
+                        line = key.start_mark.line + 1
+                        raw = self.scalar(value)
+                        if raw is None or not PYTHON_RE.fullmatch(raw.strip()):
+                            self.error(
+                                path,
+                                line,
+                                f"PYTHON_VERSION must be an exact patch release: {raw!r}",
+                            )
+                    elif name == "python-version":
+                        self.python_input(path, key, value)
+                    elif name == "run":
+                        line = key.start_mark.line + 1
+                        raw = self.scalar(value)
+                        if raw is None:
+                            self.error(path, line, "run must be a scalar shell script")
+                        else:
+                            self.cargo_commands(path, line, raw)
+                    walk(key)
+                    walk(value)
+            elif isinstance(current, SequenceNode):
+                for item in current.value:
+                    walk(item)
+
+        walk(node)
+
+        for step, key in setup_python_steps:
+            with_node = self.value_for(step, "with")
+            version_node = self.value_for(with_node, "python-version")
+            if version_node is None:
+                self.error(
+                    path,
+                    key.start_mark.line + 1,
+                    "actions/setup-python must set an exact python-version",
+                )
+
+        for step, key in checkout_steps:
+            with_node = self.value_for(step, "with")
+            persist_node = self.value_for(with_node, "persist-credentials")
+            if self.scalar(persist_node) != "false":
+                self.error(
+                    path,
+                    key.start_mark.line + 1,
+                    "actions/checkout must set with.persist-credentials: false",
+                )
+
+    @staticmethod
+    def mapping_value(node: Node | None, wanted: str) -> Node | None:
+        for key, value in Policy.pairs(node):
+            if isinstance(key, ScalarNode) and key.value == wanted:
+                return value
+        return None
+
+    @staticmethod
+    def scalar_values(node: Node | None) -> Iterable[str]:
+        if isinstance(node, ScalarNode):
+            yield node.value
+        elif isinstance(node, MappingNode):
+            for key, value in node.value:
+                yield from Policy.scalar_values(key)
+                yield from Policy.scalar_values(value)
+        elif isinstance(node, SequenceNode):
+            for item in node.value:
+                yield from Policy.scalar_values(item)
+
+    @staticmethod
+    def workflow_triggers(node: Node) -> tuple[set[str], Node | None]:
+        if not isinstance(node, MappingNode):
+            return set(), None
+        trigger_node = Policy.mapping_value(node, "on")
+        if isinstance(trigger_node, MappingNode):
+            triggers = {
+                key.value
+                for key, _ in trigger_node.value
+                if isinstance(key, ScalarNode)
+            }
+        elif isinstance(trigger_node, SequenceNode):
+            triggers = {
+                item.value
+                for item in trigger_node.value
+                if isinstance(item, ScalarNode)
+            }
+        elif isinstance(trigger_node, ScalarNode):
+            triggers = {trigger_node.value}
+        else:
+            triggers = set()
+        return triggers, trigger_node
+
+    def workflow_trust_policy(self, path: Path, node: Node) -> None:
+        """Enforce event/secret boundaries from the parsed workflow tree.
+
+        Text scans of workflow source miss flow maps and aliases. Conversely,
+        this policy only treats YAML scalar values as executable policy data, so
+        comments and filenames cannot accidentally authorize a credential.
+        """
+
+        triggers, trigger_node = self.workflow_triggers(node)
+        if "pull_request_target" in triggers:
+            self.error(path, None, "pull_request_target is forbidden")
+
+        # GitHub expressions support dot and bracket property access, dynamic
+        # bracket expressions, and passing the complete ``secrets`` context to
+        # a function such as ``toJSON``. A property-only scan misses the latter
+        # two forms, allowing credentials into an otherwise untrusted job.
+        secret_property_ref = re.compile(
+            r"\bsecrets\s*(?:\.\s*[A-Za-z_][A-Za-z0-9_]*|\[\s*[^\]\n]*\])"
+        )
+        expression_ref = re.compile(r"\$\{\{(?:(?!\}\}).)*\}\}", re.DOTALL)
+        secret_context_ref = re.compile(r"\bsecrets\b")
+
+        def has_secret_reference(current: Node | None, seen: set[int]) -> bool:
+            if current is None:
+                return False
+            identity = id(current)
+            if identity in seen:
+                return False
+            seen.add(identity)
+            if isinstance(current, ScalarNode):
+                if secret_property_ref.search(current.value):
+                    return True
+                return any(
+                    secret_context_ref.search(expression.group(0))
+                    for expression in expression_ref.finditer(current.value)
+                )
+            if isinstance(current, MappingNode):
+                for key, value in current.value:
+                    if (
+                        self.scalar(key) == "secrets"
+                        and self.scalar(value) == "inherit"
+                    ):
+                        return True
+                    if has_secret_reference(key, seen) or has_secret_reference(
+                        value, seen
+                    ):
+                        return True
+            elif isinstance(current, SequenceNode):
+                return any(has_secret_reference(item, seen) for item in current.value)
+            return False
+
+        has_secret = has_secret_reference(node, set())
+        if not has_secret:
+            return
+
+        if "pull_request" in triggers or "pull_request_target" in triggers:
+            self.error(
+                path,
+                None,
+                "untrusted workflow must not reference secrets",
+            )
+            return
+
+        if not isinstance(trigger_node, MappingNode):
+            self.error(
+                path, None, "credential-bearing workflow needs a mapped event allowlist"
+            )
+            return
+
+        permissions = self.mapping_value(node, "permissions")
+        if self.scalar(self.mapping_value(permissions, "contents")) != "read":
+            self.error(
+                path,
+                None,
+                "credential-bearing workflow needs permissions.contents: read",
+            )
+
+        if "release" in triggers:
+            if triggers != {"release"}:
+                self.error(
+                    path,
+                    None,
+                    "release credential workflow has an unapproved event allowlist",
+                )
+            release = self.mapping_value(trigger_node, "release")
+            types = self.mapping_value(release, "types")
+            release_types = (
+                {item.value for item in types.value if isinstance(item, ScalarNode)}
+                if isinstance(types, SequenceNode)
+                else set()
+            )
+            if release_types != {"published"}:
+                self.error(
+                    path,
+                    None,
+                    "release credential workflow must allow only published releases",
+                )
+            self.guard_job(
+                path,
+                node,
+                "trusted-ref",
+                "Enforce trusted release event and ref",
+                (
+                    "GITHUB_EVENT_NAME",
+                    "RELEASE_ACTION",
+                    "RELEASE_TARGET",
+                    "refs/tags/v",
+                    "main|dev",
+                ),
+            )
+        elif "push" in triggers:
+            if triggers - {"push", "workflow_dispatch"}:
+                self.error(
+                    path,
+                    None,
+                    "branch credential workflow has an unapproved event allowlist",
+                )
+            push = self.mapping_value(trigger_node, "push")
+            branches = self.mapping_value(push, "branches")
+            branch_names = (
+                {item.value for item in branches.value if isinstance(item, ScalarNode)}
+                if isinstance(branches, SequenceNode)
+                else set()
+            )
+            if branch_names != {"main", "dev"}:
+                self.error(
+                    path,
+                    None,
+                    "branch credential workflow must allow exactly main and dev",
+                )
+            self.guard_job(
+                path,
+                node,
+                "drift",
+                "Enforce trusted drift ref",
+                (
+                    "GITHUB_EVENT_NAME",
+                    "GITHUB_REF",
+                    "push",
+                    "workflow_dispatch",
+                    "refs/heads/main|refs/heads/dev",
+                ),
+            )
+        else:
+            self.error(
+                path,
+                None,
+                "credential-bearing workflow has no trusted event allowlist",
+            )
+
+    def guard_job(
+        self,
+        path: Path,
+        workflow: Node,
+        job_name: str,
+        guard_step_name: str,
+        required_checks: tuple[str, ...],
+    ) -> None:
+        """Require a trusted event/ref guard to run instead of being a job skip."""
+
+        jobs = self.mapping_value(workflow, "jobs")
+        guard = self.mapping_value(jobs, job_name)
+        if not isinstance(guard, MappingNode):
+            self.error(path, None, f"credential workflow needs guard job {job_name!r}")
+            return
+        if self.mapping_value(guard, "if") is not None:
+            self.error(
+                path,
+                None,
+                f"guard job {job_name!r} must not use a job-level if condition",
+            )
+        steps = self.mapping_value(guard, "steps")
+        if not isinstance(steps, SequenceNode):
+            self.error(path, None, f"guard job {job_name!r} needs executable steps")
+            return
+        guard_index: int | None = None
+        for index, step in enumerate(steps.value):
+            if not isinstance(step, MappingNode):
+                continue
+            name = self.scalar(self.mapping_value(step, "name"))
+            if name == guard_step_name:
+                guard_index = index
+                break
+        if guard_index is None:
+            self.error(
+                path,
+                None,
+                f"guard job {job_name!r} needs step {guard_step_name!r}",
+            )
+            return
+        if any(
+            isinstance(step, MappingNode)
+            and self.mapping_value(step, "uses") is not None
+            for step in steps.value[:guard_index]
+        ):
+            self.error(
+                path,
+                None,
+                f"guard job {job_name!r} uses an action before its event/ref guard",
+            )
+        guard_text = "\n".join(self.scalar_values(guard))
+        for required in required_checks:
+            if required not in guard_text:
+                self.error(
+                    path,
+                    None,
+                    f"guard job {job_name!r} lacks executable check {required!r}",
+                )
+
+    def check_workflows(self) -> None:
+        directory = self.root / ".github" / "workflows"
+        if not directory.is_dir():
+            self.error(directory, None, "workflow directory is missing")
+            return
+        files = sorted(
+            path
+            for path in directory.rglob("*")
+            if path.is_file() and path.suffix.lower() in {".yml", ".yaml"}
+        )
+        if not files:
+            self.error(directory, None, "no workflow YAML files found")
+            return
+        for path in files:
+            node, text = self.load(path)
+            if node is not None and text is not None:
+                self.workflow_trust_policy(path, node)
+                self.walk_workflow(path, text, node)
+
+    def check_precommit(self) -> None:
+        path = self.root / ".pre-commit-config.yaml"
+        node, text = self.load(path)
+        if node is None or text is None:
+            return
+        repos = self.value_for(node, "repos")
+        if not isinstance(repos, SequenceNode):
+            self.error(path, None, "repos must be a YAML sequence")
+            return
+        lines = text.splitlines()
+        for entry in repos.value:
+            if not isinstance(entry, MappingNode):
+                self.error(
+                    path,
+                    entry.start_mark.line + 1,
+                    "pre-commit repo entry must be a mapping",
+                )
+                continue
+            repo_node = self.value_for(entry, "repo")
+            repo = self.scalar(repo_node)
+            if repo is None:
+                self.error(
+                    path, entry.start_mark.line + 1, "pre-commit repo must be a scalar"
+                )
+                continue
+            if repo != "local":
+                rev_node = self.value_for(entry, "rev")
+                revision = self.scalar(rev_node)
+                line = (
+                    rev_node.start_mark.line + 1
+                    if rev_node is not None
+                    else entry.start_mark.line + 1
+                )
+                if revision is None or not SHA_RE.fullmatch(revision.strip()):
+                    self.error(
+                        path, line, f"external hook {repo} must use a full commit SHA"
+                    )
+                comment = (
+                    self.comment_on_line(lines, rev_node.start_mark.line)
+                    if rev_node
+                    else ""
+                )
+                if not self.has_release_identity(comment):
+                    self.error(
+                        path,
+                        line,
+                        f"external hook {repo} needs a release/version comment",
+                    )
+            hooks = self.value_for(entry, "hooks")
+            if not isinstance(hooks, SequenceNode):
+                self.error(
+                    path,
+                    entry.start_mark.line + 1,
+                    f"pre-commit repo {repo} needs hooks",
+                )
+                continue
+            for hook in hooks.value:
+                if not isinstance(hook, MappingNode):
+                    self.error(
+                        path,
+                        hook.start_mark.line + 1,
+                        f"external hook {repo} entry must be a mapping",
+                    )
+                    continue
+                # `entry` is executable shell source. Inspect it for every hook,
+                # including local hooks and IDs unknown to this checker. External
+                # manifests may provide an entry for a custom ID, and joining the
+                # declared args here closes the `entry: cargo` + `args: [test]`
+                # split-command bypass.
+                entry_node = self.value_for(hook, "entry")
+                args_node = self.value_for(hook, "args")
+                entry_text = self.scalar(entry_node)
+                if entry_node is not None and entry_text is None:
+                    self.error(
+                        path,
+                        entry_node.start_mark.line + 1,
+                        "pre-commit hook entry must be a scalar executable",
+                    )
+                argument_text: list[str] = []
+                if args_node is not None:
+                    if not isinstance(args_node, SequenceNode):
+                        self.error(
+                            path,
+                            args_node.start_mark.line + 1,
+                            "pre-commit hook args must be a sequence",
+                        )
+                    else:
+                        for item in args_node.value:
+                            argument = self.scalar(item)
+                            if argument is None:
+                                self.error(
+                                    path,
+                                    item.start_mark.line + 1,
+                                    "pre-commit hook args must contain scalar values",
+                                )
+                            else:
+                                argument_text.append(shlex.quote(argument))
+                if entry_text is not None:
+                    command = entry_text
+                    if argument_text:
+                        command = f"{command} {' '.join(argument_text)}"
+                    self.cargo_commands(
+                        path,
+                        entry_node.start_mark.line + 1,
+                        command,
+                    )
+                hook_id_node = self.value_for(hook, "id")
+                hook_id = self.scalar(hook_id_node)
+                if hook_id not in {
+                    "cargo-update",
+                    "cargo-clippy",
+                    "cargo-check",
+                    "cargo-test",
+                    "cargo-test-doc",
+                    "cargo-doc",
+                }:
+                    continue
+                args = self.value_for(hook, "args")
+                if not isinstance(args, SequenceNode) or "--locked" not in {
+                    self.scalar(item) for item in args.value
+                }:
+                    self.error(
+                        path,
+                        (
+                            hook_id_node.start_mark.line + 1
+                            if hook_id_node
+                            else hook.start_mark.line + 1
+                        ),
+                        f"pre-commit hook {hook_id} must pass --locked",
+                    )
+
+    @staticmethod
+    def shell_without_comments(text: str) -> str:
+        """Remove active shell comments while retaining quoted ``#`` values."""
+
+        output: list[str] = []
+        quote: str | None = None
+        escaped = False
+        comment = False
+        for index, char in enumerate(text):
+            if comment:
+                if char in "\r\n":
+                    comment = False
+                    output.append(char)
+                continue
+            if quote == "'":
+                output.append(char)
+                if char == "'":
+                    quote = None
+                continue
+            if quote == '"':
+                output.append(char)
+                if escaped:
+                    escaped = False
+                elif char == "\\":
+                    escaped = True
+                elif char == '"':
+                    quote = None
+                continue
+            if char in {"'", '"'}:
+                quote = char
+                output.append(char)
+                continue
+            if char == "#" and (
+                index == 0 or text[index - 1].isspace() or text[index - 1] in ";|&()"
+            ):
+                comment = True
+                continue
+            output.append(char)
+        return "".join(output)
+
+    def check_precommit_requirements(self, path: Path) -> None:
+        """Require exact, wheel-hashed package records for the local runner."""
+
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError as error:
+            self.error(path, None, f"cannot read pre-commit requirements: {error}")
+            return
+
+        records: list[tuple[int, str]] = []
+        parts: list[str] = []
+        start_line: int | None = None
+        for line_number, raw_line in enumerate(text.splitlines(), 1):
+            value = raw_line.strip()
+            if not value or value.startswith("#"):
+                continue
+            if start_line is None:
+                start_line = line_number
+            continuation = value.endswith("\\")
+            if continuation:
+                value = value[:-1].rstrip()
+            parts.append(value)
+            if not continuation:
+                records.append((start_line, " ".join(parts)))
+                parts = []
+                start_line = None
+        if parts:
+            self.error(
+                path,
+                start_line,
+                "pre-commit requirement record has an unterminated continuation",
+            )
+
+        seen: set[str] = set()
+        pre_commit_records = 0
+        for line_number, record in records:
+            fields = record.split()
+            if len(fields) < 2 or "==" not in fields[0]:
+                self.error(
+                    path,
+                    line_number,
+                    "every pre-commit requirement must pin a package version and wheel hash",
+                )
+                continue
+            name, version = fields[0].split("==", 1)
+            if not REQUIREMENT_NAME_RE.fullmatch(
+                name
+            ) or not REQUIREMENT_VERSION_RE.fullmatch(version):
+                self.error(
+                    path,
+                    line_number,
+                    f"invalid exact pre-commit requirement {fields[0]!r}",
+                )
+                continue
+            normalized_name = name.lower().replace("_", "-").replace(".", "-")
+            if normalized_name in seen:
+                self.error(path, line_number, f"duplicate requirement {name!r}")
+            seen.add(normalized_name)
+            if not all(REQUIREMENT_HASH_RE.fullmatch(field) for field in fields[1:]):
+                self.error(
+                    path,
+                    line_number,
+                    f"requirement {name!r} must use only lowercase SHA-256 wheel hashes",
+                )
+            if name.lower() == "pre-commit":
+                pre_commit_records += 1
+
+        if pre_commit_records != 1:
+            self.error(
+                path,
+                None,
+                "pre-commit requirements must contain exactly one pre-commit==... record",
+            )
+
+    def check_git_hook_installer(self) -> None:
+        installer = self.root / ".git_hooks" / "install.bash"
+        requirements = self.root / "scripts" / "pre_commit_requirements.txt"
+        if not installer.is_file():
+            self.error(installer, None, "pinned pre-commit installer is missing")
+        if not requirements.is_file():
+            self.error(requirements, None, "pinned pre-commit requirements are missing")
+        else:
+            self.check_precommit_requirements(requirements)
+        if not installer.is_file():
+            return
+        try:
+            text = installer.read_text(encoding="utf-8")
+        except OSError as error:
+            self.error(installer, None, f"cannot read pre-commit installer: {error}")
+            return
+
+        source = self.shell_without_comments(text)
+        normalized = re.sub(r"\\(?:\r\n|\n)", " ", source)
+        if not re.search(r"(?m)^\s*set\s+-euo\s+pipefail\s*$", source):
+            self.error(
+                installer,
+                2,
+                "pre-commit installer must enable strict shell failure handling",
+            )
+        if not re.search(
+            r'(?m)^\s*PYTHON_BIN\s*=\s*"\$\{PYO3_PYTHON:-python3\}"\s*$',
+            source,
+        ):
+            self.error(
+                installer,
+                None,
+                "pre-commit installer must use PYO3_PYTHON with a python3 fallback",
+            )
+
+        pip_matches = list(re.finditer(r"\bpip\s+install\b", normalized))
+        pip_command = ""
+        if len(pip_matches) != 1:
+            self.error(
+                installer,
+                None,
+                "pre-commit installer must contain exactly one pip install command",
+            )
+        else:
+            pip_match = pip_matches[0]
+            approved = re.search(
+                r'"?\$\{PYTHON_BIN\}"?\s+-m\s+pip\s+install\b',
+                normalized,
+            )
+            if approved is None:
+                self.error(
+                    installer,
+                    None,
+                    "pre-commit installer must invoke pip through ${PYTHON_BIN} -m",
+                )
+            else:
+                tail = normalized[pip_match.start() :]
+                boundary = re.search(r"[\n;|&]", tail)
+                pip_command = tail if boundary is None else tail[: boundary.start()]
+            for flag in (
+                "--user",
+                "--disable-pip-version-check",
+                "--no-cache-dir",
+                "--require-hashes",
+                "--only-binary=:all:",
+            ):
+                if not re.search(rf"(?<!\S){re.escape(flag)}(?!\S)", pip_command):
+                    self.error(
+                        installer,
+                        None,
+                        f"pinned pre-commit pip command must pass {flag}",
+                    )
+            if not re.search(
+                r'--requirement\s+"?\$\{REPOSITORY_DIR\}/scripts/pre_commit_requirements\.txt"?(?=\s|$)',
+                pip_command,
+            ):
+                self.error(
+                    installer,
+                    None,
+                    "pinned pre-commit pip command must use repository requirements",
+                )
+
+        module_matches = list(
+            re.finditer(
+                r'"?\$\{PYTHON_BIN\}"?\s+-m\s+pre_commit\s+install\b',
+                normalized,
+            )
+        )
+        if len(module_matches) != 1:
+            self.error(
+                installer,
+                None,
+                "pre-commit installer must invoke the pinned module through ${PYTHON_BIN} -m",
+            )
+        else:
+            module_tail = normalized[module_matches[0].start() :]
+            boundary = re.search(r"[\n;|&]", module_tail)
+            module_command = (
+                module_tail if boundary is None else module_tail[: boundary.start()]
+            )
+            if "--install-hooks" not in module_command:
+                self.error(
+                    installer,
+                    None,
+                    "pre-commit installer must install hook environments",
+                )
+            if not re.search(
+                r'--config\s+"?\$\{REPOSITORY_DIR\}/\.pre-commit-config\.yaml"?(?=\s|$)',
+                module_command,
+            ):
+                self.error(
+                    installer,
+                    None,
+                    "pre-commit installer must use the repository hook configuration",
+                )
+        if re.search(r"\bpre-commit\s+install\b", normalized):
+            self.error(
+                installer,
+                None,
+                "pre-commit executable PATH invocation is forbidden; use python -m pre_commit",
+            )
+        if re.search(r"\bcommand\s+-v\s+pre-commit\b", normalized):
+            self.error(
+                installer,
+                None,
+                "pre-commit installer must not trust PATH detection",
+            )
+
+    def check_scripts(self) -> None:
+        for relative in (
+            "scripts/package_gate.sh",
+            "scripts/run_live_tests.sh",
+            "scripts/collect_live_tests.sh",
+        ):
+            path = self.root / relative
+            if not path.is_file():
+                self.error(path, None, "script is missing")
+                continue
+            try:
+                text = path.read_text(encoding="utf-8")
+            except OSError as error:
+                self.error(path, None, f"cannot read script: {error}")
+                continue
+            self.cargo_commands(path, 1, text)
+
+    def run(self) -> int:
+        self.check_workflows()
+        self.check_precommit()
+        self.check_git_hook_installer()
+        self.check_scripts()
+        for error in self.errors:
+            print(f"ERROR: {error}", file=sys.stderr)
+        if self.errors:
+            return 1
+        print(
+            "strict YAML policy: PASS — workflow actions/toolchains/Python/Cargo and "
+            "pre-commit refs and the local hashed installer are semantically checked",
+        )
+        return 0
+
+
+def main() -> int:
+    if len(sys.argv) != 2:
+        print(f"usage: {sys.argv[0]} REPOSITORY_ROOT", file=sys.stderr)
+        return 2
+    return Policy(Path(sys.argv[1]).resolve()).run()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

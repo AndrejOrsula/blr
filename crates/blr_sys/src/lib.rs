@@ -10,10 +10,10 @@
 //!
 //! Generated against **Blender 5.2 LTS** (`schema/rna_5_2.json`). The schema contains 1,865
 //! RNA types and 2,491 operators; the packaged artifact deliberately retains the 215-class
-//! hand-layer-reachable closure, 427 enums, checked inheritance casts, typed collections, and
-//! fixed-size arrays. Operators are omitted and called dynamically by `blr`. The generated
-//! bindings live behind the `python` feature. Regenerate via the `generate` example — see
-//! `generated/README.md`.
+//! closure reached by the hand-written `blr` layer and committed `blr`/`blr_sys` tests, 427
+//! enums, checked inheritance casts, typed collections, and fixed-size arrays. Operators are
+//! omitted and called dynamically by `blr`. The generated bindings live behind the `python`
+//! feature. Regenerate via the `generate` example — see `generated/README.md`.
 
 #[cfg(feature = "python")]
 mod generated;

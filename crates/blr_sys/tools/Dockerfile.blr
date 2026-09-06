@@ -1,3 +1,6 @@
+# syntax=docker/dockerfile:1@sha256:ecfaec9ed6d810b56388c508f4121597bfbba70d41a6dfeee4d8cad5f295fc32
+# check=skip=FromPlatformFlagConstDisallowed
+# Blender's linux_x64 library is amd64-only; keep the explicit platform pin.
 # Toolchain container for building Blender 5.2 bpy module (host gcc 11.4 < required 14).
 # Ubuntu 24.04 + gcc-14 + Blender's authoritative Debian build-dep list
 # (from build_files/build_environment/install_linux_packages.py).
@@ -9,15 +12,46 @@
 # image. Keep them in sync when editing either; the host test
 # `crates/blr/tests/tooling_contract.rs::docker_toolchain_recipes_stay_in_sync`
 # enforces the shared base/compiler/package subset.
-FROM ubuntu:24.04
+# hadolint ignore=DL3029
+FROM --platform=linux/amd64 ubuntu:24.04@sha256:33ceb71981b602c1a7443a53469e4dba065f7503eab3078a2d7a57a2ab987517
 ENV DEBIAN_FRONTEND=noninteractive
-RUN apt-get update && apt-get install -y --no-install-recommends \
-      gcc-14 g++-14 \
-      build-essential cmake ninja-build make git git-lfs python3 \
-      libx11-dev libxxf86vm-dev libxcursor-dev libxi-dev libxrandr-dev \
-      libxinerama-dev libxkbcommon-dev libwayland-dev libdecor-0-dev \
-      wayland-protocols libdbus-1-dev libgl-dev libegl-dev \
-      libsm6 libice6 \
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+# The pinned Ubuntu base has no CA bundle. Bootstrap only the pinned CA package from Ubuntu's
+# signed HTTP archives, then use the fixed HTTPS snapshot for every remaining package fetch.
+RUN set -eux; \
+    test "$(dpkg --print-architecture)" = amd64; \
+    rm -f /etc/apt/sources.list /etc/apt/sources.list.d/*.sources; \
+    printf '%s\n' \
+      'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] http://archive.ubuntu.com/ubuntu noble main restricted universe multiverse' \
+      'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] http://archive.ubuntu.com/ubuntu noble-updates main restricted universe multiverse' \
+      'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] http://security.ubuntu.com/ubuntu noble-security main restricted universe multiverse' \
+      > /etc/apt/sources.list.d/blr-ubuntu-ca-bootstrap.list \
+    && apt-get update -o Acquire::AllowInsecureRepositories=false \
+      -o Acquire::AllowDowngradeToInsecureRepositories=false \
+    && apt-get install -y --no-install-recommends \
+      ca-certificates=20260601~24.04.1 \
+    && update-ca-certificates \
+    && rm -f /etc/apt/sources.list.d/blr-ubuntu-ca-bootstrap.list \
+    && printf '%s\n' \
+      'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/20260810T000000Z noble main restricted universe multiverse' \
+      'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/20260810T000000Z noble-updates main restricted universe multiverse' \
+      'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/20260810T000000Z noble-security main restricted universe multiverse' \
+      > /etc/apt/sources.list.d/blr-ubuntu-snapshot.list \
+    && apt-get update -o Acquire::AllowInsecureRepositories=false \
+      -o Acquire::AllowDowngradeToInsecureRepositories=false \
+    && apt-get install -y --no-install-recommends \
+      gcc-14=14.2.0-4ubuntu2~24.04.1 g++-14=14.2.0-4ubuntu2~24.04.1 \
+      build-essential=12.10ubuntu1 cmake=3.28.3-1build7 ninja-build=1.11.1-2 \
+      make=4.3-4.1build2 git=1:2.43.0-1ubuntu7.3 git-lfs=3.4.1-1ubuntu0.4 \
+      python3=3.12.3-0ubuntu2.1 ca-certificates=20260601~24.04.1 \
+      libx11-dev=2:1.8.7-1build1 libxxf86vm-dev=1:1.1.4-1build4 \
+      libxcursor-dev=1:1.2.1-1build1 libxi-dev=2:1.8.1-1build1 \
+      libxrandr-dev=2:1.5.2-2build1 libxinerama-dev=2:1.1.4-3build1 \
+      libxkbcommon-dev=1.6.0-1build1 libwayland-dev=1.22.0-2.1build1 \
+      libdecor-0-dev=0.2.2-1build2 wayland-protocols=1.45-1~ubuntu0.24.04.2 \
+      libdbus-1-dev=1.14.10-4ubuntu4.1 libgl-dev=1.7.0-1build1 \
+      libegl-dev=1.7.0-1build1 libsm6=2:1.2.3-1build3 libice6=2:1.0.10-1build3 \
+    && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 ENV CC=gcc-14
 ENV CXX=g++-14

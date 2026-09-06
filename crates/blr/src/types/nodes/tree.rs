@@ -1,12 +1,21 @@
 //! Node-tree ergonomics shared by every tree type: standalone group creation, typed node
-//! creation, socket linking and node lookup.
+//! creation, socket linking and node lookup. Factories prove exact RNA identity deltas and guard
+//! cleanup before fallible validation, while virtual link endpoints are rejected before Blender
+//! can create dynamic item state. Every dispatched node-tree mutation invalidates outstanding
+//! evaluated-mesh reservations, including an uncertain Blender error; preflight failures do not.
 use blr_sys::bpy::types::{
     Node, NodeLink, NodeMethods, NodeSocket, NodeSocketMethods, NodeTreeMethods,
 };
 use blr_sys::{PyObjectBase, PyTypeMarker};
 use pyo3::{intern, prelude::*, types::PyDict};
+use std::cell::Cell;
+use std::collections::HashMap;
+use std::rc::Rc;
 
+use super::group::{reject_recursive_assignment, verify_group_assignment};
+use super::items::{invalidate_node_generations, node_identity_for_tree};
 use crate::types::nodes::{bl_idname, NodeExt, NodeGroupInstance};
+use crate::utils::transaction;
 use crate::{error::BlError, result::Result, runtime::SessionAccess};
 
 /// Standalone node-group creation in `bpy.data.node_groups` for the concrete tree newtypes.
@@ -18,17 +27,154 @@ pub trait NodeTreeNewExt: Sized {
     fn new(access: SessionAccess<'_, '_>, name: &str) -> Result<Self>;
 }
 
+fn tree_storage_identity(tree: &Bound<'_, PyAny>) -> Result<(u64, i64)> {
+    let py = tree.py();
+    Ok((
+        tree.call_method0(intern!(py, "as_pointer"))?.extract()?,
+        tree.getattr(intern!(py, "session_uid"))?.extract()?,
+    ))
+}
+
+fn tree_rna_identifier(tree: &Bound<'_, PyAny>) -> Result<String> {
+    let py = tree.py();
+    Ok(tree
+        .getattr(intern!(py, "bl_rna"))?
+        .getattr(intern!(py, "identifier"))?
+        .extract()?)
+}
+
+fn tree_collection_identities(collection: &Bound<'_, PyAny>) -> Result<Vec<(u64, i64)>> {
+    collection
+        .try_iter()?
+        .map(|tree| tree_storage_identity(&tree?))
+        .collect()
+}
+
+fn tree_identity_counts(identities: &[(u64, i64)]) -> HashMap<(u64, i64), usize> {
+    let mut counts = HashMap::new();
+    for identity in identities {
+        *counts.entry(*identity).or_insert(0) += 1;
+    }
+    counts
+}
+
+fn same_tree_identities(left: &[(u64, i64)], right: &[(u64, i64)]) -> bool {
+    tree_identity_counts(left) == tree_identity_counts(right)
+}
+
+fn validate_tree_creation(
+    node_groups: &Bound<'_, PyAny>,
+    created: &Bound<'_, PyAny>,
+    expected_identifier: &str,
+    before: &[(u64, i64)],
+) -> Result<()> {
+    let created_identity = tree_storage_identity(created)?;
+    if before.contains(&created_identity) {
+        return Err(BlError::ValueError(format!(
+            "node tree factory returned pre-existing identity {created_identity:?}"
+        )));
+    }
+    let mut expected = before.to_vec();
+    expected.push(created_identity);
+    let after = tree_collection_identities(node_groups)?;
+    if !same_tree_identities(&after, &expected) {
+        return Err(BlError::ValueError(format!(
+            "node tree factory changed node-group identity (expected {expected:?}, got {after:?})"
+        )));
+    }
+    let actual_identifier = tree_rna_identifier(created)?;
+    if actual_identifier != expected_identifier {
+        return Err(BlError::TypeError(format!(
+            "node tree factory returned RNA '{actual_identifier}', expected '{expected_identifier}'"
+        )));
+    }
+    Ok(())
+}
+
+fn remove_created_tree(
+    node_groups: &Bound<'_, PyAny>,
+    created: &Py<PyAny>,
+    expected: &[(u64, i64)],
+) -> Result<()> {
+    let py = node_groups.py();
+    let created_identity = tree_storage_identity(created.bind(py))?;
+    if expected.contains(&created_identity) {
+        return Err(BlError::ValueError(
+            "node tree rollback refused to remove a pre-existing node group".into(),
+        ));
+    }
+    let before = tree_collection_identities(node_groups)?;
+    let mut expected_before = expected.to_vec();
+    expected_before.push(created_identity);
+    if !same_tree_identities(&before, &expected_before) {
+        return Err(BlError::ValueError(format!(
+            "node tree rollback target identity {created_identity:?} was not the sole addition (expected {expected_before:?}, got {before:?})"
+        )));
+    }
+    let result = node_groups.call_method1(intern!(py, "remove"), (created.bind(py),));
+    crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
+    result?;
+    let after = tree_collection_identities(node_groups)?;
+    if after.contains(&created_identity) {
+        return Err(BlError::ValueError(format!(
+            "node tree rollback target {created_identity:?} remained after removal"
+        )));
+    }
+    if !same_tree_identities(&after, expected) {
+        return Err(BlError::ValueError(format!(
+            "node tree rollback changed unrelated node groups (expected {expected:?}, got {after:?})"
+        )));
+    }
+    Ok(())
+}
+
 macro_rules! impl_node_tree_new {
     ($($tree:ty),+ $(,)?) => {$(
         impl NodeTreeNewExt for $tree {
             fn new(access: SessionAccess<'_, '_>, name: &str) -> Result<Self> {
                 let py = access.raw_python();
-                Ok(py
+                let node_groups = py
                     .import(intern!(py, "bpy"))?
                     .getattr(intern!(py, "data"))?
-                    .getattr(intern!(py, "node_groups"))?
-                    .call_method1(intern!(py, "new"), (name, bl_idname::<$tree>()))?
-                    .extract()?)
+                    .getattr(intern!(py, "node_groups"))?;
+                let expected_identifier = bl_idname::<$tree>();
+                let before = tree_collection_identities(&node_groups)?;
+                transaction::run("create node tree", |runner| {
+                    let created = runner.irreversible_step(|| {
+                        let result = node_groups.call_method1(
+                            intern!(py, "new"),
+                            (name, expected_identifier),
+                        );
+                        crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
+                        Ok(result?.unbind())
+                    })?;
+
+                    // Register the guarded inverse before any pointer, collection, RNA, or
+                    // generated-wrapper readback can fail. The rollback helper repeats the
+                    // sole-addition proof and refuses uncertain removal.
+                    let rollback_groups = node_groups.clone();
+                    let rollback_created = created.clone_ref(py);
+                    let rollback_expected = before.clone();
+                    runner.register_rollback(move || {
+                        remove_created_tree(
+                            &rollback_groups,
+                            &rollback_created,
+                            &rollback_expected,
+                        )
+                    });
+                    // Prove the returned RNA is the sole collection addition before reading its
+                    // type. Names are not identities: Blender can uniquify them, while this
+                    // handle continues to identify only the datablock created by this call.
+                    runner.non_restorable_step(|| {
+                        validate_tree_creation(
+                            &node_groups,
+                            created.bind(py),
+                            expected_identifier,
+                            &before,
+                        )
+                    })?;
+                    runner.non_restorable_step(|| Ok(created.bind(py).extract::<$tree>()?))
+                })
             }
         }
     )+};
@@ -47,27 +193,96 @@ pub trait NodeTreeExt: NodeTreeMethods {
     /// Unknown node types and wrong-family nodes error at the bpy layer with the bpy message.
     fn add_node<T: PyTypeMarker>(&self, access: SessionAccess<'_, '_>) -> Result<T> {
         let py = access.raw_python();
-        Ok(self
-            .add_node_by_name(access, bl_idname::<T>())?
-            .downcast::<T>(py)?)
+        let tree = self.__pyo3_obj().bind(py);
+        let before = node_collection_pointers(tree)?;
+        transaction::run("add node", |runner| {
+            // Keep the raw return value before any generated-wrapper extraction. `nodes.new` can
+            // have inserted a node even when converting that return value or downcasting it fails.
+            let raw = runner.irreversible_step(|| add_node_raw(tree, bl_idname::<T>()))?;
+            // Register the guarded inverse before any pointer, collection, RNA, or wrapper
+            // readback can fail. The cleanup helper repeats the exact sole-addition proof.
+            let rollback_tree = self.__pyo3_obj().clone_ref(py);
+            let rollback_node = raw.clone_ref(py);
+            let rollback_expected = before.clone();
+            runner.register_rollback(move || {
+                remove_node_raw(rollback_tree.bind(py), &rollback_node, &rollback_expected)
+            });
+
+            // Establish exact ownership from raw pointer/set delta before reading the RNA type.
+            let returned_pointer: u64 = runner.non_restorable_step(|| {
+                Ok(raw
+                    .bind(py)
+                    .call_method0(intern!(py, "as_pointer"))?
+                    .extract()?)
+            })?;
+            let after = runner.non_restorable_step(|| node_collection_pointers(tree))?;
+            runner.non_restorable_step(|| {
+                validate_node_creation(&before, &after, returned_pointer)
+            })?;
+            runner.non_restorable_step(|| validate_node_rna(raw.bind(py), bl_idname::<T>()))?;
+
+            let node = runner.non_restorable_step(|| Ok(raw.bind(py).extract::<Node>()?))?;
+            runner.non_restorable_step(|| Ok(node.downcast::<T>(py)?))
+        })
     }
     /// Dynamic escape hatch: adds a node by its `bl_idname` string, returning the base [`Node`].
     fn add_node_by_name(&self, access: SessionAccess<'_, '_>, bl_idname: &str) -> Result<Node> {
         let py = access.raw_python();
-        let nodes = self.nodes(py)?;
-        let node = nodes
-            .bind(py)
-            .call_method1(intern!(py, "new"), (bl_idname,))?;
-        Ok(node.extract()?)
+        let tree = self.__pyo3_obj().bind(py);
+        let before = node_collection_pointers(tree)?;
+        transaction::run("add node", |runner| {
+            // As in `add_node`, retain the exact raw object before extracting the generated Node
+            // wrapper so an insertion followed by extraction failure cannot orphan a node.
+            let raw = runner.irreversible_step(|| add_node_raw(tree, bl_idname))?;
+            // Register the guarded inverse before any pointer, collection, RNA, or wrapper
+            // readback can fail. The cleanup helper repeats the exact sole-addition proof.
+            let rollback_tree = self.__pyo3_obj().clone_ref(py);
+            let rollback_node = raw.clone_ref(py);
+            let rollback_expected = before.clone();
+            runner.register_rollback(move || {
+                remove_node_raw(rollback_tree.bind(py), &rollback_node, &rollback_expected)
+            });
+
+            // Establish exact ownership from raw pointer/set delta before reading the RNA type.
+            let returned_pointer: u64 = runner.non_restorable_step(|| {
+                Ok(raw
+                    .bind(py)
+                    .call_method0(intern!(py, "as_pointer"))?
+                    .extract()?)
+            })?;
+            let after = runner.non_restorable_step(|| node_collection_pointers(tree))?;
+            runner.non_restorable_step(|| {
+                validate_node_creation(&before, &after, returned_pointer)
+            })?;
+            runner.non_restorable_step(|| validate_node_rna(raw.bind(py), bl_idname))?;
+
+            runner.non_restorable_step(|| Ok(raw.bind(py).extract::<Node>()?))
+        })
     }
     /// Removes `node` from this tree (`tree.nodes.remove(node)`). The collection is duck-typed
     /// (`isinstance(nodes, bpy.types.Nodes)` is False in 5.2), so the call goes on the live handle.
     fn remove_node(&self, access: SessionAccess<'_, '_>, node: &Node) -> Result<()> {
         let py = access.raw_python();
-        self.nodes(py)?
-            .bind(py)
-            .call_method1(intern!(py, "remove"), (node.bind(py),))?;
-        Ok(())
+        let tree = self.__pyo3_obj().bind(py);
+        let node = node.bind(py);
+        let identity = node_identity_for_tree(tree, node)?;
+        let removed_pointer: u64 = node.call_method0(intern!(py, "as_pointer"))?.extract()?;
+        let before = node_collection_pointers(tree)?;
+        // Invalidate every collection generation before Blender can free or reuse the node's RNA
+        // storage. A failed Python removal remains conservatively invalidated.
+        invalidate_node_generations(&identity)?;
+        let nodes = tree.getattr(intern!(py, "nodes"))?;
+        transaction::run("remove node", |runner| {
+            runner.irreversible_step(|| {
+                let result = nodes.call_method1(intern!(py, "remove"), (node,));
+                crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
+                Ok(result?)
+            })?;
+            runner.non_restorable_step(|| {
+                let after = node_collection_pointers(tree)?;
+                validate_node_removal(&before, &after, removed_pointer)
+            })
+        })
     }
     /// Links `from`'s output socket named `output` to `to`'s input socket named `input` (first
     /// name match on both sides; use [`NodeExt::output_at`]/[`NodeExt::input_at`] +
@@ -88,7 +303,10 @@ pub trait NodeTreeExt: NodeTreeMethods {
         )
     }
     /// Raw socket-level link: `from` must be an output socket and `to` an input socket (checked
-    /// here, since bpy's argument naming is inverted and easy to get wrong).
+    /// here, since bpy's argument naming is inverted and easy to get wrong). Virtual endpoints
+    /// are rejected for item-backed dynamic nodes because Blender may mutate their item
+    /// collections while creating a link. The bake node is the one supported exception: its
+    /// `NodeSocketVirtual` extension endpoint is the public way to create a bake geometry socket.
     fn link_sockets(
         &self,
         access: SessionAccess<'_, '_>,
@@ -96,31 +314,95 @@ pub trait NodeTreeExt: NodeTreeMethods {
         to: &NodeSocket,
     ) -> Result<NodeLink> {
         let py = access.raw_python();
-        if !from.is_output(py)? {
-            return Err(BlError::ValueError(format!(
-                "link source socket {:?} is not an output socket",
-                from.name(py)?
-            )));
+        let tree = self.__pyo3_obj().bind(py);
+        reject_virtual_socket(from.bind(py), "source")?;
+        reject_virtual_socket(to.bind(py), "target")?;
+        validate_socket_endpoint(tree, from, true)?;
+        validate_socket_endpoint(tree, to, false)?;
+
+        let requested = LinkEndpoint {
+            from: socket_pointer(from.bind(py))?,
+            to: socket_pointer(to.bind(py))?,
+        };
+        let links_handle = self.links(py)?;
+        let links = links_handle.bind(py);
+        let (before, snapshots) = snapshot_links(links)?;
+        let already_present = before.contains(&requested);
+        if already_present {
+            for link in links.try_iter()? {
+                let link = link?;
+                if link_endpoint(&link)? == requested {
+                    return Ok(link.extract::<NodeLink>()?);
+                }
+            }
+            return Err(BlError::ValueError(
+                "node link endpoint snapshot could not be reacquired".into(),
+            ));
         }
-        if to.is_output(py)? {
-            return Err(BlError::ValueError(format!(
-                "link target socket {:?} is not an input socket",
-                to.name(py)?
-            )));
-        }
+        let is_multi_input = to.is_multi_input(py)?;
+        let source_link_limit = from.link_limit(py)?;
+        let target_link_limit = to.link_limit(py)?;
+        // `verify_limits=false` is intentional: Blender otherwise replaces an existing link.
+        // Preflight both endpoint limits so that disabling that replacement policy cannot allow
+        // an output or input-side collateral mutation. Zero means unlimited in Blender's RNA
+        // contract.
+        validate_link_limits(
+            &before,
+            requested,
+            source_link_limit,
+            target_link_limit,
+            is_multi_input,
+        )?;
         // Blender 5.2 made `verify_limits` / `handle_dynamic_sockets` keyword-only on
         // `NodeLinks.new(input, output, ...)`, so they must be passed as kwargs (the
         // collection itself is duck-typed — `isinstance(links, bpy.types.NodeLinks)` is False).
-        let links = self.links(py)?;
-        let kwargs = PyDict::new(py);
-        kwargs.set_item(intern!(py, "verify_limits"), true)?;
-        kwargs.set_item(intern!(py, "handle_dynamic_sockets"), true)?;
-        let link = links.bind(py).call_method(
-            intern!(py, "new"),
-            (from.bind(py), to.bind(py)),
-            Some(&kwargs),
-        )?;
-        Ok(link.extract()?)
+        transaction::run("link node sockets", |runner| {
+            let rollback_links = links.clone();
+            let rollback_snapshots = snapshots.clone();
+            let rollback_pointer = Rc::new(Cell::new(None));
+            let rollback_pointer_for_cleanup = Rc::clone(&rollback_pointer);
+            runner.register_rollback(move || {
+                remove_new_links(
+                    &rollback_links,
+                    &rollback_snapshots,
+                    rollback_pointer_for_cleanup.get(),
+                )
+            });
+
+            let kwargs = PyDict::new(py);
+            kwargs.set_item(intern!(py, "verify_limits"), false)?;
+            kwargs.set_item(intern!(py, "handle_dynamic_sockets"), true)?;
+            // Blender's API is `new(input, output, ...)`, despite the hand-layer names `from`
+            // and `to`; passing the sockets in this order is part of the postcondition below.
+            let link = runner.irreversible_step(|| {
+                let result = links.call_method(
+                    intern!(py, "new"),
+                    (to.bind(py), from.bind(py)),
+                    Some(&kwargs),
+                );
+                // Link insertion can retag existing links before returning an error. Invalidate
+                // evaluated meshes at the dispatch boundary, including uncertain failures.
+                crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
+                Ok(result?)
+            })?;
+            let actual = runner.non_restorable_step(|| link_endpoint(&link))?;
+            if !link_endpoints_match_request(&link, from.bind(py), to.bind(py), requested, actual)?
+            {
+                return Err(BlError::ValueError(format!(
+                    "node link postcondition has endpoints {actual:?}, requested {requested:?}"
+                )));
+            }
+            let returned_pointer = runner.non_restorable_step(|| link_pointer(&link))?;
+            rollback_pointer.set(Some(returned_pointer));
+            let (_after, after_snapshots) = runner.non_restorable_step(|| snapshot_links(links))?;
+            runner.non_restorable_step(|| {
+                // Dynamic bake endpoints are replaced by concrete sockets during `new`; use the
+                // observed endpoint identity for the complete-link-set postcondition after the
+                // node/endpoint ownership check above has tied it to the requested virtual one.
+                validate_link_creation(&snapshots, &after_snapshots, actual, returned_pointer)
+            })?;
+            runner.non_restorable_step(|| link.extract::<NodeLink>().map_err(Into::into))
+        })
     }
     /// Returns the node named `name`, or a `ValueError` listing the tree's node names.
     fn find_node(&self, access: SessionAccess<'_, '_>, name: &str) -> Result<Node> {
@@ -212,11 +494,1583 @@ pub trait NodeTreeExt: NodeTreeMethods {
         access: SessionAccess<'_, '_>,
         sub: &G::Tree,
     ) -> Result<G> {
-        let _py = access.raw_python();
-        let group = self.add_node::<G>(access)?;
-        group.assign_node_tree(access, sub)?;
-        Ok(group)
+        let py = access.raw_python();
+        let parent_tree = self.__pyo3_obj().bind(py);
+        let sub_tree = sub.as_ref().__pyo3_obj().bind(py);
+        validate_group_tree_family::<G>(parent_tree, sub_tree)?;
+        // Reject direct and transitive cycles before creating anything. A failed Blender setter
+        // is still allowed to have created an orphan node, so the success path below also keeps
+        // an exact RNA handle for rollback and verifies the assignment by tree identity.
+        reject_recursive_assignment(parent_tree, sub_tree)?;
+        let before = node_collection_pointers(parent_tree)?;
+
+        transaction::run("add node group", |runner| {
+            // Reuse the checked raw-node creation path so group nodes get the same exact
+            // before/after identity proof as ordinary nodes.
+            let group = runner.non_restorable_step(|| self.add_node::<G>(access))?;
+
+            // Register the inverse before assigning the sub-tree. The exact wrapper identity is
+            // retained, and cleanup verifies that only this node disappeared.
+            let rollback_tree = self.__pyo3_obj().clone_ref(py);
+            let rollback_node = group.__pyo3_obj().clone_ref(py);
+            let rollback_expected = before.clone();
+            runner.register_rollback(move || {
+                remove_node_raw(rollback_tree.bind(py), &rollback_node, &rollback_expected)
+            });
+
+            runner.non_restorable_step(|| group.assign_node_tree(access, sub))?;
+            runner.non_restorable_step(|| verify_group_assignment(&group, sub, py))?;
+            Ok(group)
+        })
     }
 }
 
+fn validate_group_tree_family<G: NodeGroupInstance>(
+    parent_tree: &Bound<'_, PyAny>,
+    sub_tree: &Bound<'_, PyAny>,
+) -> Result<()> {
+    let expected_identifier = bl_idname::<G::Tree>();
+    for (role, tree) in [("parent", parent_tree), ("sub", sub_tree)] {
+        let actual_identifier = tree
+            .getattr(intern!(tree.py(), "bl_rna"))?
+            .getattr(intern!(tree.py(), "identifier"))?
+            .extract::<String>()?;
+        if actual_identifier != expected_identifier {
+            return Err(BlError::TypeError(format!(
+                "group {role} tree has RNA '{actual_identifier}', expected '{expected_identifier}'"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Calls the live node collection while retaining the exact raw return object. The caller must
+/// register its inverse before attempting any generated-wrapper extraction or downcast.
+fn add_node_raw(tree: &Bound<'_, PyAny>, bl_idname: &str) -> Result<Py<PyAny>> {
+    let py = tree.py();
+    let nodes = tree.getattr(intern!(py, "nodes"))?;
+    let result = nodes.call_method1(intern!(py, "new"), (bl_idname,));
+    crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
+    Ok(result?.unbind())
+}
+
+/// Removes one exact raw node returned by [`add_node_raw`]. This deliberately avoids generated
+/// wrapper extraction: cleanup must still work when conversion of the newly-created node failed.
+fn remove_node_raw(
+    tree: &Bound<'_, PyAny>,
+    node: &Py<PyAny>,
+    expected_remaining: &[u64],
+) -> Result<()> {
+    let py = tree.py();
+    let pointer: u64 = node
+        .bind(py)
+        .call_method0(intern!(py, "as_pointer"))?
+        .extract()?;
+    if expected_remaining.contains(&pointer) {
+        return Err(BlError::ValueError(format!(
+            "node rollback refused to remove pre-existing identity {pointer}"
+        )));
+    }
+    let before = node_collection_pointers(tree)?;
+    let mut expected_before = expected_remaining.to_vec();
+    expected_before.push(pointer);
+    if !same_node_identities(&before, &expected_before) {
+        return Err(BlError::ValueError(format!(
+            "node rollback target identity {pointer} was not the sole addition (expected {expected_before:?}, got {before:?})"
+        )));
+    }
+    let nodes = tree.getattr(intern!(py, "nodes"))?;
+    let result = nodes.call_method1(intern!(py, "remove"), (node.bind(py),));
+    crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
+    result?;
+    let after = node_collection_pointers(tree)?;
+    if after.contains(&pointer) {
+        return Err(BlError::ValueError(format!(
+            "node rollback target {pointer} remained after removal"
+        )));
+    }
+    if !same_node_identities(&after, expected_remaining) {
+        return Err(BlError::ValueError(format!(
+            "node rollback changed unrelated identity (expected {expected_remaining:?}, got {after:?})"
+        )));
+    }
+    Ok(())
+}
+
+fn node_collection_pointers(tree: &Bound<'_, PyAny>) -> Result<Vec<u64>> {
+    let py = tree.py();
+    tree.getattr(intern!(py, "nodes"))?
+        .try_iter()?
+        .map(|node| {
+            let node = node?;
+            let pointer: u64 = node.call_method0(intern!(py, "as_pointer"))?.extract()?;
+            Ok(pointer)
+        })
+        .collect()
+}
+
+fn node_identity_counts(pointers: &[u64]) -> HashMap<u64, usize> {
+    let mut counts = HashMap::new();
+    for pointer in pointers {
+        *counts.entry(*pointer).or_insert(0) += 1;
+    }
+    counts
+}
+
+fn same_node_identities(left: &[u64], right: &[u64]) -> bool {
+    node_identity_counts(left) == node_identity_counts(right)
+}
+
+fn validate_node_creation(before: &[u64], after: &[u64], returned_pointer: u64) -> Result<()> {
+    if before.contains(&returned_pointer) {
+        return Err(BlError::ValueError(format!(
+            "node factory returned pre-existing identity {returned_pointer}"
+        )));
+    }
+
+    let mut remaining = before.to_vec();
+    let mut added = Vec::new();
+    for pointer in after {
+        if let Some(index) = remaining.iter().position(|candidate| candidate == pointer) {
+            remaining.remove(index);
+        } else {
+            added.push(*pointer);
+        }
+    }
+    if !remaining.is_empty() {
+        return Err(BlError::ValueError(format!(
+            "node factory removed pre-existing identities {remaining:?}"
+        )));
+    }
+    if added.len() != 1 || added[0] != returned_pointer {
+        return Err(BlError::ValueError(format!(
+            "node factory identity mismatch (expected sole addition {returned_pointer}, got {added:?})"
+        )));
+    }
+    Ok(())
+}
+
+fn validate_node_rna(node: &Bound<'_, PyAny>, expected_identifier: &str) -> Result<()> {
+    let py = node.py();
+    let actual_identifier: String = node
+        .getattr(intern!(py, "bl_rna"))?
+        .getattr(intern!(py, "identifier"))?
+        .extract()?;
+    if actual_identifier != expected_identifier {
+        return Err(BlError::TypeError(format!(
+            "node factory returned RNA '{actual_identifier}', expected '{expected_identifier}'"
+        )));
+    }
+    Ok(())
+}
+
+fn validate_node_removal(before: &[u64], after: &[u64], removed_pointer: u64) -> Result<()> {
+    let Some(removed_index) = before
+        .iter()
+        .position(|pointer| *pointer == removed_pointer)
+    else {
+        return Err(BlError::ValueError(
+            "node removal target was absent from the preflight snapshot".into(),
+        ));
+    };
+    let mut expected = before.to_vec();
+    expected.remove(removed_index);
+    if after.contains(&removed_pointer) {
+        return Err(BlError::ValueError(format!(
+            "node removal target {removed_pointer} remained after removal"
+        )));
+    }
+    if !same_node_identities(after, &expected) {
+        return Err(BlError::ValueError(format!(
+            "node removal changed an unexpected node identity (expected {expected:?}, got {after:?})"
+        )));
+    }
+    Ok(())
+}
+
 impl<T: NodeTreeMethods> NodeTreeExt for T {}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct LinkEndpoint {
+    from: u64,
+    to: u64,
+}
+
+/// Checks the complete link collection after `NodeLinks.new`.
+///
+/// With `verify_limits=false`, Blender must leave every previous link in place. Comparing a
+/// multiset (rather than merely checking the new link) catches unrelated collateral mutations.
+fn validate_link_set(
+    before: &[LinkEndpoint],
+    after: &[LinkEndpoint],
+    requested: LinkEndpoint,
+) -> Result<()> {
+    // Blender treats an already-present link as idempotent: `links.new` returns a link handle
+    // without adding a duplicate. Model that stable no-op before applying the limit rule.
+    let expected = if before.contains(&requested) {
+        before.to_vec()
+    } else {
+        let mut expected = before.to_vec();
+        expected.push(requested);
+        expected
+    };
+
+    let mut expected_counts = HashMap::new();
+    for link in expected {
+        *expected_counts.entry(link).or_insert(0_usize) += 1;
+    }
+    let mut actual_counts = HashMap::new();
+    for link in after {
+        *actual_counts.entry(*link).or_insert(0_usize) += 1;
+    }
+    if expected_counts != actual_counts {
+        return Err(BlError::ValueError(format!(
+            "node link postcondition changed unrelated links (expected {expected_counts:?}, got {actual_counts:?})"
+        )));
+    }
+    Ok(())
+}
+
+fn validate_link_limits(
+    before: &[LinkEndpoint],
+    requested: LinkEndpoint,
+    source_limit: i64,
+    target_limit: i64,
+    is_multi_input: bool,
+) -> Result<()> {
+    if source_limit < 0 {
+        return Err(BlError::ValueError(format!(
+            "output socket reported invalid negative link limit {source_limit}"
+        )));
+    }
+    if target_limit < 0 {
+        return Err(BlError::ValueError(format!(
+            "input socket reported invalid negative link limit {target_limit}"
+        )));
+    }
+
+    let source_link_count = before
+        .iter()
+        .filter(|link| link.from == requested.from)
+        .count();
+    let target_link_count = before.iter().filter(|link| link.to == requested.to).count();
+    let source_link_count = i64::try_from(source_link_count)
+        .map_err(|_| BlError::ValueError("source link count exceeds i64".into()))?;
+    let target_link_count = i64::try_from(target_link_count)
+        .map_err(|_| BlError::ValueError("target link count exceeds i64".into()))?;
+
+    if source_limit > 0 && source_link_count >= source_limit {
+        return Err(BlError::ValueError(format!(
+            "output socket link limit {source_limit} is full ({source_link_count} link(s))"
+        )));
+    }
+    if target_limit > 0 && target_link_count >= target_limit {
+        return Err(BlError::ValueError(format!(
+            "input socket link limit {target_limit} is full ({target_link_count} link(s), multi-input: {is_multi_input})"
+        )));
+    }
+    Ok(())
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct LinkMetadata {
+    /// Writable RNA metadata. Blender 5.2 can alter these fields on an unrelated existing link
+    /// while another link is inserted, so rollback must restore and read them back explicitly.
+    is_valid: bool,
+    is_muted: bool,
+    /// Read-only/computed metadata. These values still belong to the exact link state; a mismatch
+    /// means rollback cannot claim success unless Blender itself restored them.
+    is_hidden: bool,
+    multi_input_sort_id: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct LinkSnapshot {
+    pointer: u64,
+    endpoint: LinkEndpoint,
+    metadata: LinkMetadata,
+}
+
+fn link_metadata(link: &Bound<'_, PyAny>) -> Result<LinkMetadata> {
+    let py = link.py();
+    Ok(LinkMetadata {
+        is_valid: link.getattr(intern!(py, "is_valid"))?.extract()?,
+        is_muted: link.getattr(intern!(py, "is_muted"))?.extract()?,
+        is_hidden: link.getattr(intern!(py, "is_hidden"))?.extract()?,
+        multi_input_sort_id: link
+            .getattr(intern!(py, "multi_input_sort_id"))?
+            .extract()?,
+    })
+}
+
+fn validate_existing_links(before: &[LinkSnapshot], after: &[LinkSnapshot]) -> Result<()> {
+    for expected in before {
+        if !after.iter().any(|actual| {
+            actual.pointer == expected.pointer
+                && actual.endpoint == expected.endpoint
+                && actual.metadata == expected.metadata
+        }) {
+            return Err(BlError::ValueError(format!(
+                "node link postcondition changed pre-existing link {} metadata or endpoint (expected {:?}, got {:?})",
+                expected.pointer,
+                expected,
+                after
+                    .iter()
+                    .find(|actual| actual.pointer == expected.pointer)
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn validate_link_creation(
+    before: &[LinkSnapshot],
+    after: &[LinkSnapshot],
+    requested: LinkEndpoint,
+    returned_pointer: u64,
+) -> Result<()> {
+    if before
+        .iter()
+        .any(|snapshot| snapshot.pointer == returned_pointer)
+    {
+        return Err(BlError::ValueError(format!(
+            "node link factory returned pre-existing identity {returned_pointer}"
+        )));
+    }
+
+    validate_existing_links(before, after)?;
+    let added: Vec<&LinkSnapshot> = after
+        .iter()
+        .filter(|snapshot| !before.iter().any(|old| old.pointer == snapshot.pointer))
+        .collect();
+    if added.len() != 1 || added[0].pointer != returned_pointer || added[0].endpoint != requested {
+        return Err(BlError::ValueError(format!(
+            "node link factory identity mismatch (expected sole addition {returned_pointer} at {requested:?}, got {added:?})"
+        )));
+    }
+    validate_link_set(
+        &before
+            .iter()
+            .map(|snapshot| snapshot.endpoint)
+            .collect::<Vec<_>>(),
+        &after
+            .iter()
+            .map(|snapshot| snapshot.endpoint)
+            .collect::<Vec<_>>(),
+        requested,
+    )
+}
+
+fn link_pointer(link: &Bound<'_, PyAny>) -> Result<u64> {
+    let pointer: u64 = link
+        .call_method0(intern!(link.py(), "as_pointer"))?
+        .extract()?;
+    Ok(pointer)
+}
+
+fn socket_pointer(socket: &Bound<'_, PyAny>) -> Result<u64> {
+    Ok(socket
+        .call_method0(intern!(socket.py(), "as_pointer"))?
+        .extract()?)
+}
+
+fn link_endpoint(link: &Bound<'_, PyAny>) -> Result<LinkEndpoint> {
+    let py = link.py();
+    let from = link.getattr(intern!(py, "from_socket"))?;
+    let to = link.getattr(intern!(py, "to_socket"))?;
+    if from.is_none() || to.is_none() {
+        return Err(BlError::ValueError(
+            "node link has no live endpoint".to_string(),
+        ));
+    }
+    Ok(LinkEndpoint {
+        from: socket_pointer(&from)?,
+        to: socket_pointer(&to)?,
+    })
+}
+
+fn snapshot_links(links: &Bound<'_, PyAny>) -> Result<(Vec<LinkEndpoint>, Vec<LinkSnapshot>)> {
+    let mut endpoints = Vec::new();
+    let mut snapshots = Vec::new();
+    for link in links.try_iter()? {
+        let link = link?;
+        let pointer = link_pointer(&link)?;
+        let from = link.getattr(intern!(links.py(), "from_socket"))?;
+        let to = link.getattr(intern!(links.py(), "to_socket"))?;
+        if from.is_none() || to.is_none() {
+            return Err(BlError::ValueError(
+                "node link has no live endpoint".to_string(),
+            ));
+        }
+        let endpoint = LinkEndpoint {
+            from: socket_pointer(&from)?,
+            to: socket_pointer(&to)?,
+        };
+        endpoints.push(endpoint);
+        snapshots.push(LinkSnapshot {
+            pointer,
+            endpoint,
+            metadata: link_metadata(&link)?,
+        });
+    }
+    Ok((endpoints, snapshots))
+}
+
+fn link_rollback_partial(message: impl Into<String>) -> BlError {
+    BlError::PartialMutation {
+        operation: "link node sockets",
+        completed_steps: 1,
+        source: Box::new(BlError::ValueError(message.into())),
+    }
+}
+
+fn find_link_by_pointer<'py>(
+    links: &Bound<'py, PyAny>,
+    expected_pointer: u64,
+) -> Result<Option<Bound<'py, PyAny>>> {
+    for link in links.try_iter()? {
+        let link = link?;
+        if link_pointer(&link)? == expected_pointer {
+            return Ok(Some(link));
+        }
+    }
+    Ok(None)
+}
+
+/// Restores every writable metadata field on each pre-existing link and verifies the computed
+/// fields too. Blender 5.2 exposes `is_hidden` and `multi_input_sort_id` as read-only/computed;
+/// if either changed while inserting another link, rollback must report structural partial state
+/// instead of claiming that matching pointers/endpoints were enough.
+fn restore_link_metadata(links: &Bound<'_, PyAny>, snapshots: &[LinkSnapshot]) -> Result<()> {
+    let py = links.py();
+    for expected in snapshots {
+        let Some(link) = find_link_by_pointer(links, expected.pointer).map_err(|error| {
+            link_rollback_partial(format!(
+                "node link rollback could not reacquire link {}: {error}",
+                expected.pointer
+            ))
+        })?
+        else {
+            return Err(link_rollback_partial(format!(
+                "node link rollback lost pre-existing link {}",
+                expected.pointer
+            )));
+        };
+        let actual_endpoint = link_endpoint(&link).map_err(|error| {
+            link_rollback_partial(format!(
+                "node link rollback could not read endpoint for link {}: {error}",
+                expected.pointer
+            ))
+        })?;
+        if actual_endpoint != expected.endpoint {
+            return Err(link_rollback_partial(format!(
+                "node link rollback cannot restore endpoint for link {} (expected {:?}, got {:?})",
+                expected.pointer, expected.endpoint, actual_endpoint
+            )));
+        }
+
+        let actual = link_metadata(&link).map_err(|error| {
+            link_rollback_partial(format!(
+                "node link rollback could not read metadata for link {}: {error}",
+                expected.pointer
+            ))
+        })?;
+
+        if actual.is_valid != expected.metadata.is_valid {
+            link.setattr(intern!(py, "is_valid"), expected.metadata.is_valid)
+                .map_err(|error| {
+                    link_rollback_partial(format!(
+                        "node link rollback could not restore writable is_valid on link {}: {error}",
+                        expected.pointer
+                    ))
+                })?;
+        }
+        if actual.is_muted != expected.metadata.is_muted {
+            link.setattr(intern!(py, "is_muted"), expected.metadata.is_muted)
+                .map_err(|error| {
+                    link_rollback_partial(format!(
+                        "node link rollback could not restore writable is_muted on link {}: {error}",
+                        expected.pointer
+                    ))
+                })?;
+        }
+
+        let restored = link_metadata(&link).map_err(|error| {
+            link_rollback_partial(format!(
+                "node link rollback could not verify metadata for link {}: {error}",
+                expected.pointer
+            ))
+        })?;
+        if restored.is_hidden != expected.metadata.is_hidden {
+            return Err(link_rollback_partial(format!(
+                "node link rollback cannot restore read-only is_hidden on link {} (expected {}, got {})",
+                expected.pointer, expected.metadata.is_hidden, restored.is_hidden
+            )));
+        }
+        if restored.multi_input_sort_id != expected.metadata.multi_input_sort_id {
+            return Err(link_rollback_partial(format!(
+                "node link rollback cannot restore read-only multi_input_sort_id on link {} (expected {}, got {})",
+                expected.pointer,
+                expected.metadata.multi_input_sort_id,
+                restored.multi_input_sort_id
+            )));
+        }
+        if restored.is_valid != expected.metadata.is_valid
+            || restored.is_muted != expected.metadata.is_muted
+        {
+            return Err(link_rollback_partial(format!(
+                "node link rollback writable metadata readback mismatch for link {} (expected {:?}, got {:?})",
+                expected.pointer, expected.metadata, restored
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Removes exactly the link proven to have been returned by `NodeLinks.new`. Existing link objects
+/// are retained so their RNA identities survive, then all metadata is restored and compared to
+/// the pre-mutation snapshot. If Blender added a collateral link or the returned identity is
+/// unavailable, cleanup refuses every destructive removal and returns structural partial evidence.
+fn remove_new_links(
+    links: &Bound<'_, PyAny>,
+    snapshots: &[LinkSnapshot],
+    returned_pointer: Option<u64>,
+) -> Result<()> {
+    let py = links.py();
+    let Some(returned_pointer) = returned_pointer else {
+        return Err(link_rollback_partial(
+            "node link rollback has no returned link identity; refusing uncertain removal",
+        ));
+    };
+
+    let (_, current) = snapshot_links(links).map_err(|error| {
+        link_rollback_partial(format!(
+            "node link rollback could not snapshot current links: {error}"
+        ))
+    })?;
+    let existing_pointers: Vec<u64> = snapshots.iter().map(|snapshot| snapshot.pointer).collect();
+    let added: Vec<&LinkSnapshot> = current
+        .iter()
+        .filter(|snapshot| !existing_pointers.contains(&snapshot.pointer))
+        .collect();
+    if added.len() != 1 || added[0].pointer != returned_pointer {
+        return Err(link_rollback_partial(format!(
+            "node link rollback refused uncertain/collateral removal (expected sole addition {returned_pointer}, got {added:?})"
+        )));
+    }
+    for expected in snapshots {
+        let Some(actual) = current
+            .iter()
+            .find(|snapshot| snapshot.pointer == expected.pointer)
+        else {
+            return Err(link_rollback_partial(format!(
+                "node link rollback lost pre-existing link {} before removal",
+                expected.pointer
+            )));
+        };
+        if actual.endpoint != expected.endpoint {
+            return Err(link_rollback_partial(format!(
+                "node link rollback found changed endpoint for pre-existing link {} (expected {:?}, got {:?})",
+                expected.pointer, expected.endpoint, actual.endpoint
+            )));
+        }
+    }
+
+    let Some(created) = find_link_by_pointer(links, returned_pointer).map_err(|error| {
+        link_rollback_partial(format!(
+            "node link rollback could not reacquire returned link {returned_pointer}: {error}"
+        ))
+    })?
+    else {
+        return Err(link_rollback_partial(format!(
+            "node link rollback could not find returned link {returned_pointer}"
+        )));
+    };
+    let result = links.call_method1(intern!(py, "remove"), (&created,));
+    crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
+    result.map_err(|error| {
+        link_rollback_partial(format!(
+            "node link rollback could not remove returned link {returned_pointer}: {error}"
+        ))
+    })?;
+
+    restore_link_metadata(links, snapshots)?;
+    let (_, remaining) = snapshot_links(links).map_err(|error| {
+        link_rollback_partial(format!(
+            "node link rollback could not verify final link state: {error}"
+        ))
+    })?;
+    if remaining != snapshots {
+        return Err(link_rollback_partial(format!(
+            "node link rollback did not restore exact link state (expected {snapshots:?}, got {remaining:?})"
+        )));
+    }
+    Ok(())
+}
+
+fn validate_socket_endpoint(
+    tree: &Bound<'_, PyAny>,
+    socket: &NodeSocket,
+    expect_output: bool,
+) -> Result<()> {
+    let py = tree.py();
+    let socket = socket.bind(py);
+    let is_output: bool = socket.getattr(intern!(py, "is_output"))?.extract()?;
+    if is_output != expect_output {
+        return Err(BlError::ValueError(format!(
+            "link endpoint has wrong direction (expected {})",
+            if expect_output { "output" } else { "input" }
+        )));
+    }
+
+    let node = socket.getattr(intern!(py, "node"))?;
+    if node.is_none() {
+        return Err(BlError::ValueError(
+            "link endpoint has no owning node".to_string(),
+        ));
+    }
+    let tree_uid: i64 = tree.getattr(intern!(py, "session_uid"))?.extract()?;
+    let owner_uid: i64 = node
+        .getattr(intern!(py, "id_data"))?
+        .getattr(intern!(py, "session_uid"))?
+        .extract()?;
+    if owner_uid != tree_uid {
+        return Err(BlError::ValueError(
+            "link endpoint belongs to a different node tree".to_string(),
+        ));
+    }
+
+    let node_pointer: u64 = node.call_method0(intern!(py, "as_pointer"))?.extract()?;
+    let nodes = tree.getattr(intern!(py, "nodes"))?;
+    let mut node_is_member = false;
+    for candidate in nodes.try_iter()? {
+        let candidate = candidate?;
+        let candidate_pointer: u64 = candidate
+            .call_method0(intern!(py, "as_pointer"))?
+            .extract()?;
+        if candidate_pointer == node_pointer {
+            node_is_member = true;
+            break;
+        }
+    }
+    if !node_is_member {
+        return Err(BlError::ValueError(
+            "link endpoint node is not a member of this node tree".to_string(),
+        ));
+    }
+
+    let endpoint_pointer = socket_pointer(socket)?;
+    let collection_name = if expect_output { "outputs" } else { "inputs" };
+    let sockets = node.getattr(collection_name)?;
+    for candidate in sockets.try_iter()? {
+        if socket_pointer(&candidate?)? == endpoint_pointer {
+            return Ok(());
+        }
+    }
+    Err(BlError::ValueError(
+        "link endpoint is not a socket of its owning node".to_string(),
+    ))
+}
+
+fn socket_rna_identifier(socket: &Bound<'_, PyAny>) -> Result<String> {
+    let py = socket.py();
+    Ok(socket
+        .getattr(intern!(py, "bl_rna"))?
+        .getattr(intern!(py, "identifier"))?
+        .extract()?)
+}
+
+fn socket_node_pointer(socket: &Bound<'_, PyAny>) -> Result<u64> {
+    let py = socket.py();
+    let node = socket.getattr(intern!(py, "node"))?;
+    if node.is_none() {
+        return Err(BlError::ValueError(
+            "link endpoint has no owning node".to_string(),
+        ));
+    }
+    Ok(node.call_method0(intern!(py, "as_pointer"))?.extract()?)
+}
+
+/// Checks a link's resolved endpoints against the sockets requested by the caller.
+///
+/// Ordinary endpoints must retain their exact RNA pointers. A bake node's virtual extension
+/// endpoint is replaced by a concrete socket as part of `NodeLinks.new`; in that case the
+/// resolved endpoint must belong to the same node, have the requested direction, and no longer be
+/// virtual. Item-backed dynamic nodes never reach this path because `reject_virtual_socket`
+/// rejects their virtual endpoints before dispatch.
+fn link_endpoints_match_request(
+    link: &Bound<'_, PyAny>,
+    requested_from: &Bound<'_, PyAny>,
+    requested_to: &Bound<'_, PyAny>,
+    requested: LinkEndpoint,
+    actual: LinkEndpoint,
+) -> Result<bool> {
+    let py = link.py();
+    let actual_from = link.getattr(intern!(py, "from_socket"))?;
+    let actual_to = link.getattr(intern!(py, "to_socket"))?;
+    if actual_from.is_none() || actual_to.is_none() {
+        return Ok(false);
+    }
+
+    let matches_endpoint = |requested_socket: &Bound<'_, PyAny>,
+                            actual_socket: &Bound<'_, PyAny>,
+                            requested_pointer: u64,
+                            actual_pointer: u64,
+                            expect_output: bool|
+     -> Result<bool> {
+        let requested_identifier = socket_rna_identifier(requested_socket)?;
+        if requested_identifier != "NodeSocketVirtual" {
+            return Ok(requested_pointer == actual_pointer);
+        }
+
+        let actual_identifier = socket_rna_identifier(actual_socket)?;
+        if actual_identifier == "NodeSocketVirtual" {
+            return Ok(false);
+        }
+        let actual_is_output: bool = actual_socket.getattr(intern!(py, "is_output"))?.extract()?;
+        if actual_is_output != expect_output {
+            return Ok(false);
+        }
+        Ok(socket_node_pointer(requested_socket)? == socket_node_pointer(actual_socket)?)
+    };
+
+    Ok(matches_endpoint(
+        requested_from,
+        &actual_from,
+        requested.from,
+        actual.from,
+        true,
+    )? && matches_endpoint(requested_to, &actual_to, requested.to, actual.to, false)?)
+}
+
+fn reject_virtual_socket(socket: &Bound<'_, PyAny>, role: &str) -> Result<()> {
+    let py = socket.py();
+    let identifier = socket_rna_identifier(socket)?;
+    if identifier == "NodeSocketVirtual" {
+        // GeometryNodeBake exposes only a virtual extension socket before its first link. Blender
+        // resolves that endpoint to a concrete geometry socket when `handle_dynamic_sockets=true`.
+        // Every other virtual endpoint belongs to an item-backed or otherwise unsupported dynamic
+        // family; reject it before a call that could mutate hidden graph state.
+        let allows_dynamic_bake = socket
+            .getattr(intern!(py, "node"))
+            .ok()
+            .and_then(|node| node.getattr(intern!(py, "bl_rna")).ok())
+            .and_then(|rna| rna.getattr(intern!(py, "identifier")).ok())
+            .and_then(|value| value.extract::<String>().ok())
+            .is_some_and(|node_identifier| node_identifier == "GeometryNodeBake");
+        if !allows_dynamic_bake {
+            return Err(BlError::ValueError(format!(
+                "node link {role} endpoint is a virtual socket; dynamic socket creation is not supported"
+            )));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::utils::transaction;
+
+    #[test]
+    fn link_set_oracle_rejects_unrelated_collateral() {
+        let before = [
+            LinkEndpoint { from: 1, to: 10 },
+            LinkEndpoint { from: 2, to: 20 },
+        ];
+        let requested = LinkEndpoint { from: 3, to: 30 };
+        let after = [LinkEndpoint { from: 1, to: 10 }, requested];
+        assert!(validate_link_set(&before, &after, requested).is_err());
+    }
+
+    #[test]
+    fn link_set_oracle_rejects_limit_replacement() {
+        let before = [
+            LinkEndpoint { from: 1, to: 10 },
+            LinkEndpoint { from: 2, to: 20 },
+        ];
+        let requested = LinkEndpoint { from: 3, to: 20 };
+        let after = [LinkEndpoint { from: 1, to: 10 }, requested];
+        assert!(validate_link_set(&before, &after, requested).is_err());
+    }
+
+    #[test]
+    fn link_set_oracle_accepts_idempotent_existing_link() {
+        let requested = LinkEndpoint { from: 3, to: 30 };
+        let before = [LinkEndpoint { from: 1, to: 10 }, requested];
+        validate_link_set(&before, &before, requested)
+            .expect("Blender does not duplicate an existing link");
+    }
+
+    #[test]
+    fn link_creation_oracle_requires_one_returned_identity_and_no_collateral() {
+        let existing = LinkSnapshot {
+            pointer: 11,
+            endpoint: LinkEndpoint { from: 1, to: 10 },
+            metadata: LinkMetadata::default(),
+        };
+        let requested = LinkEndpoint { from: 3, to: 30 };
+        let created = LinkSnapshot {
+            pointer: 33,
+            endpoint: requested,
+            metadata: LinkMetadata::default(),
+        };
+        let before = [existing.clone()];
+        let after = [existing.clone(), created.clone()];
+        validate_link_creation(&before, &after, requested, created.pointer)
+            .expect("the returned link is the sole addition");
+
+        // A substituted pre-existing return, an extra link, and a removed old link are all
+        // ownership/postcondition failures.
+        assert!(validate_link_creation(&before, &after, requested, existing.pointer).is_err());
+        let collateral = LinkSnapshot {
+            pointer: 44,
+            endpoint: LinkEndpoint { from: 4, to: 40 },
+            metadata: LinkMetadata::default(),
+        };
+        assert!(validate_link_creation(
+            &before,
+            &[existing.clone(), created.clone(), collateral],
+            requested,
+            created.pointer
+        )
+        .is_err());
+        assert!(validate_link_creation(&before, &[created], requested, 33).is_err());
+    }
+
+    #[test]
+    fn link_creation_oracle_rejects_preexisting_metadata_changes() {
+        let before = [LinkSnapshot {
+            pointer: 11,
+            endpoint: LinkEndpoint { from: 1, to: 10 },
+            metadata: LinkMetadata {
+                is_valid: false,
+                is_muted: true,
+                is_hidden: false,
+                multi_input_sort_id: 7,
+            },
+        }];
+        let created = LinkSnapshot {
+            pointer: 33,
+            endpoint: LinkEndpoint { from: 3, to: 30 },
+            metadata: LinkMetadata::default(),
+        };
+        let mut changed = before[0].clone();
+        changed.metadata.is_valid = true;
+        changed.metadata.is_muted = false;
+        assert!(validate_link_creation(
+            &before,
+            &[changed, created],
+            LinkEndpoint { from: 3, to: 30 },
+            33
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn node_creation_oracle_requires_one_returned_addition_and_no_removals() {
+        validate_node_creation(&[1, 2], &[1, 2, 3], 3).expect("one returned node was added");
+        // A factory that returns an existing node while adding a different one is substitution,
+        // not ownership of the new node.
+        assert!(validate_node_creation(&[1, 2], &[1, 2, 3], 1).is_err());
+        // A collateral addition must not be hidden by the requested node's presence.
+        assert!(validate_node_creation(&[1, 2], &[1, 2, 3, 4], 3).is_err());
+        // A collateral removal must be rejected even when the returned node is present.
+        assert!(validate_node_creation(&[1, 2], &[1, 3], 3).is_err());
+        assert!(validate_node_creation(&[1, 2], &[1, 2, 4], 3).is_err());
+        assert!(validate_node_creation(&[1, 2], &[1, 2], 2).is_err());
+    }
+
+    #[test]
+    fn tree_identity_oracle_is_set_exact_not_name_or_order_based() {
+        let before = [(1, 10), (2, 20)];
+        assert!(same_tree_identities(&before, &[(2, 20), (1, 10)]));
+        assert!(!same_tree_identities(&before, &[(1, 10), (3, 30)]));
+        assert!(!same_tree_identities(&before, &[(1, 10), (2, 20), (4, 40)]));
+    }
+
+    #[test]
+    fn tree_creation_oracle_requires_one_returned_identity_and_no_removals() -> Result<()> {
+        use pyo3::types::PyDict;
+        use std::ffi::CString;
+
+        let _python = crate::utils::test_tracing::python_test_lock();
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            let globals = PyDict::new(py);
+            let code = CString::new(
+                r#"from types import SimpleNamespace
+class FakeTree:
+    def __init__(self, pointer, session_uid, identifier):
+        self.pointer = pointer
+        self.session_uid = session_uid
+        self.bl_rna = SimpleNamespace(identifier=identifier)
+    def as_pointer(self):
+        return self.pointer
+existing = FakeTree(1, 10, 'GeometryNodeTree')
+created = FakeTree(2, 20, 'GeometryNodeTree')
+extra = FakeTree(3, 30, 'GeometryNodeTree')
+wrong = FakeTree(4, 40, 'ShaderNodeTree')
+valid = [existing, created]
+substitution = [existing, created]
+addition = [existing, created, extra]
+removal = [created]
+"#,
+            )
+            .expect("fake tree source has no interior NUL");
+            py.run(code.as_c_str(), Some(&globals), None)?;
+
+            let existing = globals
+                .get_item("existing")?
+                .ok_or_else(|| BlError::ValueError("existing tree was not created".into()))?;
+            let created = globals
+                .get_item("created")?
+                .ok_or_else(|| BlError::ValueError("created tree was not created".into()))?;
+            let wrong = globals
+                .get_item("wrong")?
+                .ok_or_else(|| BlError::ValueError("wrong tree was not created".into()))?;
+            let valid = globals
+                .get_item("valid")?
+                .ok_or_else(|| BlError::ValueError("valid tree list was not created".into()))?;
+            let substitution = globals
+                .get_item("substitution")?
+                .ok_or_else(|| BlError::ValueError("substitution list was not created".into()))?;
+            let addition = globals
+                .get_item("addition")?
+                .ok_or_else(|| BlError::ValueError("addition list was not created".into()))?;
+            let removal = globals
+                .get_item("removal")?
+                .ok_or_else(|| BlError::ValueError("removal list was not created".into()))?;
+
+            validate_tree_creation(&valid, &created, "GeometryNodeTree", &[(1, 10)])
+                .expect("the returned tree is the sole collection addition");
+            assert!(validate_tree_creation(
+                &substitution,
+                &existing,
+                "GeometryNodeTree",
+                &[(1, 10)]
+            )
+            .is_err());
+            assert!(
+                validate_tree_creation(&addition, &created, "GeometryNodeTree", &[(1, 10)])
+                    .is_err()
+            );
+            assert!(
+                validate_tree_creation(&removal, &created, "GeometryNodeTree", &[(1, 10)]).is_err()
+            );
+            assert!(
+                validate_tree_creation(&valid, &wrong, "GeometryNodeTree", &[(1, 10)]).is_err()
+            );
+
+            let created_owned = created.clone().unbind();
+            assert!(remove_created_tree(&addition, &created_owned, &[(1, 10)]).is_err());
+            assert_eq!(
+                addition.len()?,
+                3,
+                "uncertain collateral must not be guessed away"
+            );
+            remove_created_tree(&valid, &created_owned, &[(1, 10)])?;
+            assert_eq!(valid.len()?, 1, "proven-owned tree is removed exactly once");
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn tree_rna_validation_failure_removes_the_proven_new_tree() -> Result<()> {
+        use pyo3::types::PyDict;
+        use std::ffi::CString;
+
+        let _python = crate::utils::test_tracing::python_test_lock();
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            let globals = PyDict::new(py);
+            let code = CString::new(
+                r#"from types import SimpleNamespace
+
+class FakeTree:
+    def __init__(self, pointer, session_uid, identifier):
+        self.pointer = pointer
+        self.session_uid = session_uid
+        self.bl_rna = SimpleNamespace(identifier=identifier)
+    def as_pointer(self):
+        return self.pointer
+
+class FakeGroups:
+    def __init__(self):
+        self.items = [FakeTree(1, 10, 'GeometryNodeTree')]
+    def __iter__(self):
+        return iter(self.items)
+    def __len__(self):
+        return len(self.items)
+    def new(self, name, identifier):
+        created = FakeTree(2, 20, 'WrongNodeTree')
+        self.items.append(created)
+        return created
+    def remove(self, tree):
+        self.items.remove(tree)
+
+groups = FakeGroups()
+"#,
+            )
+            .expect("fake node-group source has no interior NUL");
+            py.run(code.as_c_str(), Some(&globals), None)?;
+            let groups = globals
+                .get_item("groups")?
+                .ok_or_else(|| BlError::ValueError("fake groups were not created".into()))?;
+            let before = tree_collection_identities(&groups)?;
+            let result = transaction::run("create node tree", |runner| {
+                let created = runner.irreversible_step(|| {
+                    Ok(groups
+                        .call_method1(intern!(py, "new"), ("new-group", "GeometryNodeTree"))?
+                        .unbind())
+                })?;
+                // The raw identity is already in the collection; arm exact cleanup before the
+                // deliberately failing RNA witness check.
+                let rollback_groups = groups.clone();
+                let rollback_created = created.clone_ref(py);
+                let rollback_expected = before.clone();
+                runner.register_rollback(move || {
+                    remove_created_tree(&rollback_groups, &rollback_created, &rollback_expected)
+                });
+                runner.non_restorable_step(|| {
+                    validate_tree_creation(&groups, created.bind(py), "GeometryNodeTree", &before)
+                })?;
+                Ok(())
+            });
+            assert!(matches!(
+                result,
+                Err(BlError::PartialMutation {
+                    operation: "create node tree",
+                    completed_steps: 1,
+                    source,
+                }) if matches!(&*source, BlError::TypeError(message)
+                    if message.contains("WrongNodeTree"))
+            ));
+            assert_eq!(
+                groups.len()?,
+                1,
+                "RNA validation failure must remove the new tree"
+            );
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn link_limit_preflight_covers_source_and_target() {
+        let requested = LinkEndpoint { from: 3, to: 30 };
+        let before = [
+            LinkEndpoint { from: 3, to: 10 },
+            LinkEndpoint { from: 1, to: 30 },
+        ];
+
+        let source_error = validate_link_limits(&before, requested, 1, 0, false)
+            .expect_err("a full output limit must reject before links.new");
+        assert!(source_error
+            .to_string()
+            .contains("output socket link limit"));
+
+        let target_error = validate_link_limits(&before, requested, 0, 1, false)
+            .expect_err("a full input limit must reject before links.new");
+        assert!(target_error.to_string().contains("input socket link limit"));
+
+        validate_link_limits(&before, requested, 0, 0, true)
+            .expect("zero means unlimited on both endpoints");
+    }
+
+    #[test]
+    fn virtual_socket_endpoint_is_rejected_before_link_mutation() -> Result<()> {
+        use pyo3::types::PyDict;
+        use std::ffi::CString;
+
+        let _python = crate::utils::test_tracing::python_test_lock();
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            let globals = PyDict::new(py);
+            let code = CString::new(
+                "from types import SimpleNamespace\nvirtual = SimpleNamespace(bl_rna=SimpleNamespace(identifier='NodeSocketVirtual'))\nordinary = SimpleNamespace(bl_rna=SimpleNamespace(identifier='NodeSocketFloat'))\n",
+            )
+            .expect("fake socket source has no interior NUL");
+            py.run(code.as_c_str(), Some(&globals), None)?;
+            let virtual_socket = globals
+                .get_item("virtual")?
+                .ok_or_else(|| BlError::ValueError("virtual socket was not created".into()))?;
+            let ordinary_socket = globals
+                .get_item("ordinary")?
+                .ok_or_else(|| BlError::ValueError("ordinary socket was not created".into()))?;
+            assert!(reject_virtual_socket(&virtual_socket, "source").is_err());
+            reject_virtual_socket(&ordinary_socket, "source")?;
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn node_removal_oracle_requires_target_absence_and_preserves_other_identities() {
+        validate_node_removal(&[1, 2, 3], &[1, 3], 2).expect("only the target was removed");
+        assert!(validate_node_removal(&[1, 2, 3], &[1, 2, 3], 2).is_err());
+        assert!(validate_node_removal(&[1, 2, 3], &[1], 2).is_err());
+    }
+
+    #[derive(Debug, Default, PartialEq, Eq)]
+    struct FakeLinks {
+        links: Vec<LinkEndpoint>,
+        step: usize,
+        fail_at: usize,
+    }
+
+    fn fake_link_step(state: &mut FakeLinks, endpoint: Option<LinkEndpoint>) -> Result<()> {
+        let step = state.step;
+        state.step += 1;
+        if let Some(endpoint) = endpoint {
+            state.links.push(endpoint);
+        }
+        if step == state.fail_at {
+            Err(BlError::ValueError(format!("fake link step {step} failed")))
+        } else {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn link_transaction_failure_at_each_step_is_partial_or_exactly_restored() {
+        let requested = LinkEndpoint { from: 3, to: 30 };
+        for fail_at in 0..2 {
+            let state = std::rc::Rc::new(std::cell::RefCell::new(FakeLinks {
+                links: vec![LinkEndpoint { from: 1, to: 10 }],
+                fail_at,
+                ..FakeLinks::default()
+            }));
+            let before = state.borrow().links.clone();
+            let plan_state = std::rc::Rc::clone(&state);
+            let result = transaction::run("fake node links", |runner| {
+                let state_for_new = std::rc::Rc::clone(&plan_state);
+                runner.irreversible_step(|| {
+                    fake_link_step(&mut state_for_new.borrow_mut(), Some(requested))
+                })?;
+                let rollback_state = std::rc::Rc::clone(&plan_state);
+                let rollback_links = before.clone();
+                runner.register_rollback(move || {
+                    rollback_state.borrow_mut().links = rollback_links;
+                    Ok(())
+                });
+                let state_for_verify = std::rc::Rc::clone(&plan_state);
+                runner.non_restorable_step(|| {
+                    fake_link_step(&mut state_for_verify.borrow_mut(), None)
+                })?;
+                Ok(())
+            });
+
+            let error = result.expect_err("failure must fail");
+            assert!(matches!(error, BlError::PartialMutation { .. }));
+            if fail_at == 1 {
+                assert_eq!(state.borrow().links, before);
+            } else {
+                assert_eq!(state.borrow().links, [before[0], requested]);
+            }
+        }
+    }
+
+    #[test]
+    fn link_rollback_requires_exact_returned_identity_and_restores_metadata() -> Result<()> {
+        use pyo3::types::PyDict;
+        use std::ffi::CString;
+
+        let _python = crate::utils::test_tracing::python_test_lock();
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            let globals = PyDict::new(py);
+            let source = CString::new(
+                r#"class FakeSocket:
+    def __init__(self, pointer): self.pointer = pointer
+    def as_pointer(self): return self.pointer
+
+class FakeLink:
+    def __init__(self, pointer, from_pointer, to_pointer):
+        self.pointer = pointer
+        self.from_socket = FakeSocket(from_pointer)
+        self.to_socket = FakeSocket(to_pointer)
+        self.is_valid = False
+        self.is_muted = True
+        self.is_hidden = False
+        self.multi_input_sort_id = 7
+    def as_pointer(self): return self.pointer
+
+class FakeLinks:
+    def __init__(self, items): self.items = items
+    def __iter__(self): return iter(self.items)
+    def remove(self, link): self.items.remove(link)
+
+existing = FakeLink(11, 1, 10)
+returned = FakeLink(33, 3, 30)
+collateral = FakeLink(44, 4, 40)
+links = FakeLinks([existing, returned, collateral])
+"#,
+            )
+            .expect("fake link source has no interior NUL");
+            py.run(source.as_c_str(), Some(&globals), None)?;
+            let links = globals
+                .get_item("links")?
+                .ok_or_else(|| BlError::ValueError("fake links were not created".into()))?;
+            let before = [LinkSnapshot {
+                pointer: 11,
+                endpoint: LinkEndpoint { from: 1, to: 10 },
+                metadata: LinkMetadata {
+                    is_valid: false,
+                    is_muted: true,
+                    is_hidden: false,
+                    multi_input_sort_id: 7,
+                },
+            }];
+
+            // A failed postcondition must not delete an unowned collateral link merely because it
+            // is absent from the pre-snapshot. Exact cleanup refuses every removal instead.
+            let collateral_result = remove_new_links(&links, &before, Some(33));
+            assert!(matches!(
+                collateral_result,
+                Err(BlError::PartialMutation {
+                    operation: "link node sockets",
+                    source,
+                    ..
+                }) if matches!(&*source, BlError::ValueError(message)
+                    if message.contains("collateral"))
+            ));
+            assert_eq!(links.getattr(intern!(py, "items"))?.len()?, 3);
+
+            // Once the collateral object is removed by the test fixture, rollback removes only
+            // the exact returned link and restores writable metadata on the pre-existing link.
+            links
+                .getattr(intern!(py, "items"))?
+                .call_method0(intern!(py, "pop"))?;
+            let existing = links.getattr(intern!(py, "items"))?.get_item(0)?;
+            existing.setattr(intern!(py, "is_valid"), true)?;
+            existing.setattr(intern!(py, "is_muted"), false)?;
+            let restored = remove_new_links(&links, &before, Some(33));
+            restored.expect("exact link rollback should restore writable metadata");
+            assert_eq!(links.getattr(intern!(py, "items"))?.len()?, 1);
+            let existing = links.getattr(intern!(py, "items"))?.get_item(0)?;
+            assert!(!existing
+                .getattr(intern!(py, "is_valid"))?
+                .extract::<bool>()?);
+            assert!(existing
+                .getattr(intern!(py, "is_muted"))?
+                .extract::<bool>()?);
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn link_rollback_reports_read_only_metadata_mismatch() -> Result<()> {
+        use pyo3::types::PyDict;
+        use std::ffi::CString;
+
+        let _python = crate::utils::test_tracing::python_test_lock();
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            let globals = PyDict::new(py);
+            let source = CString::new(
+                r#"class FakeSocket:
+    def __init__(self, pointer): self.pointer = pointer
+    def as_pointer(self): return self.pointer
+
+class FakeLink:
+    def __init__(self, pointer, from_pointer, to_pointer, hidden):
+        self.pointer = pointer
+        self.from_socket = FakeSocket(from_pointer)
+        self.to_socket = FakeSocket(to_pointer)
+        self.is_valid = False
+        self.is_muted = True
+        self.is_hidden = hidden
+        self.multi_input_sort_id = 7
+    def as_pointer(self): return self.pointer
+
+class FakeLinks:
+    def __init__(self, items): self.items = items
+    def __iter__(self): return iter(self.items)
+    def remove(self, link): self.items.remove(link)
+
+links = FakeLinks([FakeLink(11, 1, 10, True), FakeLink(33, 3, 30, False)])
+"#,
+            )
+            .expect("fake read-only source has no interior NUL");
+            py.run(source.as_c_str(), Some(&globals), None)?;
+            let links = globals
+                .get_item("links")?
+                .ok_or_else(|| BlError::ValueError("fake links were not created".into()))?;
+            let before = [LinkSnapshot {
+                pointer: 11,
+                endpoint: LinkEndpoint { from: 1, to: 10 },
+                metadata: LinkMetadata {
+                    is_valid: false,
+                    is_muted: true,
+                    is_hidden: false,
+                    multi_input_sort_id: 7,
+                },
+            }];
+            let result = remove_new_links(&links, &before, Some(33));
+            assert!(matches!(
+                result,
+                Err(BlError::PartialMutation {
+                    operation: "link node sockets",
+                    source,
+                    ..
+                }) if matches!(&*source, BlError::ValueError(message)
+                    if message.contains("read-only is_hidden"))
+            ));
+            // The exact new link was removed, but the impossible computed-field restore remains a
+            // truthful structural partial result rather than an exact-success claim.
+            assert_eq!(links.getattr(intern!(py, "items"))?.len()?, 1);
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn raw_node_is_removed_when_post_insertion_extraction_fails() {
+        use pyo3::types::PyDict;
+        use std::ffi::CString;
+
+        let _python = crate::utils::test_tracing::python_test_lock();
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            let globals = PyDict::new(py);
+            let code = CString::new(
+r#"from types import SimpleNamespace
+
+class FakeNode:
+    def __init__(self, name, pointer):
+        self.name = name
+        self.pointer = pointer
+        self.bl_rna = SimpleNamespace(identifier='FakeNode')
+    def as_pointer(self):
+        return self.pointer
+
+class FakeNodes:
+    def __init__(self):
+        self.items = [FakeNode('existing', 1)]
+        self.events = []
+        self.fail_remove = False
+        self.remove_mode = 'normal'
+        self.next_pointer = 2
+    def __iter__(self):
+        return iter(self.items)
+    def __len__(self):
+        return len(self.items)
+    def new(self, name):
+        node = FakeNode(name, self.next_pointer)
+        self.next_pointer += 1
+        self.items.append(node)
+        return node
+    def remove(self, node):
+        self.events.append('remove:' + node.name)
+        if self.fail_remove:
+            raise RuntimeError('node cleanup failed')
+        if self.remove_mode == 'noop':
+            return
+        if self.remove_mode == 'collateral':
+            self.items = [item for item in self.items if item is not node and item.name != 'existing']
+            return
+        self.items.remove(node)
+
+class FakeTree:
+    def __init__(self):
+        self.nodes = FakeNodes()
+
+tree = FakeTree()
+"#,
+            )
+            .expect("fake node source has no interior NUL");
+            py.run(code.as_c_str(), Some(&globals), None)?;
+            let tree = globals
+                .get_item("tree")?
+                .ok_or_else(|| BlError::ValueError("fake tree was not created".to_owned()))?;
+            let result = transaction::run("add node", |runner| {
+                let rollback_expected = node_collection_pointers(&tree)?;
+                let raw = runner.irreversible_step(|| add_node_raw(&tree, "FakeNode"))?;
+                let rollback_tree = tree.clone().unbind();
+                let rollback_node = raw.clone_ref(py);
+                runner.register_rollback(move || {
+                    remove_node_raw(
+                        rollback_tree.bind(py),
+                        &rollback_node,
+                        &rollback_expected,
+                    )
+                });
+                // This is the same generated-wrapper extraction performed by `add_node<T>`, but
+                // the fake Python object intentionally cannot become a generated Node.
+                runner.non_restorable_step(|| Ok(raw.bind(py).extract::<Node>()?))
+            });
+            assert!(matches!(
+                result,
+                Err(BlError::PartialMutation {
+                    operation: "add node",
+                    completed_steps: 1,
+                    ..
+                })
+            ));
+
+            let nodes = tree.getattr(intern!(py, "nodes"))?;
+            assert_eq!(nodes.len()?, 1, "only the pre-existing node remains");
+            assert_eq!(
+                nodes
+                    .getattr(intern!(py, "items"))?
+                    .get_item(0)?
+                    .getattr(intern!(py, "name"))?
+                    .extract::<String>()?,
+                "existing"
+            );
+            assert_eq!(
+                nodes
+                    .getattr(intern!(py, "events"))?
+                    .get_item(0)?
+                    .extract::<String>()?,
+                "remove:FakeNode"
+            );
+
+            let validation_result = transaction::run("add node", |runner| {
+                let rollback_expected = node_collection_pointers(&tree)?;
+                let raw = runner.irreversible_step(|| add_node_raw(&tree, "FakeNode"))?;
+                let rollback_tree = tree.clone().unbind();
+                let rollback_node = raw.clone_ref(py);
+                let rollback_for_cleanup = rollback_expected.clone();
+                runner.register_rollback(move || {
+                    remove_node_raw(
+                        rollback_tree.bind(py),
+                        &rollback_node,
+                        &rollback_for_cleanup,
+                    )
+                });
+                let returned_pointer: u64 = runner.non_restorable_step(|| {
+                    Ok(raw
+                        .bind(py)
+                        .call_method0(intern!(py, "as_pointer"))?
+                        .extract()?)
+                })?;
+                let after = runner.non_restorable_step(|| node_collection_pointers(&tree))?;
+                runner.non_restorable_step(|| {
+                    validate_node_creation(&rollback_expected, &after, returned_pointer)
+                })?;
+                // The identity proof has already armed cleanup; a wrong RNA witness must not
+                // strand the newly-created node before generated-wrapper extraction.
+                runner.non_restorable_step(|| validate_node_rna(raw.bind(py), "WrongNode"))?;
+                Ok(())
+            });
+            assert!(matches!(
+                validation_result,
+                Err(BlError::PartialMutation {
+                    operation: "add node",
+                    ..
+                })
+            ));
+            assert_eq!(
+                tree.getattr(intern!(py, "nodes"))?.getattr(intern!(py, "items"))?.len()?,
+                1,
+                "RNA validation failure must remove the proven new node"
+            );
+
+            tree.getattr(intern!(py, "nodes"))?
+                .setattr(intern!(py, "fail_remove"), true)?;
+            let cleanup_result = transaction::run("add node", |runner| {
+                let rollback_expected = node_collection_pointers(&tree)?;
+                let raw = runner.irreversible_step(|| add_node_raw(&tree, "FakeNode"))?;
+                let rollback_tree = tree.clone().unbind();
+                let rollback_node = raw.clone_ref(py);
+                runner.register_rollback(move || {
+                    remove_node_raw(
+                        rollback_tree.bind(py),
+                        &rollback_node,
+                        &rollback_expected,
+                    )
+                });
+                runner.non_restorable_step(|| Ok(raw.bind(py).extract::<Node>()?))
+            });
+            assert!(matches!(
+                cleanup_result,
+                Err(BlError::PrimaryAndCleanup { primary, cleanup })
+                    if matches!(*primary, BlError::PartialMutation {
+                        operation: "add node",
+                        completed_steps: 1,
+                        ..
+                    }) && matches!(*cleanup, BlError::PyError(_))
+            ));
+            assert_eq!(
+                tree.getattr(intern!(py, "nodes"))?
+                    .getattr(intern!(py, "items"))?
+                    .len()?,
+                2,
+                "failed cleanup must retain the uncertain node"
+            );
+
+            tree.getattr(intern!(py, "nodes"))?
+                .setattr(intern!(py, "fail_remove"), false)?;
+            tree.getattr(intern!(py, "nodes"))?
+                .setattr(intern!(py, "remove_mode"), "noop")?;
+            let noop_result = transaction::run("add node", |runner| {
+                let rollback_expected = node_collection_pointers(&tree)?;
+                let raw = runner.irreversible_step(|| add_node_raw(&tree, "FakeNode"))?;
+                let rollback_tree = tree.clone().unbind();
+                let rollback_node = raw.clone_ref(py);
+                runner.register_rollback(move || {
+                    remove_node_raw(
+                        rollback_tree.bind(py),
+                        &rollback_node,
+                        &rollback_expected,
+                    )
+                });
+                runner.non_restorable_step(|| Ok(raw.bind(py).extract::<Node>()?))
+            });
+            assert!(matches!(
+                noop_result,
+                Err(BlError::PrimaryAndCleanup { primary, cleanup })
+                    if matches!(*primary, BlError::PartialMutation {
+                        operation: "add node",
+                        completed_steps: 1,
+                        ..
+                    })
+                    && matches!(&*cleanup, BlError::ValueError(message)
+                        if message.contains("remained after removal"))
+            ));
+            assert_eq!(
+                tree.getattr(intern!(py, "nodes"))?
+                    .getattr(intern!(py, "items"))?
+                    .len()?,
+                3,
+                "no-op cleanup must retain the uncertain node"
+            );
+
+            tree.getattr(intern!(py, "nodes"))?
+                .setattr(intern!(py, "remove_mode"), "collateral")?;
+            let mismatch_result = transaction::run("add node", |runner| {
+                let rollback_expected = node_collection_pointers(&tree)?;
+                let raw = runner.irreversible_step(|| add_node_raw(&tree, "FakeNode"))?;
+                let rollback_tree = tree.clone().unbind();
+                let rollback_node = raw.clone_ref(py);
+                runner.register_rollback(move || {
+                    remove_node_raw(
+                        rollback_tree.bind(py),
+                        &rollback_node,
+                        &rollback_expected,
+                    )
+                });
+                runner.non_restorable_step(|| Ok(raw.bind(py).extract::<Node>()?))
+            });
+            assert!(matches!(
+                mismatch_result,
+                Err(BlError::PrimaryAndCleanup { primary, cleanup })
+                    if matches!(*primary, BlError::PartialMutation {
+                        operation: "add node",
+                        completed_steps: 1,
+                        ..
+                    })
+                    && matches!(&*cleanup, BlError::ValueError(message)
+                        if message.contains("changed unrelated identity"))
+            ));
+            assert_eq!(
+                tree.getattr(intern!(py, "nodes"))?
+                    .getattr(intern!(py, "items"))?
+                    .len()?,
+                2,
+                "collateral cleanup must preserve residual uncertainty"
+            );
+            Ok(())
+        })
+        .expect("raw node extraction test must initialize Python");
+    }
+}

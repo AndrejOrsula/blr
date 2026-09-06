@@ -48,9 +48,14 @@ use blr_sys::PyObjectBase;
 use pyo3::prelude::*;
 use pyo3::{intern, Bound};
 use std::{
+    collections::HashMap,
     marker::PhantomData,
     panic::{catch_unwind, AssertUnwindSafe},
     rc::Rc,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Mutex, OnceLock,
+    },
     thread::{self, ThreadId},
 };
 
@@ -59,12 +64,197 @@ use crate::result::Result;
 use crate::runtime::SessionAccess;
 use crate::utils::pyx::foreach_get_f32;
 
+/// Stable identity for one evaluated object's single Blender-owned temporary slot.
+///
+/// The source ID's session UID follows the R0 identity contract, while the evaluated RNA pointer
+/// identifies the Blender temporary slot. The document epoch prevents either identity from being
+/// reused across a loaded document.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct EvaluatedMeshSlotKey {
+    document_epoch: u64,
+    owner_session_uid: i64,
+    evaluated_object: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EvaluatedMeshSlotState {
+    Reserved(u64),
+    Poisoned,
+}
+
+static EVALUATED_MESH_SLOTS: OnceLock<
+    Mutex<HashMap<EvaluatedMeshSlotKey, EvaluatedMeshSlotState>>,
+> = OnceLock::new();
+static NEXT_EVALUATED_MESH_RESERVATION: AtomicU64 = AtomicU64::new(1);
+
+fn evaluated_mesh_slots() -> &'static Mutex<HashMap<EvaluatedMeshSlotKey, EvaluatedMeshSlotState>> {
+    EVALUATED_MESH_SLOTS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn lock_evaluated_mesh_slots(
+) -> std::sync::MutexGuard<'static, HashMap<EvaluatedMeshSlotKey, EvaluatedMeshSlotState>> {
+    evaluated_mesh_slots()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Reservation for one evaluated object's Blender temporary slot.
+///
+/// This contains only scalar identity, not a Python wrapper, so the process cache cannot keep
+/// Blender handles alive. A reservation poisons its key if dropped without an explicit outcome;
+/// this is the conservative result for a panic or otherwise interrupted cleanup.
+pub(crate) struct EvaluatedMeshReservation {
+    key: EvaluatedMeshSlotKey,
+    token: u64,
+    completed: bool,
+}
+
+impl EvaluatedMeshReservation {
+    pub(crate) fn reserve(
+        document_epoch: u64,
+        owner_session_uid: i64,
+        evaluated_object: usize,
+    ) -> Result<Self> {
+        let key = EvaluatedMeshSlotKey {
+            document_epoch,
+            owner_session_uid,
+            evaluated_object,
+        };
+        let mut slots = lock_evaluated_mesh_slots();
+        if let Some(state) = slots.get(&key) {
+            let message = match state {
+                EvaluatedMeshSlotState::Reserved(_) => {
+                    "evaluated object already has an outstanding mesh temporary"
+                }
+                EvaluatedMeshSlotState::Poisoned => {
+                    "evaluated mesh temporary slot is uncertain after cleanup failure"
+                }
+            };
+            return Err(BlError::ValueError(message.to_owned()));
+        }
+
+        let token = NEXT_EVALUATED_MESH_RESERVATION
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |token| {
+                token.checked_add(1)
+            })
+            .map_err(|_| {
+                BlError::ValueError("evaluated mesh reservation id overflowed".to_owned())
+            })?;
+        slots.insert(key, EvaluatedMeshSlotState::Reserved(token));
+        Ok(Self {
+            key,
+            token,
+            completed: false,
+        })
+    }
+
+    fn is_active(&self) -> bool {
+        let slots = lock_evaluated_mesh_slots();
+        matches!(
+            slots.get(&self.key),
+            Some(EvaluatedMeshSlotState::Reserved(token)) if *token == self.token
+        )
+    }
+
+    fn finish(&mut self, poison: bool) {
+        if self.completed {
+            return;
+        }
+        let mut slots = lock_evaluated_mesh_slots();
+        let owned = matches!(
+            slots.get(&self.key),
+            Some(EvaluatedMeshSlotState::Reserved(token)) if *token == self.token
+        );
+        if owned {
+            if poison {
+                slots.insert(self.key, EvaluatedMeshSlotState::Poisoned);
+            } else {
+                slots.remove(&self.key);
+            }
+        }
+        self.completed = true;
+    }
+
+    fn release(mut self) {
+        self.finish(false);
+    }
+
+    fn poison(mut self) {
+        self.finish(true);
+    }
+}
+
+impl Drop for EvaluatedMeshReservation {
+    fn drop(&mut self) {
+        // An interrupted clear is unsafe to retry: Blender may have released the temporary before
+        // reporting its error. Keep the key unavailable until document lifecycle invalidation.
+        self.finish(true);
+    }
+}
+
+/// Clears all evaluated-mesh slot reservations before Blender replaces its current document.
+pub(crate) fn clear_document_cache() {
+    if let Some(slots) = EVALUATED_MESH_SLOTS.get() {
+        slots
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clear();
+    }
+}
+
+/// Poisons every outstanding evaluated temporary in the current process.
+///
+/// Blender's collection/object links and unlinks, mode transitions, modifier-stack changes,
+/// mesh-data replacement, and geometry-node tags can trigger a dependency-graph/view-layer
+/// resync. The API does not expose a pointer-stability guarantee for evaluated objects across that
+/// resync, so retaining an unrelated reservation could let an old wrapper clear a replacement
+/// temporary. Callers invalidate only at their truthful mutation boundary. A proven preflight
+/// rejection, including `MeshExt::from_data` input or receiver validation, must not discard
+/// unrelated cache state; once `from_data` starts its clear/from_pydata replacement dispatch,
+/// success and every later failure poison every outstanding reservation before post-dispatch
+/// readback.
+pub(crate) fn invalidate_all_evaluated_mesh_slots() {
+    if let Some(slots) = EVALUATED_MESH_SLOTS.get() {
+        let mut slots = slots
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        for state in slots.values_mut() {
+            if matches!(state, EvaluatedMeshSlotState::Reserved(_)) {
+                *state = EvaluatedMeshSlotState::Poisoned;
+            }
+        }
+    }
+}
+
+/// Poison evaluated-mesh reservations after a Python dispatch that may have changed Blender's
+/// dependency graph. The dispatch result is returned unchanged so callers can invalidate before
+/// any post-dispatch readback on both success and error paths without holding a cache lock across
+/// Python.
+pub(crate) fn invalidate_after_dispatch<T, E>(
+    result: std::result::Result<T, E>,
+) -> std::result::Result<T, E> {
+    invalidate_all_evaluated_mesh_slots();
+    result
+}
+
 /// An owned evaluated mesh temporary.
 ///
 /// The evaluated object and the mesh returned by its `to_mesh` call are retained privately until
-/// [`Self::close`] clears the temporary. The wrapper has no raw mesh accessor, generated-object
-/// base trait, `Deref`, `AsRef`, or `Clone` implementation. Geometry is available only through
-/// [`MeshGeometryExt`] with a verified [`SessionAccess`].
+/// [`Self::close`] clears the temporary. Once cleanup is attempted, it is considered complete from
+/// the ownership perspective even when Blender reports an error: the handle is never retried by a
+/// later `close` or by [`Drop`]. This avoids a use-after-free or double-free when Blender has
+/// already released a temporary before reporting a `to_mesh_clear` failure. The wrapper has no raw
+/// mesh accessor, generated-object base trait, `Deref`, `AsRef`, or `Clone` implementation.
+/// Geometry is available only through [`MeshGeometryExt`] with a verified [`SessionAccess`].
+/// At most one temporary may be outstanding for a given evaluated object within one document
+/// epoch; a nested acquisition fails before calling Blender's `to_mesh`. A failed clear poisons
+/// that slot until document lifecycle invalidation, because its postcondition is unknown. A
+/// Collection/object links and unlinks, object deletion, mode transitions, modifier-stack
+/// changes, mesh-data replacement, and geometry-node tags also poison all outstanding slots: the
+/// dependency-graph resync does not promise evaluated-pointer stability. In particular,
+/// `MeshExt::from_data` keeps an evaluated handle usable when input or receiver preflight rejects
+/// the call, but invalidates it once replacement dispatch begins, whether replacement succeeds or
+/// returns a post-mutation error.
 ///
 /// `Drop` is an owner-aware, non-panicking fallback. Call [`Self::close`] explicitly when the
 /// operation's result must include cleanup diagnostics.
@@ -86,6 +276,9 @@ use crate::utils::pyx::foreach_get_f32;
 pub struct EvaluatedMesh {
     evaluated_object: Option<Object>,
     mesh: Option<Mesh>,
+    reservation: Option<EvaluatedMeshReservation>,
+    /// Whether ownership of the cleanup attempt has been consumed.
+    cleanup_attempted: bool,
     owner_thread: ThreadId,
     _not_send_sync: PhantomData<Rc<()>>,
 }
@@ -96,10 +289,33 @@ impl EvaluatedMesh {
         access: SessionAccess<'_, '_>,
         evaluated_object: Object,
         mesh: Mesh,
+        reservation: EvaluatedMeshReservation,
     ) -> Self {
         Self {
             evaluated_object: Some(evaluated_object),
             mesh: Some(mesh),
+            reservation: Some(reservation),
+            cleanup_attempted: false,
+            owner_thread: access.owner_thread(),
+            _not_send_sync: PhantomData,
+        }
+    }
+
+    /// Builds a cleanup owner after `to_mesh` has been invoked but did not return a mesh.
+    ///
+    /// Blender may have allocated a temporary before returning a Python error. The caller must
+    /// therefore make one best-effort [`Self::close`] attempt even though no mesh handle was
+    /// extracted. The wrapper remains closed after that attempt, regardless of its result.
+    pub(crate) fn from_evaluated_object(
+        access: SessionAccess<'_, '_>,
+        evaluated_object: Object,
+        reservation: EvaluatedMeshReservation,
+    ) -> Self {
+        Self {
+            evaluated_object: Some(evaluated_object),
+            mesh: None,
+            reservation: Some(reservation),
+            cleanup_attempted: false,
             owner_thread: access.owner_thread(),
             _not_send_sync: PhantomData,
         }
@@ -108,27 +324,138 @@ impl EvaluatedMesh {
     /// Clears the Blender-owned temporary on its owning thread.
     ///
     /// Closing marks the wrapper closed before calling `to_mesh_clear`; a second close therefore
-    /// returns `Ok(())` without touching Python. A wrong-owner access is rejected before any
-    /// Python operation.
+    /// returns `Ok(())` without touching Python. A `to_mesh_clear` error is terminal and is not
+    /// retried by a later close or by [`Drop`]. If the document epoch has changed, the stale
+    /// temporary is abandoned without touching a potentially pointer-reused Blender object. For
+    /// a live handle, a wrong-owner access is rejected before any Python operation. Blender's native
+    /// `Object.to_mesh_clear()` API has a void return, so the error path is only directly
+    /// injectable through the fake Python objects used by host tests; live Blender coverage
+    /// exercises unsupported-object `to_mesh` failures and recovery instead.
     pub fn close(&mut self, access: SessionAccess<'_, '_>) -> Result<()> {
+        if self.cleanup_attempted {
+            return Ok(());
+        }
         self.ensure_owner(access)?;
-        let mesh = self.mesh.take();
-        let Some(evaluated_object) = self.evaluated_object.take() else {
-            drop(mesh);
+        self.ensure_document_current()?;
+        self.clear_once(access.raw_python())
+    }
+
+    /// Attempts the owner-side clear at most once.
+    fn clear_once(&mut self, py: Python<'_>) -> Result<()> {
+        // Consume both handles before entering Python. If `to_mesh_clear` panics or reports an
+        // error after freeing the Blender temporary, Drop must not attempt a second clear.
+        let Some(CleanupParts {
+            evaluated_object,
+            mesh,
+            reservation,
+        }) = self.take_cleanup_parts()
+        else {
             return Ok(());
         };
 
         // Keep the returned mesh alive while Blender performs its owner-side clear.
         let result = evaluated_object
-            .to_mesh_clear(access.raw_python())
+            .to_mesh_clear(py)
             .map(|_| ())
             .map_err(Into::into);
+        match result {
+            Ok(()) => {
+                if let Some(reservation) = reservation {
+                    reservation.release();
+                }
+            }
+            Err(_) => {
+                if let Some(reservation) = reservation {
+                    reservation.poison();
+                }
+            }
+        }
         drop(mesh);
+        result
+    }
+
+    /// Consumes cleanup handles and reservation exactly once, preserving the returned mesh until
+    /// the clear call finishes. An absent evaluated object still consumes and drops any cached
+    /// mesh handle and releases its reservation.
+    fn take_cleanup_parts(&mut self) -> Option<CleanupParts> {
+        if self.cleanup_attempted {
+            return None;
+        }
+        self.cleanup_attempted = true;
+        let mesh = self.mesh.take();
+        let reservation = self.reservation.take();
+        match self.evaluated_object.take() {
+            Some(evaluated_object) => Some(CleanupParts {
+                evaluated_object,
+                mesh,
+                reservation,
+            }),
+            None => {
+                drop(mesh);
+                if let Some(reservation) = reservation {
+                    reservation.release();
+                }
+                None
+            }
+        }
+    }
+
+    /// Abandons cleanup without entering Python, poisoning the slot for the current document.
+    fn abandon_cleanup(&mut self) {
+        if self.cleanup_attempted {
+            return;
+        }
+        self.cleanup_attempted = true;
+        if let Some(reservation) = self.reservation.take() {
+            reservation.poison();
+        }
+    }
+
+    fn check_document_current(&self) -> Result<()> {
+        let Some(reservation) = self.reservation.as_ref() else {
+            return Ok(());
+        };
+        let expected_epoch = reservation.key.document_epoch;
+        let actual_epoch = match crate::runtime::current_document_epoch() {
+            Ok(actual_epoch) => actual_epoch,
+            Err(BlError::StaleDocument { actual_epoch, .. }) => {
+                return Err(BlError::StaleDocument {
+                    expected_epoch,
+                    actual_epoch,
+                });
+            }
+            Err(error) => return Err(error),
+        };
+        if actual_epoch != expected_epoch {
+            return Err(BlError::StaleDocument {
+                expected_epoch,
+                actual_epoch: Some(actual_epoch),
+            });
+        }
+        if !reservation.is_active() {
+            return Err(BlError::ValueError(
+                "evaluated mesh owner was invalidated; cleanup is unavailable".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn ensure_document_current(&mut self) -> Result<()> {
+        let result = self.check_document_current();
+        if result.is_err() {
+            self.abandon_cleanup();
+        }
         result
     }
 
     fn open_mesh<'mesh>(&'mesh self, access: SessionAccess<'_, '_>) -> Result<&'mesh Mesh> {
         self.ensure_owner(access)?;
+        if self.cleanup_attempted {
+            return Err(BlError::ResourceClosed {
+                resource: "EvaluatedMesh",
+            });
+        }
+        self.check_document_current()?;
         match (self.evaluated_object.as_ref(), self.mesh.as_ref()) {
             (Some(_), Some(mesh)) => Ok(mesh),
             _ => Err(BlError::ResourceClosed {
@@ -150,6 +477,12 @@ impl EvaluatedMesh {
     }
 }
 
+struct CleanupParts {
+    evaluated_object: Object,
+    mesh: Option<Mesh>,
+    reservation: Option<EvaluatedMeshReservation>,
+}
+
 impl Drop for EvaluatedMesh {
     fn drop(&mut self) {
         // Include owner checks, cleanup, and diagnostics in one unwind boundary: even a panicking
@@ -157,6 +490,7 @@ impl Drop for EvaluatedMesh {
         let _ = catch_unwind(AssertUnwindSafe(|| {
             let current = thread::current().id();
             if current != self.owner_thread {
+                self.abandon_cleanup();
                 tracing::warn!(
                     resource = "evaluated_mesh",
                     operation = "drop",
@@ -167,29 +501,56 @@ impl Drop for EvaluatedMesh {
                 return;
             }
 
-            let mesh = self.mesh.take();
-            let Some(evaluated_object) = self.evaluated_object.take() else {
-                drop(mesh);
+            // A document load clears the reservation cache. Do not call through an old Python
+            // wrapper after that point: Blender may have reused its RNA pointer for a new object,
+            // and the old wrapper could otherwise clear the new object's temporary slot.
+            if self.ensure_document_current().is_err() {
+                return;
+            }
+
+            // Consume both handles before entering Python. A failed clear is not retried by this
+            // destructor because Blender may have freed the temporary before reporting the error.
+            let Some(CleanupParts {
+                evaluated_object,
+                mesh,
+                reservation,
+            }) = self.take_cleanup_parts()
+            else {
                 return;
             };
 
             match Python::try_attach(|py| evaluated_object.to_mesh_clear(py).map(|_| ())) {
-                Some(Ok(())) => tracing::debug!(
-                    resource = "evaluated_mesh",
-                    operation = "drop",
-                    "evaluated mesh cleared during Drop"
-                ),
-                Some(Err(error)) => tracing::warn!(
-                    resource = "evaluated_mesh",
-                    operation = "drop",
-                    error = %error,
-                    "evaluated mesh cleanup failed during Drop"
-                ),
-                None => tracing::warn!(
-                    resource = "evaluated_mesh",
-                    operation = "drop",
-                    "Python was unavailable; evaluated mesh cleanup was skipped"
-                ),
+                Some(Ok(())) => {
+                    if let Some(reservation) = reservation {
+                        reservation.release();
+                    }
+                    tracing::debug!(
+                        resource = "evaluated_mesh",
+                        operation = "drop",
+                        "evaluated mesh cleared during Drop"
+                    );
+                }
+                Some(Err(error)) => {
+                    if let Some(reservation) = reservation {
+                        reservation.poison();
+                    }
+                    tracing::warn!(
+                        resource = "evaluated_mesh",
+                        operation = "drop",
+                        error = %error,
+                        "evaluated mesh cleanup failed during Drop"
+                    );
+                }
+                None => {
+                    if let Some(reservation) = reservation {
+                        reservation.poison();
+                    }
+                    tracing::warn!(
+                        resource = "evaluated_mesh",
+                        operation = "drop",
+                        "Python was unavailable; evaluated mesh cleanup was skipped"
+                    );
+                }
             }
             drop(mesh);
         }));
@@ -203,11 +564,11 @@ fn foreach_get_i32<'py>(
     attr: &str,
     len: usize,
 ) -> Result<Vec<i32>> {
-    let buf = py
-        .import("array")?
-        .call_method1(intern!(py, "array"), ("i", vec![0i32; len]))?;
+    // Byte-buffer plumbing, for the reason documented on `new_zeroed_i32_array`: a Python list of
+    // `len` integers costs one object per element on the way in and one on the way out.
+    let buf = crate::utils::pyx::new_zeroed_i32_array(py, len)?;
     collection.call_method1(intern!(py, "foreach_get"), (attr, &buf))?;
-    Ok(buf.extract::<Vec<i32>>()?)
+    crate::utils::pyx::array_to_i32_vec(&buf)
 }
 
 fn checked_flat_len(rows: usize, components: usize, what: &str) -> Result<usize> {
@@ -215,38 +576,99 @@ fn checked_flat_len(rows: usize, components: usize, what: &str) -> Result<usize>
         .ok_or_else(|| BlError::ValueError(format!("{what} value count overflows usize")))
 }
 
-fn checked_triangle_index(index: i32, triangle: usize, corner: usize) -> Result<u32> {
-    u32::try_from(index).map_err(|_| {
+fn ensure_exact_buffer_len(actual: usize, expected: usize, what: &str) -> Result<()> {
+    if actual != expected {
+        return Err(BlError::ValueError(format!(
+            "{what} buffer has {actual} value(s); expected exactly {expected}"
+        )));
+    }
+    Ok(())
+}
+
+fn checked_triangle_index(
+    index: i32,
+    triangle: usize,
+    corner: usize,
+    vertex_count: usize,
+) -> Result<u32> {
+    let index = u32::try_from(index).map_err(|_| {
         BlError::ValueError(format!(
             "triangle {triangle} has invalid vertex index {index} at corner {corner}"
         ))
-    })
+    })?;
+    if !usize::try_from(index).is_ok_and(|index| index < vertex_count) {
+        return Err(BlError::ValueError(format!(
+            "triangle {triangle} has out-of-range vertex index {index} at corner {corner} (mesh has {vertex_count} vertices)"
+        )));
+    }
+    Ok(index)
+}
+
+fn checked_polygon_index(
+    index: i64,
+    polygon: usize,
+    corner: usize,
+    vertex_count: usize,
+) -> Result<u32> {
+    let index = u32::try_from(index).map_err(|_| {
+        BlError::ValueError(format!(
+            "polygon {polygon} has invalid vertex index {index} at corner {corner}"
+        ))
+    })?;
+    if !usize::try_from(index).is_ok_and(|index| index < vertex_count) {
+        return Err(BlError::ValueError(format!(
+            "polygon {polygon} has out-of-range vertex index {index} at corner {corner} (mesh has {vertex_count} vertices)"
+        )));
+    }
+    Ok(index)
+}
+
+fn read_vec3(
+    collection: &Bound<'_, PyAny>,
+    py: Python<'_>,
+    attr: &str,
+    rows: usize,
+    what: &str,
+) -> Result<Vec<[f32; 3]>> {
+    let expected = checked_flat_len(rows, 3, what)?;
+    let flat = foreach_get_f32(collection, py, Some(attr), expected)?;
+    ensure_exact_buffer_len(flat.len(), expected, what)?;
+    Ok(flat.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect())
+}
+
+fn read_triangle_indices(
+    collection: &Bound<'_, PyAny>,
+    py: Python<'_>,
+    triangles: usize,
+    vertex_count: usize,
+) -> Result<Vec<[u32; 3]>> {
+    let expected = checked_flat_len(triangles, 3, "triangle")?;
+    let flat = foreach_get_i32(collection, py, "vertices", expected)?;
+    ensure_exact_buffer_len(flat.len(), expected, "triangle")?;
+    flat.chunks_exact(3)
+        .enumerate()
+        .map(|(triangle, corners)| {
+            let mut indices = [0_u32; 3];
+            for (corner, &index) in corners.iter().enumerate() {
+                indices[corner] = checked_triangle_index(index, triangle, corner, vertex_count)?;
+            }
+            Ok(indices)
+        })
+        .collect()
 }
 
 fn mesh_positions(mesh: &Mesh, access: SessionAccess<'_, '_>) -> Result<Vec<[f32; 3]>> {
     let py = access.raw_python();
     let vertices = mesh.bind(py).getattr(intern!(py, "vertices"))?;
     let n = vertices.len()?;
-    let flat = foreach_get_f32(
-        &vertices,
-        py,
-        Some("co"),
-        checked_flat_len(n, 3, "mesh position")?,
-    )?;
-    Ok(flat.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect())
+    read_vec3(&vertices, py, "co", n, "mesh position")
 }
 
 fn mesh_normals(mesh: &Mesh, access: SessionAccess<'_, '_>) -> Result<Vec<[f32; 3]>> {
     let py = access.raw_python();
     let vertices = mesh.bind(py).getattr(intern!(py, "vertices"))?;
     let n = vertices.len()?;
-    let flat = foreach_get_f32(
-        &vertices,
-        py,
-        Some("normal"),
-        checked_flat_len(n, 3, "mesh normal")?,
-    )?;
-    Ok(flat.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect())
+    read_vec3(&vertices, py, "normal", n, "mesh normal")
 }
 
 fn mesh_triangles(mesh: &Mesh, access: SessionAccess<'_, '_>) -> Result<Vec<[u32; 3]>> {
@@ -256,28 +678,246 @@ fn mesh_triangles(mesh: &Mesh, access: SessionAccess<'_, '_>) -> Result<Vec<[u32
     bound.call_method0(intern!(py, "calc_loop_triangles"))?;
     let tris = bound.getattr(intern!(py, "loop_triangles"))?;
     let n = tris.len()?;
-    let flat = foreach_get_i32(&tris, py, "vertices", checked_flat_len(n, 3, "triangle")?)?;
-    flat.chunks_exact(3)
-        .enumerate()
-        .map(|(triangle, c)| {
-            let mut indices = [0_u32; 3];
-            for (corner, &index) in c.iter().enumerate() {
-                indices[corner] = checked_triangle_index(index, triangle, corner)?;
-            }
-            Ok(indices)
-        })
-        .collect()
+    let vertex_count = bound.getattr(intern!(py, "vertices"))?.len()?;
+    read_triangle_indices(&tris, py, n, vertex_count)
+}
+
+fn read_polygon_indices(
+    polygons: &Bound<'_, PyAny>,
+    py: Python<'_>,
+    vertex_count: usize,
+) -> Result<Vec<Vec<u32>>> {
+    let mut faces = Vec::new();
+    for (polygon_index, polygon) in polygons.try_iter()?.enumerate() {
+        let raw_indices: Vec<i64> = polygon?.getattr(intern!(py, "vertices"))?.extract()?;
+        let indices = raw_indices
+            .into_iter()
+            .enumerate()
+            .map(|(corner, index)| {
+                checked_polygon_index(index, polygon_index, corner, vertex_count)
+            })
+            .collect::<Result<Vec<_>>>()?;
+        faces.push(indices);
+    }
+    Ok(faces)
+}
+
+/// Measurement seam for `BLR-PERF-02`.
+///
+/// Compiled only under `--cfg blr_perf_probe`. The bulk candidate lives beside the production
+/// reader so a comparison measures two real implementations of the same contract, and so adopting
+/// it is a one-call change rather than a rewrite.
+#[cfg(blr_perf_probe)]
+#[doc(hidden)]
+pub mod perf_probe {
+    use super::{
+        checked_polygon_index, ensure_exact_buffer_len, foreach_get_i32, mesh_polygon_indices,
+        BlError, Mesh, Result, SessionAccess,
+    };
+    use blr_sys::PyObjectBase;
+    use pyo3::prelude::*;
+    use pyo3::{intern, Bound};
+
+    /// The production per-polygon reader, reached through its real entry point.
+    pub fn production_polygon_indices(
+        mesh: &Mesh,
+        access: SessionAccess<'_, '_>,
+    ) -> Result<Vec<Vec<u32>>> {
+        mesh_polygon_indices(mesh, access)
+    }
+
+    /// Candidate: three bulk `foreach_get` reads and a Rust-side split, instead of two Python
+    /// round trips per polygon.
+    ///
+    /// Blender 5.2 exposes `MeshPolygon.loop_start`, `MeshPolygon.loop_total`, and
+    /// `MeshLoop.vertex_index` (pinned RNA dump), so the corner span of every polygon is derivable
+    /// without touching the polygon objects. Face order, winding, and per-face lengths come from
+    /// the same fields the per-polygon path reads, and every span is bounds-checked against the
+    /// loop buffer before use.
+    pub fn bulk_polygon_indices(
+        mesh: &Mesh,
+        access: SessionAccess<'_, '_>,
+    ) -> Result<Vec<Vec<u32>>> {
+        let py = access.raw_python();
+        let bound = mesh.bind(py);
+        let vertex_count = bound.getattr(intern!(py, "vertices"))?.len()?;
+        read_polygon_indices_bulk(&bound, py, vertex_count)
+    }
+
+    fn read_polygon_indices_bulk(
+        mesh: &Bound<'_, PyAny>,
+        py: Python<'_>,
+        vertex_count: usize,
+    ) -> Result<Vec<Vec<u32>>> {
+        let polygons = mesh.getattr(intern!(py, "polygons"))?;
+        let loops = mesh.getattr(intern!(py, "loops"))?;
+        let polygon_count = polygons.len()?;
+        let loop_count = loops.len()?;
+
+        let starts = foreach_get_i32(&polygons, py, "loop_start", polygon_count)?;
+        ensure_exact_buffer_len(starts.len(), polygon_count, "polygon loop start")?;
+        let totals = foreach_get_i32(&polygons, py, "loop_total", polygon_count)?;
+        ensure_exact_buffer_len(totals.len(), polygon_count, "polygon loop total")?;
+        let corners = foreach_get_i32(&loops, py, "vertex_index", loop_count)?;
+        ensure_exact_buffer_len(corners.len(), loop_count, "mesh loop vertex index")?;
+
+        let mut faces = Vec::with_capacity(polygon_count);
+        for (polygon, (&start, &total)) in starts.iter().zip(totals.iter()).enumerate() {
+            let span = span_of(start, total, polygon)?;
+            let slice = corners.get(span.clone()).ok_or_else(|| {
+                BlError::ValueError(format!(
+                    "polygon {polygon} spans loops {}..{} but the mesh has {loop_count} loop(s)",
+                    span.start, span.end
+                ))
+            })?;
+            faces.push(
+                slice
+                    .iter()
+                    .enumerate()
+                    .map(|(corner, &index)| {
+                        checked_polygon_index(i64::from(index), polygon, corner, vertex_count)
+                    })
+                    .collect::<Result<Vec<_>>>()?,
+            );
+        }
+        Ok(faces)
+    }
+
+    /// Candidate buffer plumbing: allocate the `array.array` from a zeroed byte buffer and read it
+    /// back with `tobytes`, instead of building a Python list of `len` integers and extracting the
+    /// result element by element.
+    ///
+    /// `array.array` stores machine-native `i` values, so `from_ne_bytes` reproduces exactly what
+    /// `extract::<Vec<i32>>()` produced; the length check below keeps a short or long buffer from
+    /// silently becoming a shorter vector.
+    fn foreach_get_i32_bytes(
+        collection: &Bound<'_, PyAny>,
+        py: Python<'_>,
+        attr: &str,
+        len: usize,
+    ) -> Result<Vec<i32>> {
+        let width = std::mem::size_of::<i32>();
+        let bytes = len.checked_mul(width).ok_or_else(|| {
+            BlError::ValueError(format!("{attr} buffer byte length overflows usize"))
+        })?;
+        let zeroed = pyo3::types::PyBytes::new(py, &vec![0_u8; bytes]);
+        let buf = py
+            .import(intern!(py, "array"))?
+            .call_method1(intern!(py, "array"), ("i", zeroed))?;
+        collection.call_method1(intern!(py, "foreach_get"), (attr, &buf))?;
+        let raw: Vec<u8> = buf.call_method0(intern!(py, "tobytes"))?.extract()?;
+        Ok(raw
+            .chunks_exact(width)
+            .map(|chunk| i32::from_ne_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
+            .collect())
+    }
+
+    /// The bulk reader driven by the byte-buffer plumbing above.
+    pub fn bulk_polygon_indices_bytes(
+        mesh: &Mesh,
+        access: SessionAccess<'_, '_>,
+    ) -> Result<Vec<Vec<u32>>> {
+        let py = access.raw_python();
+        let bound = mesh.bind(py);
+        let vertex_count = bound.getattr(intern!(py, "vertices"))?.len()?;
+        let polygons = bound.getattr(intern!(py, "polygons"))?;
+        let loops = bound.getattr(intern!(py, "loops"))?;
+        let polygon_count = polygons.len()?;
+        let loop_count = loops.len()?;
+
+        let starts = foreach_get_i32_bytes(&polygons, py, "loop_start", polygon_count)?;
+        ensure_exact_buffer_len(starts.len(), polygon_count, "polygon loop start")?;
+        let totals = foreach_get_i32_bytes(&polygons, py, "loop_total", polygon_count)?;
+        ensure_exact_buffer_len(totals.len(), polygon_count, "polygon loop total")?;
+        let corners = foreach_get_i32_bytes(&loops, py, "vertex_index", loop_count)?;
+        ensure_exact_buffer_len(corners.len(), loop_count, "mesh loop vertex index")?;
+
+        split_polygon_corners(&starts, &totals, &corners, vertex_count)
+    }
+
+    fn split_polygon_corners(
+        starts: &[i32],
+        totals: &[i32],
+        corners: &[i32],
+        vertex_count: usize,
+    ) -> Result<Vec<Vec<u32>>> {
+        let loop_count = corners.len();
+        let mut faces = Vec::with_capacity(starts.len());
+        for (polygon, (&start, &total)) in starts.iter().zip(totals.iter()).enumerate() {
+            let span = span_of(start, total, polygon)?;
+            let slice = corners.get(span.clone()).ok_or_else(|| {
+                BlError::ValueError(format!(
+                    "polygon {polygon} spans loops {}..{} but the mesh has {loop_count} loop(s)",
+                    span.start, span.end
+                ))
+            })?;
+            faces.push(
+                slice
+                    .iter()
+                    .enumerate()
+                    .map(|(corner, &index)| {
+                        checked_polygon_index(i64::from(index), polygon, corner, vertex_count)
+                    })
+                    .collect::<Result<Vec<_>>>()?,
+            );
+        }
+        Ok(faces)
+    }
+
+    /// `BLR-PERF-01`: the production position reader, reached through its real entry point.
+    pub fn production_positions(
+        mesh: &Mesh,
+        access: SessionAccess<'_, '_>,
+    ) -> Result<Vec<[f32; 3]>> {
+        super::mesh_positions(mesh, access)
+    }
+
+    /// The list-buffer plumbing production used before the 2026-09-03 baseline replaced it.
+    ///
+    /// Retained so the comparison stays runnable and a future regression back to per-element
+    /// Python objects can be measured against the shape it would restore.
+    pub fn prior_list_buffer_positions(
+        mesh: &Mesh,
+        access: SessionAccess<'_, '_>,
+    ) -> Result<Vec<[f32; 3]>> {
+        let py = access.raw_python();
+        let vertices = mesh.bind(py).getattr(intern!(py, "vertices"))?;
+        let rows = vertices.len()?;
+        let expected = rows.checked_mul(3).ok_or_else(|| {
+            BlError::ValueError("mesh position value count overflows usize".to_owned())
+        })?;
+        let buf = py
+            .import(intern!(py, "array"))?
+            .call_method1(intern!(py, "array"), ("f", vec![0.0_f32; expected]))?;
+        vertices.call_method1(intern!(py, "foreach_get"), ("co", &buf))?;
+        let flat = buf.extract::<Vec<f32>>()?;
+        ensure_exact_buffer_len(flat.len(), expected, "mesh position")?;
+        Ok(flat
+            .chunks_exact(3)
+            .map(|chunk| [chunk[0], chunk[1], chunk[2]])
+            .collect())
+    }
+
+    fn span_of(start: i32, total: i32, polygon: usize) -> Result<std::ops::Range<usize>> {
+        let start = usize::try_from(start).map_err(|_| {
+            BlError::ValueError(format!("polygon {polygon} has invalid loop start {start}"))
+        })?;
+        let total = usize::try_from(total).map_err(|_| {
+            BlError::ValueError(format!("polygon {polygon} has invalid loop total {total}"))
+        })?;
+        let end = start.checked_add(total).ok_or_else(|| {
+            BlError::ValueError(format!("polygon {polygon} loop span overflows usize"))
+        })?;
+        Ok(start..end)
+    }
 }
 
 fn mesh_polygon_indices(mesh: &Mesh, access: SessionAccess<'_, '_>) -> Result<Vec<Vec<u32>>> {
     let py = access.raw_python();
-    let polygons = mesh.bind(py).getattr(intern!(py, "polygons"))?;
-    let mut faces = Vec::new();
-    for polygon in polygons.try_iter()? {
-        let indices: Vec<u32> = polygon?.getattr(intern!(py, "vertices"))?.extract()?;
-        faces.push(indices);
-    }
-    Ok(faces)
+    let bound = mesh.bind(py);
+    let polygons = bound.getattr(intern!(py, "polygons"))?;
+    let vertex_count = bound.getattr(intern!(py, "vertices"))?.len()?;
+    read_polygon_indices(&polygons, py, vertex_count)
 }
 
 /// Session-gated geometry reads for generated [`Mesh`] values and [`EvaluatedMesh`] temporaries.
@@ -335,6 +975,59 @@ impl MeshGeometryExt for EvaluatedMesh {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::ffi::CString;
+
+    fn fake_collection<'py>(py: Python<'py>, values: &[f32]) -> Bound<'py, PyAny> {
+        let globals = pyo3::types::PyDict::new(py);
+        py.run(
+            CString::new(concat!(
+                "class FakeCollection:\n",
+                "    def __init__(self, values): self.values = values\n",
+                "    def foreach_get(self, _attr, out):\n",
+                "        del out[:]\n",
+                "        out.extend(self.values)\n",
+            ))
+            .expect("fake collection source has no interior NUL")
+            .as_c_str(),
+            Some(&globals),
+            None,
+        )
+        .expect("define fake collection");
+        globals
+            .get_item("FakeCollection")
+            .expect("FakeCollection lookup")
+            .expect("FakeCollection defined")
+            .call1((values.to_vec(),))
+            .expect("construct fake collection")
+            .unbind()
+            .into_bound(py)
+    }
+
+    fn fake_integer_collection<'py>(py: Python<'py>, values: &[i32]) -> Bound<'py, PyAny> {
+        let globals = pyo3::types::PyDict::new(py);
+        py.run(
+            CString::new(concat!(
+                "class FakeCollection:\n",
+                "    def __init__(self, values): self.values = values\n",
+                "    def foreach_get(self, _attr, out):\n",
+                "        del out[:]\n",
+                "        out.extend(self.values)\n",
+            ))
+            .expect("fake integer collection source has no interior NUL")
+            .as_c_str(),
+            Some(&globals),
+            None,
+        )
+        .expect("define fake integer collection");
+        globals
+            .get_item("FakeCollection")
+            .expect("FakeCollection lookup")
+            .expect("FakeCollection defined")
+            .call1((values.to_vec(),))
+            .expect("construct fake integer collection")
+            .unbind()
+            .into_bound(py)
+    }
 
     #[test]
     fn geometry_lengths_are_checked_before_bulk_reads() {
@@ -344,10 +1037,100 @@ mod tests {
 
     #[test]
     fn triangle_indices_reject_negative_values() {
-        assert!(checked_triangle_index(-1, 0, 0).is_err());
-        assert_eq!(
-            checked_triangle_index(i32::MAX, 0, 0).unwrap(),
-            i32::MAX as u32
+        assert!(checked_triangle_index(-1, 0, 0, 8).is_err());
+        assert_eq!(checked_triangle_index(7, 0, 0, 8).unwrap(), 7);
+    }
+
+    #[test]
+    fn malformed_float_buffers_are_rejected_before_chunking() {
+        Python::initialize();
+        Python::attach(|py| {
+            let collection = fake_collection(py, &[1.0, 2.0, 3.0, 4.0]);
+            let result = read_vec3(&collection, py, "co", 2, "mesh position");
+            assert!(matches!(result, Err(BlError::ValueError(_))));
+        });
+    }
+
+    #[test]
+    fn malformed_triangle_buffers_and_indices_are_rejected() {
+        Python::initialize();
+        Python::attach(|py| {
+            let short = fake_integer_collection(py, &[0, 1]);
+            assert!(matches!(
+                read_triangle_indices(&short, py, 1, 2),
+                Err(BlError::ValueError(_))
+            ));
+
+            let out_of_range = fake_integer_collection(py, &[0, 1, 2]);
+            assert!(matches!(
+                read_triangle_indices(&out_of_range, py, 1, 2),
+                Err(BlError::ValueError(_))
+            ));
+        });
+    }
+
+    #[test]
+    fn malformed_polygon_indices_are_rejected() {
+        Python::initialize();
+        Python::attach(|py| {
+            let globals = pyo3::types::PyDict::new(py);
+            py.run(
+                CString::new(concat!(
+                    "class FakePolygon:\n",
+                    "    def __init__(self, vertices): self.vertices = vertices\n",
+                    "polygons = [FakePolygon([0, 2])]\n",
+                ))
+                .expect("fake polygon source has no interior NUL")
+                .as_c_str(),
+                Some(&globals),
+                None,
+            )
+            .expect("define fake polygon");
+            let polygons = globals
+                .get_item("polygons")
+                .expect("polygons lookup")
+                .expect("polygons defined");
+            assert!(matches!(
+                read_polygon_indices(&polygons, py, 2),
+                Err(BlError::ValueError(_))
+            ));
+        });
+    }
+
+    #[test]
+    fn graph_mutation_invalidates_every_evaluated_slot() {
+        let epoch = 0x5e09_0000_0000_0003;
+        let first = EvaluatedMeshReservation::reserve(epoch, 0x5e09, usize::MAX - 0x5e09_0003)
+            .expect("first reservation");
+        let second = EvaluatedMeshReservation::reserve(epoch, 0x5e0a, usize::MAX - 0x5e09_0003 - 1)
+            .expect("second reservation");
+
+        invalidate_all_evaluated_mesh_slots();
+        assert!(
+            !first.is_active(),
+            "graph mutation must poison the first slot"
         );
+        assert!(!second.is_active(), "graph mutation must poison every slot");
+        drop(first);
+        drop(second);
+    }
+
+    #[test]
+    fn poisoned_reservation_lock_is_recovered() {
+        let poisoned = std::panic::catch_unwind(|| {
+            let _guard = evaluated_mesh_slots()
+                .lock()
+                .expect("reservation lock is healthy");
+            panic!("poison the reservation lock");
+        });
+        assert!(poisoned.is_err());
+
+        let reservation = EvaluatedMeshReservation::reserve(
+            0x5e09_0000_0000_0002,
+            0x5e09,
+            usize::MAX - 0x5e09_0002,
+        )
+        .expect("poisoned reservation lock must recover");
+        reservation.release();
     }
 }

@@ -31,11 +31,7 @@ use std::{env, error::Error, path::PathBuf, process::Command};
 fn main() -> Result<(), Box<dyn Error>> {
     let check = env::args().skip(1).any(|a| a == "--check");
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let dump = root.join("schema/rna_5_2.json");
-    let provider = root.join("tools/build_schema_ir.py");
-    let ir_out = env::temp_dir().join(format!("blr_sys_schema_ir_{}.json", std::process::id()));
-    let generated = root.join("generated/blr.rs");
-    let report = root.join("generated/blr.report.json");
+    let temp = provenance::SecureTempDir::new("blr_sys_generate");
 
     // Fail-closed provenance: the committed manifest is the canonical generator
     // identity; resolving the generator below asserts the pinned revision + clean
@@ -44,20 +40,31 @@ fn main() -> Result<(), Box<dyn Error>> {
     // manifest — regenerating after an intentional input change is this example's
     // job — but the drift gate will fail until the manifest is updated to match.
     let provenance = provenance::load(&root);
+    if check {
+        provenance.assert_inputs_fresh();
+    }
+    provenance.assert_output_bound();
+    let dump = &provenance.schema_path;
+    let provider = &provenance.provider_path;
+    let ir_out = temp.create_file("schema_ir.json");
+    let generated = &provenance.output_path;
+    let report = temp.path("report.json");
 
     // Step 1 — RNA -> generic SchemaIr envelope (always runs; deterministic transform).
     let status = Command::new(
         std::env::var_os("PYO3_PYTHON").unwrap_or_else(|| std::ffi::OsString::from("python3")),
     )
-    .arg(&provider)
-    .arg(&dump)
-    .arg(&ir_out)
+    .env_remove("BLR_SCHEMA_IR_ALLOW_ABSENT_USED_TYPES")
+    .arg(provider)
+    .arg(dump)
+    .arg(ir_out.path())
     .status()?;
     if !status.success() {
-        let _ = std::fs::remove_file(&ir_out);
         return Err("RNA -> SchemaIr provider (tools/build_schema_ir.py) failed".into());
     }
-    eprintln!("[1/2] SchemaIr ready -> {}", ir_out.display());
+    ir_out.assert_path_identity();
+    provenance.assert_ir_bound(ir_out.path());
+    eprintln!("[1/2] SchemaIr ready -> {}", ir_out.path().display());
 
     // Step 2 — generic SchemaIr -> Rust via the pyo3_bindgen `--ir` seam.
     //
@@ -65,10 +72,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     // output path as the existing-file comparison target (it diffs, it does not
     // write), and `--check` requires that target to be set.
     let mut cmd = provenance.generator_command();
+    cmd.env("CARGO_TARGET_DIR", temp.path("generator-target"));
     cmd.arg("--ir")
-        .arg(&ir_out)
+        .arg(ir_out.path())
         .arg("-o")
-        .arg(&generated)
+        .arg(generated)
         .arg("--report")
         .arg(&report)
         // blr's RNA-shaped IR declares its enum lowering per enum in the IR document
@@ -82,12 +90,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         // through the `*Methods` traits). It MUST also be set in the drift-test
         // mirror (tests/generated_drift.rs) so `--check` regenerates byte-identical
         // output, and it is recorded in generated/provenance.json `flags`.
-        .arg("--no-inherent-forwarders");
+        .args(provenance.emit_flags());
     if check {
         cmd.arg("--check");
     }
     let status = cmd.status();
-    let _ = std::fs::remove_file(&ir_out);
     match status {
         Ok(s) if s.success() => {
             if check {
@@ -110,7 +117,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         result => Err(format!(
             "[2/2] pyo3_bindgen `--ir` emit failed (result: {result:?}). \
              The generic SchemaIr was at {}.",
-            ir_out.display()
+            ir_out.path().display()
         )
         .into()),
     }

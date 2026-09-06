@@ -1,0 +1,96 @@
+//! Measurement seams for the performance program (`BLR-PERF-*`).
+//!
+//! This module is compiled only under `--cfg blr_perf_probe`. Without that flag the crate, the
+//! published package, and every repository gate are unchanged, so an ordinary `cargo test`,
+//! `cargo clippy`, `cargo package`, or live Blender run cannot execute a measurement by accident.
+//!
+//! The probes call the real production seams.
+
+/// Reads `VmRSS` and `VmHWM` in kibibytes from `/proc/self/status`.
+///
+/// A missing field is `None` rather than zero: the protocol treats absent evidence as unavailable,
+/// never as a measurement of zero.
+#[must_use]
+pub fn rss_hwm_kb() -> Option<(u64, u64)> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    let mut rss = None;
+    let mut hwm = None;
+    for line in status.lines() {
+        let (key, rest) = line.split_once(':')?;
+        match key {
+            "VmRSS" => rss = rest.split_whitespace().next()?.parse().ok(),
+            "VmHWM" => hwm = rest.split_whitespace().next()?.parse().ok(),
+            _ => {}
+        }
+    }
+    Some((rss?, hwm?))
+}
+
+/// `BLR-PERF-07` — requested-versus-available library name validation.
+pub mod perf07 {
+    /// The production search, reached through its real crate-internal seam.
+    #[must_use]
+    pub fn baseline<'a>(requested: &[&'a str], available: &[String]) -> Vec<&'a str> {
+        crate::library::missing_requested_names(requested, available)
+    }
+
+    /// The nested scan production used before the 2026-09-03 baseline replaced it.
+    ///
+    /// Retained so the comparison stays runnable: a future change that reintroduces quadratic
+    /// membership testing can be measured against the shape it would restore, and the probe's
+    /// equivalence assertion keeps both implementations answering identically.
+    #[must_use]
+    pub fn prior_nested_scan<'a>(requested: &[&'a str], available: &[String]) -> Vec<&'a str> {
+        requested
+            .iter()
+            .copied()
+            .filter(|name| !available.iter().any(|candidate| candidate == name))
+            .collect()
+    }
+}
+
+/// `BLR-PERF-01` — bulk vertex-buffer read-back plumbing and the bulk write path.
+pub mod perf01 {
+    pub use crate::types::image::perf_probe::{prior_list_write_pixels, production_write_pixels};
+    pub use crate::types::objects::mesh_geometry::perf_probe::{
+        prior_list_buffer_positions, production_positions,
+    };
+}
+
+/// `BLR-PERF-02` — polygon (ngon) index readback.
+pub mod perf02 {
+    pub use crate::types::objects::mesh_geometry::perf_probe::{
+        bulk_polygon_indices, bulk_polygon_indices_bytes, production_polygon_indices,
+    };
+}
+
+/// `BLR-PERF-04` — receiver isolation and context restoration.
+pub mod perf04 {
+    pub use crate::types::objects::object::context_perf_probe::isolate_and_restore;
+}
+
+/// `BLR-PERF-05` — dynamic operator resolution against the operator body.
+pub mod perf05 {
+    pub use crate::bpy::perf_probe::{full_call, resolve_only};
+}
+
+/// `BLR-PERF-06` — node-item generation map, its mutex, and its dead-entry sweep.
+pub mod perf06 {
+    pub use crate::types::nodes::items::perf_probe::{
+        acquire, clear, generation_of, invalidate_node, map_len, ProbeHandle,
+    };
+
+    /// Acquires a cell and retains it, so the map entry stays live for the rest of the cell.
+    #[must_use]
+    pub fn acquire_held(epoch: u64, uid: i64, pointer: u64, attribute: usize) -> ProbeHandle {
+        acquire(epoch, uid, pointer, attribute)
+    }
+
+    /// Acquires a cell, reads its generation, and drops it immediately, leaving a dead entry
+    /// behind. This is the shape a short-lived key has in production.
+    #[must_use]
+    pub fn acquire_transient(epoch: u64, uid: i64, pointer: u64, attribute: usize) -> u64 {
+        let handle = acquire(epoch, uid, pointer, attribute);
+        generation_of(&handle)
+    }
+}

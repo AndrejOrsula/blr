@@ -9,7 +9,7 @@
 mod tests {
     use blr::blr_sys::bpy::types::GeometryNodeSetPosition;
     use blr::prelude::*;
-    use blr::types::{NodeGroupInput, NodeGroupOutput, SocketItemType};
+    use blr::types::{GeometryNodeRepeatOutput, NodeGroupInput, NodeGroupOutput, SocketItemType};
     use blr::{GeometryNodeTree, Object};
     use pyo3::prelude::*;
 
@@ -100,6 +100,15 @@ mod tests {
             let access = session.access(py)?;
             let tree = GeometryNodeTree::new(access, "StaleRepeatKeys")?;
             let (_, repeat_out) = tree.add_repeat_zone(access)?;
+
+            let cross_wrapper =
+                repeat_out.add_repeat_item(access, SocketItemType::Float, "cross")?;
+            let repeat_name = repeat_out.name(access.raw_python())?;
+            let fresh_repeat = tree
+                .find_node(access, &repeat_name)?
+                .downcast::<GeometryNodeRepeatOutput>(access.raw_python())?;
+            fresh_repeat.add_repeat_item(access, SocketItemType::Float, "fresh")?;
+            assert!(cross_wrapper.name(access).is_err());
 
             let stale_after_add =
                 repeat_out.add_repeat_item(access, SocketItemType::Float, "first")?;

@@ -3,7 +3,8 @@
 //! The 4.x IDProperty scheme (`modifier["Socket_N"]`) is gone in 5.x; group inputs live at
 //! `modifier.properties.inputs.<identifier>.value` on RUNTIME-registered RNA types that the
 //! static schema (and therefore `blr_sys`) cannot see. Everything below `properties` is
-//! deliberately raw attribute access.
+//! deliberately raw attribute access. Input names are resolved through the assigned geometry
+//! interface before identifiers, so inherited property-group attributes cannot shadow a socket.
 use blr_sys::bpy::types::{
     NodeTreeInterfaceMethods, NodeTreeMethods, NodesModifier, NodesModifierBakeMethods,
     NodesModifierMethods,
@@ -23,63 +24,741 @@ pub use blr_sys::bpy::types::{
     NodesModifierBake_bake_mode, NodesModifierBake_bake_target, NodesModifier_bake_target,
 };
 
-/// Resolves `key` — a `Socket_N` identifier (tried directly) or an interface socket NAME
-/// (resolved through the group's `items_tree`, first INPUT match) — to the modifier's per-input
-/// item object (`{name, value, type, attribute_name}` for value sockets).
+/// Identity of one INPUT socket in a node-group interface.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct InterfaceInputIdentity {
+    name: String,
+    identifier: String,
+    socket_type: String,
+}
+
+/// Raw, validated shape of one interface item. Panels intentionally omit socket-only fields.
+#[derive(Clone, Debug, Default)]
+struct InterfaceItemShape {
+    item_type: Option<String>,
+    in_out: Option<String>,
+    name: Option<String>,
+    identifier: Option<String>,
+    socket_type: Option<String>,
+}
+
+fn parse_interface_item(
+    index: usize,
+    shape: InterfaceItemShape,
+) -> Result<Option<InterfaceInputIdentity>> {
+    let item_type = shape.item_type.ok_or_else(|| {
+        BlError::TypeError(format!(
+            "geometry-nodes modifier interface item {index} is missing `item_type`"
+        ))
+    })?;
+
+    match item_type.as_str() {
+        // Panels are part of items_tree but do not describe modifier inputs.
+        "PANEL" => Ok(None),
+        "SOCKET" => {
+            let in_out = shape.in_out.ok_or_else(|| {
+                BlError::TypeError(format!(
+                    "geometry-nodes modifier interface socket {index} is missing `in_out`"
+                ))
+            })?;
+            let name = shape.name.ok_or_else(|| {
+                BlError::TypeError(format!(
+                    "geometry-nodes modifier interface socket {index} is missing `name`"
+                ))
+            })?;
+            let identifier = shape.identifier.ok_or_else(|| {
+                BlError::TypeError(format!(
+                    "geometry-nodes modifier interface socket {index} is missing `identifier`"
+                ))
+            })?;
+            let socket_type = shape.socket_type.ok_or_else(|| {
+                BlError::TypeError(format!(
+                    "geometry-nodes modifier interface socket {index} is missing `bl_socket_idname`"
+                ))
+            })?;
+            if name.is_empty() {
+                return Err(BlError::ValueError(format!(
+                    "geometry-nodes modifier interface socket {index} has an empty `name`"
+                )));
+            }
+            if identifier.is_empty() {
+                return Err(BlError::ValueError(format!(
+                    "geometry-nodes modifier interface socket {index} has an empty `identifier`"
+                )));
+            }
+            if socket_type.is_empty() {
+                return Err(BlError::ValueError(format!(
+                    "geometry-nodes modifier interface socket {index} has an empty `bl_socket_idname`"
+                )));
+            }
+            match in_out.as_str() {
+                // The modifier exposes only INPUT sockets; OUTPUT entries remain valid interface
+                // items but cannot be addressed through modifier.properties.inputs.
+                "OUTPUT" => Ok(None),
+                "INPUT" => Ok(Some(InterfaceInputIdentity {
+                    name,
+                    identifier,
+                    socket_type,
+                })),
+                other => Err(BlError::ValueError(format!(
+                    "geometry-nodes modifier interface socket {index} has invalid `in_out` {other:?}; expected `INPUT` or `OUTPUT`"
+                ))),
+            }
+        }
+        other => Err(BlError::ValueError(format!(
+            "geometry-nodes modifier interface item {index} has invalid `item_type` {other:?}; expected `SOCKET` or `PANEL`"
+        ))),
+    }
+}
+
+/// Selects an interface identity. A NAME match always wins over an identifier match, and the
+/// `items_tree` order is authoritative for duplicate names. This is deliberate: querying the
+/// runtime property group first would let inherited attributes such as `name` shadow a socket.
+fn select_interface_input<'a>(
+    key: &str,
+    inputs: &'a [InterfaceInputIdentity],
+) -> Result<&'a InterfaceInputIdentity> {
+    inputs
+        .iter()
+        .find(|input| input.name == key)
+        .or_else(|| inputs.iter().find(|input| input.identifier == key))
+        .ok_or_else(|| {
+            let available = inputs
+                .iter()
+                .map(|input| format!("{} ({})", input.name, input.identifier))
+                .collect::<Vec<_>>();
+            BlError::ValueError(format!(
+                "geometry-nodes modifier has no input {key:?} (available: {available:?})"
+            ))
+        })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ModifierInputSocketMode {
+    /// Runtime property exposes `value` and a VALUE-only `type` enum.
+    ValueOnly,
+    /// Runtime property exposes `value`, `type`, and `attribute_name`.
+    ValueOrAttribute,
+}
+
+/// The modifier setter's pinned Blender 5.2 contract is:
+///
+/// * `NodeSocketFloat*`, `NodeSocketInt*` (scalar forms), `NodeSocketVector*`,
+///   `NodeSocketColor`, `NodeSocketRotation`, and `NodeSocketBool` expose `value`, `type`, and
+///   `attribute_name`; this API accepts `VALUE` and `ATTRIBUTE` for them. Boolean `LAYER` is
+///   intentionally rejected because this API has no `layer_name` setter.
+/// * `NodeSocketString*`, `NodeSocketMenu`, and the supported datablock sockets expose `value` and
+///   a VALUE-only `type`; this API accepts only `VALUE` for them.
+/// * Geometry, matrix, bundle, closure, shader, integer-vector, and unsupported datablock sockets
+///   are fallback-only (or have no generated modifier value) and are rejected before mutation.
+///
+/// The list is explicit rather than prefix-only so a future RNA socket family cannot silently
+/// acquire a setter contract without an audit.
+fn modifier_input_socket_mode(socket_type: &str) -> Result<ModifierInputSocketMode> {
+    const VALUE_OR_ATTRIBUTE: &[&str] = &[
+        "NodeSocketBool",
+        "NodeSocketColor",
+        "NodeSocketRotation",
+        "NodeSocketFloat",
+        "NodeSocketFloatAngle",
+        "NodeSocketFloatColorTemperature",
+        "NodeSocketFloatDistance",
+        "NodeSocketFloatFactor",
+        "NodeSocketFloatFrequency",
+        "NodeSocketFloatMass",
+        "NodeSocketFloatPercentage",
+        "NodeSocketFloatPixel",
+        "NodeSocketFloatTime",
+        "NodeSocketFloatTimeAbsolute",
+        "NodeSocketFloatUnsigned",
+        "NodeSocketFloatWavelength",
+        "NodeSocketInt",
+        "NodeSocketIntFactor",
+        "NodeSocketIntPercentage",
+        "NodeSocketIntPixel",
+        "NodeSocketIntUnsigned",
+        "NodeSocketVector",
+        "NodeSocketVector2D",
+        "NodeSocketVector4D",
+        "NodeSocketVectorAcceleration",
+        "NodeSocketVectorAcceleration2D",
+        "NodeSocketVectorAcceleration4D",
+        "NodeSocketVectorDirection",
+        "NodeSocketVectorDirection2D",
+        "NodeSocketVectorDirection4D",
+        "NodeSocketVectorEuler",
+        "NodeSocketVectorEuler2D",
+        "NodeSocketVectorEuler4D",
+        "NodeSocketVectorFactor",
+        "NodeSocketVectorFactor2D",
+        "NodeSocketVectorFactor4D",
+        "NodeSocketVectorPercentage",
+        "NodeSocketVectorPercentage2D",
+        "NodeSocketVectorPercentage4D",
+        "NodeSocketVectorPixel",
+        "NodeSocketVectorPixel2D",
+        "NodeSocketVectorPixel4D",
+        "NodeSocketVectorTranslation",
+        "NodeSocketVectorTranslation2D",
+        "NodeSocketVectorTranslation4D",
+        "NodeSocketVectorVelocity",
+        "NodeSocketVectorVelocity2D",
+        "NodeSocketVectorVelocity4D",
+        "NodeSocketVectorXYZ",
+        "NodeSocketVectorXYZ2D",
+        "NodeSocketVectorXYZ4D",
+    ];
+    if VALUE_OR_ATTRIBUTE.contains(&socket_type) {
+        return Ok(ModifierInputSocketMode::ValueOrAttribute);
+    }
+    const VALUE_ONLY: &[&str] = &[
+        "NodeSocketString",
+        "NodeSocketStringFilePath",
+        "NodeSocketMenu",
+        "NodeSocketObject",
+        "NodeSocketCollection",
+        "NodeSocketTexture",
+        "NodeSocketImage",
+        "NodeSocketMaterial",
+        "NodeSocketFont",
+        "NodeSocketSound",
+    ];
+    if VALUE_ONLY.contains(&socket_type) {
+        return Ok(ModifierInputSocketMode::ValueOnly);
+    }
+    Err(BlError::ValueError(format!(
+        "geometry-nodes modifier input socket type {socket_type:?} is unsupported; only value-bearing VALUE sockets and numeric VALUE/ATTRIBUTE sockets are supported"
+    )))
+}
+
+fn interface_item_attr(
+    item: &Bound<'_, PyAny>,
+    py: Python<'_>,
+    index: usize,
+    field: &'static str,
+) -> Result<Option<String>> {
+    match item.getattr(field) {
+        Ok(value) => value.extract::<String>().map(Some).map_err(|error| {
+            BlError::TypeError(format!(
+                "geometry-nodes modifier interface item {index} field `{field}` must be a string: {error}"
+            ))
+        }),
+        Err(error) if error.is_instance_of::<PyAttributeError>(py) => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn interface_item_shape(
+    item: &Bound<'_, PyAny>,
+    py: Python<'_>,
+    index: usize,
+) -> Result<InterfaceItemShape> {
+    Ok(InterfaceItemShape {
+        item_type: interface_item_attr(item, py, index, "item_type")?,
+        in_out: interface_item_attr(item, py, index, "in_out")?,
+        name: interface_item_attr(item, py, index, "name")?,
+        identifier: interface_item_attr(item, py, index, "identifier")?,
+        socket_type: interface_item_attr(item, py, index, "bl_socket_idname")?,
+    })
+}
+
+fn validate_geometry_node_group_family(family: &str) -> Result<()> {
+    if family == "GeometryNodeTree" {
+        Ok(())
+    } else {
+        Err(BlError::ValueError(format!(
+            "geometry-nodes modifier requires a GeometryNodeTree node group, got {family:?}"
+        )))
+    }
+}
+
+/// Resolves `key` — an interface socket NAME or identifier — to the modifier's per-input item
+/// object (`{value, type, attribute_name}` for value sockets). Interface identity is resolved
+/// first, so inherited runtime-property attributes cannot shadow a named socket.
 fn input_item<'py>(
     modifier: &NodesModifier,
     py: Python<'py>,
     key: &str,
 ) -> Result<Bound<'py, PyAny>> {
-    let inputs = modifier
-        .bind(py)
-        .getattr(intern!(py, "properties"))?
-        .getattr(intern!(py, "inputs"))?;
-    if let Ok(item) = inputs.getattr(key) {
-        return Ok(item);
-    }
-    // Resolving a socket NAME requires the assigned group's interface; a modifier without a
-    // node group (or a tree without an interface) cannot resolve any name.
+    // Both names and identifiers are tied to the assigned interface. Do not query `inputs.key`
+    // before this walk: `inputs.name` is an inherited PropertyGroup attribute, not a socket.
     let tree = modifier.node_group(py)?.ok_or_else(|| {
         BlError::ValueError(format!(
             "geometry-nodes modifier has no node group assigned, cannot resolve input {key:?}"
         ))
     })?;
+    let family = tree
+        .bind(py)
+        .getattr(intern!(py, "bl_idname"))
+        .map_err(|error| {
+            BlError::TypeError(format!(
+                "geometry-nodes modifier node group has malformed family metadata: {error}"
+            ))
+        })?
+        .extract::<String>()
+        .map_err(|error| {
+            BlError::TypeError(format!(
+                "geometry-nodes modifier node group family must be a string: {error}"
+            ))
+        })?;
+    validate_geometry_node_group_family(&family)?;
     let interface = tree.interface(py)?.ok_or_else(|| {
         BlError::ValueError(format!(
             "geometry-nodes modifier's node group has no interface, cannot resolve input {key:?}"
         ))
     })?;
-    let mut available = Vec::new();
-    for item in interface.items_tree(py)?.iter(py)? {
+    let mut interface_inputs = Vec::new();
+    for (index, item) in interface.items_tree(py)?.iter(py)?.into_iter().enumerate() {
         let bound = item.bind(py);
-        // Interface panels have no `in_out`; skip anything that is not an input socket.
-        let Ok(in_out) = bound.getattr(intern!(py, "in_out")) else {
-            continue;
-        };
-        if in_out.extract::<String>()? != "INPUT" {
-            continue;
+        let shape = interface_item_shape(bound.as_any(), py, index)?;
+        if let Some(input) = parse_interface_item(index, shape)? {
+            interface_inputs.push(input);
         }
-        let name: String = bound.getattr(intern!(py, "name"))?.extract()?;
-        let identifier: String = bound.getattr(intern!(py, "identifier"))?.extract()?;
-        if name == key {
-            return Ok(inputs.getattr(identifier.as_str())?);
-        }
-        available.push(format!("{name} ({identifier})"));
     }
-    Err(BlError::ValueError(format!(
-        "geometry-nodes modifier has no input {key:?} (available: {available:?})"
-    )))
+    let identity = select_interface_input(key, &interface_inputs)?;
+    let properties = modifier.bind(py).getattr(intern!(py, "properties"))?;
+    if properties.is_none() {
+        return Err(BlError::TypeError(format!(
+            "geometry-nodes modifier input {key:?} has no runtime properties container"
+        )));
+    }
+    let inputs = properties.getattr(intern!(py, "inputs")).map_err(|error| {
+        BlError::TypeError(format!(
+            "geometry-nodes modifier input {key:?} has malformed runtime properties: {error}"
+        ))
+    })?;
+    let item = inputs
+        .getattr(identity.identifier.as_str())
+        .map_err(|error| {
+            if error.is_instance_of::<PyAttributeError>(py) {
+                BlError::ValueError(format!(
+                    "geometry-nodes modifier INPUT socket {key:?} ({}) has no runtime property",
+                    identity.identifier
+                ))
+            } else {
+                error.into()
+            }
+        })?;
+    validate_modifier_input_shape(&item, key, identity, py)?;
+    Ok(item)
+}
+
+#[cfg(test)]
+mod lookup_tests {
+    use super::*;
+
+    fn interface_input(name: &str, identifier: &str) -> InterfaceInputIdentity {
+        InterfaceInputIdentity {
+            name: name.to_owned(),
+            identifier: identifier.to_owned(),
+            socket_type: "NodeSocketFloat".to_owned(),
+        }
+    }
+
+    #[test]
+    fn interface_name_wins_over_identifier_collision() {
+        let inputs = [
+            interface_input("Scale", "Socket_2"),
+            interface_input("Socket_2", "Socket_3"),
+        ];
+
+        let selected = select_interface_input("Socket_2", &inputs)
+            .expect("the interface-name match must be selected");
+        assert_eq!(selected.name, "Socket_2");
+        assert_eq!(selected.identifier, "Socket_3");
+    }
+
+    #[test]
+    fn interface_name_collision_with_property_group_name_is_resolved() {
+        let inputs = [interface_input("name", "Socket_1")];
+
+        let selected = select_interface_input("name", &inputs)
+            .expect("the interface name must not resolve the inherited `name` property");
+        assert_eq!(selected.identifier, "Socket_1");
+    }
+
+    #[test]
+    fn duplicate_interface_names_use_items_tree_order() {
+        let inputs = [
+            interface_input("Duplicate", "Socket_1"),
+            interface_input("Duplicate", "Socket_2"),
+        ];
+
+        let selected = select_interface_input("Duplicate", &inputs)
+            .expect("the first duplicate name must be selected deterministically");
+        assert_eq!(selected.identifier, "Socket_1");
+    }
+
+    #[test]
+    fn malformed_interface_shapes_fail_before_modifier_access() {
+        let cases = [
+            (InterfaceItemShape::default(), "item_type"),
+            (
+                InterfaceItemShape {
+                    item_type: Some("SOCKET".to_owned()),
+                    ..InterfaceItemShape::default()
+                },
+                "in_out",
+            ),
+            (
+                InterfaceItemShape {
+                    item_type: Some("SOCKET".to_owned()),
+                    in_out: Some("INPUT".to_owned()),
+                    ..InterfaceItemShape::default()
+                },
+                "name",
+            ),
+            (
+                InterfaceItemShape {
+                    item_type: Some("SOCKET".to_owned()),
+                    in_out: Some("INPUT".to_owned()),
+                    name: Some("Scale".to_owned()),
+                    ..InterfaceItemShape::default()
+                },
+                "identifier",
+            ),
+            (
+                InterfaceItemShape {
+                    item_type: Some("SOCKET".to_owned()),
+                    in_out: Some("INPUT".to_owned()),
+                    name: Some("Scale".to_owned()),
+                    identifier: Some("Socket_1".to_owned()),
+                    ..InterfaceItemShape::default()
+                },
+                "bl_socket_idname",
+            ),
+        ];
+
+        for (shape, field) in cases {
+            let error = parse_interface_item(0, shape).expect_err("malformed shape must fail");
+            assert!(
+                matches!(error, BlError::TypeError(_)),
+                "missing {field} must be a precise type error: {error}"
+            );
+            assert!(error.to_string().contains(field));
+        }
+
+        let parsed = parse_interface_item(
+            0,
+            InterfaceItemShape {
+                item_type: Some("SOCKET".to_owned()),
+                in_out: Some("INPUT".to_owned()),
+                name: Some("Scale".to_owned()),
+                identifier: Some("Socket_1".to_owned()),
+                socket_type: Some("NodeSocketFloat".to_owned()),
+            },
+        )
+        .expect("complete input shape must parse")
+        .expect("input shape produces an identity");
+        assert_eq!(parsed.name, "Scale");
+        assert_eq!(parsed.identifier, "Socket_1");
+        assert_eq!(parsed.socket_type, "NodeSocketFloat");
+
+        let error = parse_interface_item(
+            0,
+            InterfaceItemShape {
+                item_type: Some("SOCKET".to_owned()),
+                in_out: Some("INVALID".to_owned()),
+                name: Some("Scale".to_owned()),
+                identifier: Some("Socket_1".to_owned()),
+                socket_type: Some("NodeSocketFloat".to_owned()),
+            },
+        )
+        .expect_err("unsupported socket direction must fail");
+        assert!(matches!(error, BlError::ValueError(_)));
+        assert!(error.to_string().contains("in_out"));
+
+        let error = parse_interface_item(
+            0,
+            InterfaceItemShape {
+                item_type: Some("SOCKET".to_owned()),
+                in_out: Some("OUTPUT".to_owned()),
+                ..InterfaceItemShape::default()
+            },
+        )
+        .expect_err("an output socket still requires a complete shape");
+        assert!(matches!(error, BlError::TypeError(_)));
+        assert!(error.to_string().contains("name"));
+
+        for (field, shape) in [
+            (
+                "item_type",
+                InterfaceItemShape {
+                    item_type: Some("BROKEN".to_owned()),
+                    ..InterfaceItemShape::default()
+                },
+            ),
+            (
+                "name",
+                InterfaceItemShape {
+                    item_type: Some("SOCKET".to_owned()),
+                    in_out: Some("INPUT".to_owned()),
+                    name: Some(String::new()),
+                    identifier: Some("Socket_1".to_owned()),
+                    socket_type: Some("NodeSocketFloat".to_owned()),
+                },
+            ),
+            (
+                "identifier",
+                InterfaceItemShape {
+                    item_type: Some("SOCKET".to_owned()),
+                    in_out: Some("INPUT".to_owned()),
+                    name: Some("Scale".to_owned()),
+                    identifier: Some(String::new()),
+                    socket_type: Some("NodeSocketFloat".to_owned()),
+                },
+            ),
+            (
+                "bl_socket_idname",
+                InterfaceItemShape {
+                    item_type: Some("SOCKET".to_owned()),
+                    in_out: Some("INPUT".to_owned()),
+                    name: Some("Scale".to_owned()),
+                    identifier: Some("Socket_1".to_owned()),
+                    socket_type: Some(String::new()),
+                },
+            ),
+        ] {
+            let error = parse_interface_item(0, shape).expect_err("invalid shape must fail");
+            assert!(
+                matches!(error, BlError::ValueError(_)),
+                "invalid {field} must be a value error: {error}"
+            );
+            assert!(error.to_string().contains(field));
+        }
+
+        assert!(parse_interface_item(
+            0,
+            InterfaceItemShape {
+                item_type: Some("PANEL".to_owned()),
+                ..InterfaceItemShape::default()
+            },
+        )
+        .expect("panels are valid non-input items")
+        .is_none());
+    }
+
+    #[test]
+    fn non_geometry_group_family_is_rejected_before_input_lookup() {
+        let error = validate_geometry_node_group_family("ShaderNodeTree")
+            .expect_err("a non-geometry group cannot drive a geometry modifier");
+        assert!(matches!(error, BlError::ValueError(_)));
+        assert!(error.to_string().contains("GeometryNodeTree"));
+        validate_geometry_node_group_family("GeometryNodeTree")
+            .expect("the geometry group family is accepted");
+    }
+
+    #[test]
+    fn runtime_socket_family_contract_is_explicit() {
+        for socket_type in [
+            "NodeSocketBool",
+            "NodeSocketColor",
+            "NodeSocketRotation",
+            "NodeSocketFloat",
+            "NodeSocketFloatFactor",
+            "NodeSocketInt",
+            "NodeSocketIntPercentage",
+            "NodeSocketVector",
+            "NodeSocketVector4D",
+        ] {
+            assert!(
+                matches!(
+                    modifier_input_socket_mode(socket_type),
+                    Ok(ModifierInputSocketMode::ValueOrAttribute)
+                ),
+                "{socket_type} accepts VALUE/ATTRIBUTE"
+            );
+        }
+        for socket_type in [
+            "NodeSocketString",
+            "NodeSocketStringFilePath",
+            "NodeSocketMenu",
+            "NodeSocketObject",
+            "NodeSocketCollection",
+            "NodeSocketTexture",
+            "NodeSocketImage",
+            "NodeSocketMaterial",
+            "NodeSocketFont",
+            "NodeSocketSound",
+        ] {
+            assert!(
+                matches!(
+                    modifier_input_socket_mode(socket_type),
+                    Ok(ModifierInputSocketMode::ValueOnly)
+                ),
+                "{socket_type} accepts VALUE only"
+            );
+        }
+        for socket_type in [
+            "NodeSocketGeometry",
+            "NodeSocketMatrix",
+            "NodeSocketBundle",
+            "NodeSocketClosure",
+            "NodeSocketShader",
+            "NodeSocketIntVector3D",
+            "NodeSocketScene",
+            "NodeSocketText",
+            "NodeSocketMask",
+            "NodeSocketVirtual",
+            "NodeSocketFuture",
+        ] {
+            let error = modifier_input_socket_mode(socket_type)
+                .expect_err("fallback-only or unknown socket must be rejected");
+            assert!(matches!(error, BlError::ValueError(_)));
+            assert!(error.to_string().contains("unsupported"));
+        }
+    }
+
+    #[test]
+    fn bake_id_validation_rejects_out_of_range_and_absent_ids_without_side_effects() {
+        let current = [0_i64, 17, i64::from(i32::MAX)];
+        for bake_id in current {
+            validate_bake_id(bake_id, &current).expect("current in-range ID is valid");
+        }
+        for bake_id in [-1_i64, i64::from(i32::MAX) + 1, i64::MAX] {
+            let error = validate_bake_id(bake_id, &current)
+                .expect_err("out-of-range ID must fail before any bake operation");
+            assert!(matches!(error, BlError::ValueError(_)));
+            assert!(error.to_string().contains("range"));
+        }
+        let error = validate_bake_id(18, &current)
+            .expect_err("an absent in-range ID must fail before any bake operation");
+        assert!(matches!(error, BlError::ValueError(_)));
+        assert!(error.to_string().contains("not present"));
+        assert_eq!(current, [0_i64, 17, i64::from(i32::MAX)]);
+    }
+
+    #[test]
+    fn malformed_modifier_property_shapes_fail_before_writes() {
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            let identity = interface_input("Density", "Socket_1");
+            let namespace = |identifier: &str| {
+                let item = py
+                    .import(intern!(py, "types"))?
+                    .getattr(intern!(py, "SimpleNamespace"))?
+                    .call0()?;
+                item.setattr(intern!(py, "name"), identifier)?;
+                let descriptor = py
+                    .import(intern!(py, "types"))?
+                    .getattr(intern!(py, "SimpleNamespace"))?
+                    .call0()?;
+                descriptor.setattr(intern!(py, "identifier"), identifier)?;
+                item.setattr(intern!(py, "bl_rna"), descriptor)?;
+                Ok::<_, PyErr>(item)
+            };
+
+            let missing_value = namespace("Socket_1")?;
+            let error = validate_modifier_input_shape(&missing_value, "Density", &identity, py)
+                .expect_err("missing value must be rejected");
+            assert!(matches!(error, BlError::TypeError(_)));
+            assert!(error.to_string().contains("value"));
+
+            let mismatched_descriptor = namespace("Socket_1")?;
+            mismatched_descriptor
+                .getattr(intern!(py, "bl_rna"))?
+                .setattr(intern!(py, "identifier"), "Socket_2")?;
+            mismatched_descriptor.setattr(intern!(py, "value"), 1.0_f64)?;
+            let error =
+                validate_modifier_input_shape(&mismatched_descriptor, "Density", &identity, py)
+                    .expect_err("a runtime property with the wrong identity is malformed");
+            assert!(matches!(error, BlError::TypeError(_)));
+            assert!(error.to_string().contains("Socket_1"));
+
+            let type_without_attribute = namespace("Socket_1")?;
+            type_without_attribute.setattr(intern!(py, "value"), 1.0_f64)?;
+            type_without_attribute.setattr(intern!(py, "type"), "ATTRIBUTE")?;
+            let error =
+                validate_modifier_input_shape(&type_without_attribute, "Density", &identity, py)
+                    .expect_err("ATTRIBUTE without an attribute field is malformed");
+            assert!(matches!(error, BlError::TypeError(_)));
+            assert!(error.to_string().contains("attribute_name"));
+
+            let value_only_identity = InterfaceInputIdentity {
+                name: "Label".to_owned(),
+                identifier: "Socket_2".to_owned(),
+                socket_type: "NodeSocketString".to_owned(),
+            };
+            let value_only = namespace("Socket_2")?;
+            value_only.setattr(intern!(py, "value"), String::new())?;
+            value_only.setattr(intern!(py, "type"), "VALUE")?;
+            validate_modifier_input_shape(&value_only, "Label", &value_only_identity, py)
+                .expect("a VALUE-only scalar/reference input is valid");
+
+            let attribute_without_type = namespace("Socket_1")?;
+            attribute_without_type.setattr(intern!(py, "value"), 1.0_f64)?;
+            attribute_without_type.setattr(intern!(py, "attribute_name"), "density")?;
+            let error =
+                validate_modifier_input_shape(&attribute_without_type, "Density", &identity, py)
+                    .expect_err("an attribute name without a mode is malformed");
+            assert!(matches!(error, BlError::TypeError(_)));
+            assert!(error.to_string().contains("type"));
+
+            let invalid_type = namespace("Socket_1")?;
+            invalid_type.setattr(intern!(py, "value"), 1.0_f64)?;
+            invalid_type.setattr(intern!(py, "type"), "BROKEN")?;
+            invalid_type.setattr(intern!(py, "attribute_name"), "density")?;
+            let error = validate_modifier_input_shape(&invalid_type, "Density", &identity, py)
+                .expect_err("an unknown modifier input mode is malformed");
+            assert!(matches!(error, BlError::ValueError(_)));
+            assert!(error.to_string().contains("VALUE"));
+
+            let non_string_attribute = namespace("Socket_1")?;
+            non_string_attribute.setattr(intern!(py, "value"), 1.0_f64)?;
+            non_string_attribute.setattr(intern!(py, "type"), "ATTRIBUTE")?;
+            non_string_attribute.setattr(intern!(py, "attribute_name"), 7_i32)?;
+            let error =
+                validate_modifier_input_shape(&non_string_attribute, "Density", &identity, py)
+                    .expect_err("a non-string attribute name is malformed");
+            assert!(matches!(error, BlError::TypeError(_)));
+            assert!(error.to_string().contains("attribute_name"));
+
+            let bool_identity = InterfaceInputIdentity {
+                name: "Enabled".to_owned(),
+                identifier: "Socket_3".to_owned(),
+                socket_type: "NodeSocketBool".to_owned(),
+            };
+            let bool_layer = namespace("Socket_3")?;
+            bool_layer.setattr(intern!(py, "value"), true)?;
+            bool_layer.setattr(intern!(py, "type"), "LAYER")?;
+            bool_layer.setattr(intern!(py, "attribute_name"), "mask")?;
+            let error = validate_modifier_input_shape(&bool_layer, "Enabled", &bool_identity, py)
+                .expect_err("Boolean LAYER mode must be rejected before mutation");
+            assert!(matches!(error, BlError::ValueError(_)));
+            assert!(error.to_string().contains("LAYER"));
+
+            let fallback_identity = InterfaceInputIdentity {
+                name: "Geometry".to_owned(),
+                identifier: "Socket_4".to_owned(),
+                socket_type: "NodeSocketGeometry".to_owned(),
+            };
+            let fallback = namespace("Socket_4")?;
+            let error =
+                validate_modifier_input_shape(&fallback, "Geometry", &fallback_identity, py)
+                    .expect_err("fallback-only sockets must be rejected before mutation");
+            assert!(matches!(error, BlError::ValueError(_)));
+            assert!(error.to_string().contains("unsupported"));
+
+            Ok(())
+        })
+        .expect("Python shape fixtures must run");
+    }
 }
 
 /// Tags the modifier's owning object so the depsgraph re-evaluates after a nested property write
 /// (never `Depsgraph.update()` — it segfaults background bpy).
-fn tag_owner(modifier: &NodesModifier, py: Python) -> Result<()> {
-    modifier
-        .bind(py)
-        .getattr(intern!(py, "id_data"))?
-        .call_method0(intern!(py, "update_tag"))?;
-    Ok(())
+fn tag_owner(modifier: &Bound<'_, PyAny>) -> Result<()> {
+    let py = modifier.py();
+    let owner = modifier.getattr(intern!(py, "id_data"))?;
+    // `update_tag` is the explicit geometry-nodes dependency-graph mutation. Invalidate after
+    // dispatch, including an error path, and before the caller can perform a stale evaluated
+    // read. Resolving `id_data` is pre-dispatch and intentionally does not invalidate anything.
+    let result = owner
+        .call_method0(intern!(py, "update_tag"))
+        .map(|_| ())
+        .map_err(Into::into);
+    crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
+    result
 }
 
 /// Snapshot of every modifier-input field the setters below can change.
@@ -109,6 +788,139 @@ fn snapshot_input(item: &Bound<'_, PyAny>, py: Python<'_>) -> Result<InputSnapsh
     })
 }
 
+/// Checks the runtime property-group shape before any descriptor write. Field-capable inputs have
+/// `value`, `type`, and `attribute_name`; scalar/reference inputs expose `value` and
+/// `type == VALUE` without `attribute_name`. Inherited attributes, unsupported socket families, or
+/// unsupported modes are rejected as a malformed interface/property pairing.
+fn validate_runtime_descriptor(
+    item: &Bound<'_, PyAny>,
+    key: &str,
+    identity: &InterfaceInputIdentity,
+    py: Python<'_>,
+) -> Result<()> {
+    let descriptor = item.getattr(intern!(py, "bl_rna")).map_err(|error| {
+        if error.is_instance_of::<PyAttributeError>(py) {
+            BlError::TypeError(format!(
+                "geometry-nodes modifier input {key:?} ({}) is malformed: missing runtime descriptor",
+                identity.identifier
+            ))
+        } else {
+            error.into()
+        }
+    })?;
+    let descriptor_identifier = descriptor
+        .getattr(intern!(py, "identifier"))
+        .map_err(|error| {
+            BlError::TypeError(format!(
+                "geometry-nodes modifier input {key:?} ({}) has malformed runtime descriptor: {error}",
+                identity.identifier
+            ))
+        })?
+        .extract::<String>()
+        .map_err(|error| {
+            BlError::TypeError(format!(
+                "geometry-nodes modifier input {key:?} ({}) runtime descriptor identifier must be a string: {error}",
+                identity.identifier
+            ))
+        })?;
+    if descriptor_identifier != identity.identifier {
+        return Err(BlError::TypeError(format!(
+            "geometry-nodes modifier input {key:?} ({}) resolved to runtime descriptor {descriptor_identifier:?}, expected {:?}",
+            identity.identifier, identity.identifier
+        )));
+    }
+    Ok(())
+}
+
+fn validate_modifier_input_shape(
+    item: &Bound<'_, PyAny>,
+    key: &str,
+    identity: &InterfaceInputIdentity,
+    py: Python<'_>,
+) -> Result<()> {
+    let socket_mode = modifier_input_socket_mode(&identity.socket_type)?;
+    validate_runtime_descriptor(item, key, identity, py)?;
+    // Blender 5.2's runtime interface-input properties expose `name` as an empty display label;
+    // it is not the socket identity and must not be compared with `Socket_N`. The authoritative
+    // runtime identity is the RNA descriptor identifier validated above. In particular, a direct
+    // `properties.inputs.<identifier>` lookup can legitimately print as
+    // `Socket_N("")` while its `bl_rna.identifier` remains `Socket_N`.
+    if let Err(error) = item.getattr(intern!(py, "value")) {
+        return if error.is_instance_of::<PyAttributeError>(py) {
+            Err(BlError::TypeError(format!(
+                "geometry-nodes modifier input {key:?} ({}) is malformed: missing `value`",
+                identity.identifier
+            )))
+        } else {
+            Err(error.into())
+        };
+    }
+
+    let input_type = optional_input_attr(item, py, "type")?;
+    let attribute_name = optional_input_attr(item, py, "attribute_name")?;
+    let Some(input_type) = input_type else {
+        return Err(BlError::TypeError(format!(
+            "geometry-nodes modifier input {key:?} ({}) is malformed: missing `type`",
+            identity.identifier
+        )));
+    };
+
+    let input_type = input_type.bind(py).extract::<String>().map_err(|error| {
+        BlError::TypeError(format!(
+            "geometry-nodes modifier input {key:?} ({}) has a non-string `type`: {error}",
+            identity.identifier
+        ))
+    })?;
+    match socket_mode {
+        ModifierInputSocketMode::ValueOnly => {
+            if input_type != "VALUE" {
+                return Err(BlError::ValueError(format!(
+                    "geometry-nodes modifier input {key:?} ({}) has unsupported `type` {input_type:?}; this socket supports only `VALUE`",
+                    identity.identifier
+                )));
+            }
+            if attribute_name.is_some() {
+                return Err(BlError::TypeError(format!(
+                    "geometry-nodes modifier input {key:?} ({}) is malformed: VALUE-only socket has unexpected `attribute_name`",
+                    identity.identifier
+                )));
+            }
+        }
+        ModifierInputSocketMode::ValueOrAttribute => {
+            if input_type == "LAYER" {
+                return Err(BlError::ValueError(format!(
+                    "geometry-nodes modifier input {key:?} ({}) uses unsupported Boolean `LAYER` mode; only `VALUE` and `ATTRIBUTE` are supported",
+                    identity.identifier
+                )));
+            }
+            if input_type != "VALUE" && input_type != "ATTRIBUTE" {
+                return Err(BlError::ValueError(format!(
+                    "geometry-nodes modifier input {key:?} ({}) has invalid `type` {input_type:?}; expected `VALUE` or `ATTRIBUTE`",
+                    identity.identifier
+                )));
+            }
+            if attribute_name.is_none() {
+                return Err(BlError::TypeError(format!(
+                    "geometry-nodes modifier input {key:?} ({}) is malformed: VALUE/ATTRIBUTE socket requires `attribute_name`",
+                    identity.identifier
+                )));
+            }
+        }
+    }
+    if let Some(attribute_name) = attribute_name {
+        attribute_name
+            .bind(py)
+            .extract::<String>()
+            .map_err(|error| {
+                BlError::TypeError(format!(
+                    "geometry-nodes modifier input {key:?} ({}) has a non-string `attribute_name`: {error}",
+                    identity.identifier
+                ))
+            })?;
+    }
+    Ok(())
+}
+
 /// Restores all snapshotted fields, attempting every write even if an earlier one fails.
 fn restore_input(item: &Bound<'_, PyAny>, py: Python<'_>, snapshot: InputSnapshot) -> Result<()> {
     let mut restored = item
@@ -129,6 +941,18 @@ fn restore_input(item: &Bound<'_, PyAny>, py: Python<'_>, snapshot: InputSnapsho
         );
     }
     restored
+}
+
+/// Restores the nested input fields and then retags the owning ID. The tag is deliberately a
+/// separate, non-restorable side effect: even when one or more field restores fail, Blender must
+/// be told to reevaluate the owner with whatever state restoration managed to leave behind.
+fn restore_input_with_tag(
+    item: &Bound<'_, PyAny>,
+    modifier: &Bound<'_, PyAny>,
+    py: Python<'_>,
+    snapshot: InputSnapshot,
+) -> Result<()> {
+    finish_with_cleanup(restore_input(item, py, snapshot), tag_owner(modifier))
 }
 
 /// Runs the shared VALUE/ATTRIBUTE mutation shape. The full-state restore is registered before
@@ -153,7 +977,10 @@ where
             runner.non_restorable_step(prepare)?;
         }
         runner.non_restorable_step(mutate)?;
-        runner.step(tag)?;
+        // update_tag changes the owner/depsgraph state and has no inverse. Treat a failed call as
+        // an uncertain mutation, so rollback runs and the result carries the exact completed-step
+        // count (including the prepare and value writes when they succeeded).
+        runner.non_restorable_step(tag)?;
         Ok(())
     })
 }
@@ -195,6 +1022,24 @@ fn bake_ids(modifier: &NodesModifier, py: Python) -> Result<Vec<i64>> {
     Ok(ids)
 }
 
+/// Validates the public integer representation before any bake context or operator work. Blender
+/// exposes the operator property as a signed 32-bit integer, so accepting a wider Rust integer
+/// would otherwise allow Python/RNA coercion to clamp or reject it after state has changed.
+fn validate_bake_id(bake_id: i64, bake_ids: &[i64]) -> Result<()> {
+    if !(0..=i64::from(i32::MAX)).contains(&bake_id) {
+        return Err(BlError::ValueError(format!(
+            "geometry-nodes bake_id {bake_id} is outside the supported range 0..={}",
+            i32::MAX
+        )));
+    }
+    if !bake_ids.contains(&bake_id) {
+        return Err(BlError::ValueError(format!(
+            "geometry-nodes bake_id {bake_id} is not present in the modifier's current bake entries"
+        )));
+    }
+    Ok(())
+}
+
 /// Runs a per-entry bake operator (`geometry_node_bake_single` / `geometry_node_bake_delete_single`)
 /// for one `bake_id`. Must be called while a [`TempOverride`] for the object is active.
 fn bake_op_single(
@@ -212,6 +1057,46 @@ fn bake_op_single(
     Ok(())
 }
 
+/// Runs a batch of Blender calls whose effects cannot be inverted reliably. A failed call may have
+/// committed cache state before reporting an error, so each call is marked non-restorable and the
+/// shared runner returns a structural [`BlError::PartialMutation`] with the count of preceding
+/// calls known to have completed.
+fn run_uncertain_batch<I, F>(operation: &'static str, ids: I, mut apply: F) -> Result<()>
+where
+    I: IntoIterator,
+    F: FnMut(I::Item) -> Result<()>,
+{
+    transaction::run(operation, |runner| {
+        for id in ids {
+            runner.non_restorable_step(|| apply(id))?;
+        }
+        Ok(())
+    })
+}
+
+/// Combines an uncertain cache operation with override cleanup. If every cache call succeeded but
+/// cleanup failed, the cache mutation is still real and cannot be reported as an ordinary cleanup
+/// error; classify that outcome as a partial mutation with the exact completed-step count.
+fn finish_uncertain_with_cleanup<T>(
+    operation: &'static str,
+    completed_steps: usize,
+    primary: Result<T>,
+    cleanup: Result<()>,
+) -> Result<T> {
+    match primary {
+        Err(primary) => finish_with_cleanup(Err(primary), cleanup),
+        Ok(value) => match cleanup {
+            Ok(()) => Ok(value),
+            Err(cleanup) if completed_steps > 0 => Err(BlError::PartialMutation {
+                operation,
+                completed_steps,
+                source: Box::new(cleanup),
+            }),
+            Err(cleanup) => Err(cleanup),
+        },
+    }
+}
+
 /// Runs a simulation-cache operator (`simulation_nodes_cache_bake` / `simulation_nodes_cache_delete`)
 /// with `selected=True`. Must be called while a [`TempOverride`] for the object is active.
 fn sim_op(py: Python, op: &str) -> Result<()> {
@@ -224,18 +1109,29 @@ fn sim_op(py: Python, op: &str) -> Result<()> {
 /// Modifier-level group-input access for the generated [`NodesModifier`] newtype.
 pub trait NodesModifierExt {
     /// Sets a modifier-level group input to a single value. `key` is an interface socket NAME or a
-    /// `Socket_N` identifier; the write lands on `properties.inputs.<identifier>.value` and the
-    /// owning object is tagged (`id_data.update_tag()`) so the depsgraph re-evaluates. The input is
-    /// also reset to VALUE mode, so the value takes effect even if the input was previously driven
-    /// by an attribute (see [`set_input_attribute`](NodesModifierExt::set_input_attribute)).
-    /// Reading evaluated data afterwards still requires a `view_layer.update()`.
+    /// `Socket_N` identifier; NAME matching takes precedence when a key matches both, and duplicate
+    /// names follow the assigned interface's `items_tree` order. The write lands on
+    /// `properties.inputs.<identifier>.value` and the owning object is tagged
+    /// (`id_data.update_tag()`) so the depsgraph re-evaluates. The input is also reset to VALUE
+    /// mode, so the value takes effect even if the input was previously driven by an attribute
+    /// (see [`set_input_attribute`](NodesModifierExt::set_input_attribute)).
+    ///
+    /// A malformed interface/property shape is rejected before mutation. If a Blender descriptor
+    /// fails after a write may have begun, the prior input state is restored when possible and the
+    /// result reports [`crate::error::BlError::PartialMutation`] (with cleanup diagnostics when
+    /// restoration also fails). Supported socket families and their runtime VALUE/ATTRIBUTE
+    /// contract are enforced by the pinned `modifier_input_socket_mode` contract; fallback-only
+    /// sockets and Boolean `LAYER` mode are rejected before any setter runs.
+    /// Reading evaluated data afterwards still requires a `view_layer.update()`. The dispatched
+    /// owner `update_tag()` invalidates outstanding evaluated-mesh reservations.
     fn set_input<'py, V: IntoPyObject<'py>>(
         &self,
         access: SessionAccess<'_, 'py>,
         key: &str,
         value: V,
     ) -> Result<()>;
-    /// Reads a modifier-level group input value (same key resolution), extracted to `V`.
+    /// Reads a modifier-level group input value (same interface-name-first key resolution),
+    /// extracted to `V`.
     fn input_value<'py, V: for<'a> FromPyObject<'a, 'py>>(
         &self,
         access: SessionAccess<'_, 'py>,
@@ -245,7 +1141,8 @@ pub trait NodesModifierExt {
     /// of a single value: sets the input's mode to ATTRIBUTE and records the attribute name, then
     /// tags the owning object. An empty `attribute_name` is accepted (bpy treats it as "no
     /// attribute set yet"). Key resolution matches [`set_input`](NodesModifierExt::set_input);
-    /// reading evaluated data afterwards still requires a `view_layer.update()`.
+    /// reading evaluated data afterwards still requires a `view_layer.update()`. The dispatched
+    /// owner `update_tag()` invalidates outstanding evaluated-mesh reservations.
     fn set_input_attribute(
         &self,
         access: SessionAccess<'_, '_>,
@@ -261,20 +1158,30 @@ pub trait NodesModifierExt {
     /// Bakes every bake entry in this modifier — each `GeometryNodeBake` node and each simulation
     /// zone (the latter as a single frame). Syncs `bakes` (`view_layer.update()`), then runs
     /// `geometry_node_bake_single` per entry under a context override for the owning object. Honors
-    /// the bake target/directory configured on each entry (and the modifier's `bake_directory`). For
-    /// a full-range simulation cache use [`bake_simulations`](NodesModifierExt::bake_simulations).
+    /// the bake target/directory configured on each entry (and the modifier's `bake_directory`).
+    /// Cache operators have no reliable inverse; a failed entry returns
+    /// [`crate::error::BlError::PartialMutation`] with the number of preceding entries known to
+    /// have completed. For a full-range simulation cache use
+    /// [`bake_simulations`](NodesModifierExt::bake_simulations).
     fn bake(&self, access: SessionAccess<'_, '_>) -> Result<()>;
     /// Bakes a single bake entry by its `bake_id` (read from `self.bakes(py)?.iter(py)?`), via
-    /// `geometry_node_bake_single`.
+    /// `geometry_node_bake_single`. The ID must be in `0..=i32::MAX` and present in the current
+    /// `bakes` collection; invalid IDs return before context/operator mutation. A failed operator
+    /// is reported as [`crate::error::BlError::PartialMutation`] because cache writes have no
+    /// reliable inverse.
     fn bake_single(&self, access: SessionAccess<'_, '_>, bake_id: i64) -> Result<()>;
     /// Clears all baked data for this modifier: loops `bakes` running
-    /// `geometry_node_bake_delete_single` per `bake_id` (there is no delete-all operator).
+    /// `geometry_node_bake_delete_single` per `bake_id` (there is no delete-all operator). A
+    /// failed entry returns [`crate::error::BlError::PartialMutation`] with the preceding-entry
+    /// count.
     fn delete_bakes(&self, access: SessionAccess<'_, '_>) -> Result<()>;
     /// Bakes all simulation zones on this modifier's object over the scene frame range
     /// (`simulation_nodes_cache_bake(selected=True)`) — the full-range path for simulation zones.
+    /// A failed cache operator is reported as [`crate::error::BlError::PartialMutation`].
     fn bake_simulations(&self, access: SessionAccess<'_, '_>) -> Result<()>;
     /// Clears all simulation caches on this modifier's object
-    /// (`simulation_nodes_cache_delete(selected=True)`).
+    /// (`simulation_nodes_cache_delete(selected=True)`). A failed cache operator is reported as
+    /// [`crate::error::BlError::PartialMutation`].
     fn delete_simulations(&self, access: SessionAccess<'_, '_>) -> Result<()>;
 }
 
@@ -294,13 +1201,15 @@ impl NodesModifierExt for NodesModifier {
         // type-mismatched value) the flip must be rolled back — otherwise a failed call would
         // silently discard the input's prior ATTRIBUTE binding. Capture the prior mode/binding
         // first and best-effort restore both if the value write errors.
-        // Field-capable value sockets expose a `type` enum (VALUE/ATTRIBUTE); reference sockets
-        // (Object/Material/Collection/Image/String/Menu) have no attribute mode and therefore no
-        // `type` attribute. Only force VALUE mode when the toggle exists — reading it
-        // unconditionally would spuriously fail for a reference input.
+        // Field-capable value sockets expose a `type` enum (VALUE/ATTRIBUTE) and an
+        // `attribute_name`; scalar/reference sockets may expose only a VALUE-only `type`. Only
+        // force VALUE mode when the toggle exists — reading it unconditionally would spuriously
+        // fail for a reference input with no type field.
         let snapshot = snapshot_input(&item, py)?;
         let has_type = snapshot.input_type.is_some();
         let rollback_item = item.clone();
+        let tag_modifier = self.bind(py).as_any().clone();
+        let rollback_modifier = tag_modifier.clone();
         run_input_mutation(
             "set geometry-nodes modifier input value",
             has_type,
@@ -312,8 +1221,8 @@ impl NodesModifierExt for NodesModifier {
                 item.setattr(intern!(py, "value"), value)
                     .map_err(Into::into)
             },
-            || tag_owner(self, py),
-            move || restore_input(&rollback_item, py, snapshot),
+            move || tag_owner(&tag_modifier),
+            move || restore_input_with_tag(&rollback_item, &rollback_modifier, py, snapshot),
         )
     }
 
@@ -346,6 +1255,8 @@ impl NodesModifierExt for NodesModifier {
             )));
         }
         let rollback_item = item.clone();
+        let tag_modifier = self.bind(py).as_any().clone();
+        let rollback_modifier = tag_modifier.clone();
         run_input_mutation(
             "set geometry-nodes modifier input attribute",
             true,
@@ -357,14 +1268,15 @@ impl NodesModifierExt for NodesModifier {
                 item.setattr(intern!(py, "attribute_name"), attribute_name)
                     .map_err(Into::into)
             },
-            || tag_owner(self, py),
-            move || restore_input(&rollback_item, py, snapshot),
+            move || tag_owner(&tag_modifier),
+            move || restore_input_with_tag(&rollback_item, &rollback_modifier, py, snapshot),
         )
     }
 
     fn input_uses_attribute(&self, access: SessionAccess<'_, '_>, key: &str) -> Result<bool> {
         let py = access.raw_python();
-        // A reference input has no `type` toggle, so it can never be in ATTRIBUTE mode.
+        // A scalar/reference input may expose a VALUE-only `type` toggle, but can never be in
+        // ATTRIBUTE mode without a corresponding attribute name.
         match input_item(self, py, key)?.getattr(intern!(py, "type")) {
             Ok(mode) => Ok(mode.extract::<String>()? == "ATTRIBUTE"),
             Err(err) if err.is_instance_of::<PyAttributeError>(py) => Ok(false),
@@ -375,7 +1287,8 @@ impl NodesModifierExt for NodesModifier {
     fn input_attribute(&self, access: SessionAccess<'_, '_>, key: &str) -> Result<Option<String>> {
         let py = access.raw_python();
         let item = input_item(self, py, key)?;
-        // A reference input has no `type` toggle, so it is never in ATTRIBUTE mode.
+        // A scalar/reference input may expose a VALUE-only `type` toggle, but is never in
+        // ATTRIBUTE mode without a corresponding attribute name.
         let mode: String = match item.getattr(intern!(py, "type")) {
             Ok(type_attr) => type_attr.extract()?,
             Err(err) if err.is_instance_of::<PyAttributeError>(py) => return Ok(None),
@@ -393,61 +1306,97 @@ impl NodesModifierExt for NodesModifier {
         let py = access.raw_python();
         sync_bakes(py)?;
         let ids = bake_ids(self, py)?;
+        let completed_steps = ids.len();
         let (overrides, session_uid, name) = bake_context(self, py)?;
         let mut guard = TempOverride::new(access, &overrides)?;
-        let primary = (|| {
-            for bake_id in ids {
-                bake_op_single(py, "geometry_node_bake_single", session_uid, &name, bake_id)?;
-            }
-            Ok(())
-        })();
-        finish_with_cleanup(primary, guard.close(access))
+        let primary = run_uncertain_batch("bake geometry-node modifier", ids, |bake_id| {
+            bake_op_single(py, "geometry_node_bake_single", session_uid, &name, bake_id)
+        });
+        finish_uncertain_with_cleanup(
+            "bake geometry-node modifier",
+            completed_steps,
+            primary,
+            guard.close(access),
+        )
     }
 
     fn bake_single(&self, access: SessionAccess<'_, '_>, bake_id: i64) -> Result<()> {
         let py = access.raw_python();
+        if !(0..=i64::from(i32::MAX)).contains(&bake_id) {
+            return Err(BlError::ValueError(format!(
+                "geometry-nodes bake_id {bake_id} is outside the supported range 0..={}",
+                i32::MAX
+            )));
+        }
         sync_bakes(py)?;
+        let bake_ids = bake_ids(self, py)?;
+        validate_bake_id(bake_id, &bake_ids)?;
         let (overrides, session_uid, name) = bake_context(self, py)?;
         let mut guard = TempOverride::new(access, &overrides)?;
-        let primary = bake_op_single(py, "geometry_node_bake_single", session_uid, &name, bake_id);
-        finish_with_cleanup(primary, guard.close(access))
+        let primary =
+            run_uncertain_batch("bake single geometry-node entry", [bake_id], |bake_id| {
+                bake_op_single(py, "geometry_node_bake_single", session_uid, &name, bake_id)
+            });
+        finish_uncertain_with_cleanup(
+            "bake single geometry-node entry",
+            1,
+            primary,
+            guard.close(access),
+        )
     }
 
     fn delete_bakes(&self, access: SessionAccess<'_, '_>) -> Result<()> {
         let py = access.raw_python();
         sync_bakes(py)?;
         let ids = bake_ids(self, py)?;
+        let completed_steps = ids.len();
         let (overrides, session_uid, name) = bake_context(self, py)?;
         let mut guard = TempOverride::new(access, &overrides)?;
-        let primary = (|| {
-            for bake_id in ids {
-                bake_op_single(
-                    py,
-                    "geometry_node_bake_delete_single",
-                    session_uid,
-                    &name,
-                    bake_id,
-                )?;
-            }
-            Ok(())
-        })();
-        finish_with_cleanup(primary, guard.close(access))
+        let primary = run_uncertain_batch("delete geometry-node modifier bakes", ids, |bake_id| {
+            bake_op_single(
+                py,
+                "geometry_node_bake_delete_single",
+                session_uid,
+                &name,
+                bake_id,
+            )
+        });
+        finish_uncertain_with_cleanup(
+            "delete geometry-node modifier bakes",
+            completed_steps,
+            primary,
+            guard.close(access),
+        )
     }
 
     fn bake_simulations(&self, access: SessionAccess<'_, '_>) -> Result<()> {
         let py = access.raw_python();
         let (overrides, ..) = bake_context(self, py)?;
         let mut guard = TempOverride::new(access, &overrides)?;
-        let primary = sim_op(py, "simulation_nodes_cache_bake");
-        finish_with_cleanup(primary, guard.close(access))
+        let primary = run_uncertain_batch("bake geometry-node simulations", [()], |_| {
+            sim_op(py, "simulation_nodes_cache_bake")
+        });
+        finish_uncertain_with_cleanup(
+            "bake geometry-node simulations",
+            1,
+            primary,
+            guard.close(access),
+        )
     }
 
     fn delete_simulations(&self, access: SessionAccess<'_, '_>) -> Result<()> {
         let py = access.raw_python();
         let (overrides, ..) = bake_context(self, py)?;
         let mut guard = TempOverride::new(access, &overrides)?;
-        let primary = sim_op(py, "simulation_nodes_cache_delete");
-        finish_with_cleanup(primary, guard.close(access))
+        let primary = run_uncertain_batch("delete geometry-node simulations", [()], |_| {
+            sim_op(py, "simulation_nodes_cache_delete")
+        });
+        finish_uncertain_with_cleanup(
+            "delete geometry-node simulations",
+            1,
+            primary,
+            guard.close(access),
+        )
     }
 }
 
@@ -489,6 +1438,175 @@ mod transaction_tests {
             }
             other => output.push(other.to_string()),
         }
+    }
+
+    fn fake_input_and_modifier<'py>(
+        py: Python<'py>,
+        fail_tag_calls: &[usize],
+    ) -> Result<(Bound<'py, PyAny>, Bound<'py, PyAny>)> {
+        let module = pyo3::types::PyModule::from_code(
+            py,
+            c"class Input:
+    def __init__(self):
+        object.__setattr__(self, 'name', 'Socket_1')
+        object.__setattr__(self, 'value', 7)
+        object.__setattr__(self, 'type', 'ATTRIBUTE')
+        object.__setattr__(self, 'attribute_name', 'old')
+        object.__setattr__(self, '_restore_failures', set())
+    def fail_restores(self, *fields):
+        object.__setattr__(self, '_restore_failures', set(fields))
+    def __setattr__(self, key, value):
+        if key in object.__getattribute__(self, '_restore_failures'):
+            raise RuntimeError('restore ' + key + ' failed')
+        object.__setattr__(self, key, value)
+
+class Modifier:
+    def __init__(self, fail_tag_calls):
+        object.__setattr__(self, '_fail_tag_calls', set(fail_tag_calls))
+        object.__setattr__(self, 'tag_calls', 0)
+        object.__setattr__(self, 'id_data', self)
+    def update_tag(self):
+        call = object.__getattribute__(self, 'tag_calls')
+        object.__setattr__(self, 'tag_calls', call + 1)
+        if call in object.__getattribute__(self, '_fail_tag_calls'):
+            raise RuntimeError('retag failed')
+",
+            c"modifier_transaction_test.py",
+            c"modifier_transaction_test",
+        )?;
+        let item = module.getattr(intern!(py, "Input"))?.call0()?;
+        let modifier = module
+            .getattr(intern!(py, "Modifier"))?
+            .call1((fail_tag_calls.to_vec(),))?;
+        Ok((item, modifier))
+    }
+
+    #[test]
+    fn python_tag_failure_is_partial_and_rollback_retags() {
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            let (item, modifier) = fake_input_and_modifier(py, &[0])?;
+            let snapshot = snapshot_input(&item, py)?;
+            let prepare_item = item.clone();
+            let mutate_item = item.clone();
+            let tag_modifier = modifier.clone();
+            let rollback_item = item.clone();
+            let rollback_modifier = modifier.clone();
+            let error = run_input_mutation(
+                "record input tag",
+                true,
+                move || {
+                    prepare_item
+                        .setattr(intern!(py, "type"), "VALUE")
+                        .map_err(Into::into)
+                },
+                move || {
+                    mutate_item
+                        .setattr(intern!(py, "value"), 99)
+                        .map_err(Into::into)
+                },
+                move || tag_owner(&tag_modifier),
+                move || restore_input_with_tag(&rollback_item, &rollback_modifier, py, snapshot),
+            )
+            .expect_err("tag failure must fail");
+
+            assert!(matches!(
+                error,
+                BlError::PartialMutation {
+                    operation: "record input tag",
+                    completed_steps: 2,
+                    ..
+                }
+            ));
+            assert_eq!(item.getattr(intern!(py, "value"))?.extract::<i32>()?, 7);
+            assert_eq!(
+                item.getattr(intern!(py, "type"))?.extract::<String>()?,
+                "ATTRIBUTE"
+            );
+            assert_eq!(
+                item.getattr(intern!(py, "attribute_name"))?
+                    .extract::<String>()?,
+                "old"
+            );
+            assert_eq!(
+                modifier
+                    .getattr(intern!(py, "tag_calls"))?
+                    .extract::<usize>()?,
+                2,
+                "rollback must retag after the failed primary tag"
+            );
+            Ok(())
+        })
+        .expect("fake Python modifier must run");
+    }
+
+    #[test]
+    fn python_restore_and_retag_errors_are_all_preserved() {
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            let (item, modifier) = fake_input_and_modifier(py, &[0])?;
+            let snapshot = snapshot_input(&item, py)?;
+            let mutate_item = item.clone();
+            let rollback_item = item.clone();
+            let rollback_modifier = modifier.clone();
+            let error = run_input_mutation(
+                "record input restore",
+                false,
+                || Ok(()),
+                move || {
+                    mutate_item
+                        .setattr(intern!(py, "value"), 99)
+                        .map_err(BlError::from)?;
+                    mutate_item.call_method1(
+                        intern!(py, "fail_restores"),
+                        ("value", "attribute_name", "type"),
+                    )?;
+                    Err(BlError::ValueError("primary value failed".to_owned()))
+                },
+                || Ok(()),
+                move || restore_input_with_tag(&rollback_item, &rollback_modifier, py, snapshot),
+            )
+            .expect_err("mutation failure must fail");
+
+            let mut diagnostics = Vec::new();
+            messages(&error, &mut diagnostics);
+            assert!(diagnostics
+                .iter()
+                .any(|message| message.contains("primary value failed")));
+            assert!(diagnostics
+                .iter()
+                .any(|message| message.contains("restore value failed")));
+            assert!(diagnostics
+                .iter()
+                .any(|message| message.contains("restore attribute_name failed")));
+            assert!(diagnostics
+                .iter()
+                .any(|message| message.contains("restore type failed")));
+            assert!(diagnostics
+                .iter()
+                .any(|message| message.contains("retag failed")));
+            assert!(matches!(
+                error,
+                BlError::PrimaryAndCleanup { primary, .. }
+                    if matches!(
+                        *primary,
+                        BlError::PartialMutation {
+                            operation: "record input restore",
+                            completed_steps: 0,
+                            ..
+                        }
+                    )
+            ));
+            assert_eq!(
+                modifier
+                    .getattr(intern!(py, "tag_calls"))?
+                    .extract::<usize>()?,
+                1,
+                "rollback must attempt retag even when every field restore fails"
+            );
+            Ok(())
+        })
+        .expect("fake Python modifier must run");
     }
 
     #[test]
@@ -614,5 +1732,83 @@ mod transaction_tests {
         assert!(diagnostics[0].contains("value failed"));
         assert!(diagnostics[1].contains("restore value failed"));
         assert!(diagnostics[2].contains("restore type failed"));
+    }
+
+    #[test]
+    fn bake_batch_reports_partial_state_after_each_failed_id() {
+        for fail_at in 0..3_i64 {
+            let mut attempted = Vec::new();
+            let error = run_uncertain_batch("record geometry-node bake", 0_i64..3, |bake_id| {
+                attempted.push(bake_id);
+                if bake_id == fail_at {
+                    Err(BlError::ValueError(format!("bake {bake_id} failed")))
+                } else {
+                    Ok(())
+                }
+            })
+            .expect_err("a failed bake entry must report a partial mutation");
+
+            assert_eq!(attempted, (0..=fail_at).collect::<Vec<_>>());
+            assert!(matches!(
+                error,
+                BlError::PartialMutation {
+                    operation: "record geometry-node bake",
+                    completed_steps,
+                    ..
+                } if completed_steps == fail_at as usize
+            ));
+        }
+    }
+
+    #[test]
+    fn successful_uncertain_cache_cleanup_failure_is_partial() {
+        let error = finish_uncertain_with_cleanup(
+            "record geometry-node bake",
+            3,
+            Ok(()),
+            Err(BlError::ValueError("override close failed".to_owned())),
+        )
+        .expect_err("cleanup failure after cache writes must not look reversible");
+        assert!(matches!(
+            error,
+            BlError::PartialMutation {
+                operation: "record geometry-node bake",
+                completed_steps: 3,
+                source,
+            } if matches!(&*source, BlError::ValueError(message) if message == "override close failed")
+        ));
+
+        let error = finish_uncertain_with_cleanup(
+            "record empty bake",
+            0,
+            Ok(()),
+            Err(BlError::ValueError("override close failed".to_owned())),
+        )
+        .expect_err("cleanup-only failure with no cache mutation remains ordinary");
+        assert!(matches!(
+            error,
+            BlError::ValueError(message) if message == "override close failed"
+        ));
+
+        let error = finish_uncertain_with_cleanup::<()>(
+            "record geometry-node bake",
+            2,
+            Err(BlError::PartialMutation {
+                operation: "record geometry-node bake",
+                completed_steps: 1,
+                source: Box::new(BlError::ValueError("entry failed".to_owned())),
+            }),
+            Err(BlError::ValueError("override close failed".to_owned())),
+        )
+        .expect_err("primary and cleanup failures must both survive");
+        let mut diagnostics = Vec::new();
+        messages(&error, &mut diagnostics);
+        assert!(diagnostics
+            .iter()
+            .any(|message| message.contains("entry failed")));
+        assert!(diagnostics
+            .iter()
+            .any(|message| message.contains("override close failed")));
+        assert!(matches!(error, BlError::PrimaryAndCleanup { .. }));
     }
 }

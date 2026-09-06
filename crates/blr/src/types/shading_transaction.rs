@@ -1,6 +1,6 @@
 //! Private transactional texture-graph construction shared by materials and worlds.
 
-use std::path::Path;
+use std::{collections::BTreeMap, path::Path};
 
 use blr_sys::{
     bpy::types::{
@@ -9,10 +9,13 @@ use blr_sys::{
     },
     PyObjectBase, PyTypeMarker,
 };
-use pyo3::{intern, prelude::*};
+use pyo3::{intern, prelude::*, types::PyDict};
 
 use crate::{
-    result::Result, runtime::SessionAccess, types::nodes::NodeTreeExt, utils::transaction,
+    result::Result,
+    runtime::SessionAccess,
+    types::nodes::NodeTreeExt,
+    utils::{pyx::rna_pointer, transaction},
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -52,11 +55,264 @@ enum TextureNodeKind {
     Environment,
 }
 
+/// Result of loading an image, including whether the operation owns the returned datablock.
+///
+/// Blender can return an existing datablock when image loading is asked to reuse one. Rollback
+/// may remove only a datablock reported as newly created by the load operation.
+struct LoadedImage<I> {
+    image: I,
+    newly_created: bool,
+}
+
+/// Preserve the fact that an image-load call crossed Blender's mutation boundary.
+fn partial_image_load(source: crate::error::BlError) -> crate::error::BlError {
+    if matches!(&source, crate::error::BlError::PartialMutation { .. }) {
+        source
+    } else {
+        crate::error::BlError::PartialMutation {
+            operation: "load shader image",
+            completed_steps: 0,
+            source: Box::new(source),
+        }
+    }
+}
+
+fn snapshot_images(images: &Bound<'_, PyAny>) -> Result<BTreeMap<usize, Py<PyAny>>> {
+    let mut snapshot = BTreeMap::new();
+    for image in images.try_iter()? {
+        let image = image?;
+        snapshot.insert(rna_pointer(&image)?, image.unbind());
+    }
+    Ok(snapshot)
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+struct ImageIdentityDelta {
+    added: Vec<usize>,
+    removed: Vec<usize>,
+}
+
+fn image_identity_delta(
+    before: &BTreeMap<usize, Py<PyAny>>,
+    after: &BTreeMap<usize, Py<PyAny>>,
+) -> ImageIdentityDelta {
+    ImageIdentityDelta {
+        added: after
+            .keys()
+            .filter(|pointer| !before.contains_key(pointer))
+            .copied()
+            .collect(),
+        removed: before
+            .keys()
+            .filter(|pointer| !after.contains_key(pointer))
+            .copied()
+            .collect(),
+    }
+}
+
+fn unique_new_image(
+    before: &BTreeMap<usize, Py<PyAny>>,
+    after: &BTreeMap<usize, Py<PyAny>>,
+    py: Python<'_>,
+) -> Option<Py<PyAny>> {
+    let delta = image_identity_delta(before, after);
+    if !delta.removed.is_empty() || delta.added.len() != 1 {
+        return None;
+    }
+    after.get(&delta.added[0]).map(|image| image.clone_ref(py))
+}
+
+fn remove_raw_image(images: &Bound<'_, PyAny>, image: &Py<PyAny>) -> Result<()> {
+    let py = images.py();
+    let pointer = rna_pointer(image.bind(py))?;
+    let before = snapshot_images(images)?;
+    if !before.contains_key(&pointer) {
+        return Err(crate::error::BlError::ValueError(format!(
+            "image rollback target {pointer} was absent before removal"
+        )));
+    }
+    let mut expected = before;
+    expected.remove(&pointer);
+    images.call_method1(intern!(py, "remove"), (image.bind(py),))?;
+    let after = snapshot_images(images)?;
+    if after.contains_key(&pointer) {
+        return Err(crate::error::BlError::ValueError(format!(
+            "image rollback target {pointer} remained after removal"
+        )));
+    }
+    let same_membership = after.len() == expected.len()
+        && after
+            .keys()
+            .all(|candidate| expected.contains_key(candidate));
+    if !same_membership {
+        let expected_pointers: Vec<_> = expected.keys().copied().collect();
+        let actual_pointers: Vec<_> = after.keys().copied().collect();
+        return Err(crate::error::BlError::ValueError(format!(
+            "image rollback changed unrelated identity (expected {expected_pointers:?}, got {actual_pointers:?})"
+        )));
+    }
+    Ok(())
+}
+
+fn image_load_error(
+    images: &Bound<'_, PyAny>,
+    primary: crate::error::BlError,
+    owned_image: Option<Py<PyAny>>,
+) -> crate::error::BlError {
+    let error = match owned_image {
+        Some(image) => match remove_raw_image(images, &image) {
+            Ok(()) => primary,
+            Err(cleanup) => crate::error::BlError::PrimaryAndCleanup {
+                primary: Box::new(primary),
+                cleanup: Box::new(cleanup),
+            },
+        },
+        None => primary,
+    };
+    partial_image_load(error)
+}
+
+/// Loads a datablock while proving whether this call owns a new image.
+///
+/// `Image.load` is treated as uncertain even when it raises: Blender may have inserted a
+/// datablock before reporting the exception. A single pointer in the post-call collection that
+/// was absent before the call is the only fallback ownership proof when no raw return object is
+/// available. Ambiguous deltas are never removed.
+fn load_image_with_ownership<'py, I>(
+    images: &Bound<'py, PyAny>,
+    path: &str,
+    extract: impl FnOnce(&Bound<'py, PyAny>) -> Result<I>,
+) -> Result<LoadedImage<I>> {
+    let py = images.py();
+    let before = snapshot_images(images)?;
+    let kwargs = PyDict::new(py);
+    kwargs.set_item(intern!(py, "check_existing"), false)?;
+    let loaded = images
+        .call_method(intern!(py, "load"), (path,), Some(&kwargs))
+        .map(|loaded| loaded.unbind());
+    let after = snapshot_images(images);
+
+    let loaded = match loaded {
+        Ok(loaded) => loaded,
+        Err(error) => {
+            let primary = crate::error::BlError::from(error);
+            return match after {
+                Ok(after) => {
+                    let delta = image_identity_delta(&before, &after);
+                    // A removal or more than one addition means this call's ownership cannot be
+                    // isolated. Preserve every residual datablock rather than deleting one by
+                    // guesswork. A single addition with no removal is an exact fallback owner.
+                    if !delta.removed.is_empty() || delta.added.len() > 1 {
+                        Err(partial_image_load(primary))
+                    } else {
+                        Err(image_load_error(
+                            images,
+                            primary,
+                            unique_new_image(&before, &after, py),
+                        ))
+                    }
+                }
+                Err(snapshot_error) => Err(partial_image_load(
+                    crate::error::BlError::PrimaryAndCleanup {
+                        primary: Box::new(primary),
+                        cleanup: Box::new(snapshot_error),
+                    },
+                )),
+            };
+        }
+    };
+
+    let loaded_pointer = rna_pointer(loaded.bind(py));
+    let (loaded_pointer, after) = match (loaded_pointer, after) {
+        (Err(pointer_error), Err(snapshot_error)) => {
+            return Err(partial_image_load(
+                crate::error::BlError::PrimaryAndCleanup {
+                    primary: Box::new(pointer_error),
+                    cleanup: Box::new(snapshot_error),
+                },
+            ));
+        }
+        (loaded_pointer, Err(snapshot_error)) => {
+            // The mutating call succeeded, but the post-call ownership read is incomplete. An
+            // exact returned pointer can still prove one image is ours; all other state remains
+            // unknown and the result stays structurally partial.
+            let owned_image = match loaded_pointer {
+                Ok(pointer) if !before.contains_key(&pointer) => Some(loaded.clone_ref(py)),
+                _ => None,
+            };
+            return Err(image_load_error(
+                images,
+                partial_image_load(snapshot_error),
+                owned_image,
+            ));
+        }
+        (loaded_pointer, Ok(after)) => (loaded_pointer, after),
+    };
+    let delta = image_identity_delta(&before, &after);
+    if !delta.removed.is_empty() {
+        return Err(partial_image_load(crate::error::BlError::ValueError(
+            format!(
+                "image load removed pre-existing image identity {:?}",
+                delta.removed
+            ),
+        )));
+    }
+    if delta.added.len() > 1 {
+        return Err(partial_image_load(crate::error::BlError::ValueError(
+            format!(
+                "image load produced {} new image datablocks; ownership is ambiguous",
+                delta.added.len()
+            ),
+        )));
+    }
+
+    let owned_image = match loaded_pointer {
+        Err(pointer_error) => {
+            // The returned object's identity is unavailable. A unique post-call addition is
+            // still an exact owner proof; clean it and retain the pointer failure as primary.
+            return Err(image_load_error(
+                images,
+                partial_image_load(pointer_error),
+                unique_new_image(&before, &after, py),
+            ));
+        }
+        Ok(pointer) if before.contains_key(&pointer) => {
+            if !delta.added.is_empty() {
+                return Err(partial_image_load(crate::error::BlError::ValueError(
+                    format!(
+                        "image load returned existing identity {pointer}, but added {:?}",
+                        delta.added
+                    ),
+                )));
+            }
+            None
+        }
+        Ok(pointer) if delta.added == [pointer] => Some(loaded.clone_ref(py)),
+        Ok(pointer) => {
+            return Err(partial_image_load(crate::error::BlError::ValueError(
+                format!(
+                    "image load returned identity {pointer}, expected sole addition {:?}",
+                    delta.added
+                ),
+            )));
+        }
+    };
+
+    let image = match extract(loaded.bind(py)) {
+        Ok(image) => image,
+        Err(error) => return Err(image_load_error(images, error, owned_image)),
+    };
+    Ok(LoadedImage {
+        image,
+        newly_created: owned_image.is_some(),
+    })
+}
+
 trait TextureMutationBackend {
     type Image;
     type Node;
 
-    fn load_image(&self, path: &str) -> Result<Self::Image>;
+    fn load_image(&self, path: &str) -> Result<LoadedImage<Self::Image>>;
     fn clone_image(&self, image: &Self::Image) -> Self::Image;
     fn remove_image(&self, image: &Self::Image) -> Result<()>;
     fn set_non_color(&self, image: &Self::Image) -> Result<()>;
@@ -75,10 +331,21 @@ where
     B::Node: 'a,
 {
     transaction::run("install shader texture", |runner| {
-        let image = runner.non_restorable_step(|| backend.load_image(path))?;
-        let rollback_image = backend.clone_image(&image);
-        runner.register_rollback(move || backend.remove_image(&rollback_image));
+        let LoadedImage {
+            image,
+            newly_created,
+        } = runner.non_restorable_step(|| backend.load_image(path))?;
+        if newly_created {
+            let rollback_image = backend.clone_image(&image);
+            runner.register_rollback(move || backend.remove_image(&rollback_image));
+        }
 
+        if plan.data_map() && !newly_created {
+            let error = crate::error::BlError::ValueError(
+                "cannot assign Non-Color to a pre-existing image datablock".to_owned(),
+            );
+            return runner.non_restorable_step(|| Err(error));
+        }
         if plan.data_map() {
             runner.non_restorable_step(|| backend.set_non_color(&image))?;
         }
@@ -107,6 +374,37 @@ where
     })
 }
 
+fn set_image_non_color(image: &Bound<'_, PyAny>) -> Result<()> {
+    let py = image.py();
+    let colorspace = image.getattr(intern!(py, "colorspace_settings"))?;
+    colorspace.setattr(intern!(py, "name"), "Non-Color")?;
+    let actual: String = colorspace.getattr(intern!(py, "name"))?.extract()?;
+    if actual != "Non-Color" {
+        return Err(crate::error::BlError::ValueError(format!(
+            "shader image colorspace readback mismatch: expected \"Non-Color\", got {actual:?}"
+        )));
+    }
+    Ok(())
+}
+
+fn bind_image_with_readback(node: &Bound<'_, PyAny>, image: &Bound<'_, PyAny>) -> Result<()> {
+    let py = node.py();
+    let expected = rna_pointer(image)?;
+    node.setattr(intern!(py, "image"), image)?;
+    let assigned = node.getattr(intern!(py, "image"))?;
+    let actual = if assigned.is_none() {
+        None
+    } else {
+        Some(rna_pointer(&assigned)?)
+    };
+    if actual != Some(expected) {
+        return Err(crate::error::BlError::ValueError(format!(
+            "shader image binding readback mismatch: expected {expected}, got {actual:?}"
+        )));
+    }
+    Ok(())
+}
+
 struct BlenderTextureBackend<'tree, 'session, 'py> {
     access: SessionAccess<'session, 'py>,
     tree: &'tree ShaderNodeTree,
@@ -117,14 +415,16 @@ impl TextureMutationBackend for BlenderTextureBackend<'_, '_, '_> {
     type Image = Image;
     type Node = Node;
 
-    fn load_image(&self, path: &str) -> Result<Self::Image> {
+    fn load_image(&self, path: &str) -> Result<LoadedImage<Self::Image>> {
         let py = self.access.raw_python();
-        Ok(py
+        let images = py
             .import(intern!(py, "bpy"))?
             .getattr(intern!(py, "data"))?
-            .getattr(intern!(py, "images"))?
-            .call_method1(intern!(py, "load"), (path,))?
-            .extract()?)
+            .getattr(intern!(py, "images"))?;
+        // Keep each shader role independent. The pinned Blender 5.2 RNA schema declares the
+        // `check_existing` default as false; `load_image_with_ownership` passes it explicitly and
+        // records a before/after pointer delta so rollback never relies on the option alone.
+        load_image_with_ownership(&images, path, |loaded| Ok(loaded.extract()?))
     }
 
     fn clone_image(&self, image: &Self::Image) -> Self::Image {
@@ -133,40 +433,35 @@ impl TextureMutationBackend for BlenderTextureBackend<'_, '_, '_> {
 
     fn remove_image(&self, image: &Self::Image) -> Result<()> {
         let py = self.access.raw_python();
-        py.import(intern!(py, "bpy"))?
+        let images = py
+            .import(intern!(py, "bpy"))?
             .getattr(intern!(py, "data"))?
-            .getattr(intern!(py, "images"))?
-            .call_method1(intern!(py, "remove"), (image.bind(py),))?;
-        Ok(())
+            .getattr(intern!(py, "images"))?;
+        remove_raw_image(&images, image.__pyo3_obj())
     }
 
     fn set_non_color(&self, image: &Self::Image) -> Result<()> {
         let py = self.access.raw_python();
-        image
-            .bind(py)
-            .getattr(intern!(py, "colorspace_settings"))?
-            .setattr(intern!(py, "name"), "Non-Color")?;
-        Ok(())
+        set_image_non_color(image.bind(py))
     }
 
     fn add_node(&self, kind: TextureNodeKind) -> Result<Self::Node> {
-        let py = self.access.raw_python();
         let node = match kind {
+            // Generated wrappers provide infallible upcasts to Node. Keeping this conversion
+            // Rust-only closes the post-success extraction window that could orphan a node after
+            // `NodeTreeExt::add_node` had already committed it.
             TextureNodeKind::Image => self
                 .tree
                 .add_node::<ShaderNodeTexImage>(self.access)?
-                .bind(py)
-                .extract()?,
+                .into(),
             TextureNodeKind::NormalMap => self
                 .tree
                 .add_node::<ShaderNodeNormalMap>(self.access)?
-                .bind(py)
-                .extract()?,
+                .into(),
             TextureNodeKind::Environment => self
                 .tree
                 .add_node::<ShaderNodeTexEnvironment>(self.access)?
-                .bind(py)
-                .extract()?,
+                .into(),
         };
         Ok(node)
     }
@@ -181,9 +476,7 @@ impl TextureMutationBackend for BlenderTextureBackend<'_, '_, '_> {
 
     fn bind_image(&self, node: &Self::Node, image: &Self::Image) -> Result<()> {
         let py = self.access.raw_python();
-        node.bind(py)
-            .setattr(intern!(py, "image"), image.bind(py))?;
-        Ok(())
+        bind_image_with_readback(node.bind(py), image.bind(py))
     }
 
     fn link(&self, from: &Self::Node, output: &str, to: &Self::Node, input: &str) -> Result<()> {
@@ -194,6 +487,92 @@ impl TextureMutationBackend for BlenderTextureBackend<'_, '_, '_> {
     fn target(&self) -> Self::Node {
         self.target.clone_ref(self.access.raw_python())
     }
+}
+
+/// One shader-input write with its exact inverse.
+///
+/// The inverse is registered before the write because Blender may apply a value and still report
+/// an error. Such a failed write is therefore surfaced as
+/// [`crate::error::BlError::PartialMutation`], while the inverse restores the value captured from
+/// the exact returned RNA socket.
+pub(crate) struct ShaderInputWrite<'a> {
+    apply: Box<dyn FnOnce() -> Result<()> + 'a>,
+    rollback: Box<dyn FnOnce() -> Result<()> + 'a>,
+}
+
+impl<'a> ShaderInputWrite<'a> {
+    pub(crate) fn new(
+        apply: impl FnOnce() -> Result<()> + 'a,
+        rollback: impl FnOnce() -> Result<()> + 'a,
+    ) -> Self {
+        Self {
+            apply: Box::new(apply),
+            rollback: Box::new(rollback),
+        }
+    }
+}
+
+/// Executes a bounded sequence of shader-input writes with exact value restoration on failure.
+pub(crate) fn execute_shader_writes<'a>(
+    operation: &'static str,
+    writes: impl IntoIterator<Item = ShaderInputWrite<'a>>,
+) -> Result<()> {
+    transaction::run(operation, |runner| {
+        for write in writes {
+            runner.register_rollback(write.rollback);
+            runner.non_restorable_step(write.apply)?;
+        }
+        Ok(())
+    })
+}
+
+/// Rejects a descriptor write when Blender's post-write value differs from the requested value.
+///
+/// Several RNA setters clamp or otherwise normalize values without returning an error. Callers
+/// use this postcondition inside the uncertain write closure, so a mismatch still rolls back all
+/// earlier sockets and is reported as a partial mutation instead of a false success. Blender's
+/// scalar RNA properties use 32-bit storage, so the exact `f32` representation of a requested
+/// finite value is accepted alongside an exact `f64` round-trip.
+pub(crate) trait ShaderReadbackValue {
+    fn matches(expected: &Self, actual: &Self) -> bool;
+}
+
+fn shader_scalar_readback_matches(expected: f64, actual: f64) -> bool {
+    expected.is_finite()
+        && actual.is_finite()
+        && (actual == expected || actual == f64::from(expected as f32))
+}
+
+impl ShaderReadbackValue for f64 {
+    fn matches(expected: &Self, actual: &Self) -> bool {
+        shader_scalar_readback_matches(*expected, *actual)
+    }
+}
+
+impl ShaderReadbackValue for [f64; 4] {
+    fn matches(expected: &Self, actual: &Self) -> bool {
+        expected
+            .iter()
+            .zip(actual)
+            .all(|(expected, actual)| shader_scalar_readback_matches(*expected, *actual))
+    }
+}
+
+pub(crate) fn require_shader_readback<T>(
+    operation: &'static str,
+    socket: &'static str,
+    expected: &T,
+    actual: T,
+) -> Result<()>
+where
+    T: ShaderReadbackValue + std::fmt::Debug,
+{
+    if T::matches(expected, &actual) {
+        return Ok(());
+    }
+    Err(crate::error::BlError::ValueError(format!(
+        "{operation} {socket} readback mismatch: expected {expected:?}, got {actual:?}"
+    )))
 }
 
 pub(crate) fn install_texture(
@@ -228,6 +607,10 @@ mod tests {
     };
 
     use crate::error::BlError;
+    use blr_sys::bpy::types::{
+        NodeSocketColor, NodeSocketColorMethods, NodeSocketFloat, NodeSocketFloatFactor,
+        NodeSocketFloatFactorMethods, NodeSocketFloatMethods,
+    };
 
     use super::*;
 
@@ -266,15 +649,18 @@ mod tests {
         type Image = String;
         type Node = String;
 
-        fn load_image(&self, path: &str) -> Result<Self::Image> {
+        fn load_image(&self, path: &str) -> Result<LoadedImage<Self::Image>> {
             let mut state = self.state.borrow_mut();
             let attempt = state.attempt;
             state.attempt += 1;
             if state.fail_at == Some(attempt) {
                 return Err(BlError::ValueError(format!("step {attempt} failed")));
             }
-            state.images.insert(path.to_owned());
-            Ok(path.to_owned())
+            let newly_created = state.images.insert(path.to_owned());
+            Ok(LoadedImage {
+                image: path.to_owned(),
+                newly_created,
+            })
         }
 
         fn clone_image(&self, image: &Self::Image) -> Self::Image {
@@ -455,5 +841,856 @@ mod tests {
         assert_eq!(state.nodes.len(), 2);
         assert_eq!(state.links.len(), 2);
         assert!(state.rollback_order.is_empty());
+    }
+
+    #[test]
+    fn rollback_does_not_remove_an_image_that_preceded_the_load() {
+        let backend = RecordingBackend {
+            state: RefCell::new(RecordingState {
+                images: BTreeSet::from(["texture.png".to_owned()]),
+                fail_at: Some(2),
+                ..RecordingState::default()
+            }),
+        };
+
+        let result = execute_texture_plan(&backend, "texture.png", TexturePlan::BaseColor);
+        assert!(result.is_err(), "the injected binding failure must fail");
+        let state = backend.state.borrow();
+        assert_eq!(state.images, BTreeSet::from(["texture.png".to_owned()]));
+        assert!(state.nodes.is_empty());
+        assert_eq!(state.rollback_order, ["node:image"]);
+    }
+
+    #[test]
+    fn preexisting_data_map_failure_is_partial_after_load() {
+        let backend = RecordingBackend {
+            state: RefCell::new(RecordingState {
+                images: BTreeSet::from(["texture.png".to_owned()]),
+                ..RecordingState::default()
+            }),
+        };
+
+        let error = execute_texture_plan(&backend, "texture.png", TexturePlan::Roughness)
+            .expect_err("a shared image must not be recolored");
+        assert!(matches!(
+            error,
+            BlError::PartialMutation {
+                operation: "install shader texture",
+                completed_steps: 1,
+                source,
+            } if matches!(&*source, BlError::ValueError(message)
+                if message == "cannot assign Non-Color to a pre-existing image datablock")
+        ));
+        let state = backend.state.borrow();
+        assert_eq!(
+            state.attempt, 1,
+            "no colorspace or graph write followed the load"
+        );
+        assert_eq!(state.images, BTreeSet::from(["texture.png".to_owned()]));
+        assert!(state.nodes.is_empty());
+        assert!(state.rollback_order.is_empty());
+    }
+
+    #[test]
+    fn image_load_uncertainty_cleans_only_a_unique_new_pointer() {
+        use pyo3::types::PyDict;
+        use std::ffi::CString;
+
+        let _python = crate::utils::test_tracing::python_test_lock();
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            let globals = PyDict::new(py);
+            let code = CString::new(
+                r#"class Image:
+    def __init__(self, name, pointer):
+        self.name = name
+        self.pointer = pointer
+    def as_pointer(self):
+        return self.pointer
+
+class BadPointer:
+    def as_pointer(self):
+        raise RuntimeError('pointer extraction failed')
+
+class Images:
+    def __init__(self, mode):
+        self.mode = mode
+        self.items = [Image('existing', 1)]
+        self.fail_snapshot = False
+    def __iter__(self):
+        if self.fail_snapshot:
+            raise RuntimeError('image snapshot failed')
+        return iter(self.items)
+    def load(self, path, **kwargs):
+        assert kwargs.get('check_existing') is False
+        if self.mode == 'call_error':
+            self.items.append(Image(path, 2))
+            raise RuntimeError('load failed after insertion')
+        if self.mode == 'remove_error':
+            self.items.append(Image(path, 2))
+            raise RuntimeError('load failed before cleanup')
+        if self.mode == 'pointer_error':
+            self.items.append(Image(path, 2))
+            return BadPointer()
+        if self.mode == 'extract_error':
+            image = Image(path, 2)
+            self.items.append(image)
+            return image
+        if self.mode == 'ambiguous':
+            self.items.extend((Image(path + '-a', 2), Image(path + '-b', 3)))
+            raise RuntimeError('ambiguous load failure')
+        if self.mode == 'ambiguous_pointer':
+            self.items.extend((Image(path + '-a', 2), Image(path + '-b', 3)))
+            return BadPointer()
+        if self.mode == 'snapshot_error':
+            image = Image(path, 2)
+            self.items.append(image)
+            self.fail_snapshot = True
+            return image
+        if self.mode in ('remove_existing',):
+            image = Image(path, 2)
+            self.items.pop(0)
+            self.items.append(image)
+            return image
+        if self.mode in ('shared_stray', 'stray_remove_error'):
+            self.items.append(Image(path + '-stray', 2))
+            return self.items[0]
+        if self.mode == 'pointer_mismatch':
+            self.items.append(Image(path, 2))
+            return Image(path + '-returned', 3)
+        if self.mode in ('cleanup_noop', 'cleanup_collateral'):
+            image = Image(path, 2)
+            self.items.append(image)
+            return image
+        if self.mode == 'shared':
+            return self.items[0]
+        raise RuntimeError('unknown test mode')
+    def remove(self, image):
+        if self.mode in ('remove_error', 'stray_remove_error'):
+            raise RuntimeError('image cleanup failed')
+        if self.mode == 'cleanup_noop':
+            return
+        if self.mode == 'cleanup_collateral':
+            self.items = [item for item in self.items if item is not image and item.name != 'existing']
+            return
+        self.items.remove(image)
+
+def make_images(mode):
+    return Images(mode)
+"#,
+            )
+            .expect("fake image source has no interior NUL");
+            py.run(code.as_c_str(), Some(&globals), None)?;
+            let make_images = globals.get_item("make_images")?.ok_or_else(|| {
+                BlError::ValueError("fake image factory was not created".to_owned())
+            })?;
+
+            for mode in ["call_error", "pointer_error", "extract_error"] {
+                let images = make_images.call1((mode,))?;
+                let result: Result<LoadedImage<()>> =
+                    load_image_with_ownership(&images, "texture.png", |_| {
+                        Err(BlError::TypeError(
+                            "injected image extraction failure".to_owned(),
+                        ))
+                    });
+                assert!(result.is_err(), "{mode} must fail");
+                assert!(matches!(
+                    &result,
+                    Err(BlError::PartialMutation { operation, .. })
+                        if *operation == "load shader image"
+                ));
+                let items = images.getattr(intern!(py, "items"))?;
+                assert_eq!(items.len()?, 1, "{mode} must remove its unique new image");
+                assert_eq!(
+                    items
+                        .get_item(0)?
+                        .getattr(intern!(py, "name"))?
+                        .extract::<String>()?,
+                    "existing",
+                    "{mode} must preserve the pre-existing image"
+                );
+            }
+
+            let images = make_images.call1(("shared",))?;
+            let result: Result<LoadedImage<()>> =
+                load_image_with_ownership(&images, "texture.png", |_| {
+                    Err(BlError::TypeError(
+                        "injected shared extraction failure".to_owned(),
+                    ))
+                });
+            assert!(result.is_err(), "shared extraction must fail");
+            assert!(matches!(
+                &result,
+                Err(BlError::PartialMutation { operation, .. })
+                    if *operation == "load shader image"
+            ));
+            let items = images.getattr(intern!(py, "items"))?;
+            assert_eq!(items.len()?, 1);
+            assert_eq!(
+                items
+                    .get_item(0)?
+                    .getattr(intern!(py, "name"))?
+                    .extract::<String>()?,
+                "existing"
+            );
+
+            let images = make_images.call1(("ambiguous",))?;
+            let result: Result<LoadedImage<()>> =
+                load_image_with_ownership(&images, "texture.png", |_| {
+                    Err(BlError::TypeError(
+                        "injected ambiguous load failure".to_owned(),
+                    ))
+                });
+            assert!(result.is_err(), "ambiguous load must fail");
+            assert!(matches!(
+                &result,
+                Err(BlError::PartialMutation { operation, .. })
+                    if *operation == "load shader image"
+            ));
+            let items = images.getattr(intern!(py, "items"))?;
+            assert_eq!(
+                items.len()?,
+                3,
+                "ambiguous ownership must not remove any image"
+            );
+            assert_eq!(
+                items
+                    .try_iter()?
+                    .map(|image| Ok(image?.getattr(intern!(py, "name"))?.extract::<String>()?))
+                    .collect::<Result<Vec<_>>>()?,
+                ["existing", "texture.png-a", "texture.png-b"]
+            );
+
+            let images = make_images.call1(("ambiguous_pointer",))?;
+            let result: Result<LoadedImage<()>> =
+                load_image_with_ownership(&images, "texture.png", |_| Ok(()));
+            assert!(matches!(
+                &result,
+                Err(BlError::PartialMutation { operation, .. })
+                    if *operation == "load shader image"
+            ));
+            let items = images.getattr(intern!(py, "items"))?;
+            assert_eq!(items.len()?, 3);
+            assert_eq!(
+                items
+                    .try_iter()?
+                    .map(|image| Ok(image?.getattr(intern!(py, "name"))?.extract::<String>()?))
+                    .collect::<Result<Vec<_>>>()?,
+                ["existing", "texture.png-a", "texture.png-b"]
+            );
+
+            let images = make_images.call1(("remove_error",))?;
+            let result: Result<LoadedImage<()>> =
+                load_image_with_ownership(&images, "texture.png", |_| {
+                    Err(BlError::TypeError(
+                        "injected image extraction failure".to_owned(),
+                    ))
+                });
+            assert!(matches!(
+                &result,
+                Err(BlError::PartialMutation { operation, source, .. })
+                    if *operation == "load shader image"
+                        && matches!(source.as_ref(), BlError::PrimaryAndCleanup { primary, cleanup }
+                            if matches!(primary.as_ref(), BlError::PyError(_))
+                                && matches!(cleanup.as_ref(), BlError::PyError(_)))
+            ));
+            assert_eq!(images.getattr(intern!(py, "items"))?.len()?, 2);
+
+            let images = make_images.call1(("snapshot_error",))?;
+            let result: Result<LoadedImage<()>> =
+                load_image_with_ownership(&images, "texture.png", |_| Ok(()));
+            assert!(matches!(
+                &result,
+                Err(BlError::PartialMutation { operation, .. })
+                    if *operation == "load shader image"
+            ));
+            assert_eq!(
+                images.getattr(intern!(py, "items"))?.len()?,
+                2,
+                "cleanup cannot claim success when the post-load snapshot is unavailable"
+            );
+
+            let images = make_images.call1(("shared_stray",))?;
+            let result: Result<LoadedImage<()>> =
+                load_image_with_ownership(&images, "texture.png", |_| Ok(()));
+            assert!(matches!(
+                &result,
+                Err(BlError::PartialMutation { operation, .. })
+                    if *operation == "load shader image"
+            ));
+            assert_eq!(
+                images.getattr(intern!(py, "items"))?.len()?,
+                2,
+                "returned/existing identity mismatch must retain the unexpected addition"
+            );
+
+            let images = make_images.call1(("pointer_mismatch",))?;
+            let result: Result<LoadedImage<()>> =
+                load_image_with_ownership(&images, "texture.png", |_| Ok(()));
+            assert!(matches!(
+                &result,
+                Err(BlError::PartialMutation { operation, .. })
+                    if *operation == "load shader image"
+            ));
+            assert_eq!(
+                images.getattr(intern!(py, "items"))?.len()?,
+                2,
+                "returned pointer mismatch must retain the unowned addition"
+            );
+
+            let images = make_images.call1(("remove_existing",))?;
+            let result: Result<LoadedImage<()>> =
+                load_image_with_ownership(&images, "texture.png", |_| Ok(()));
+            assert!(matches!(
+                &result,
+                Err(BlError::PartialMutation { operation, .. })
+                    if *operation == "load shader image"
+            ));
+            assert_eq!(
+                images.getattr(intern!(py, "items"))?.len()?,
+                1,
+                "a load that removed an existing image must not clean its replacement"
+            );
+
+            let images = make_images.call1(("stray_remove_error",))?;
+            let result: Result<LoadedImage<()>> =
+                load_image_with_ownership(&images, "texture.png", |_| Ok(()));
+            assert!(matches!(
+                &result,
+                Err(BlError::PartialMutation { operation, .. })
+                    if *operation == "load shader image"
+            ));
+            let items = images.getattr(intern!(py, "items"))?;
+            assert_eq!(items.len()?, 2);
+            assert_eq!(
+                items
+                    .try_iter()?
+                    .map(|image| Ok(image?.getattr(intern!(py, "name"))?.extract::<String>()?))
+                    .collect::<Result<Vec<_>>>()?,
+                ["existing", "texture.png-stray"]
+            );
+
+            for mode in ["cleanup_noop", "cleanup_collateral"] {
+                let images = make_images.call1((mode,))?;
+                let result: Result<LoadedImage<()>> =
+                    load_image_with_ownership(&images, "texture.png", |_| {
+                        Err(BlError::TypeError("injected extraction failure".to_owned()))
+                    });
+                assert!(matches!(
+                    &result,
+                    Err(BlError::PartialMutation { operation, source, .. })
+                        if *operation == "load shader image"
+                            && matches!(source.as_ref(), BlError::PrimaryAndCleanup { cleanup, .. }
+                                if matches!(cleanup.as_ref(), BlError::ValueError(message)
+                                    if message.contains("image rollback")))
+                ));
+                let expected_len = if mode == "cleanup_noop" { 2 } else { 0 };
+                assert_eq!(
+                    images.getattr(intern!(py, "items"))?.len()?,
+                    expected_len,
+                    "{mode} cleanup outcome"
+                );
+            }
+            Ok(())
+        })
+        .expect("image ownership test must initialize Python");
+    }
+
+    #[test]
+    fn texture_property_setters_reject_faults_and_silent_readback_mismatches() {
+        use pyo3::types::PyDict;
+        use std::ffi::CString;
+
+        let _python = crate::utils::test_tracing::python_test_lock();
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            let globals = PyDict::new(py);
+            let code = CString::new(
+                r#"class Colorspace:
+    def __init__(self, mode):
+        self.mode = mode
+        self._name = 'sRGB'
+    @property
+    def name(self):
+        return self._name
+    @name.setter
+    def name(self, value):
+        if self.mode == 'error':
+            raise RuntimeError('colorspace setter failed')
+        if self.mode != 'mismatch':
+            self._name = value
+
+class Image:
+    def __init__(self, mode, pointer=11):
+        self.colorspace_settings = Colorspace(mode)
+        self.pointer = pointer
+    def as_pointer(self):
+        return self.pointer
+
+class Node:
+    def __init__(self, mode):
+        self.mode = mode
+        self._image = None
+    @property
+    def image(self):
+        return self._image
+    @image.setter
+    def image(self, value):
+        if self.mode == 'error':
+            raise RuntimeError('image setter failed')
+        if self.mode != 'mismatch':
+            self._image = value
+
+def make_image(mode):
+    return Image(mode)
+
+def make_node(mode):
+    return Node(mode)
+"#,
+            )
+            .expect("fake texture setter source has no interior NUL");
+            py.run(code.as_c_str(), Some(&globals), None)?;
+            let make_image = globals
+                .get_item("make_image")?
+                .ok_or_else(|| BlError::ValueError("fake image factory missing".to_owned()))?;
+            let make_node = globals
+                .get_item("make_node")?
+                .ok_or_else(|| BlError::ValueError("fake node factory missing".to_owned()))?;
+
+            let image = make_image.call1(("ok",))?;
+            set_image_non_color(&image)?;
+            let image = make_image.call1(("mismatch",))?;
+            let error = set_image_non_color(&image).expect_err("silent colorspace no-op");
+            assert!(matches!(
+                error,
+                BlError::ValueError(message)
+                    if message.contains("shader image colorspace readback mismatch")
+            ));
+            let image = make_image.call1(("error",))?;
+            assert!(matches!(
+                set_image_non_color(&image),
+                Err(BlError::PyError(_))
+            ));
+
+            let image = make_image.call1(("ok",))?;
+            let node = make_node.call1(("ok",))?;
+            bind_image_with_readback(&node, &image)?;
+            let node = make_node.call1(("mismatch",))?;
+            let error =
+                bind_image_with_readback(&node, &image).expect_err("silent image binding no-op");
+            assert!(matches!(
+                error,
+                BlError::ValueError(message)
+                    if message.contains("shader image binding readback mismatch")
+            ));
+            let node = make_node.call1(("error",))?;
+            assert!(matches!(
+                bind_image_with_readback(&node, &image),
+                Err(BlError::PyError(_))
+            ));
+            Ok(())
+        })
+        .expect("texture setter readback test must initialize Python");
+    }
+
+    #[test]
+    fn shader_readback_postcondition_accepts_exact_float_storage_rounding() {
+        let expected_scalar = 0.7_f64;
+        let actual_scalar = f64::from(expected_scalar as f32);
+        require_shader_readback(
+            "set material PBR",
+            "Roughness",
+            &expected_scalar,
+            actual_scalar,
+        )
+        .expect("the scalar's exact f32 storage representation is valid");
+
+        let expected_color = [0.8_f64, 0.1, 0.25, 1.0];
+        let actual_color = expected_color.map(|value| f64::from(value as f32));
+        require_shader_readback(
+            "set material PBR",
+            "Base Color",
+            &expected_color,
+            actual_color,
+        )
+        .expect("each color component's exact f32 storage representation is valid");
+    }
+
+    trait FakeShaderSocket: blr_sys::PyTypeMarker {
+        type Value: std::fmt::Debug;
+
+        fn read(&self, py: Python<'_>) -> pyo3::PyResult<Self::Value>;
+        fn write(&self, py: Python<'_>, value: &Self::Value) -> pyo3::PyResult<()>;
+
+        fn clone_socket(&self, py: Python<'_>) -> Self {
+            self.clone_ref(py)
+        }
+    }
+
+    impl FakeShaderSocket for blr_sys::bpy::types::NodeSocketColor {
+        type Value = [f64; 4];
+
+        fn read(&self, py: Python<'_>) -> pyo3::PyResult<Self::Value> {
+            self.default_value(py)
+        }
+
+        fn write(&self, py: Python<'_>, value: &Self::Value) -> pyo3::PyResult<()> {
+            self.set_default_value(py, value)
+        }
+    }
+
+    impl FakeShaderSocket for blr_sys::bpy::types::NodeSocketFloatFactor {
+        type Value = f64;
+
+        fn read(&self, py: Python<'_>) -> pyo3::PyResult<Self::Value> {
+            self.default_value(py)
+        }
+
+        fn write(&self, py: Python<'_>, value: &Self::Value) -> pyo3::PyResult<()> {
+            self.set_default_value(py, *value)
+        }
+    }
+
+    impl FakeShaderSocket for blr_sys::bpy::types::NodeSocketFloat {
+        type Value = f64;
+
+        fn read(&self, py: Python<'_>) -> pyo3::PyResult<Self::Value> {
+            self.default_value(py)
+        }
+
+        fn write(&self, py: Python<'_>, value: &Self::Value) -> pyo3::PyResult<()> {
+            self.set_default_value(py, *value)
+        }
+    }
+
+    fn fake_shader_write<'py, S>(
+        socket: &S,
+        py: Python<'py>,
+        operation: &'static str,
+        name: &'static str,
+        value: S::Value,
+        previous: S::Value,
+    ) -> ShaderInputWrite<'py>
+    where
+        S: FakeShaderSocket + 'py,
+        S::Value: ShaderReadbackValue + 'py,
+    {
+        let apply_socket = socket.clone_socket(py);
+        let rollback_socket = socket.clone_socket(py);
+        ShaderInputWrite::new(
+            move || {
+                apply_socket.write(py, &value)?;
+                require_shader_readback(operation, name, &value, apply_socket.read(py)?)
+            },
+            move || {
+                rollback_socket.write(py, &previous)?;
+                require_shader_readback(operation, name, &previous, rollback_socket.read(py)?)
+            },
+        )
+    }
+
+    #[test]
+    fn fake_python_socket_setters_restore_each_material_and_world_failure() {
+        use pyo3::types::PyDict;
+        use std::ffi::CString;
+
+        let _python = crate::utils::test_tracing::python_test_lock();
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            let sys = py.import("sys")?;
+            let modules_object = sys.getattr("modules")?;
+            let modules = modules_object
+                .cast::<PyDict>()
+                .map_err(|_| BlError::TypeError("sys.modules was not a dict".to_owned()))?;
+            let previous_bpy = modules.get_item("bpy")?;
+            let previous_bpy_types = modules.get_item("bpy.types")?;
+            let globals = PyDict::new(py);
+            let code = CString::new(
+                r#"import sys, types
+class Controller:
+    def __init__(self, fail_at, fail_restore, clamp, silent_restore):
+        self.calls = 0
+        self.fail_at = fail_at
+        self.fail_restore = fail_restore
+        self.clamp = clamp
+        self.silent_restore = silent_restore
+class ColorSocket:
+    def __init__(self, controller):
+        self.controller = controller
+        self.value = [0.1, 0.2, 0.3, 0.4]
+        self.initial = list(self.value)
+    @property
+    def default_value(self):
+        return list(self.value)
+    @default_value.setter
+    def default_value(self, value):
+        candidate = list(value)
+        if self.controller.fail_restore and candidate == self.initial:
+            raise RuntimeError('restore setter failed')
+        if self.controller.silent_restore and candidate == self.initial:
+            return
+        self.value = candidate
+        call = self.controller.calls
+        self.controller.calls += 1
+        if call == self.controller.fail_at:
+            raise RuntimeError('apply setter failed')
+class FloatFactorSocket:
+    def __init__(self, controller, initial):
+        self.controller = controller
+        self.value = initial
+        self.initial = initial
+    @property
+    def default_value(self):
+        return self.value
+    @default_value.setter
+    def default_value(self, value):
+        if self.controller.fail_restore and value == self.initial:
+            raise RuntimeError('restore setter failed')
+        if self.controller.silent_restore and value == self.initial:
+            return
+        if self.controller.clamp:
+            value = min(1.0, value)
+        self.value = value
+        call = self.controller.calls
+        self.controller.calls += 1
+        if call == self.controller.fail_at:
+            raise RuntimeError('apply setter failed')
+class FloatSocket(FloatFactorSocket):
+    pass
+def make_sockets(fail_at, fail_restore=False, clamp=False, silent_restore=False):
+    controller = Controller(fail_at, fail_restore, clamp, silent_restore)
+    return (ColorSocket(controller), FloatFactorSocket(controller, 0.2),
+            FloatFactorSocket(controller, 0.3), FloatSocket(controller, 1.0))
+fake_bpy = types.ModuleType('bpy')
+fake_types = types.ModuleType('bpy.types')
+fake_types.NodeSocketColor = ColorSocket
+fake_types.NodeSocketFloatFactor = FloatFactorSocket
+fake_types.NodeSocketFloat = FloatSocket
+fake_bpy.types = fake_types
+sys.modules['bpy'] = fake_bpy
+sys.modules['bpy.types'] = fake_types
+"#,
+            )
+            .expect("fake socket source has no interior NUL");
+            py.run(code.as_c_str(), Some(&globals), None)?;
+            let fake_bpy = globals
+                .get_item("fake_bpy")?
+                .ok_or_else(|| BlError::ValueError("fake bpy module was not created".to_owned()))?;
+            let fake_types = globals
+                .get_item("fake_types")?
+                .ok_or_else(|| BlError::ValueError("fake bpy types was not created".to_owned()))?;
+            modules.set_item("bpy", &fake_bpy)?;
+            modules.set_item("bpy.types", &fake_types)?;
+            let make_sockets = globals.get_item("make_sockets")?.ok_or_else(|| {
+                BlError::ValueError("fake socket factory was not created".to_owned())
+            })?;
+
+            let result = (|| -> Result<()> {
+                let material_color = [0.9, 0.8, 0.7, 1.0];
+                for fail_at in 0_usize..3 {
+                    let sockets = make_sockets.call1((fail_at, false))?;
+                    let color: NodeSocketColor = sockets.get_item(0)?.extract()?;
+                    let metallic: NodeSocketFloatFactor = sockets.get_item(1)?.extract()?;
+                    let roughness: NodeSocketFloatFactor = sockets.get_item(2)?.extract()?;
+                    let color_previous = color.default_value(py)?;
+                    let metallic_previous = metallic.default_value(py)?;
+                    let roughness_previous = roughness.default_value(py)?;
+
+                    let result = execute_shader_writes(
+                        "set material PBR",
+                        [
+                            fake_shader_write(
+                                &color,
+                                py,
+                                "set material PBR",
+                                "Base Color",
+                                material_color,
+                                color_previous,
+                            ),
+                            fake_shader_write(
+                                &metallic,
+                                py,
+                                "set material PBR",
+                                "Metallic",
+                                0.6,
+                                metallic_previous,
+                            ),
+                            fake_shader_write(
+                                &roughness,
+                                py,
+                                "set material PBR",
+                                "Roughness",
+                                0.7,
+                                roughness_previous,
+                            ),
+                        ],
+                    );
+                    assert!(matches!(
+                        result,
+                        Err(BlError::PartialMutation {
+                            operation: "set material PBR",
+                            completed_steps,
+                            ..
+                        }) if completed_steps == fail_at
+                    ));
+                    assert_eq!(color.default_value(py)?, color_previous);
+                    assert_eq!(metallic.default_value(py)?, metallic_previous);
+                    assert_eq!(roughness.default_value(py)?, roughness_previous);
+                }
+
+                for fail_at in 0_usize..2 {
+                    let sockets = make_sockets.call1((fail_at, false))?;
+                    let color: NodeSocketColor = sockets.get_item(0)?.extract()?;
+                    let strength: NodeSocketFloat = sockets.get_item(3)?.extract()?;
+                    let color_previous = color.default_value(py)?;
+                    let strength_previous = strength.default_value(py)?;
+
+                    let result = execute_shader_writes(
+                        "set world background",
+                        [
+                            fake_shader_write(
+                                &color,
+                                py,
+                                "set world background",
+                                "Color",
+                                [0.8, 0.7, 0.6, 1.0],
+                                color_previous,
+                            ),
+                            fake_shader_write(
+                                &strength,
+                                py,
+                                "set world background",
+                                "Strength",
+                                2.0,
+                                strength_previous,
+                            ),
+                        ],
+                    );
+                    assert!(matches!(
+                        result,
+                        Err(BlError::PartialMutation {
+                            operation: "set world background",
+                            completed_steps,
+                            ..
+                        }) if completed_steps == fail_at
+                    ));
+                    assert_eq!(color.default_value(py)?, color_previous);
+                    assert_eq!(strength.default_value(py)?, strength_previous);
+                }
+
+                let sockets = make_sockets.call1((99_usize, false, true))?;
+                let metallic: NodeSocketFloatFactor = sockets.get_item(1)?.extract()?;
+                let previous = metallic.default_value(py)?;
+                let error = execute_shader_writes(
+                    "set material PBR",
+                    [fake_shader_write(
+                        &metallic,
+                        py,
+                        "set material PBR",
+                        "Metallic",
+                        2.0,
+                        previous,
+                    )],
+                )
+                .expect_err("a silently clamped descriptor must be rejected");
+                assert!(matches!(
+                    error,
+                    BlError::PartialMutation {
+                        operation: "set material PBR",
+                        completed_steps: 0,
+                        ..
+                    }
+                ));
+                assert_eq!(metallic.default_value(py)?, previous);
+
+                let sockets = make_sockets.call1((99_usize, true))?;
+                let color: NodeSocketColor = sockets.get_item(0)?.extract()?;
+                let previous = color.default_value(py)?;
+                let apply = color.clone_ref(py);
+                let rollback = color.clone_ref(py);
+                let error = execute_shader_writes(
+                    "set material PBR",
+                    [ShaderInputWrite::new(
+                        move || {
+                            apply.set_default_value(py, &[0.6, 0.5, 0.4, 1.0])?;
+                            Err(BlError::ValueError("primary socket failure".to_owned()))
+                        },
+                        move || {
+                            rollback.set_default_value(py, &previous)?;
+                            require_shader_readback(
+                                "restore material PBR",
+                                "Base Color",
+                                &previous,
+                                rollback.default_value(py)?,
+                            )
+                        },
+                    )],
+                )
+                .expect_err("primary socket failure must be reported");
+                let mut messages = Vec::new();
+                diagnostics(&error, &mut messages);
+                assert_eq!(messages.len(), 2);
+                assert!(messages[0].contains("primary socket failure"));
+                assert!(messages[1].contains("restore setter failed"));
+                assert!(matches!(
+                    error,
+                    BlError::PrimaryAndCleanup { primary, cleanup }
+                        if matches!(*primary, BlError::PartialMutation {
+                            operation: "set material PBR",
+                            completed_steps: 0,
+                            ..
+                        })
+                        && matches!(*cleanup, BlError::PyError(_))
+                ));
+
+                let sockets = make_sockets.call1((99_usize, false, false, true))?;
+                let color: NodeSocketColor = sockets.get_item(0)?.extract()?;
+                let previous = color.default_value(py)?;
+                let apply = color.clone_ref(py);
+                let rollback = color.clone_ref(py);
+                let error = execute_shader_writes(
+                    "set material PBR",
+                    [ShaderInputWrite::new(
+                        move || {
+                            apply.set_default_value(py, &[0.6, 0.5, 0.4, 1.0])?;
+                            Err(BlError::ValueError("primary socket failure".to_owned()))
+                        },
+                        move || {
+                            rollback.set_default_value(py, &previous)?;
+                            require_shader_readback(
+                                "restore material PBR",
+                                "Base Color",
+                                &previous,
+                                rollback.default_value(py)?,
+                            )
+                        },
+                    )],
+                )
+                .expect_err("a silent rollback no-op must be rejected");
+                assert!(matches!(
+                    error,
+                    BlError::PrimaryAndCleanup { primary, cleanup }
+                        if matches!(*primary, BlError::PartialMutation {
+                            operation: "set material PBR",
+                            completed_steps: 0,
+                            ..
+                        })
+                        && matches!(&*cleanup, BlError::ValueError(message)
+                            if message.contains("restore material PBR Base Color readback mismatch"))
+                ));
+                Ok(())
+            })();
+
+            match previous_bpy {
+                Some(previous) => modules.set_item("bpy", previous)?,
+                None => modules.del_item("bpy")?,
+            }
+            match previous_bpy_types {
+                Some(previous) => modules.set_item("bpy.types", previous)?,
+                None => modules.del_item("bpy.types")?,
+            }
+            result
+        })
+        .expect("fake Python socket transaction test must initialize Python");
     }
 }

@@ -93,8 +93,10 @@ impl PoseBoneExt for PoseBone {
         rotation: UnitQuaternion<f64>,
     ) -> Result<()> {
         let py = access.raw_python();
-        self.set_rotation_mode(py, &PoseBone_rotation_mode::Quaternion)?;
-        self.set_rotation_quaternion(py, &math::quat_to_wxyz(&rotation))?;
+        let result = self.set_rotation_mode(py, &PoseBone_rotation_mode::Quaternion);
+        crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+        let result = self.set_rotation_quaternion(py, &math::quat_to_wxyz(&rotation));
+        crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
         Ok(())
     }
 

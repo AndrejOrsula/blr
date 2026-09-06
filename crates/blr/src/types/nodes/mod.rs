@@ -10,8 +10,9 @@
 //!
 //! - The NODES modifier feeds the object's geometry into the **first** Geometry INPUT interface
 //!   socket; build interfaces geometry-first or the modifier silently outputs empty geometry.
-//! - Modifier-level input writes do not invalidate the depsgraph on their own; reading evaluated
-//!   data afterwards requires a `view_layer.update()`.
+//! - Modifier-level input writes do not immediately evaluate the depsgraph; reading newly tagged
+//!   data requires a `view_layer.update()`. Safe evaluated-mesh handles are invalidated when the
+//!   owner is tagged, so reacquire them after that update rather than reading a stale handle.
 //! - Never call `Depsgraph.update()` from background `bpy` — it segfaults the embedded
 //!   interpreter. `blr` never calls it; neither should callers.
 //!
@@ -90,6 +91,12 @@ pub use interface::{
     NodeTreeInterfaceSocket_default_input,
 };
 pub use items::{NodeItemCollection, NodeItemKey, SocketItemType, StructureType};
+
+/// Clears process-wide node-item identity state before Blender replaces its current document.
+pub(crate) fn clear_document_cache() {
+    items::clear_document_cache();
+}
+
 pub use modifier::{
     NodesModifierBake_bake_mode, NodesModifierBake_bake_target, NodesModifierExt,
     NodesModifier_bake_target,

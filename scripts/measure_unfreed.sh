@@ -79,13 +79,22 @@ EOF
 
 # Mirrors crates/blr/build.rs: link the probe binary non-PIE against the image's
 # non-PIC static libpython (cargo link-args do not propagate across crates).
+# The generated parser accepts only exact BLR_SYS_EMBED_NOPIE values 0 and 1;
+# variable presence alone is not truthy. Keep it in lockstep with both build scripts.
 cat >"${PROBE_DIR}/build.rs" <<'EOF'
 use std::{env, path::Path};
 
 fn main() {
     println!("cargo:rerun-if-env-changed=BLR_SYS_PYLIB_DIR");
     println!("cargo:rerun-if-env-changed=BLR_SYS_EMBED_NOPIE");
-    if env::var_os("BLR_SYS_EMBED_NOPIE").is_none() {
+    let embed_nopie = match env::var("BLR_SYS_EMBED_NOPIE") {
+        Ok(value) => parse_embed_nopie(Some(&value)).unwrap_or_else(|error| panic!("{}", error)),
+        Err(env::VarError::NotPresent) => parse_embed_nopie(None).expect("unset is valid"),
+        Err(env::VarError::NotUnicode(_)) => {
+            panic!("BLR_SYS_EMBED_NOPIE must be `0` or `1`, not non-Unicode data")
+        }
+    };
+    if !embed_nopie {
         return;
     }
     if let Some(lib_dir) = env::var_os("BLR_SYS_PYLIB_DIR") {
@@ -98,6 +107,16 @@ fn main() {
     println!("cargo:rustc-link-arg=-Wl,--export-dynamic");
     for lib in ["pthread", "dl", "util", "m"] {
         println!("cargo:rustc-link-lib=dylib={lib}");
+    }
+}
+
+fn parse_embed_nopie(value: Option<&str>) -> Result<bool, String> {
+    match value {
+        None | Some("0") => Ok(false),
+        Some("1") => Ok(true),
+        Some(other) => Err(format!(
+            "BLR_SYS_EMBED_NOPIE must be `0` or `1`, got {other:?}"
+        )),
     }
 }
 EOF

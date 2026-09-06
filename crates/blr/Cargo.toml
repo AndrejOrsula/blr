@@ -17,7 +17,10 @@ version = "0.2.0"
 # skip. They keep running unconditionally inside the repository; packaging simply does not ship
 # them.
 exclude = [
+    "examples/perf_probe.rs",
     "tests/ci_contract.rs",
+    "tests/package_contract.rs",
+    "tests/perf_contract.rs",
     "tests/schema_parity.rs",
     "tests/tooling_contract.rs",
     "tests/tracing_contract.rs",
@@ -55,3 +58,6 @@ crate-type = ["rlib"]
 # Build docs with every feature (notably `glam`) so the optional math conversions appear.
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
+
+[lints]
+workspace = true

@@ -3,12 +3,14 @@
 #[cfg(test)]
 mod tests {
     use blr::{
+        enums::{AxisEnum, DirectionXYZ, PlyImportColors},
         export::{
             AbcExporter, BlendExport, DaeExporter, FbxExporter, GltfExporter, ObjExporter,
             PlyExporter, StlExporter, UsdExporter, X3dExporter,
         },
+        import::PlyImporter,
         prelude::*,
-        BlResult, Object,
+        BlResult, Mesh, Object,
     };
     use pyo3::{prelude::PyAnyMethods, Python};
     use std::path::Path;
@@ -28,6 +30,7 @@ mod tests {
             let blend = setup_scene(py)?;
             export(&blend)?;
             import_roundtrip(py)?;
+            ply_import_with_options(py)?;
             project_open(py)?;
             Ok(())
         })
@@ -164,6 +167,289 @@ mod tests {
             "extension-dispatched OBJ import must add at least one object (found {object_count})"
         );
         Ok(())
+    }
+
+    /// Imports a PLY file through the public configured importer, exercising every Blender 5.2
+    /// PLY option exposed by [`PlyImporter`].
+    fn ply_import_with_options(py: Python) -> BlResult<()> {
+        let session = BlenderSession::from_attached(py)?;
+        let access = session.access(py)?;
+        let dir = tempdir().unwrap();
+        let filepath = dir.path().join("configured.ply");
+        // Keep the fixture in the test instead of exporting a preexisting object. This makes the
+        // assertions about import options independent of Blender's startup scene and export code.
+        std::fs::write(
+            &filepath,
+            concat!(
+                "ply\n",
+                "format ascii 1.0\n",
+                "element vertex 4\n",
+                "property float x\n",
+                "property float y\n",
+                "property float z\n",
+                "property uchar red\n",
+                "property uchar green\n",
+                "property uchar blue\n",
+                "property float intensity\n",
+                "element face 2\n",
+                "property list uchar int vertex_indices\n",
+                "end_header\n",
+                "2 0 0 128 64 32 1.5\n",
+                "2 0 0 64 128 16 2.5\n",
+                "0 2 0 16 32 128 3.5\n",
+                "0 0 2 32 64 255 4.5\n",
+                "3 0 2 3\n",
+                "3 1 2 3\n",
+            ),
+        )?;
+
+        {
+            let imported = BlendProject::empty(&session)?;
+            set_metric_unit_scale(py, 0.1)?;
+            let ply_importer = PlyImporter::builder()
+                .global_scale(0.5)
+                .use_scene_unit(true)
+                .forward_axis(AxisEnum::from(DirectionXYZ::NegX))
+                .up_axis(AxisEnum::from(DirectionXYZ::NegY))
+                .merge_verts(false)
+                .import_colors(PlyImportColors::Linear)
+                .import_attributes(true)
+                .build()?;
+            imported.import(ply_importer, &filepath)?;
+
+            let mesh = Mesh::from_active(access)?;
+            let mesh_data = mesh.bind(py);
+            let vertices = mesh_data.getattr("vertices")?;
+            assert_eq!(
+                vertices.len()?,
+                4,
+                "merge_verts=false preserves duplicate vertices"
+            );
+            let positions = vertices
+                .try_iter()?
+                .map(|vertex| {
+                    let vertex = vertex?;
+                    let coordinates = vertex.getattr("co")?;
+                    Ok::<_, pyo3::PyErr>([
+                        coordinates.get_item(0)?.extract::<f64>()?,
+                        coordinates.get_item(1)?.extract::<f64>()?,
+                        coordinates.get_item(2)?.extract::<f64>()?,
+                    ])
+                })
+                .collect::<std::result::Result<Vec<[f64; 3]>, _>>()?;
+            assert_eq!(
+                positions
+                    .iter()
+                    .filter(|position| **position == [2.0, 0.0, 0.0])
+                    .count(),
+                2,
+                "the hand-written fixture must retain its duplicate input vertices"
+            );
+            for expected in [[0.0, 2.0, 0.0], [0.0, 0.0, 2.0]] {
+                assert!(
+                    positions.contains(&expected),
+                    "the hand-written fixture must retain input position {expected:?}"
+                );
+            }
+            let object =
+                Object::try_from_active(access)?.expect("PLY import must make its object active");
+            let matrix_world = object
+                .bind(py)
+                .getattr("matrix_world")?
+                .try_iter()?
+                .map(|row| {
+                    let row = row?;
+                    Ok::<_, pyo3::PyErr>([
+                        row.get_item(0)?.extract::<f64>()?,
+                        row.get_item(1)?.extract::<f64>()?,
+                        row.get_item(2)?.extract::<f64>()?,
+                        row.get_item(3)?.extract::<f64>()?,
+                    ])
+                })
+                .collect::<std::result::Result<Vec<[f64; 4]>, _>>()?;
+            assert_axis_mapping(&matrix_world, 5.0);
+
+            let colors = mesh_data
+                .getattr("color_attributes")?
+                .call_method1("get", ("Col",))?;
+            assert!(
+                !colors.is_none(),
+                "Linear color import must create the Col layer"
+            );
+            let color = colors.getattr("data")?.get_item(0)?.getattr("color")?;
+            let color_values = color
+                .try_iter()?
+                .map(|channel| channel?.extract::<f64>())
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            assert_eq!(
+                color_values.len(),
+                4,
+                "vertex colors must expose RGBA channels"
+            );
+            for (actual, expected) in
+                color_values
+                    .into_iter()
+                    .zip([128.0 / 255.0, 64.0 / 255.0, 32.0 / 255.0, 1.0])
+            {
+                assert!(
+                    (actual - expected).abs() < 1e-5,
+                    "Linear color import must preserve normalized channel values"
+                );
+            }
+
+            let intensity = mesh_data
+                .getattr("attributes")?
+                .call_method1("get", ("intensity",))?;
+            assert!(
+                !intensity.is_none(),
+                "import_attributes=true must create the custom intensity attribute"
+            );
+            let intensity_value = intensity
+                .getattr("data")?
+                .get_item(0)?
+                .getattr("value")?
+                .extract::<f64>()?;
+            assert!(
+                (intensity_value - 1.5).abs() < 1e-5,
+                "custom PLY attributes must preserve values (got {intensity_value})"
+            );
+        }
+
+        {
+            let imported = BlendProject::empty(&session)?;
+            set_metric_unit_scale(py, 0.1)?;
+            let ply_importer = PlyImporter::builder()
+                .global_scale(0.5)
+                .use_scene_unit(false)
+                .forward_axis(AxisEnum::from(DirectionXYZ::NegX))
+                .up_axis(AxisEnum::from(DirectionXYZ::NegY))
+                .merge_verts(true)
+                .import_colors(PlyImportColors::None)
+                .import_attributes(false)
+                .build()?;
+            imported.import(ply_importer, &filepath)?;
+
+            let mesh = Mesh::from_active(access)?;
+            let mesh_data = mesh.bind(py);
+            let object =
+                Object::try_from_active(access)?.expect("PLY import must make its object active");
+            let matrix_world = object
+                .bind(py)
+                .getattr("matrix_world")?
+                .try_iter()?
+                .map(|row| {
+                    let row = row?;
+                    Ok::<_, pyo3::PyErr>([
+                        row.get_item(0)?.extract::<f64>()?,
+                        row.get_item(1)?.extract::<f64>()?,
+                        row.get_item(2)?.extract::<f64>()?,
+                        row.get_item(3)?.extract::<f64>()?,
+                    ])
+                })
+                .collect::<std::result::Result<Vec<[f64; 4]>, _>>()?;
+            assert_axis_mapping(&matrix_world, 0.5);
+            assert_eq!(
+                mesh_data.getattr("vertices")?.len()?,
+                3,
+                "merge_verts=true must merge the duplicate vertices"
+            );
+            assert!(
+                mesh_data
+                    .getattr("color_attributes")?
+                    .call_method1("get", ("Col",))?
+                    .is_none(),
+                "import_colors=NONE must omit the Col layer"
+            );
+            assert!(
+                mesh_data
+                    .getattr("attributes")?
+                    .call_method1("get", ("intensity",))?
+                    .is_none(),
+                "import_attributes=false must omit custom attributes"
+            );
+        }
+
+        {
+            let imported = BlendProject::empty(&session)?;
+            set_metric_unit_scale(py, 0.1)?;
+            let ply_importer = PlyImporter::builder()
+                .global_scale(0.5)
+                .use_scene_unit(false)
+                .forward_axis(AxisEnum::from(DirectionXYZ::NegX))
+                .up_axis(AxisEnum::from(DirectionXYZ::NegY))
+                .merge_verts(false)
+                .import_colors(PlyImportColors::Srgb)
+                .import_attributes(false)
+                .build()?;
+            imported.import(ply_importer, &filepath)?;
+
+            let mesh = Mesh::from_active(access)?;
+            let mesh_data = mesh.bind(py);
+            let colors = mesh_data
+                .getattr("color_attributes")?
+                .call_method1("get", ("Col",))?;
+            assert!(
+                !colors.is_none(),
+                "sRGB color import must create the Col layer"
+            );
+            let red = colors
+                .getattr("data")?
+                .get_item(0)?
+                .getattr("color")?
+                .get_item(0)?
+                .extract::<f64>()?;
+            assert!(
+                (red - 0.215_860_56).abs() < 1e-5,
+                "sRGB color import must linearize red=128/255 (got {red})"
+            );
+            assert!(
+                (red - (128.0 / 255.0)).abs() > 0.1,
+                "sRGB color import must differ from the unconverted linear channel"
+            );
+        }
+
+        Ok(())
+    }
+
+    fn set_metric_unit_scale(py: Python, scale_length: f64) -> BlResult<()> {
+        let scene = py.import("bpy")?.getattr("context")?.getattr("scene")?;
+        let unit_settings = scene.getattr("unit_settings")?;
+        unit_settings.setattr("system", "METRIC")?;
+        unit_settings.setattr("scale_length", scale_length)?;
+        Ok(())
+    }
+
+    fn assert_axis_mapping(matrix_world: &[[f64; 4]], scale: f64) {
+        assert_eq!(matrix_world.len(), 4, "matrix_world must have four rows");
+        for (input, expected) in [
+            ([2.0, 0.0, 0.0], [0.0, -2.0 * scale, 0.0]),
+            ([0.0, 2.0, 0.0], [0.0, 0.0, -2.0 * scale]),
+            ([0.0, 0.0, 2.0], [2.0 * scale, 0.0, 0.0]),
+        ] {
+            let transformed = [
+                matrix_world[0][0] * input[0]
+                    + matrix_world[0][1] * input[1]
+                    + matrix_world[0][2] * input[2]
+                    + matrix_world[0][3],
+                matrix_world[1][0] * input[0]
+                    + matrix_world[1][1] * input[1]
+                    + matrix_world[1][2] * input[2]
+                    + matrix_world[1][3],
+                matrix_world[2][0] * input[0]
+                    + matrix_world[2][1] * input[1]
+                    + matrix_world[2][2] * input[2]
+                    + matrix_world[2][3],
+            ];
+            assert!(
+                transformed
+                    .iter()
+                    .zip(expected)
+                    .all(|(actual, expected)| {
+                        (*actual - expected).abs() <= 1e-5 * scale.max(1.0)
+                    }),
+                "global scale {scale} and axis conversion must map {input:?} to {expected:?}; got {transformed:?}"
+            );
+        }
     }
 
     fn export(blend: &BlendProject) -> BlResult<()> {

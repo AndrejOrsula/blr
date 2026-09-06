@@ -1,11 +1,13 @@
 //! Particle-system ergonomics. Systems are added by operator (`object.particle_system_add`);
 //! their `ParticleSettings` are configured from a spec.
+use std::collections::BTreeSet;
+
 use blr_sys::bpy::types::{
     Object, ObjectMethods, ParticleSettings, ParticleSettingsMethods, ParticleSettings_emit_from,
     ParticleSettings_physics_type, ParticleSettings_render_type, ParticleSettings_type,
     ParticleSystem, ParticleSystemMethods,
 };
-use blr_sys::PyObjectBase;
+use blr_sys::{PyObjectBase, PyTypeMarker};
 use pyo3::{
     intern,
     types::{PyAnyMethods, PyDict},
@@ -16,6 +18,130 @@ use crate::types::temp_override::TempOverride;
 use crate::utils::pyx::{finish_with_cleanup, rna_pointer, single_object_override};
 use crate::utils::transaction::{self, RollbackRunner};
 use crate::{bpy, error::BlError, result::Result};
+
+type ParticlePointers = BTreeSet<usize>;
+
+fn particle_pointers(object: &Object, py: pyo3::Python<'_>) -> Result<ParticlePointers> {
+    object
+        .particle_systems(py)?
+        .iter(py)?
+        .into_iter()
+        .map(|system| rna_pointer(system.bind(py).as_any()))
+        .collect()
+}
+
+fn particle_system_for_pointer(
+    object: &Object,
+    py: pyo3::Python<'_>,
+    pointer: usize,
+) -> Result<Option<(usize, ParticleSystem)>> {
+    for (index, system) in object
+        .particle_systems(py)?
+        .iter(py)?
+        .into_iter()
+        .enumerate()
+    {
+        if rna_pointer(system.bind(py).as_any())? == pointer {
+            return Ok(Some((index, system)));
+        }
+    }
+    Ok(None)
+}
+
+fn particle_active_index(
+    systems: &blr_sys::PyCollection<ParticleSystem>,
+    py: pyo3::Python<'_>,
+) -> Result<i64> {
+    Ok(systems
+        .bind(py)
+        .getattr(intern!(py, "active_index"))?
+        .extract()?)
+}
+
+fn restore_particle_active_index(
+    systems: &blr_sys::PyCollection<ParticleSystem>,
+    py: pyo3::Python<'_>,
+    expected: i64,
+) -> Result<()> {
+    systems
+        .bind(py)
+        .setattr(intern!(py, "active_index"), expected)?;
+    let actual = particle_active_index(systems, py)?;
+    if actual != expected {
+        return Err(BlError::ValueError(format!(
+            "particle active_index restore did not stick: expected {expected}, got {actual}"
+        )));
+    }
+    Ok(())
+}
+
+fn validate_particle_active_index(
+    systems: &blr_sys::PyCollection<ParticleSystem>,
+    py: pyo3::Python<'_>,
+    pointers: &ParticlePointers,
+) -> Result<()> {
+    let active_index = particle_active_index(systems, py)?;
+    let valid = if pointers.is_empty() {
+        // Blender 5.2 keeps this selector at zero after the last system is removed.
+        active_index == 0
+    } else {
+        active_index >= 0 && (active_index as usize) < pointers.len()
+    };
+    if valid {
+        Ok(())
+    } else {
+        Err(BlError::ValueError(format!(
+            "particle-system removal left an invalid active_index {active_index} for {} system(s)",
+            pointers.len()
+        )))
+    }
+}
+
+fn partial(operation: &'static str, completed_steps: usize, source: BlError) -> BlError {
+    BlError::PartialMutation {
+        operation,
+        completed_steps,
+        source: Box::new(source),
+    }
+}
+
+fn with_secondary(primary: BlError, secondary: BlError) -> BlError {
+    BlError::PrimaryAndCleanup {
+        primary: Box::new(primary),
+        cleanup: Box::new(secondary),
+    }
+}
+
+/// Particle operators run under a temporary override.  An exit failure after a successful
+/// dispatch remains a structural mutation outcome and must not be returned as an ordinary error.
+fn finish_with_mutation_cleanup<T>(
+    operation: &'static str,
+    completed_steps: usize,
+    primary: Result<T>,
+    cleanup: Result<()>,
+) -> Result<T> {
+    match primary {
+        Ok(value) => match cleanup {
+            Ok(()) => Ok(value),
+            Err(cleanup) => Err(partial(operation, completed_steps, cleanup)),
+        },
+        Err(primary) => finish_with_cleanup(Err(primary), cleanup),
+    }
+}
+
+fn remove_particle_system_exact(
+    object: &Object,
+    access: SessionAccess<'_, '_>,
+    expected: usize,
+) -> Result<()> {
+    let py = access.raw_python();
+    let Some((_, system)) = particle_system_for_pointer(object, py, expected)? else {
+        // The uncertain operator may already have removed this exact system. Never use its name or
+        // an index from a changed collection to target a different owner.
+        return Ok(());
+    };
+    remove_particle_system(object, access, &system)
+}
 
 /// Common particle-settings values bundled for [`crate::ObjectPhysicsExt::add_particle_system`].
 #[derive(Clone, Debug)]
@@ -160,7 +286,8 @@ fn particle_operator(object: &Object, access: SessionAccess<'_, '_>, operator: &
     let overrides = single_object_override(py, object.bind(py).as_any())?;
     let mut guard = TempOverride::new(access, &overrides)?;
     let primary = bpy::ops_call(py, "object", operator, &PyDict::new(py)).map(|_| ());
-    finish_with_cleanup(primary, guard.close(access))
+    crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
+    finish_with_mutation_cleanup("particle operator", 1, primary, guard.close(access))
 }
 
 pub(crate) fn add_particle_system(
@@ -171,23 +298,120 @@ pub(crate) fn add_particle_system(
 ) -> Result<ParticleSystem> {
     let py = access.raw_python();
     transaction::run("add particle system", |runner| {
-        runner.non_restorable_step(|| particle_operator(object, access, "particle_system_add"))?;
-        // The add operator always selects the new active system. Register its inverse before
-        // resolving the typed handle so a malformed handoff is still cleaned up.
-        runner
-            .register_rollback(move || particle_operator(object, access, "particle_system_remove"));
-        let active = object
-            .bind(py)
-            .getattr(intern!(py, "particle_systems"))?
-            .getattr(intern!(py, "active"))?;
-        if active.is_none() {
-            return Err(BlError::ValueError(
-                "particle_system_add did not add a particle system".to_owned(),
+        let systems = object.particle_systems(py)?;
+        let before = particle_pointers(object, py)?;
+        let previous_active_index = particle_active_index(&systems, py)?;
+        // The add operator changes the collection's active index before the typed system handle is
+        // resolved. Restore that caller-owned state if any later handoff/configuration step fails.
+        let rollback_systems = systems.clone_ref(py);
+        runner.register_rollback(move || {
+            restore_particle_active_index(&rollback_systems, py, previous_active_index)
+        });
+
+        let operator = particle_operator(object, access, "particle_system_add");
+        let after = particle_pointers(object, py);
+        let after = match (operator, after) {
+            (Err(source), Err(probe)) => {
+                return Err(partial(
+                    "add particle system",
+                    0,
+                    with_secondary(source, probe),
+                ));
+            }
+            (Err(source), Ok(after)) => {
+                let added = after.difference(&before).copied().collect::<Vec<_>>();
+                let removed = before.difference(&after).copied().collect::<Vec<_>>();
+                if added.is_empty() && removed.is_empty() {
+                    // Dispatch may have changed state not represented by the collection pointer
+                    // set, so do not turn an operator error into an ordinary error.
+                    return Err(partial("add particle system", 0, source));
+                }
+                if added.len() == 1 && removed.is_empty() {
+                    let pointer = added[0];
+                    match particle_system_for_pointer(object, py, pointer) {
+                        Ok(Some(_)) => {}
+                        Ok(None) => {
+                            return Err(partial(
+                                "add particle system",
+                                0,
+                                with_secondary(
+                                    source,
+                                    BlError::ValueError(
+                                        "new particle system disappeared during post-failure probe"
+                                            .to_owned(),
+                                    ),
+                                ),
+                            ));
+                        }
+                        Err(probe) => {
+                            return Err(partial(
+                                "add particle system",
+                                0,
+                                with_secondary(source, probe),
+                            ));
+                        }
+                    }
+                    let cleanup = remove_particle_system_exact(object, access, pointer);
+                    let source = partial("add particle system", 0, source);
+                    return match cleanup {
+                        Ok(()) => Err(source),
+                        Err(cleanup) => Err(with_secondary(source, cleanup)),
+                    };
+                }
+                // A mixed or multi-value delta cannot prove ownership of any one system. Leave all
+                // identities untouched and return explicit structural evidence.
+                return Err(partial("add particle system", 0, source));
+            }
+            (Ok(()), Err(probe)) => {
+                return Err(partial("add particle system", 0, probe));
+            }
+            (Ok(()), Ok(after)) => after,
+        };
+
+        let added = after.difference(&before).copied().collect::<Vec<_>>();
+        let removed = before.difference(&after).copied().collect::<Vec<_>>();
+        if added.len() != 1 || !removed.is_empty() {
+            return Err(partial(
+                "add particle system",
+                0,
+                BlError::ValueError(format!(
+                    "particle_system_add did not create exactly one system: before {before:?}, after {after:?}"
+                )),
             ));
         }
-        let system: ParticleSystem = active.extract()?;
+        let pointer = added[0];
+        let (_, system) = match particle_system_for_pointer(object, py, pointer) {
+            Ok(Some(system)) => system,
+            Ok(None) => {
+                let source = partial(
+                    "add particle system",
+                    0,
+                    BlError::ValueError(
+                        "particle_system_add did not retain its new system".to_owned(),
+                    ),
+                );
+                let cleanup = remove_particle_system_exact(object, access, pointer);
+                return match cleanup {
+                    Ok(()) => Err(source),
+                    Err(cleanup) => Err(with_secondary(source, cleanup)),
+                };
+            }
+            Err(probe) => {
+                let source = partial("add particle system", 0, probe);
+                let cleanup = remove_particle_system_exact(object, access, pointer);
+                return match cleanup {
+                    Ok(()) => Err(source),
+                    Err(cleanup) => Err(with_secondary(source, cleanup)),
+                };
+            }
+        };
+        let rollback_object = object.clone_ref(py);
+        runner.register_rollback(move || {
+            remove_particle_system_exact(&rollback_object, access, pointer)
+        });
         runner.non_restorable_step(|| system.set_name(py, name).map_err(Into::into))?;
-        apply_particle_settings(runner, &system.settings(py)?, access, spec)?;
+        let settings = runner.non_restorable_step(|| Ok(system.settings(py)?))?;
+        apply_particle_settings(runner, &settings, access, spec)?;
         Ok(system)
     })
 }
@@ -219,6 +443,7 @@ pub(crate) fn remove_particle_system(
     let requested_settings = system.settings(py)?;
     let requested_settings = rna_pointer(requested_settings.bind(py).as_any())?;
     let systems = object.particle_systems(py)?;
+    let before = particle_pointers(object, py)?;
     let mut index = None;
     for (i, candidate) in systems.iter(py)?.into_iter().enumerate() {
         if rna_pointer(candidate.bind(py).as_any())? == requested_system {
@@ -235,16 +460,57 @@ pub(crate) fn remove_particle_system(
     let index = index.ok_or_else(|| {
         BlError::ValueError("particle system does not belong to this object".to_owned())
     })?;
+    let mut expected_after = before.clone();
+    expected_after.remove(&requested_system);
+    let index = i64::try_from(index).map_err(|_| {
+        BlError::ValueError("particle system index does not fit Blender's integer range".to_owned())
+    })?;
     let bound = object.bind(py);
     let overrides = single_object_override(py, bound.as_any())?;
     let mut guard = TempOverride::new(access, &overrides)?;
-    let primary = (|| {
-        // Blender's remove operator selects the system through active_index. The index is safe to
-        // use here because it came from the exact Python-identity match above, never from a name.
-        bound
-            .getattr(intern!(py, "particle_systems"))?
-            .setattr(intern!(py, "active_index"), index)?;
-        bpy::ops_call(py, "object", "particle_system_remove", &PyDict::new(py)).map(|_| ())
-    })();
-    finish_with_cleanup(primary, guard.close(access))
+    let primary = transaction::run("remove particle system", |runner| {
+        let systems = object.particle_systems(py)?;
+        let previous_active_index = particle_active_index(&systems, py)?;
+        let rollback_systems = systems.clone_ref(py);
+        // `active_index` is a caller-owned selector. Restore it whenever selecting/removing the
+        // requested system fails; successful removal intentionally keeps Blender's resulting index.
+        runner.register_rollback(move || {
+            restore_particle_active_index(&rollback_systems, py, previous_active_index)
+        });
+        runner.non_restorable_step(|| {
+            systems
+                .bind(py)
+                .setattr(intern!(py, "active_index"), index)?;
+            let actual = particle_active_index(&systems, py)?;
+            if actual != index {
+                return Err(BlError::ValueError(format!(
+                    "particle active_index did not select the requested system: expected {index}, got {actual}"
+                )));
+            }
+            Ok(())
+        })?;
+
+        let operator =
+            bpy::ops_call(py, "object", "particle_system_remove", &PyDict::new(py)).map(|_| ());
+        crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
+        let after = particle_pointers(object, py);
+        runner.non_restorable_step(|| match (operator, after) {
+            (Err(source), Err(probe)) => Err(with_secondary(source, probe)),
+            // There is no inverse for a particle-system removal. Keep the attempted operation
+            // structural even when the pointer set happens to be unchanged.
+            (Err(source), Ok(_)) => Err(source),
+            (Ok(()), Err(probe)) => Err(probe),
+            (Ok(()), Ok(after)) => {
+                if after == expected_after {
+                    validate_particle_active_index(&systems, py, &after)
+                } else {
+                    Err(BlError::ValueError(format!(
+                        "particle-system removal changed an unexpected RNA identity: expected {expected_after:?}, got {after:?}"
+                    )))
+                }
+            }
+        })?;
+        Ok(())
+    });
+    finish_with_mutation_cleanup("remove particle system", 2, primary, guard.close(access))
 }

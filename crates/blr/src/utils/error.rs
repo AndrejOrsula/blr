@@ -47,6 +47,21 @@ pub enum BlError {
         current: ThreadId,
     },
 
+    /// A safe operation cannot access its expected Blender document generation.
+    ///
+    /// Document-bound handles report the generation they captured. Session-level access attempted
+    /// while no usable generation exists uses `expected_epoch == 0` as an explicit sentinel;
+    /// document epochs themselves never use zero.
+    #[error(
+        "stale Blender document handle: expected epoch {expected_epoch}, current epoch {actual_epoch:?}"
+    )]
+    StaleDocument {
+        /// Captured document generation, or zero for session-level access with no usable epoch.
+        expected_epoch: u64,
+        /// Current generation, or `None` while a document transition is in progress or failed.
+        actual_epoch: Option<u64>,
+    },
+
     /// Both the primary operation and its mandatory cleanup failed.
     #[error("primary operation failed: {primary}; cleanup also failed: {cleanup}")]
     PrimaryAndCleanup {
@@ -100,17 +115,21 @@ impl From<BlError> for pyo3::PyErr {
             BlError::IoError(e) => pyo3::exceptions::PyIOError::new_err(e),
             BlError::PyError(e) => e,
             BlError::TypeError(e) => pyo3::exceptions::PyTypeError::new_err(e),
-            BlError::ResourceClosed { resource } => {
-                pyo3::exceptions::PyRuntimeError::new_err(format!(
-                    "Resource `{resource}` is already closed"
-                ))
-            }
+            BlError::ResourceClosed { resource } => pyo3::exceptions::PyRuntimeError::new_err(
+                format!("Resource `{resource}` is already closed"),
+            ),
             BlError::WrongOwner {
                 resource,
                 owner,
                 current,
             } => pyo3::exceptions::PyRuntimeError::new_err(format!(
                 "Resource `{resource}` belongs to thread {owner:?}, but the current thread is {current:?}"
+            )),
+            BlError::StaleDocument {
+                expected_epoch,
+                actual_epoch,
+            } => pyo3::exceptions::PyRuntimeError::new_err(format!(
+                "stale Blender document handle: expected epoch {expected_epoch}, current epoch {actual_epoch:?}"
             )),
             BlError::PrimaryAndCleanup { primary, cleanup } => {
                 pyo3::exceptions::PyRuntimeError::new_err(format!(

@@ -3,9 +3,10 @@
 //! These helpers drive `scene.render` (a [`RenderSettings`](blr_sys::bpy::types::RenderSettings))
 //! and the `bpy.ops.render.render` operator so callers can configure output and produce image
 //! files in a few typed calls, e.g. for capturing renders as observations.
-use crate::types::nodes::{CompositorNodeTree, NodeTreeNewExt};
+use crate::types::nodes::{bl_idname, CompositorNodeTree};
 use crate::types::TempOverride;
-use crate::utils::pyx::finish_with_cleanup;
+use crate::utils::pyx::{finish_with_cleanup, rna_pointer};
+use crate::utils::transaction;
 use crate::{bpy, error::BlError, result::Result, runtime::SessionAccess};
 use blr_sys::bpy::types::{
     ImageFormatSettingsMethods, NodeTree, RenderSettingsMethods, RigidBodyWorld, Scene,
@@ -14,6 +15,166 @@ use blr_sys::bpy::types::{
 use blr_sys::{PyObjectBase, PyTypeMarker};
 use pyo3::{intern, prelude::*, types::PyDict};
 use std::path::Path;
+
+/// Removes one exact datablock handle from a Blender collection.
+///
+/// The handle comes from the collection's own creation result.  In particular, this helper never
+/// resolves a name during rollback: Blender may have uniquified the requested name, and a later
+/// lookup by that name could select an unrelated datablock.
+fn remove_datablock(
+    py: Python<'_>,
+    collection: &Bound<'_, PyAny>,
+    value: &Bound<'_, PyAny>,
+) -> Result<()> {
+    let kwargs = PyDict::new(py);
+    kwargs.set_item(intern!(py, "do_unlink"), true)?;
+    collection.call_method(intern!(py, "remove"), (value,), Some(&kwargs))?;
+    Ok(())
+}
+
+/// Removes the rigid-body world only when the scene still owns the exact RNA value that was
+/// created by the operation.  `world_remove` is an operator, so the scene override established by
+/// the caller remains active while this inverse runs.
+fn remove_rigidbody_world(py: Python<'_>, scene: &Scene, expected_pointer: usize) -> Result<()> {
+    let current = scene.bind(py).getattr(intern!(py, "rigidbody_world"))?;
+    if current.is_none() {
+        return Ok(());
+    }
+    let current_pointer = rna_pointer(current.as_any())?;
+    if current_pointer != expected_pointer {
+        return Err(BlError::ValueError(
+            "refusing to remove a different rigid-body world during rollback".to_owned(),
+        ));
+    }
+    let operator = bpy::ops_call(py, "rigidbody", "world_remove", &PyDict::new(py)).map(|_| ());
+    crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
+    let after = rigidbody_world_pointer(scene, py);
+    match (operator, after) {
+        (Err(source), Err(probe)) => Err(BlError::PartialMutation {
+            operation: "remove rigid-body world",
+            completed_steps: 0,
+            source: Box::new(with_secondary(source, probe)),
+        }),
+        (Err(source), Ok(_)) => Err(BlError::PartialMutation {
+            operation: "remove rigid-body world",
+            completed_steps: 0,
+            source: Box::new(source),
+        }),
+        (Ok(()), Err(probe)) => Err(BlError::PartialMutation {
+            operation: "remove rigid-body world",
+            completed_steps: 0,
+            source: Box::new(probe),
+        }),
+        (Ok(()), Ok(None)) => Ok(()),
+        (Ok(()), Ok(Some(pointer))) => Err(BlError::PartialMutation {
+            operation: "remove rigid-body world",
+            completed_steps: 0,
+            source: Box::new(BlError::ValueError(format!(
+                "world_remove did not remove the expected world {expected_pointer}; found {pointer}"
+            ))),
+        }),
+    }
+}
+
+fn classify_rigidbody_world_add<Cleanup>(
+    operator_result: Result<()>,
+    after: Result<Option<usize>>,
+    cleanup: Cleanup,
+) -> Result<usize>
+where
+    Cleanup: FnOnce(usize) -> Result<()>,
+{
+    match (operator_result, after) {
+        (Err(source), Err(probe)) => Err(partial(
+            "ensure rigid-body world",
+            0,
+            with_secondary(source, probe),
+        )),
+        (Err(source), Ok(None)) => Err(partial("ensure rigid-body world", 0, source)),
+        (Err(source), Ok(Some(pointer))) => {
+            let source = partial("ensure rigid-body world", 0, source);
+            match cleanup(pointer) {
+                Ok(()) => Err(source),
+                Err(cleanup) => Err(with_secondary(source, cleanup)),
+            }
+        }
+        (Ok(()), Err(probe)) => Err(partial("ensure rigid-body world", 0, probe)),
+        (Ok(()), Ok(Some(pointer))) => Ok(pointer),
+        (Ok(()), Ok(None)) => Err(partial(
+            "ensure rigid-body world",
+            0,
+            BlError::ValueError("rigidbody.world_add did not create a world".to_owned()),
+        )),
+    }
+}
+
+fn rigidbody_world_pointer(scene: &Scene, py: Python<'_>) -> Result<Option<usize>> {
+    let value = scene.bind(py).getattr(intern!(py, "rigidbody_world"))?;
+    if value.is_none() {
+        Ok(None)
+    } else {
+        Ok(Some(rna_pointer(value.as_any())?))
+    }
+}
+
+fn partial(operation: &'static str, completed_steps: usize, source: BlError) -> BlError {
+    BlError::PartialMutation {
+        operation,
+        completed_steps,
+        source: Box::new(source),
+    }
+}
+
+fn with_secondary(primary: BlError, secondary: BlError) -> BlError {
+    BlError::PrimaryAndCleanup {
+        primary: Box::new(primary),
+        cleanup: Box::new(secondary),
+    }
+}
+
+/// Completes an operation which mutated Blender while a temporary context override was active.
+///
+/// A failed `TempOverride::close` after a successful mutation is itself a partial outcome: the
+/// mutation cannot be undone after the transaction has committed, and returning the cleanup error
+/// as an ordinary failure would falsely imply that Blender is unchanged.
+fn finish_mutation_with_cleanup<T>(
+    operation: &'static str,
+    completed_steps: usize,
+    primary: Result<T>,
+    cleanup: Result<()>,
+) -> Result<T> {
+    match primary {
+        Ok(value) => match cleanup {
+            Ok(()) => Ok(value),
+            Err(cleanup) => Err(partial(operation, completed_steps, cleanup)),
+        },
+        Err(primary) => finish_with_cleanup(Err(primary), cleanup),
+    }
+}
+
+fn validate_pointer_postcondition(
+    operation: &'static str,
+    expected: usize,
+    actual: Option<usize>,
+) -> Result<()> {
+    if actual == Some(expected) {
+        Ok(())
+    } else {
+        Err(BlError::ValueError(format!(
+            "{operation} did not retain the created RNA identity: expected pointer {expected}, got {actual:?}"
+        )))
+    }
+}
+
+fn validate_world_use_nodes(use_nodes: bool) -> Result<()> {
+    if use_nodes {
+        Ok(())
+    } else {
+        Err(BlError::ValueError(
+            "scene world was created without use_nodes enabled".to_owned(),
+        ))
+    }
+}
 
 // Re-exported so callers can name the (statically complete) image-format enum without reaching
 // into `blr_sys`: `use blr::types::ImageFormatSettings_file_format;`.
@@ -82,7 +243,9 @@ pub trait SceneExt: Sized {
         name: &str,
     ) -> Result<CompositorNodeTree>;
     /// Ensures the scene has a rigid-body world (creating one via `rigidbody.world_add` if
-    /// absent) and returns it.
+    /// absent) and returns it. Creation identity and typed extraction are validated inside the
+    /// rollback boundary; a failed override cleanup after a successful creation is reported as
+    /// [`BlError::PartialMutation`].
     fn ensure_rigidbody_world(&self, access: SessionAccess<'_, '_>) -> Result<RigidBodyWorld>;
 }
 
@@ -102,7 +265,7 @@ impl SceneExt for Scene {
             kwargs.set_item(intern!(py, "write_still"), true)?;
             bpy::ops_call(py, "render", "render", &kwargs).map(|_| ())
         })();
-        finish_with_cleanup(primary, guard.close(access))
+        finish_mutation_with_cleanup("render still", 1, primary, guard.close(access))
     }
 
     fn render_animation(&self, access: SessionAccess<'_, '_>) -> Result<()> {
@@ -115,7 +278,7 @@ impl SceneExt for Scene {
             kwargs.set_item(intern!(py, "animation"), true)?;
             bpy::ops_call(py, "render", "render", &kwargs).map(|_| ())
         })();
-        finish_with_cleanup(primary, guard.close(access))
+        finish_mutation_with_cleanup("render animation", 1, primary, guard.close(access))
     }
 
     fn set_render_filepath(&self, access: SessionAccess<'_, '_>, filepath: &Path) -> Result<()> {
@@ -174,8 +337,10 @@ impl SceneExt for Scene {
         // Bypass the generated `frame_set`: Blender 5.2 made `subframe` keyword-only, so the
         // generated 2-positional-arg call raises `TypeError`. Omitting it entirely lets Python
         // default it to `0.0` (the value this used to pass explicitly), so behavior is unchanged.
-        self.bind(py)
-            .call_method1(intern!(py, "frame_set"), (i64::from(frame),))?;
+        let result = self
+            .bind(py)
+            .call_method1(intern!(py, "frame_set"), (i64::from(frame),));
+        crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
         Ok(())
     }
 
@@ -192,15 +357,56 @@ impl SceneExt for Scene {
         if !existing.is_none() {
             return Ok(existing.extract()?);
         }
-        let world: World = py
+        let worlds = py
             .import(intern!(py, "bpy"))?
             .getattr(intern!(py, "data"))?
-            .getattr(intern!(py, "worlds"))?
-            .call_method1(intern!(py, "new"), ("World",))?
-            .extract()?;
-        world.set_use_nodes(py, true)?;
-        self.set_world(py, Some(world.clone_ref(py)))?;
-        Ok(world)
+            .getattr(intern!(py, "worlds"))?;
+
+        transaction::run("ensure scene world", |runner| {
+            // Keep the raw return value until the inverse is registered.  Extracting a typed
+            // wrapper is fallible, while the raw RNA handle is already sufficient for exact
+            // cleanup if extraction or a later assignment fails.
+            let created = runner
+                .non_restorable_step(|| Ok(worlds.call_method1(intern!(py, "new"), ("World",))?))?;
+            let rollback_world = created.clone().unbind();
+            runner.register_rollback(move || {
+                remove_datablock(py, &worlds, rollback_world.bind(py).as_any())
+            });
+            let world: World = runner.non_restorable_step(|| Ok(created.extract()?))?;
+
+            runner.non_restorable_step(|| {
+                world.set_use_nodes(py, true)?;
+                Ok(())
+            })?;
+            runner.non_restorable_step(|| validate_world_use_nodes(world.use_nodes(py)?))?;
+
+            // The scene was known to have no world before creation.  Restore that exact state
+            // before removing the newly-created datablock on every later failure.
+            let rollback_scene = self.clone_ref(py);
+            runner.register_rollback(move || {
+                rollback_scene.set_world(py, None)?;
+                Ok(())
+            });
+            runner.non_restorable_step(|| {
+                self.set_world(py, Some(world.clone_ref(py)))?;
+                Ok(())
+            })?;
+            runner.non_restorable_step(|| {
+                let assigned = self.bind(py).getattr(intern!(py, "world"))?;
+                let actual_pointer = if assigned.is_none() {
+                    None
+                } else {
+                    Some(rna_pointer(assigned.as_any())?)
+                };
+                let expected_pointer = rna_pointer(world.bind(py).as_any())?;
+                validate_pointer_postcondition(
+                    "scene world assignment",
+                    expected_pointer,
+                    actual_pointer,
+                )
+            })?;
+            Ok(world)
+        })
     }
 
     fn set_compositor(
@@ -233,21 +439,675 @@ impl SceneExt for Scene {
         if let Some(existing) = self.compositor(access)? {
             return Ok(existing);
         }
-        let tree = CompositorNodeTree::new(access, name)?;
-        self.set_compositor(access, &tree)?;
-        Ok(tree)
+        let py = access.raw_python();
+        let node_groups = py
+            .import(intern!(py, "bpy"))?
+            .getattr(intern!(py, "data"))?
+            .getattr(intern!(py, "node_groups"))?;
+
+        transaction::run("ensure scene compositor", |runner| {
+            // Preserve the actual object returned by Blender.  The requested name may be
+            // uniquified (for example, to `name.001`), so rollback must never call `get(name)`.
+            let created = runner.non_restorable_step(|| {
+                Ok(node_groups.call_method1(
+                    intern!(py, "new"),
+                    (name, bl_idname::<CompositorNodeTree>()),
+                )?)
+            })?;
+            let rollback_tree = created.clone().unbind();
+            runner.register_rollback(move || {
+                remove_datablock(py, &node_groups, rollback_tree.bind(py).as_any())
+            });
+            let tree: CompositorNodeTree = runner.non_restorable_step(|| Ok(created.extract()?))?;
+
+            // Creation was performed while the scene had no compositor group.  Restore that
+            // pre-state before removing the exact new node tree during rollback.
+            let rollback_scene = self.clone_ref(py);
+            runner.register_rollback(move || {
+                rollback_scene.set_compositing_node_group(py, None)?;
+                Ok(())
+            });
+            runner.non_restorable_step(|| {
+                let tree: &NodeTree = tree.as_ref();
+                self.set_compositing_node_group(py, Some(tree.clone_ref(py)))?;
+                Ok(())
+            })?;
+            runner.non_restorable_step(|| {
+                let assigned = self
+                    .bind(py)
+                    .getattr(intern!(py, "compositing_node_group"))?;
+                let actual_pointer = if assigned.is_none() {
+                    None
+                } else {
+                    Some(rna_pointer(assigned.as_any())?)
+                };
+                let expected_pointer = rna_pointer(tree.bind(py).as_any())?;
+                validate_pointer_postcondition(
+                    "scene compositor assignment",
+                    expected_pointer,
+                    actual_pointer,
+                )
+            })?;
+            Ok(tree)
+        })
     }
 
     fn ensure_rigidbody_world(&self, access: SessionAccess<'_, '_>) -> Result<RigidBodyWorld> {
         let py = access.raw_python();
         let scene = self.bind(py);
-        if scene.getattr(intern!(py, "rigidbody_world"))?.is_none() {
+        if rigidbody_world_pointer(self, py)?.is_none() {
             let overrides = PyDict::new(py);
             overrides.set_item(intern!(py, "scene"), self.bind(py))?;
             let mut guard = TempOverride::new(access, &overrides)?;
-            let primary = bpy::ops_call(py, "rigidbody", "world_add", &PyDict::new(py)).map(|_| ());
-            finish_with_cleanup(primary, guard.close(access))?;
+            let primary: Result<RigidBodyWorld> = transaction::run(
+                "ensure rigid-body world",
+                |runner| {
+                    let operator =
+                        bpy::ops_call(py, "rigidbody", "world_add", &PyDict::new(py)).map(|_| ());
+                    crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
+                    let current = scene.getattr(intern!(py, "rigidbody_world"));
+                    let after = match &current {
+                        Ok(current) if current.is_none() => Ok(None),
+                        Ok(current) => rna_pointer(current.as_any()).map(Some),
+                        Err(error) => Err(BlError::PyError(error.clone_ref(py))),
+                    };
+                    let created_pointer =
+                        classify_rigidbody_world_add(operator, after, |pointer| {
+                            remove_rigidbody_world(py, self, pointer)
+                        })?;
+                    let created = current?;
+                    let rollback_scene = self.clone_ref(py);
+                    runner.register_rollback(move || {
+                        remove_rigidbody_world(py, &rollback_scene, created_pointer)
+                    });
+                    let created_pointer = runner.non_restorable_step(|| Ok(created_pointer))?;
+                    runner.non_restorable_step(|| {
+                        let actual = rigidbody_world_pointer(self, py)?;
+                        if actual != Some(created_pointer) {
+                            return Err(BlError::ValueError(format!(
+                                "rigidbody.world_add returned an unexpected world identity: expected {created_pointer}, got {actual:?}"
+                            )));
+                        }
+                        Ok(created.extract()?)
+                    })
+                },
+            );
+            // The transaction's value already contains the only fallible post-mutation typed
+            // extraction. Do not query `scene.rigidbody_world` again after the transaction: that
+            // extraction would run outside rollback and could turn a real mutation into an
+            // ordinary error. A close failure after a successful world_add is partial as well.
+            return finish_mutation_with_cleanup(
+                "ensure rigid-body world",
+                2,
+                primary,
+                guard.close(access),
+            );
         }
         Ok(scene.getattr(intern!(py, "rigidbody_world"))?.extract()?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{cell::RefCell, rc::Rc};
+
+    #[derive(Debug, Default, PartialEq, Eq)]
+    struct FakeSceneState {
+        world: bool,
+        use_nodes: bool,
+        assigned: bool,
+        step: usize,
+        fail_at: usize,
+        events: Vec<&'static str>,
+    }
+
+    fn fake_scene_step(
+        state: &Rc<RefCell<FakeSceneState>>,
+        name: &'static str,
+        mutate: impl FnOnce(&mut FakeSceneState),
+    ) -> Result<()> {
+        let mut state = state.borrow_mut();
+        let step = state.step;
+        state.step += 1;
+        state.events.push(name);
+        mutate(&mut state);
+        if step == state.fail_at {
+            Err(BlError::ValueError(format!(
+                "fake scene step {name} failed"
+            )))
+        } else {
+            Ok(())
+        }
+    }
+
+    fn has_partial(error: &BlError) -> bool {
+        match error {
+            BlError::PartialMutation { .. } => true,
+            BlError::PrimaryAndCleanup { primary, cleanup } => {
+                has_partial(primary) || has_partial(cleanup)
+            }
+            _ => false,
+        }
+    }
+
+    fn fake_world_plan(fail_at: usize) -> (Result<()>, Rc<RefCell<FakeSceneState>>) {
+        let state = Rc::new(RefCell::new(FakeSceneState {
+            fail_at,
+            ..FakeSceneState::default()
+        }));
+        let result = transaction::run("fake scene world", |runner| {
+            let create_state = Rc::clone(&state);
+            runner.non_restorable_step(|| {
+                fake_scene_step(&create_state, "create", |state| state.world = true)
+            })?;
+            let remove_state = Rc::clone(&state);
+            runner.register_rollback(move || {
+                let mut state = remove_state.borrow_mut();
+                state.events.push("remove_world");
+                state.world = false;
+                state.use_nodes = false;
+                Ok(())
+            });
+
+            let extract_state = Rc::clone(&state);
+            runner.non_restorable_step(|| fake_scene_step(&extract_state, "extract", |_| {}))?;
+            let nodes_state = Rc::clone(&state);
+            runner.non_restorable_step(|| {
+                fake_scene_step(&nodes_state, "use_nodes", |state| state.use_nodes = true)
+            })?;
+            let validate_state = Rc::clone(&state);
+            runner.non_restorable_step(|| {
+                fake_scene_step(&validate_state, "validate_use_nodes", |state| {
+                    if !state.use_nodes {
+                        state.events.push("bad_use_nodes");
+                    }
+                })?;
+                if !validate_state.borrow().use_nodes {
+                    return Err(BlError::ValueError(
+                        "fake world was created without use_nodes enabled".to_owned(),
+                    ));
+                }
+                Ok(())
+            })?;
+            let clear_state = Rc::clone(&state);
+            runner.register_rollback(move || {
+                let mut state = clear_state.borrow_mut();
+                state.events.push("clear_scene");
+                state.assigned = false;
+                Ok(())
+            });
+
+            let assign_state = Rc::clone(&state);
+            runner.non_restorable_step(|| {
+                fake_scene_step(&assign_state, "assign", |state| state.assigned = true)
+            })?;
+            let verify_state = Rc::clone(&state);
+            runner
+                .non_restorable_step(|| fake_scene_step(&verify_state, "postcondition", |_| {}))?;
+            Ok(())
+        });
+        (result, state)
+    }
+
+    #[test]
+    fn pointer_postcondition_accepts_only_the_created_identity() {
+        assert!(validate_pointer_postcondition("scene world", 7, Some(7)).is_ok());
+        for actual in [None, Some(3), Some(8)] {
+            let error = validate_pointer_postcondition("scene world", 7, actual)
+                .expect_err("missing or foreign identity must fail");
+            assert!(
+                matches!(error, BlError::ValueError(message) if message.contains("scene world"))
+            );
+        }
+    }
+
+    #[test]
+    fn world_postcondition_requires_node_mode() {
+        assert!(validate_world_use_nodes(true).is_ok());
+        let error = validate_world_use_nodes(false).expect_err("disabled nodes must fail");
+        assert!(matches!(error, BlError::ValueError(message) if message.contains("use_nodes")));
+    }
+
+    #[test]
+    fn rigidbody_world_add_classifier_reports_every_dispatched_failure_structurally() {
+        let error = classify_rigidbody_world_add(
+            Err(BlError::ValueError("world_add failed".to_owned())),
+            Ok(None),
+            |_| panic!("no visible world has no cleanup identity"),
+        )
+        .expect_err("failed world_add without visible world must fail");
+        assert!(has_partial(&error));
+
+        let state = Rc::new(RefCell::new(Some(41_usize)));
+        let cleanup_state = Rc::clone(&state);
+        let error = classify_rigidbody_world_add(
+            Err(BlError::ValueError("world_add failed".to_owned())),
+            Ok(Some(41)),
+            move |pointer| {
+                assert_eq!(pointer, 41);
+                *cleanup_state.borrow_mut() = None;
+                Ok(())
+            },
+        )
+        .expect_err("failed world_add with visible world must fail");
+        assert!(has_partial(&error));
+        assert_eq!(*state.borrow(), None);
+
+        let state = Rc::new(RefCell::new(Some(42_usize)));
+        let cleanup_state = Rc::clone(&state);
+        let error = classify_rigidbody_world_add(
+            Err(BlError::ValueError("world_add failed".to_owned())),
+            Ok(Some(42)),
+            move |pointer| {
+                assert_eq!(pointer, 42);
+                assert_eq!(*cleanup_state.borrow(), Some(42));
+                Err(BlError::ValueError("world_remove failed".to_owned()))
+            },
+        )
+        .expect_err("cleanup failure must preserve both structural errors");
+        assert!(has_partial(&error));
+        assert!(matches!(error, BlError::PrimaryAndCleanup { .. }));
+        assert_eq!(*state.borrow(), Some(42));
+
+        let error = classify_rigidbody_world_add(Ok(()), Ok(None), |_| {
+            panic!("successful world_add without a world has no cleanup identity")
+        })
+        .expect_err("successful world_add without visible world must fail");
+        assert!(has_partial(&error));
+
+        assert_eq!(
+            classify_rigidbody_world_add(Ok(()), Ok(Some(43)), |_| Ok(())).expect("world identity"),
+            43
+        );
+    }
+
+    #[test]
+    fn scene_world_plan_reports_partial_and_restores_each_later_failure() {
+        for fail_at in 0..=5 {
+            let (result, state) = fake_world_plan(fail_at);
+            let error = result.expect_err("injected scene failure must fail");
+            assert!(
+                has_partial(&error),
+                "failure {fail_at} must be structural partial"
+            );
+            let state = state.borrow();
+            match fail_at {
+                0 => {
+                    assert_eq!(state.events, ["create"]);
+                    assert!(state.world, "a failed create has no returned identity");
+                }
+                1 => {
+                    assert_eq!(state.events, ["create", "extract", "remove_world"]);
+                    assert!(!state.world);
+                    assert!(!state.use_nodes);
+                }
+                2 => {
+                    assert_eq!(
+                        state.events,
+                        ["create", "extract", "use_nodes", "remove_world"]
+                    );
+                    assert!(!state.world);
+                    assert!(!state.use_nodes);
+                    assert!(!state.assigned);
+                }
+                3 => {
+                    assert_eq!(
+                        state.events,
+                        [
+                            "create",
+                            "extract",
+                            "use_nodes",
+                            "validate_use_nodes",
+                            "remove_world"
+                        ]
+                    );
+                    assert!(!state.world);
+                    assert!(!state.use_nodes);
+                    assert!(!state.assigned);
+                }
+                4 => {
+                    assert_eq!(
+                        state.events,
+                        [
+                            "create",
+                            "extract",
+                            "use_nodes",
+                            "validate_use_nodes",
+                            "assign",
+                            "clear_scene",
+                            "remove_world"
+                        ]
+                    );
+                    assert!(!state.world);
+                    assert!(!state.use_nodes);
+                    assert!(!state.assigned);
+                }
+                5 => {
+                    assert_eq!(
+                        state.events,
+                        [
+                            "create",
+                            "extract",
+                            "use_nodes",
+                            "validate_use_nodes",
+                            "assign",
+                            "postcondition",
+                            "clear_scene",
+                            "remove_world"
+                        ]
+                    );
+                    assert!(!state.world);
+                    assert!(!state.use_nodes);
+                    assert!(!state.assigned);
+                }
+                _ => unreachable!(),
+            }
+        }
+    }
+
+    #[derive(Debug, Default, PartialEq, Eq)]
+    struct FakeRigidBodyState {
+        world: Option<usize>,
+        next: usize,
+        step: usize,
+        fail_at: usize,
+        fail_remove: bool,
+        events: Vec<&'static str>,
+    }
+
+    fn fake_rigidbody_step(
+        state: &Rc<RefCell<FakeRigidBodyState>>,
+        name: &'static str,
+        mutate: impl FnOnce(&mut FakeRigidBodyState),
+    ) -> Result<()> {
+        let mut state = state.borrow_mut();
+        let step = state.step;
+        state.step += 1;
+        state.events.push(name);
+        mutate(&mut state);
+        if step == state.fail_at {
+            Err(BlError::ValueError(format!(
+                "fake rigid-body step {name} failed"
+            )))
+        } else {
+            Ok(())
+        }
+    }
+
+    fn fake_rigidbody_world_plan(
+        fail_at: usize,
+        fail_remove: bool,
+    ) -> (Result<usize>, Rc<RefCell<FakeRigidBodyState>>) {
+        let state = Rc::new(RefCell::new(FakeRigidBodyState {
+            next: 41,
+            fail_at,
+            fail_remove,
+            ..FakeRigidBodyState::default()
+        }));
+        let result = transaction::run("fake ensure rigid-body world", |runner| {
+            let create_state = Rc::clone(&state);
+            let created = runner.non_restorable_step(|| {
+                let mut created = None;
+                fake_rigidbody_step(&create_state, "world_add", |state| {
+                    let world = state.next;
+                    state.next += 1;
+                    state.world = Some(world);
+                    created = Some(world);
+                })?;
+                created.ok_or_else(|| {
+                    BlError::ValueError("fake world_add returned no identity".to_owned())
+                })
+            })?;
+
+            let rollback_state = Rc::clone(&state);
+            runner.register_rollback(move || {
+                let mut state = rollback_state.borrow_mut();
+                state.events.push("world_remove");
+                if state.fail_remove {
+                    return Err(BlError::ValueError(
+                        "fake rigid-body world removal failed".to_owned(),
+                    ));
+                }
+                if state.world != Some(created) {
+                    return Err(BlError::ValueError(
+                        "fake rollback refused a foreign rigid-body world".to_owned(),
+                    ));
+                }
+                state.world = None;
+                Ok(())
+            });
+
+            let extract_state = Rc::clone(&state);
+            runner
+                .non_restorable_step(|| fake_rigidbody_step(&extract_state, "extract", |_| {}))?;
+            let verify_state = Rc::clone(&state);
+            runner.non_restorable_step(|| {
+                fake_rigidbody_step(&verify_state, "postcondition", |state| {
+                    if state.world != Some(created) {
+                        state.events.push("bad_identity");
+                    }
+                })?;
+                if verify_state.borrow().world != Some(created) {
+                    return Err(BlError::ValueError(
+                        "fake rigid-body world identity readback failed".to_owned(),
+                    ));
+                }
+                Ok(())
+            })?;
+            Ok(created)
+        });
+        (result, state)
+    }
+
+    #[test]
+    fn rigidbody_world_failure_matrix_keeps_identity_truthful() {
+        for fail_at in 0..=2 {
+            let (result, state) = fake_rigidbody_world_plan(fail_at, false);
+            let error = result.expect_err("injected rigid-body failure must fail");
+            assert!(
+                has_partial(&error),
+                "failure {fail_at} must be structural partial"
+            );
+            let state = state.borrow();
+            if fail_at == 0 {
+                assert_eq!(state.world, Some(41));
+                assert_eq!(state.events, ["world_add"]);
+            } else {
+                assert_eq!(state.world, None);
+                assert_eq!(
+                    state.events,
+                    if fail_at == 1 {
+                        vec!["world_add", "extract", "world_remove"]
+                    } else {
+                        vec!["world_add", "extract", "postcondition", "world_remove"]
+                    }
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn rigidbody_world_cleanup_failure_after_success_is_partial() {
+        let (result, state) = fake_rigidbody_world_plan(2, true);
+        let error = result.expect_err("postcondition failure must fail");
+        assert!(has_partial(&error));
+        assert!(matches!(error, BlError::PrimaryAndCleanup { .. }));
+        assert_eq!(state.borrow().world, Some(41));
+    }
+
+    #[test]
+    fn override_cleanup_failure_after_success_is_partial() {
+        let error = finish_mutation_with_cleanup(
+            "ensure rigid-body world",
+            2,
+            Ok(41_usize),
+            Err(BlError::ValueError("override exit failed".to_owned())),
+        )
+        .expect_err("successful mutation with failed override cleanup must fail");
+        assert!(matches!(
+            error,
+            BlError::PartialMutation {
+                operation: "ensure rigid-body world",
+                completed_steps: 2,
+                source,
+            } if matches!(&*source, BlError::ValueError(message) if message == "override exit failed")
+        ));
+    }
+
+    #[derive(Debug, Default, PartialEq, Eq)]
+    struct FakeCompositorState {
+        datablocks: Vec<(usize, String)>,
+        assigned: Option<usize>,
+        extracted: Option<usize>,
+        next: usize,
+        step: usize,
+        fail_at: usize,
+        events: Vec<&'static str>,
+    }
+
+    fn fake_compositor_plan(fail_at: usize) -> (Result<usize>, Rc<RefCell<FakeCompositorState>>) {
+        let state = Rc::new(RefCell::new(FakeCompositorState {
+            datablocks: vec![(11, "Comp".to_owned())],
+            next: 22,
+            fail_at,
+            ..FakeCompositorState::default()
+        }));
+        let result = transaction::run("fake scene compositor", |runner| {
+            let create_state = Rc::clone(&state);
+            let created = runner.non_restorable_step(|| {
+                let mut state = create_state.borrow_mut();
+                let step = state.step;
+                state.step += 1;
+                state.events.push("create");
+                let id = state.next;
+                state.next += 1;
+                // The requested name collides, so Blender returns a uniquified identity. Cleanup
+                // must use that identity rather than resolving the requested name again.
+                state.datablocks.push((id, "Comp.001".to_owned()));
+                if step == state.fail_at {
+                    Err(BlError::ValueError(
+                        "fake compositor create failed".to_owned(),
+                    ))
+                } else {
+                    Ok(id)
+                }
+            })?;
+            let remove_state = Rc::clone(&state);
+            runner.register_rollback(move || {
+                let mut state = remove_state.borrow_mut();
+                state.events.push("remove");
+                state.datablocks.retain(|(id, _)| *id != created);
+                Ok(())
+            });
+
+            let extract_state = Rc::clone(&state);
+            runner.non_restorable_step(|| {
+                let mut state = extract_state.borrow_mut();
+                let step = state.step;
+                state.step += 1;
+                state.events.push("extract");
+                if step == state.fail_at {
+                    Err(BlError::ValueError(
+                        "fake compositor extraction failed".to_owned(),
+                    ))
+                } else {
+                    state.extracted = Some(created);
+                    Ok(())
+                }
+            })?;
+            let clear_state = Rc::clone(&state);
+            runner.register_rollback(move || {
+                let mut state = clear_state.borrow_mut();
+                state.events.push("clear_scene");
+                state.assigned = None;
+                Ok(())
+            });
+            let assign_state = Rc::clone(&state);
+            runner.non_restorable_step(|| {
+                let mut state = assign_state.borrow_mut();
+                let step = state.step;
+                state.step += 1;
+                state.events.push("assign");
+                state.assigned = Some(state.extracted.ok_or_else(|| {
+                    BlError::ValueError("fake compositor was not typed-extracted".to_owned())
+                })?);
+                if step == state.fail_at {
+                    Err(BlError::ValueError(
+                        "fake compositor assignment failed".to_owned(),
+                    ))
+                } else {
+                    Ok(())
+                }
+            })?;
+            let verify_state = Rc::clone(&state);
+            runner.non_restorable_step(|| {
+                let mut state = verify_state.borrow_mut();
+                let step = state.step;
+                state.step += 1;
+                state.events.push("postcondition");
+                if state.assigned != Some(created) {
+                    return Err(BlError::ValueError(
+                        "fake compositor identity postcondition failed".to_owned(),
+                    ));
+                }
+                if step == state.fail_at {
+                    Err(BlError::ValueError(
+                        "fake compositor verify failed".to_owned(),
+                    ))
+                } else {
+                    Ok(())
+                }
+            })?;
+            Ok(created)
+        });
+        (result, state)
+    }
+
+    #[test]
+    fn compositor_failure_matrix_removes_exact_uniquified_identity() {
+        for fail_at in 0..=3 {
+            let (result, state) = fake_compositor_plan(fail_at);
+            let error = result.expect_err("injected compositor failure must fail");
+            assert!(
+                has_partial(&error),
+                "failure {fail_at} must be structural partial"
+            );
+            let state = state.borrow();
+            match fail_at {
+                0 => {
+                    assert_eq!(state.datablocks.len(), 2);
+                    assert_eq!(state.events, ["create"]);
+                }
+                1 => {
+                    assert_eq!(state.datablocks, [(11, "Comp".to_owned())]);
+                    assert_eq!(state.events, ["create", "extract", "remove"]);
+                }
+                2 => {
+                    assert_eq!(state.datablocks, [(11, "Comp".to_owned())]);
+                    assert_eq!(state.assigned, None);
+                    assert_eq!(
+                        state.events,
+                        ["create", "extract", "assign", "clear_scene", "remove"]
+                    );
+                }
+                3 => {
+                    assert_eq!(state.datablocks, [(11, "Comp".to_owned())]);
+                    assert_eq!(state.assigned, None);
+                    assert_eq!(
+                        state.events,
+                        [
+                            "create",
+                            "extract",
+                            "assign",
+                            "postcondition",
+                            "clear_scene",
+                            "remove"
+                        ]
+                    );
+                }
+                _ => unreachable!(),
+            }
+        }
     }
 }

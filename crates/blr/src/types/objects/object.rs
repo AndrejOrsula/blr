@@ -8,6 +8,10 @@
 mod animation;
 mod armature_ops;
 mod context;
+/// `BLR-PERF-04` measurement seam; compiled only under `--cfg blr_perf_probe`.
+#[cfg(blr_perf_probe)]
+#[doc(hidden)]
+pub use context::perf_probe as context_perf_probe;
 mod data;
 mod lifecycle;
 mod modifiers;
@@ -26,6 +30,30 @@ use blr_sys::bpy::types::{
     Modifier, Modifier_type, Object, Object_mode, Object_type, PoseBone, ShapeKey, VertexGroup,
 };
 use nalgebra::UnitQuaternion;
+
+/// Clears all document-owned object caches during a document transition.
+///
+/// Safe collection membership changes use [`clear_mode_contexts_only`] or the identity-based
+/// invalidation helper below for mode state; evaluated-mesh invalidation is a separate graph-wide
+/// operation after a mutation dispatch.
+pub(crate) fn clear_mode_contexts() {
+    context::clear_mode_contexts();
+    crate::types::objects::mesh_geometry::clear_document_cache();
+}
+
+/// Clears only receiver-mode snapshots, preserving evaluated-mesh reservations.
+pub(crate) fn clear_mode_contexts_only() {
+    context::clear_mode_contexts();
+}
+
+/// Invalidates mode snapshots by an identity captured before an object mutation dispatch. This
+/// avoids touching a Python wrapper again when Blender has already removed or invalidated it.
+pub(crate) fn invalidate_mode_context_identity(document_epoch: u64, session_uid: i64) {
+    context::clear_mode_context_for_object(context::ObjectToken {
+        document_epoch,
+        session_uid,
+    });
+}
 
 /// Per-channel result of [`ObjectExt::keyframe_transform`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -102,9 +130,16 @@ pub trait ObjectExt: Sized {
     /// Returns the currently active object, or `None` if there is none.
     fn try_from_active(access: SessionAccess<'_, '_>) -> Result<Option<Object>>;
 
-    /// Makes this object the active object in the current view layer.
+    /// Makes this object the active object in the current view layer. The setter is read back by
+    /// RNA identity; a dispatch or readback failure is [`crate::BlError::PartialMutation`] once
+    /// the active-object write has been attempted. A different receiver is rejected while
+    /// another receiver owns a deferred non-Object context.
     fn set_active(&self, access: SessionAccess<'_, '_>) -> Result<()>;
-    /// Removes this object from `bpy.data.objects` with `do_unlink = true`.
+    /// Removes this object from `bpy.data.objects` with `do_unlink = true`. Membership and removal
+    /// are checked by RNA identity; a dispatch/readback failure is [`crate::BlError::PartialMutation`].
+    /// The object's referenced mode snapshots and all evaluated-mesh reservations are invalidated
+    /// after dispatch because dependency-graph descendants may have changed. Raw Python removal
+    /// remains an escape tier and cannot update those safe caches.
     fn delete(self, access: SessionAccess<'_, '_>) -> Result<()>;
     /// Returns this object's [`Object_type`] (MESH, CAMERA, LIGHT, …).
     fn object_type(&self, access: SessionAccess<'_, '_>) -> Result<Object_type>;
@@ -124,9 +159,19 @@ pub trait ObjectExt: Sized {
     /// Component-multiplies this object's current scale by `size`.
     fn resize(&self, access: SessionAccess<'_, '_>, size: [f64; 3]) -> Result<()>;
 
-    /// Sets this object's interaction mode (e.g. `OBJECT`, `EDIT`).
+    /// Sets this object's interaction mode (e.g. `OBJECT`, `EDIT`) after resolving it in the
+    /// current view layer. Selection and active-object state are restored by exact session-UID;
+    /// an operator/readback disagreement or cleanup failure is reported as
+    /// [`crate::BlError::PartialMutation`]. A second receiver is rejected while another receiver
+    /// has a deferred non-Object context. Once `object.mode_set` is dispatched, including when
+    /// Blender reports an error without changing the mode, outstanding
+    /// evaluated-mesh reservations are invalidated because the dependency-graph resync does not
+    /// promise evaluated-pointer stability.
     fn set_mode(&self, access: SessionAccess<'_, '_>, mode: Object_mode) -> Result<()>;
-    /// Sets the origin of this object via the `object.origin_set` operator.
+    /// Sets the origin of this object via the `object.origin_set` operator. Operator failure is
+    /// conservatively reported as [`crate::BlError::PartialMutation`]; a successful operator
+    /// followed by override/context cleanup failure is reported the same way. A second receiver
+    /// is rejected while another receiver owns a deferred non-Object context.
     fn set_origin(
         &self,
         access: SessionAccess<'_, '_>,
@@ -136,7 +181,8 @@ pub trait ObjectExt: Sized {
     /// If an object is active and not already in Object mode, forces it back to Object mode.
     fn force_object_mode(access: SessionAccess<'_, '_>) -> Result<()>;
 
-    /// Adds a modifier of the given type and returns the newly created modifier.
+    /// Adds a modifier of the given type and returns the newly created modifier. A dispatched
+    /// stack mutation invalidates outstanding evaluated-mesh reservations.
     fn add_modifier(
         &self,
         access: SessionAccess<'_, '_>,
@@ -148,7 +194,8 @@ pub trait ObjectExt: Sized {
         access: SessionAccess<'_, '_>,
         tree: &GeometryNodeTree,
     ) -> Result<NodesModifier>;
-    /// Removes the given modifier from this object's modifier stack.
+    /// Removes the given modifier from this object's modifier stack. A dispatched stack mutation
+    /// invalidates outstanding evaluated-mesh reservations.
     fn remove_modifier(&self, access: SessionAccess<'_, '_>, modifier: &Modifier) -> Result<()>;
     /// Removes every modifier from this object's modifier stack.
     fn clear_modifiers(&self, access: SessionAccess<'_, '_>) -> Result<()>;
@@ -158,19 +205,27 @@ pub trait ObjectExt: Sized {
     /// The returned [`EvaluatedMesh`] retains the evaluated object and Blender's `to_mesh` result
     /// privately. Read geometry through its session-gated [`MeshGeometryExt`](crate::MeshGeometryExt)
     /// methods and call [`EvaluatedMesh::close`] when finished. Obtain `depsgraph` from
-    /// [`crate::bpy::evaluated_depsgraph_get`]. Returns [`crate::BlError::ValueError`] if the evaluated
-    /// object's data is not a mesh.
+    /// [`crate::bpy::evaluated_depsgraph_get`]. If `to_mesh` fails after invocation begins, the
+    /// evaluated object receives one best-effort `to_mesh_clear` attempt; a cleanup failure is
+    /// preserved alongside the primary failure. Only one temporary may be outstanding for an
+    /// evaluated object in one document epoch; nested acquisition fails before `to_mesh`. Returns
+    /// [`crate::BlError::ValueError`] if the evaluated object's data is not a mesh or its slot is
+    /// already occupied/uncertain. Any graph mutation made while the reservation is outstanding
+    /// invalidates it; stale geometry reads are rejected before Python access and stale cleanup
+    /// never clears a replacement temporary.
     fn evaluated_mesh(
         &self,
         access: SessionAccess<'_, '_>,
         depsgraph: &Depsgraph,
     ) -> Result<EvaluatedMesh>;
 
-    /// Runs `f` with an opaque, owned evaluated-mesh temporary, then always frees it.
+    /// Runs `f` with an opaque, owned evaluated-mesh temporary, then always attempts to free it.
     ///
     /// The callback cannot access the generated [`crate::Mesh`] or retain the wrapper beyond this call.
     /// Callback errors and cleanup errors are preserved structurally; a callback panic is resumed
-    /// after cleanup has been attempted.
+    /// after cleanup has been attempted. Cleanup is attempted at most once, including when
+    /// `to_mesh_clear` reports an error; a failed clear leaves the evaluated-object slot uncertain
+    /// until document lifecycle invalidation.
     ///
     /// ```compile_fail
     /// use blr::{BlResult, Depsgraph, EvaluatedMesh, Object, ObjectExt, SessionAccess};
@@ -301,7 +356,9 @@ pub trait ObjectExt: Sized {
     ) -> Result<Self>;
 
     /// Creates an empty armature object (`bpy.data.armatures.new` + `objects.new`, scene-linked)
-    /// at `location` with XYZ Euler `rotation`. Add bones with [`add_bones`](Self::add_bones).
+    /// at `location` with XYZ Euler `rotation`, then synchronizes the active view layer. A
+    /// post-link synchronization failure is [`crate::BlError::PartialMutation`]. Add bones with
+    /// [`add_bones`](Self::add_bones).
     fn new_armature(
         access: SessionAccess<'_, '_>,
         location: [f64; 3],
