@@ -24,7 +24,9 @@ malformed, stale, or path-redirected manifest fails before any generator process
   external-IR envelope (`{"schema_version": 1, "schema": {...}}`, validated by the pinned
   generator's checked-in `schemas/schema_ir.v1.json`). The pinned schema has no external or builtin
   targets for these fields. A declared target may still be omitted by reachability reduction and
-  then lowers to `Any`/`list[Any]` in the emitted annotations.
+  then lowers to `Any`/`list[Any]` in the emitted annotations. Enum names follow the pinned
+  generator's ASCII naming mirror; a future non-ASCII enum name fails closed until parity is
+  implemented, while the reserved `self` spelling maps to `VSelf`.
 - Emitter: `pyo3_bindgen` at the revision pinned in `provenance.json`, through its external
   `--ir` seam, targeting PyO3 0.29 and `--no-inherent-forwarders`.
 - Artifact: `blr.rs`, 6,500,460 bytes and 156,436 lines at the pinned generator revision.
@@ -62,7 +64,11 @@ refuse to run unless the resolved checkout is at exactly that revision with a cl
 repository-root `Cargo.toml`, and a lockfile resolving the recorded PyO3 version (they never mutate
 the checkout — a mismatch fails with the fix commands). Cargo builds into a private temporary
 target directory, so ignored build products cannot affect the pinned checkout. The same `blr` commit
-therefore always regenerates the same bytes.
+therefore always regenerates the same bytes. Normal regeneration asks the child generator to emit
+inside the private temporary directory, then copies the completed bytes into a same-directory
+staging file owned by the caller. It flushes and fsyncs that stage, atomically replaces
+`generated/blr.rs`, and fsyncs the containing directory. `--check` continues to compare against the
+committed path without replacing it.
 
 `PYO3_BINDGEN_MANIFEST_DIR` selects the checkout's `Cargo.toml` path (its name is legacy and it
 does not require a directory); the default is the sibling `../../../pyo3_bindgen/Cargo.toml`.
@@ -109,7 +115,15 @@ bash scripts/run_live_tests.sh  # inside the repository's Blender 5.2 environmen
 ```
 
 The provider IR and generator report are created below an exclusive, mode-0700 temporary directory
-and removed when the caller exits. `../schema/schema_ir.json` and `blr.report.json` are legacy
-ignored scratch outputs; they may outlive an older command and may represent an older full-surface
-pipeline. Do not use either as current-state evidence; regenerate to a temporary path and remove it
-after inspection.
+and removed when the caller exits. The provider receives the explicit `--reserved-output` flag for
+the pre-reserved IR file; this keeps its descriptor-checked inode intact while the child writes.
+Ordinary direct provider and dumper outputs use same-directory atomic replacement, with file and
+directory fsync before success. They require `O_NOFOLLOW` and `O_DIRECTORY`; unsupported platforms
+fail closed instead of using a check-then-open fallback. A process terminated during serialization
+can leave an unreferenced staging file, while the previous destination remains intact. A same-UID
+process racing after the publication checks is outside the guarantee. If the directory fsync after
+replacement fails, the new bytes may already be installed, but durable publication is unproven.
+
+`../schema/schema_ir.json` and `blr.report.json` are legacy ignored scratch outputs; they may outlive
+an older command and may represent an older full-surface pipeline. Do not use either as current-state
+evidence; regenerate to a temporary path and remove it after inspection.

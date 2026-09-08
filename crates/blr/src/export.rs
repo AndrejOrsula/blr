@@ -145,6 +145,9 @@ pub trait BlendExport: Sized {
     /// Exports through an injected executor.
     ///
     /// This is the extension seam for recording, policy, test, and alternate runtime adapters.
+    /// Configuration, filepath, and production-adapter preflight failures are ordinary errors.
+    /// Once an executor may have attempted the operator, adapter and rejected-status failures
+    /// are reported as [`BlError::PartialMutation`] because the output state is uncertain.
     fn export_with(
         self,
         executor: &mut dyn OperatorExecutor,
@@ -158,10 +161,16 @@ pub trait BlendExport: Sized {
             bpy_operator = operator.name(),
         );
         let _entered = span.enter();
-        let outcome = executor.execute(&request)?;
+        let outcome = executor
+            .execute(&request)
+            .map_err(|error| crate::error::operator_execution_error("asset export", error))?;
         outcome
             .require_finished()
-            .map_err(|error| BlError::ValueError(error.to_string()))?;
+            .map_err(|error| BlError::PartialMutation {
+                operation: "asset export",
+                completed_steps: 0,
+                source: Box::new(BlError::ValueError(error.to_string())),
+            })?;
         tracing::info!(statuses = ?outcome.statuses(), "asset export completed");
         Ok(filepath)
     }

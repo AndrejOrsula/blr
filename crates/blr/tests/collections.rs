@@ -8,7 +8,7 @@
 #[cfg(test)]
 mod tests {
     use blr::prelude::*;
-    use blr::{Collection, Object};
+    use blr::{Collection, Object, Object_mode};
     use pyo3::{intern, prelude::*};
     use std::collections::HashSet;
     use tempfile::tempdir;
@@ -112,6 +112,38 @@ mod tests {
                 inst_coll.bind(py).eq(props.bind(py))?,
                 "instance_collection should be Props"
             );
+
+            Ok(())
+        })
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
+    fn collection_instance_is_immediately_context_visible_and_invalidates_evaluated_mesh(
+    ) -> BlResult<()> {
+        Python::initialize();
+        Python::attach(|py| -> BlResult<()> {
+            let session = BlenderSession::from_attached(py)?;
+            let _blend = BlendProject::empty(&session)?;
+            let access = session.access(py)?;
+            let collection = Collection::new(access, "ImmediateInstance")?;
+            collection.link_to_scene(access)?;
+
+            let cube =
+                Object::new_mesh_primitive_cube(access, 1.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
+            let depsgraph = blr::bpy::evaluated_depsgraph_get(py)?;
+            let mut held = cube.evaluated_mesh(access, &depsgraph)?;
+
+            let instance = Object::new_collection_instance(access, &collection, [2.0, 0.0, 0.0])?;
+            assert!(matches!(
+                held.positions(access),
+                Err(BlError::ValueError(message)) if message.contains("invalidated")
+            ));
+            assert!(held.close(access).is_err());
+            // The constructor must synchronize the active view layer before returning. These
+            // calls therefore resolve the newly linked object immediately.
+            instance.set_active(access)?;
+            instance.set_mode(access, Object_mode::Object)?;
 
             Ok(())
         })

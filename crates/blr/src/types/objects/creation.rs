@@ -6,21 +6,128 @@ use crate::{
     bpy,
     result::Result,
     runtime::SessionAccess,
-    utils::{pyx::scene_master_collection, transaction},
+    utils::{
+        pyx::{rna_pointer, scene_master_collection},
+        transaction,
+    },
 };
 use blr_sys::{
     bpy::types::{Armature, BlendDataMethods, Collection, IDMethods, Object, ViewLayerMethods},
-    PyObjectBase, PyTypeMarker,
+    PyObjectBase,
 };
 use std::collections::BTreeSet;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct DatablockIdentity {
+    pointer: usize,
+    session_uid: i64,
+}
+
+/// Captures the two stable identity witnesses available on Blender ID values before a typed
+/// generated wrapper is extracted.  The raw Python value is the ownership witness; these fields
+/// let rollback re-find only that exact ID if Blender has refreshed the collection wrapper.
+fn datablock_identity(value: &Bound<'_, PyAny>) -> Result<DatablockIdentity> {
+    Ok(DatablockIdentity {
+        pointer: rna_pointer(value)?,
+        session_uid: value
+            .getattr(intern!(value.py(), "session_uid"))?
+            .extract()?,
+    })
+}
+
+fn find_datablock(
+    collection: &Bound<'_, PyAny>,
+    expected: DatablockIdentity,
+) -> Result<Option<Py<PyAny>>> {
+    for item in collection.try_iter()? {
+        let item = item?;
+        if datablock_identity(&item)? == expected {
+            return Ok(Some(item.unbind()));
+        }
+    }
+    Ok(None)
+}
+
+fn datablock_identities(collection: &Bound<'_, PyAny>) -> Result<Vec<DatablockIdentity>> {
+    collection
+        .try_iter()?
+        .map(|item| datablock_identity(&item?))
+        .collect()
+}
+
+/// Removes only the ID represented by the exact raw handle returned by this constructor.
+///
+/// Identity is proven at cleanup time, immediately before the collection lookup. A missing
+/// identity or failed readback is returned as a cleanup error; no name-based or wrapper-identity
+/// fallback is safe after an uncertain mutation. When the ID is present, the remove dispatch
+/// invalidates evaluated reservations before the absence readback; an unrelated or pointer-reused
+/// ID is never passed to Blender. Readback requires the complete collection identity sequence to
+/// equal its pre-removal sequence with exactly this ID removed.
+pub(crate) fn remove_owned_datablock(
+    py: Python<'_>,
+    collection: &Bound<'_, PyAny>,
+    owned: Py<PyAny>,
+) -> Result<()> {
+    let expected = datablock_identity(owned.bind(py))?;
+    let before = datablock_identities(collection)?;
+    let Some(index) = before.iter().position(|identity| *identity == expected) else {
+        return Ok(());
+    };
+    let Some(value) = find_datablock(collection, expected)? else {
+        return Err(crate::error::BlError::ValueError(format!(
+            "owned datablock identity {expected:?} disappeared during rollback lookup"
+        )));
+    };
+    let kwargs = PyDict::new(py);
+    kwargs.set_item(intern!(py, "do_unlink"), true)?;
+    let result = collection.call_method(intern!(py, "remove"), (value.bind(py),), Some(&kwargs));
+    crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+    let after = datablock_identities(collection)?;
+    let mut expected_after = before;
+    expected_after.remove(index);
+    if after != expected_after {
+        return Err(crate::error::BlError::ValueError(format!(
+            "owned datablock rollback changed unexpected identities: expected {expected_after:?}, got {after:?}"
+        )));
+    }
+    Ok(())
+}
+
+/// Registers exact raw-ID cleanup before any identity proof or generated-wrapper extraction.
+///
+/// The proof remains a non-restorable step so an unavailable pointer/UID becomes an explicit
+/// partial mutation while the already-registered cleanup still gets one attempt.
+pub(crate) fn register_datablock_rollback<'a, 'py>(
+    runner: &mut transaction::RollbackRunner<'a>,
+    py: Python<'py>,
+    collection: &Bound<'py, PyAny>,
+    raw: &Bound<'py, PyAny>,
+) -> Result<()>
+where
+    'py: 'a,
+{
+    let rollback_collection = collection.clone();
+    let rollback_value = raw.clone().unbind();
+    runner.register_rollback(move || {
+        remove_owned_datablock(py, &rollback_collection, rollback_value)
+    });
+    runner.non_restorable_step(|| datablock_identity(raw))?;
+    Ok(())
+}
 
 fn run_irreversible_creation<T>(
     operation: &'static str,
     create: impl FnOnce() -> Result<()>,
     resolve: impl FnOnce() -> Result<T>,
 ) -> Result<T> {
+    // The adapter classifies pre-dispatch failures as proven preflight errors and invocation or
+    // status failures as possibly mutated. Preserve that distinction instead of putting every
+    // create error through the transaction's irreversible wrapper.
+    create()?;
     transaction::run(operation, |runner| {
-        runner.irreversible_step(create)?;
+        // The successful dispatch has no safe inverse. Count it before resolution so any
+        // resolution/readback failure is reported as a partial mutation.
+        runner.irreversible_step(|| Ok(()))?;
         resolve()
     })
 }
@@ -80,17 +187,6 @@ pub(crate) fn operator_created_object(
     )
 }
 
-fn remove_datablock(
-    py: Python<'_>,
-    collection: &Bound<'_, PyAny>,
-    value: &Bound<'_, PyAny>,
-) -> Result<()> {
-    let kwargs = PyDict::new(py);
-    kwargs.set_item(intern!(py, "do_unlink"), true)?;
-    collection.call_method(intern!(py, "remove"), (value,), Some(&kwargs))?;
-    Ok(())
-}
-
 pub(crate) fn collection_instance(
     access: SessionAccess<'_, '_>,
     collection: &Collection,
@@ -102,32 +198,46 @@ pub(crate) fn collection_instance(
         .getattr(intern!(py, "data"))?
         .getattr(intern!(py, "objects"))?;
     let scene_objects = scene_master_collection(py)?.getattr(intern!(py, "objects"))?;
+    let view_layer = crate::bpy::context::view_layer(py)?.ok_or_else(|| {
+        crate::error::BlError::ValueError(
+            "Blender context has no view layer to synchronize a new collection instance".to_owned(),
+        )
+    })?;
     transaction::run("create collection instance", |runner| {
-        let object: Object = runner.non_restorable_step(|| {
-            Ok(objects
-                .call_method1(intern!(py, "new"), ("Collection Instance", py.None()))?
-                .extract()?)
+        let raw_object = runner.non_restorable_step(|| {
+            let result =
+                objects.call_method1(intern!(py, "new"), ("Collection Instance", py.None()));
+            let result = crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+            Ok(result)
         })?;
-        let rollback_object = object.clone_ref(py);
-        runner.register_rollback(move || {
-            remove_datablock(py, &objects, rollback_object.bind(py).as_any())
-        });
+        // Register the exact raw ID before any fallible identity proof or generated-wrapper
+        // extraction. Those failures must still attempt cleanup of this constructor's object.
+        register_datablock_rollback(runner, py, &objects, &raw_object)?;
+        let object: Object = runner.non_restorable_step(|| Ok(raw_object.extract()?))?;
         let bound = object.bind(py);
         runner.non_restorable_step(|| {
-            bound.setattr(intern!(py, "instance_type"), "COLLECTION")?;
+            let result = bound.setattr(intern!(py, "instance_type"), "COLLECTION");
+            crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
             Ok(())
         })?;
         runner.non_restorable_step(|| {
-            bound.setattr(intern!(py, "instance_collection"), collection.bind(py))?;
+            let result = bound.setattr(intern!(py, "instance_collection"), collection.bind(py));
+            crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
             Ok(())
         })?;
         runner.non_restorable_step(|| {
-            bound.setattr(intern!(py, "location"), location)?;
+            let result = bound.setattr(intern!(py, "location"), location);
+            crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
             Ok(())
         })?;
         runner.non_restorable_step(|| {
-            scene_objects.call_method1(intern!(py, "link"), (bound,))?;
+            let result = scene_objects.call_method1(intern!(py, "link"), (bound,));
+            crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
             Ok(())
+        })?;
+        runner.irreversible_step(|| {
+            let result = view_layer.update(py).map_err(Into::into);
+            crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)
         })?;
         Ok(object)
     })
@@ -145,44 +255,51 @@ pub(crate) fn armature_object(
     let armatures = data.getattr(intern!(py, "armatures"))?;
     let objects = data.getattr(intern!(py, "objects"))?;
     let scene_objects = scene_master_collection(py)?.getattr(intern!(py, "objects"))?;
+    let view_layer = crate::bpy::context::view_layer(py)?.ok_or_else(|| {
+        crate::error::BlError::ValueError(
+            "Blender context has no view layer to synchronize a new armature object".to_owned(),
+        )
+    })?;
     transaction::run("create armature object", |runner| {
-        let armature: Armature = runner.non_restorable_step(|| {
-            Ok(armatures
-                .call_method1(intern!(py, "new"), ("Armature",))?
-                .extract()?)
+        let raw_armature = runner.non_restorable_step(|| {
+            let result = armatures.call_method1(intern!(py, "new"), ("Armature",));
+            let result = crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+            Ok(result)
         })?;
-        let rollback_armature = armature.clone_ref(py);
-        runner.register_rollback(move || {
-            remove_datablock(py, &armatures, rollback_armature.bind(py).as_any())
-        });
+        // Keep the raw returned ID as the rollback witness before identity proof or extraction can
+        // fail.
+        register_datablock_rollback(runner, py, &armatures, &raw_armature)?;
+        let armature: Armature = runner.non_restorable_step(|| Ok(raw_armature.extract()?))?;
 
-        let object: Object = runner.non_restorable_step(|| {
-            Ok(objects
-                .call_method1(intern!(py, "new"), ("Armature", armature.bind(py)))?
-                .extract()?)
+        let raw_object = runner.non_restorable_step(|| {
+            let result = objects.call_method1(intern!(py, "new"), ("Armature", armature.bind(py)));
+            let result = crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+            Ok(result)
         })?;
-        let rollback_object = object.clone_ref(py);
-        runner.register_rollback(move || {
-            remove_datablock(py, &objects, rollback_object.bind(py).as_any())
-        });
+        register_datablock_rollback(runner, py, &objects, &raw_object)?;
+        let object: Object = runner.non_restorable_step(|| Ok(raw_object.extract()?))?;
         let bound = object.bind(py);
         runner.non_restorable_step(|| {
-            bound.setattr(intern!(py, "location"), location)?;
+            let result = bound.setattr(intern!(py, "location"), location);
+            crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
             Ok(())
         })?;
         runner.non_restorable_step(|| {
-            bound.setattr(intern!(py, "rotation_euler"), rotation)?;
+            let result = bound.setattr(intern!(py, "rotation_euler"), rotation);
+            crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
             Ok(())
         })?;
         runner.non_restorable_step(|| {
-            scene_objects.call_method1(intern!(py, "link"), (bound,))?;
+            let result = scene_objects.call_method1(intern!(py, "link"), (bound,));
+            crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
             Ok(())
         })?;
         // A direct collection link leaves the active view layer's object collection stale until
         // explicitly synchronized. Context-scoped mode operations resolve receivers there.
-        if let Some(view_layer) = crate::bpy::context::view_layer(py)? {
-            runner.irreversible_step(|| view_layer.update(py).map_err(Into::into))?;
-        }
+        runner.irreversible_step(|| {
+            let result = view_layer.update(py).map_err(Into::into);
+            crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)
+        })?;
         Ok(object)
     })
 }
@@ -199,7 +316,7 @@ mod tests {
     }
 
     #[test]
-    fn operator_creation_reports_both_uncertain_failure_surfaces_as_partial() {
+    fn operator_creation_preserves_preflight_failure() {
         let operator_error = run_irreversible_creation(
             "record creation",
             || Err(BlError::ValueError("operator failed".to_owned())),
@@ -208,11 +325,7 @@ mod tests {
         .expect_err("operator failure must fail");
         assert!(matches!(
             operator_error,
-            BlError::PartialMutation {
-                operation: "record creation",
-                completed_steps: 0,
-                ..
-            }
+            BlError::ValueError(message) if message == "operator failed"
         ));
 
         let resolution_error = run_irreversible_creation(
@@ -229,6 +342,96 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn unprovable_datablock_identity_is_partial_with_cleanup_diagnostic() {
+        use std::ffi::CString;
+
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            let globals = PyDict::new(py);
+            let code = CString::new(
+                "class BadId:\n    def as_pointer(self):\n        raise RuntimeError('pointer unavailable')\nbad = BadId()\ncollection = []\n",
+            )
+            .expect("fake identity source has no interior NUL");
+            py.run(code.as_c_str(), Some(&globals), None)?;
+            let bad = globals
+                .get_item("bad")?
+                .ok_or_else(|| BlError::ValueError("bad identity missing".to_owned()))?;
+            let collection = globals
+                .get_item("collection")?
+                .ok_or_else(|| BlError::ValueError("fake collection missing".to_owned()))?;
+
+            let result: Result<()> = transaction::run("create fake datablock", |runner| {
+                register_datablock_rollback(runner, py, &collection, &bad)?;
+                Ok(())
+            });
+            assert!(matches!(
+                result,
+                Err(BlError::PrimaryAndCleanup { primary, cleanup })
+                    if matches!(
+                        primary.as_ref(),
+                        BlError::PartialMutation {
+                            operation: "create fake datablock",
+                            completed_steps: 0,
+                            source,
+                        } if matches!(source.as_ref(), BlError::PyError(_))
+                    )
+                    && matches!(cleanup.as_ref(), BlError::PyError(_))
+            ));
+            Ok(())
+        })
+        .expect("identity failure test must initialize Python");
+    }
+
+    #[test]
+    fn owned_datablock_cleanup_rejects_noop_or_collateral_removal() {
+        use std::ffi::CString;
+
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            let globals = PyDict::new(py);
+            let code = CString::new(
+                "class Id:\n    def __init__(self, pointer, uid, name):\n        self.pointer, self.session_uid, self.name = pointer, uid, name\n    def as_pointer(self):\n        return self.pointer\nclass Collection:\n    def __init__(self, mode):\n        self.mode = mode\n        self.items = [Id(11, 101, 'foreign'), Id(22, 202, 'owned')]\n    def __iter__(self):\n        return iter(self.items)\n    def remove(self, value, **kwargs):\n        if self.mode == 'noop':\n            return\n        if self.mode == 'collateral':\n            self.items = [item for item in self.items if item is not value and item.name != 'foreign']\n            return\n        self.items.remove(value)\ndef make_collection(mode):\n    return Collection(mode)\n",
+            )
+            .expect("fake cleanup source has no interior NUL");
+            py.run(code.as_c_str(), Some(&globals), None)?;
+            let factory = globals
+                .get_item("make_collection")?
+                .ok_or_else(|| BlError::ValueError("fake collection factory missing".to_owned()))?;
+
+            for mode in ["ok", "noop", "collateral"] {
+                let collection = factory.call1((mode,))?;
+                let items = collection.getattr(intern!(py, "items"))?;
+                let owned = items.get_item(1)?;
+                let result = remove_owned_datablock(py, &collection, owned.unbind());
+                match mode {
+                    "ok" => {
+                        result?;
+                        let items = collection.getattr(intern!(py, "items"))?;
+                        assert_eq!(items.len()?, 1);
+                        assert_eq!(
+                            items
+                                .get_item(0)?
+                                .getattr(intern!(py, "name"))?
+                                .extract::<String>()?,
+                            "foreign"
+                        );
+                    }
+                    "noop" | "collateral" => {
+                        assert!(matches!(
+                            result,
+                            Err(BlError::ValueError(message))
+                                if message.contains("owned datablock rollback")
+                        ));
+                    }
+                    _ => unreachable!(),
+                }
+            }
+            Ok(())
+        })
+        .expect("cleanup identity test must initialize Python");
     }
 
     #[test]

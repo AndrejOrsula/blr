@@ -1,4 +1,5 @@
 [package]
+publish = false
 name = "blr"
 authors.workspace = true
 categories.workspace = true

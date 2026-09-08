@@ -2,7 +2,7 @@
 //!
 //! The package boundary is observable in Cargo's normalized archive and in the trusted release
 //! workflow. These tests intentionally inspect only repository-owned package metadata and the
-//! package gate; they are excluded from the published `blr` archive.
+//! package gate; they are excluded from the private release archive.
 
 use std::{fs, path::PathBuf, process::Command};
 
@@ -130,15 +130,22 @@ fn package_policy(workflow: &str) -> Result<(), String> {
     if !package.contains("bash scripts/package_gate.sh") {
         return Err("package job must run the extracted package gate".into());
     }
-    if !package.contains("--locked") {
-        return Err("package job must use locked Cargo operations".into());
-    }
     if package.contains("secrets.") || package.contains("CARGO_REGISTRY_TOKEN") {
         return Err("package verification must run before registry credentials are exposed".into());
     }
-    let publish = job_block(workflow, "publish");
-    if !publish.contains("needs: [cargo, deny, drift, package, live]") {
-        return Err("publish must wait for package verification".into());
+    for required in [
+        "bash scripts/release_artifact.sh create",
+        "bash scripts/release_artifact.sh verify",
+        "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
+        "if-no-files-found: error",
+        "artifact-digest",
+    ] {
+        if !package.contains(required) {
+            return Err(format!("private package artifact is missing {required:?}"));
+        }
+    }
+    if workflow.lines().any(|line| line == "  publish:") {
+        return Err("private release workflow must not define a public publish job".into());
     }
     Ok(())
 }
@@ -187,6 +194,17 @@ fn blr_repository_contract_targets_are_excluded() {
         assert!(
             manifest.contains(&format!("\"{target}\"")),
             "blr package must exclude repository-only target {target}"
+        );
+    }
+}
+
+#[test]
+fn private_release_manifests_disable_registry_publication() {
+    for manifest in ["crates/blr/Cargo.toml", "crates/blr_sys/Cargo.toml"] {
+        let source = read(manifest);
+        assert!(
+            source.lines().any(|line| line.trim() == "publish = false"),
+            "{manifest} must set publish = false"
         );
     }
 }
@@ -248,6 +266,40 @@ fn package_gate_fixture_contract_is_executable() {
 }
 
 #[test]
+fn release_artifact_fixture_contract_is_executable() {
+    require_repo_meta!();
+    let fixture = repo_root().join("scripts/release_artifact_fixture_test.sh");
+    assert!(fixture.is_file(), "release artifact fixture is missing");
+    let source = fs::read_to_string(&fixture)
+        .unwrap_or_else(|error| panic!("failed to read {}: {error}", fixture.display()));
+    for needle in [
+        "mutated archive",
+        "wrong source SHA",
+        "wrong release tag",
+        "missing metadata",
+        "unexpected artifact file",
+        "missing blr_sys archive",
+        "symlink archive",
+    ] {
+        assert!(
+            source.contains(needle),
+            "release artifact fixture missing coverage marker {needle:?}"
+        );
+    }
+    let output = Command::new("bash")
+        .arg(&fixture)
+        .output()
+        .expect("failed to spawn release artifact fixture");
+    assert!(
+        output.status.success(),
+        "release artifact fixture failed ({}):\n--- stdout ---\n{}--- stderr ---\n{}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+}
+
+#[test]
 fn package_policy_rejects_no_verify_fixture() {
     let insecure = r#"
 jobs:
@@ -255,8 +307,12 @@ jobs:
     needs: [cargo, deny, drift]
     steps:
       - run: cargo package --locked --no-verify
-  publish:
-    needs: [cargo, deny, drift, package, live]
+      - run: bash scripts/release_artifact.sh create
+      - run: bash scripts/release_artifact.sh verify
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          if-no-files-found: error
+          artifact-digest: true
 "#;
     assert!(package_policy(insecure).is_err());
 }
@@ -272,8 +328,12 @@ jobs:
     steps:
       - run: bash scripts/package_gate.sh
       - run: cargo pkgid --locked --package blr
-  publish:
-    needs: [cargo, deny, drift, package, live]
+      - run: bash scripts/release_artifact.sh create
+      - run: bash scripts/release_artifact.sh verify
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          if-no-files-found: error
+          artifact-digest: true
 "#;
     assert!(package_policy(insecure).is_err());
 }

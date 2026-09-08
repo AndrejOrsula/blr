@@ -10,7 +10,41 @@
 mod tests {
     use blr::prelude::*;
     use blr::Mesh;
-    use pyo3::{intern, prelude::PyAnyMethods};
+    use pyo3::{intern, prelude::PyAnyMethods, Python};
+
+    fn new_mesh<'py>(py: Python<'py>, name: &str) -> BlResult<Mesh> {
+        Ok(py
+            .import(intern!(py, "bpy"))?
+            .getattr(intern!(py, "data"))?
+            .getattr(intern!(py, "meshes"))?
+            .call_method1(intern!(py, "new"), (name,))?
+            .extract()?)
+    }
+
+    fn bmesh_counts(bm: &BMesh, access: SessionAccess<'_, '_>) -> BlResult<(usize, usize, usize)> {
+        Ok((
+            bm.all_verts(access)?.counts().0,
+            bm.all_edges(access)?.counts().1,
+            bm.all_faces(access)?.counts().2,
+        ))
+    }
+
+    fn mesh_counts(mesh: &Mesh, py: Python<'_>) -> BlResult<(usize, usize, usize)> {
+        let bound = mesh.bind(py);
+        Ok((
+            bound.getattr(intern!(py, "vertices"))?.len()?,
+            bound.getattr(intern!(py, "edges"))?.len()?,
+            bound.getattr(intern!(py, "polygons"))?.len()?,
+        ))
+    }
+
+    fn mesh_face_sizes(mesh: &Mesh, py: Python<'_>) -> BlResult<Vec<usize>> {
+        mesh.bind(py)
+            .getattr(intern!(py, "polygons"))?
+            .try_iter()?
+            .map(|polygon| Ok(polygon?.getattr(intern!(py, "vertices"))?.len()?))
+            .collect()
+    }
 
     #[test]
     #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
@@ -241,6 +275,276 @@ mod tests {
             bm.to_mesh(access, &mesh)?;
             let n_verts = mesh.bind(py).getattr(intern!(py, "vertices"))?.len()?;
             assert!(n_verts > 4, "spin should add vertices, got {n_verts}");
+            bm.close(access)?;
+            Ok(())
+        })
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
+    fn bmesh_subdivide_edges_builds_quad_grid() -> BlResult<()> {
+        let session = BlenderSession::initialize()?;
+        session.with_python(|access| -> BlResult<()> {
+            let py = access.raw_python();
+            let mesh = new_mesh(py, "SubdivideQuad")?;
+            let mut bm = BMesh::new(access)?;
+            let v0 = bm.add_vert(access, [0.0, 0.0, 0.0])?;
+            let v1 = bm.add_vert(access, [1.0, 0.0, 0.0])?;
+            let v2 = bm.add_vert(access, [1.0, 1.0, 0.0])?;
+            let v3 = bm.add_vert(access, [0.0, 1.0, 0.0])?;
+            bm.add_face(access, &[v0, v1, v2, v3])?;
+
+            let edges = bm.all_edges(access)?;
+            let divided = bm.subdivide_edges(access, &edges, 1)?;
+            assert_eq!(
+                divided.counts(),
+                (5, 12, 4),
+                "one cut across a quad returns its four edge points, center, edges, and faces"
+            );
+            assert_eq!(bmesh_counts(&bm, access)?, (9, 12, 4));
+
+            bm.to_mesh(access, &mesh)?;
+            assert_eq!(mesh_counts(&mesh, py)?, (9, 12, 4));
+            assert_eq!(mesh_face_sizes(&mesh, py)?, vec![4; 4]);
+            bm.close(access)?;
+            Ok(())
+        })
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
+    fn bmesh_inset_faces_creates_inner_region() -> BlResult<()> {
+        let session = BlenderSession::initialize()?;
+        session.with_python(|access| -> BlResult<()> {
+            let py = access.raw_python();
+            let mesh = new_mesh(py, "InsetQuad")?;
+            let mut bm = BMesh::new(access)?;
+            let v0 = bm.add_vert(access, [0.0, 0.0, 0.0])?;
+            let v1 = bm.add_vert(access, [1.0, 0.0, 0.0])?;
+            let v2 = bm.add_vert(access, [1.0, 1.0, 0.0])?;
+            let v3 = bm.add_vert(access, [0.0, 1.0, 0.0])?;
+            bm.add_face(access, &[v0, v1, v2, v3])?;
+
+            // inset_region's default use_boundary=False needs a neighboring unselected face. An
+            // extrusion supplies one top face whose side faces form that boundary while keeping
+            // the inset input as exactly one face.
+            let base = bm.all_faces(access)?;
+            let extruded = bm.extrude_faces(access, &base)?;
+            assert_eq!(extruded.counts(), (4, 4, 1));
+            let top = extruded.faces(access);
+            let inset = bm.inset_faces(access, &top, 0.2, 0.0)?;
+            assert_eq!(inset.counts(), (0, 0, 4));
+            assert_eq!(bmesh_counts(&bm, access)?, (12, 20, 10));
+
+            bm.to_mesh(access, &mesh)?;
+            assert_eq!(mesh_counts(&mesh, py)?, (12, 20, 10));
+            assert_eq!(mesh_face_sizes(&mesh, py)?, vec![4; 10]);
+            bm.close(access)?;
+            Ok(())
+        })
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
+    fn bmesh_delete_faces_only_preserves_boundary() -> BlResult<()> {
+        let session = BlenderSession::initialize()?;
+        session.with_python(|access| -> BlResult<()> {
+            let py = access.raw_python();
+            let mesh = new_mesh(py, "DeleteQuad")?;
+            let mut bm = BMesh::new(access)?;
+            let v0 = bm.add_vert(access, [0.0, 0.0, 0.0])?;
+            let v1 = bm.add_vert(access, [1.0, 0.0, 0.0])?;
+            let v2 = bm.add_vert(access, [1.0, 1.0, 0.0])?;
+            let v3 = bm.add_vert(access, [0.0, 1.0, 0.0])?;
+            bm.add_face(access, &[v0, v1, v2, v3])?;
+
+            let faces = bm.all_faces(access)?;
+            bm.delete(access, &faces, DeleteContext::FacesOnly)?;
+            assert_eq!(bmesh_counts(&bm, access)?, (4, 4, 0));
+
+            bm.to_mesh(access, &mesh)?;
+            assert_eq!(mesh_counts(&mesh, py)?, (4, 4, 0));
+            assert!(mesh_face_sizes(&mesh, py)?.is_empty());
+            bm.close(access)?;
+            Ok(())
+        })
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
+    fn bmesh_dissolve_faces_merges_adjacent_quads() -> BlResult<()> {
+        let session = BlenderSession::initialize()?;
+        session.with_python(|access| -> BlResult<()> {
+            let py = access.raw_python();
+            let mesh = new_mesh(py, "DissolveFaces")?;
+            let mut bm = BMesh::new(access)?;
+            let v0 = bm.add_vert(access, [0.0, 0.0, 0.0])?;
+            let v1 = bm.add_vert(access, [1.0, 0.0, 0.0])?;
+            let v2 = bm.add_vert(access, [2.0, 0.0, 0.0])?;
+            let v3 = bm.add_vert(access, [0.0, 1.0, 0.0])?;
+            let v4 = bm.add_vert(access, [1.0, 1.0, 0.0])?;
+            let v5 = bm.add_vert(access, [2.0, 1.0, 0.0])?;
+            bm.add_face(access, &[v0, v1, v4, v3])?;
+            bm.add_face(access, &[v1, v2, v5, v4])?;
+
+            let faces = bm.all_faces(access)?;
+            let merged = bm.dissolve_faces(access, &faces, false)?;
+            assert_eq!(merged.counts(), (0, 0, 1));
+            assert_eq!(bmesh_counts(&bm, access)?, (6, 6, 1));
+
+            bm.to_mesh(access, &mesh)?;
+            assert_eq!(mesh_counts(&mesh, py)?, (6, 6, 1));
+            assert_eq!(mesh_face_sizes(&mesh, py)?, vec![6]);
+            bm.close(access)?;
+            Ok(())
+        })
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
+    fn bmesh_dissolve_edges_removes_grid_interior() -> BlResult<()> {
+        let session = BlenderSession::initialize()?;
+        session.with_python(|access| -> BlResult<()> {
+            let py = access.raw_python();
+            let mesh = new_mesh(py, "DissolveEdges")?;
+            let mut bm = BMesh::new(access)?;
+            let v0 = bm.add_vert(access, [0.0, 0.0, 0.0])?;
+            let v1 = bm.add_vert(access, [1.0, 0.0, 0.0])?;
+            let v2 = bm.add_vert(access, [1.0, 1.0, 0.0])?;
+            let v3 = bm.add_vert(access, [0.0, 1.0, 0.0])?;
+            bm.add_face(access, &[v0, v1, v2, v3])?;
+
+            let base_edges = bm.all_edges(access)?;
+            bm.subdivide_edges(access, &base_edges, 1)?;
+            assert_eq!(bmesh_counts(&bm, access)?, (9, 12, 4));
+
+            let grid_edges = bm.all_edges(access)?;
+            let dissolved = bm.dissolve_edges(access, &grid_edges, false, false)?;
+            assert!(
+                dissolved.is_empty(),
+                "boundary-only result region should be empty"
+            );
+            assert_eq!(bmesh_counts(&bm, access)?, (8, 8, 1));
+
+            bm.to_mesh(access, &mesh)?;
+            assert_eq!(mesh_counts(&mesh, py)?, (8, 8, 1));
+            assert_eq!(mesh_face_sizes(&mesh, py)?, vec![8]);
+            bm.close(access)?;
+            Ok(())
+        })
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
+    fn bmesh_dissolve_verts_removes_extruded_shell() -> BlResult<()> {
+        let session = BlenderSession::initialize()?;
+        session.with_python(|access| -> BlResult<()> {
+            let py = access.raw_python();
+            let mesh = new_mesh(py, "DissolveVerts")?;
+            let mut bm = BMesh::new(access)?;
+            let v0 = bm.add_vert(access, [0.0, 0.0, 0.0])?;
+            let v1 = bm.add_vert(access, [1.0, 0.0, 0.0])?;
+            let v2 = bm.add_vert(access, [1.0, 1.0, 0.0])?;
+            let v3 = bm.add_vert(access, [0.0, 1.0, 0.0])?;
+            bm.add_face(access, &[v0, v1, v2, v3])?;
+
+            let base = bm.all_faces(access)?;
+            let extruded = bm.extrude_faces(access, &base)?;
+            assert_eq!(bmesh_counts(&bm, access)?, (8, 12, 6));
+            let top_verts = extruded.verts(access);
+            bm.dissolve_verts(access, &top_verts, false, false)?;
+            assert_eq!(bmesh_counts(&bm, access)?, (4, 4, 1));
+
+            bm.to_mesh(access, &mesh)?;
+            assert_eq!(mesh_counts(&mesh, py)?, (4, 4, 1));
+            assert_eq!(mesh_face_sizes(&mesh, py)?, vec![4]);
+            bm.close(access)?;
+            Ok(())
+        })
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
+    fn bmesh_connect_verts_splits_subdivided_faces() -> BlResult<()> {
+        let session = BlenderSession::initialize()?;
+        session.with_python(|access| -> BlResult<()> {
+            let py = access.raw_python();
+            let mesh = new_mesh(py, "ConnectVerts")?;
+            let mut bm = BMesh::new(access)?;
+            let v0 = bm.add_vert(access, [0.0, 0.0, 0.0])?;
+            let v1 = bm.add_vert(access, [1.0, 0.0, 0.0])?;
+            let v2 = bm.add_vert(access, [1.0, 1.0, 0.0])?;
+            let v3 = bm.add_vert(access, [0.0, 1.0, 0.0])?;
+            bm.add_face(access, &[v0, v1, v2, v3])?;
+
+            // The extrusion result provides exactly the top loop. Subdividing that loop gives a
+            // returned vertex set containing the center and edge points; connecting those fresh
+            // vertices splits the surrounding faces and exercises the returned-geometry seam.
+            let base = bm.all_faces(access)?;
+            let extruded = bm.extrude_faces(access, &base)?;
+            let top_edges = extruded.edges(access);
+            let subdivided = bm.subdivide_edges(access, &top_edges, 1)?;
+            assert_eq!(subdivided.counts(), (5, 12, 8));
+            assert_eq!(bmesh_counts(&bm, access)?, (13, 20, 9));
+
+            let selected = subdivided.verts(access);
+            let connected = bm.connect_verts(access, &selected)?;
+            let (returned_verts, returned_edges, returned_faces) = connected.counts();
+            assert_eq!(returned_verts, 0);
+            assert!(
+                returned_edges > 0,
+                "connect_verts should return created/result edges"
+            );
+            assert_eq!(returned_faces, 0);
+            assert_eq!(bmesh_counts(&bm, access)?, (13, 24, 13));
+
+            bm.to_mesh(access, &mesh)?;
+            assert_eq!(mesh_counts(&mesh, py)?, (13, 24, 13));
+            let face_sizes = mesh_face_sizes(&mesh, py)?;
+            assert_eq!(face_sizes.len(), 13);
+            assert!(
+                face_sizes.contains(&5),
+                "connecting the returned center/edge vertices should split at least one face"
+            );
+            bm.close(access)?;
+            Ok(())
+        })
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
+    fn bmesh_bridge_loops_creates_quad_band() -> BlResult<()> {
+        let session = BlenderSession::initialize()?;
+        session.with_python(|access| -> BlResult<()> {
+            let py = access.raw_python();
+            let mesh = new_mesh(py, "BridgeLoops")?;
+            let mut bm = BMesh::new(access)?;
+            let lower = [
+                bm.add_vert(access, [0.0, 0.0, 0.0])?,
+                bm.add_vert(access, [1.0, 0.0, 0.0])?,
+                bm.add_vert(access, [1.0, 1.0, 0.0])?,
+                bm.add_vert(access, [0.0, 1.0, 0.0])?,
+            ];
+            let upper = [
+                bm.add_vert(access, [0.0, 0.0, 1.0])?,
+                bm.add_vert(access, [1.0, 0.0, 1.0])?,
+                bm.add_vert(access, [1.0, 1.0, 1.0])?,
+                bm.add_vert(access, [0.0, 1.0, 1.0])?,
+            ];
+            for loop_verts in [&lower, &upper] {
+                for index in 0..4 {
+                    bm.add_edge(access, loop_verts[index], loop_verts[(index + 1) % 4])?;
+                }
+            }
+
+            let loops = bm.all_edges(access)?;
+            let bridged = bm.bridge_loops(access, &loops)?;
+            assert_eq!(bridged.counts(), (0, 4, 4));
+            assert_eq!(bmesh_counts(&bm, access)?, (8, 12, 4));
+
+            bm.to_mesh(access, &mesh)?;
+            assert_eq!(mesh_counts(&mesh, py)?, (8, 12, 4));
+            assert_eq!(mesh_face_sizes(&mesh, py)?, vec![4; 4]);
             bm.close(access)?;
             Ok(())
         })

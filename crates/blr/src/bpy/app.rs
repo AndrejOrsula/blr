@@ -15,6 +15,7 @@ pub fn binary_path(py: Python) -> Result<PathBuf> {
 
 /// Sets `bpy.app.binary_path` to `path`.
 pub fn set_binary_path(py: Python, path: &Path) -> Result<()> {
+    let path = crate::bpy::filepath_arg(path)?;
     app(py)?.setattr(intern!(py, "binary_path"), path)?;
     Ok(())
 }

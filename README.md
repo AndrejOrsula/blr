@@ -1,12 +1,6 @@
 # blr
 
-<p align="left">
-  <a href="https://crates.io/crates/blr">                                     <img alt="crates.io"  src="https://img.shields.io/crates/v/blr.svg"></a>
-  <a href="https://docs.rs/blr">                                              <img alt="docs.rs"    src="https://docs.rs/blr/badge.svg"></a>
-  <a href="https://github.com/AndrejOrsula/blr/actions/workflows/rust.yml">   <img alt="Rust"       src="https://github.com/AndrejOrsula/blr/actions/workflows/rust.yml/badge.svg"></a>
-  <a href="https://github.com/AndrejOrsula/blr/actions/workflows/docker.yml"> <img alt="Docker"     src="https://github.com/AndrejOrsula/blr/actions/workflows/docker.yml/badge.svg"></a>
-  <a href="https://deps.rs/repo/github/AndrejOrsula/blr">                     <img alt="deps.rs"    src="https://deps.rs/repo/github/AndrejOrsula/blr/status.svg"></a>
-</p>
+Registry publication is disabled.
 
 Rust interface for the Python API of [Blender](https://www.blender.org), facilitated via [PyO3](https://pyo3.rs). The type layer is **generated** from Blender's own RNA schema with [`pyo3_bindgen`](https://github.com/AndrejOrsula/pyo3_bindgen), then wrapped in a hand-written idiomatic API. The bindings target **Blender 5.2 LTS**.
 
@@ -39,12 +33,16 @@ dot is an explicitly present empty extension and is rejected, as are other non-`
 
 ### <a href="#-rust"><img src="https://rustacean.net/assets/rustacean-flat-noshadow.svg" width="16" height="16"></a> Rust
 
-Add `blr` as a Rust dependency to your [`Cargo.toml`](https://doc.rust-lang.org/cargo/reference/manifest.html) manifest.
+For a checkout adjacent to your consuming project:
 
 ```toml
 [dependencies]
-blr = { version = "0.2" }
+blr = { path = "../blr/crates/blr" }
 ```
+
+For Git dependencies, use `https://github.com/AndrejOrsula/blr` and pin `rev` to the full
+reviewed commit SHA. Git authentication belongs to your development environment; do not embed
+credentials in a manifest. Neither crate is currently configured for registry publication.
 
 #### Features
 

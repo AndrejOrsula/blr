@@ -8,7 +8,7 @@
 #[cfg(test)]
 mod tests {
     use blr::prelude::*;
-    use blr::{Curve, TextCurve};
+    use blr::{Curve, Object_mode, TextCurve};
     use pyo3::{intern, prelude::*};
 
     #[test]
@@ -89,6 +89,11 @@ mod tests {
             assert_eq!(objects.len()?, object_count + 1);
             let ctype: String = curve_obj.bind(py).getattr(intern!(py, "type"))?.extract()?;
             assert_eq!(ctype, "CURVE", "curve object type");
+            // `to_object` must update the active view layer before returning, so context-scoped
+            // operations can use the newly linked object immediately.
+            curve_obj.set_active(access)?;
+            curve_obj.set_mode(access, Object_mode::Edit)?;
+            curve_obj.set_mode(access, Object_mode::Object)?;
             let n_splines = curve.bind(py).getattr(intern!(py, "splines"))?.len()?;
             assert_eq!(n_splines, 5, "expected 5 splines, got {n_splines}");
 
@@ -141,6 +146,9 @@ mod tests {
             assert_eq!(objects.len()?, object_count + 2);
             let ttype: String = text_obj.bind(py).getattr(intern!(py, "type"))?.extract()?;
             assert_eq!(ttype, "FONT", "text object type");
+            text_obj.set_active(access)?;
+            text_obj.set_mode(access, Object_mode::Edit)?;
+            text_obj.set_mode(access, Object_mode::Object)?;
             Ok(())
         })
     }

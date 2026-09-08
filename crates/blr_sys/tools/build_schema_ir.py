@@ -27,11 +27,14 @@ Class properties/methods are direct-only (inherited members are filtered out via
 the RNA `.bases` chain); ``base_classes`` drives the emitted trait-supertrait
 inheritance hierarchy.
 
-Usage: build_schema_ir.py [--allow-absent-used-types] [rna_5_2.json] [schema_ir.json]
+Usage: build_schema_ir.py [--allow-absent-used-types] [--reserved-output]
+                          [rna_5_2.json] [schema_ir.json]
 """
 import json
 import os
+import stat
 import sys
+import tempfile
 
 SCHEMA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "schema")
 
@@ -40,15 +43,22 @@ def parse_args(argv):
     """Parse the provider paths and the explicit synthetic-schema test escape.
 
     The absent-used-types escape is intentionally an argument, not an environment
-    variable: production callers cannot inherit it from their ambient process.
+    variable: production callers cannot inherit it from their ambient process. The
+    reserved-output mode is likewise explicit and is used only for a Rust-owned
+    exclusive temporary file whose inode is checked after the child exits.
     """
     positional = []
     allow_absent = False
+    reserved_output = False
     for argument in argv[1:]:
         if argument == "--allow-absent-used-types":
             if allow_absent:
                 raise ValueError("--allow-absent-used-types may be supplied only once")
             allow_absent = True
+        elif argument == "--reserved-output":
+            if reserved_output:
+                raise ValueError("--reserved-output may be supplied only once")
+            reserved_output = True
         elif argument.startswith("-"):
             raise ValueError("unknown option %r" % argument)
         else:
@@ -59,33 +69,148 @@ def parse_args(argv):
     out = (
         positional[1] if len(positional) > 1 else os.path.join(SCHEMA, "schema_ir.json")
     )
-    return src, out, allow_absent
+    return src, out, allow_absent, reserved_output
 
 
-src_path, out_path, _allow_absent = parse_args(sys.argv)
+src_path, out_path, _allow_absent, _reserved_output = parse_args(sys.argv)
 
 
-def open_json_output(path):
-    """Open an output without following a replacement symlink."""
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
-    nofollow = getattr(os, "O_NOFOLLOW", 0)
-    if nofollow:
-        fd = os.open(path, flags | nofollow, 0o600)
-        return os.fdopen(fd, "w", encoding="utf-8")
-    if os.path.islink(path):
-        raise RuntimeError("refusing to write JSON output through a symlink: %s" % path)
-    return open(path, "w", encoding="utf-8")
+def _secure_open_flags():
+    """Return the flags needed by the fail-closed file handoff policy."""
+    nofollow = getattr(os, "O_NOFOLLOW", None)
+    if nofollow in (None, 0):
+        raise RuntimeError(
+            "secure JSON I/O is unsupported on this platform: os.O_NOFOLLOW is unavailable"
+        )
+    return nofollow | getattr(os, "O_CLOEXEC", 0)
 
 
 def open_json_input(path):
     """Open an input without following a replacement symlink."""
-    nofollow = getattr(os, "O_NOFOLLOW", 0)
-    if nofollow:
-        fd = os.open(path, os.O_RDONLY | nofollow)
+    fd = os.open(path, os.O_RDONLY | _secure_open_flags())
+    try:
         return os.fdopen(fd, "r", encoding="utf-8")
-    if os.path.islink(path):
-        raise RuntimeError("refusing to read JSON input through a symlink: %s" % path)
-    return open(path, "r", encoding="utf-8")
+    except Exception:
+        os.close(fd)
+        raise
+
+
+def open_reserved_json_output(path):
+    """Open an already reserved 0600 output without replacing its inode.
+
+    The Rust generator and drift consumers deliberately reserve their IR path and
+    verify its device/inode after the child exits. This explicit mode is therefore
+    an in-place protocol, not the normal publication path. It still rejects a
+    symlink and flushes the descriptor before returning to the caller.
+    """
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_TRUNC | _secure_open_flags())
+    except FileNotFoundError as error:
+        raise RuntimeError(
+            "reserved JSON output does not exist; use --reserved-output only with an exclusive reservation: %s"
+            % path
+        ) from error
+    try:
+        return os.fdopen(fd, "w", encoding="utf-8")
+    except Exception:
+        os.close(fd)
+        raise
+
+
+def _output_directory(path):
+    absolute = os.path.abspath(os.fspath(path))
+    directory = os.path.dirname(absolute) or os.curdir
+    if os.path.realpath(directory) != directory:
+        raise RuntimeError(
+            "durable JSON output requires a canonical parent directory without symlink components: %s"
+            % directory
+        )
+    if not os.path.isdir(directory):
+        raise RuntimeError(
+            "durable JSON output parent is not a directory: %s" % directory
+        )
+    return absolute, directory
+
+
+def _open_sync_directory(directory):
+    nofollow = _secure_open_flags()
+    directory_flag = getattr(os, "O_DIRECTORY", None)
+    if directory_flag in (None, 0):
+        raise RuntimeError(
+            "durable JSON output is unsupported on this platform: os.O_DIRECTORY is unavailable"
+        )
+    return os.open(directory, os.O_RDONLY | directory_flag | nofollow)
+
+
+def _sync_directory(fd):
+    os.fsync(fd)
+
+
+def atomic_write_json(path, value):
+    """Serialize JSON to a same-directory 0600 file, then publish atomically.
+
+    The file is flushed and fsynced before ``os.replace``; the containing directory
+    is fsynced afterward. Existing regular destinations stay intact until the
+    replacement. Symlink destinations and symlinked parent paths are rejected.
+    This protects against interruption and accidental replacement; a same-UID
+    process that races after these checks remains outside the tooling guarantee.
+    If the post-replacement directory fsync fails, the new bytes may already be
+    installed but durable publication is unproven.
+    """
+    absolute, directory = _output_directory(path)
+    directory_fd = _open_sync_directory(directory)
+    target_mode = None
+    if os.path.lexists(absolute):
+        if os.path.islink(absolute):
+            os.close(directory_fd)
+            raise RuntimeError(
+                "refusing to replace a symlink JSON output: %s" % absolute
+            )
+        if not os.path.isfile(absolute):
+            os.close(directory_fd)
+            raise RuntimeError("JSON output is not a regular file: %s" % absolute)
+        try:
+            target_mode = stat.S_IMODE(os.stat(absolute, follow_symlinks=False).st_mode)
+        except OSError:
+            os.close(directory_fd)
+            raise
+
+    temporary = None
+    fd = None
+    try:
+        fd, temporary = tempfile.mkstemp(
+            prefix=".%s-" % os.path.basename(absolute),
+            dir=directory,
+        )
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as output:
+            fd = None
+            json.dump(value, output)
+            output.flush()
+            if target_mode is not None:
+                os.fchmod(output.fileno(), target_mode)
+            os.fsync(output.fileno())
+
+        # A symlink appearing after the initial check is still rejected at the
+        # publication boundary. The remaining same-UID check/replace race is an
+        # explicitly documented trust boundary.
+        if os.path.lexists(absolute) and os.path.islink(absolute):
+            raise RuntimeError(
+                "refusing to replace a symlink JSON output: %s" % absolute
+            )
+        os.replace(temporary, absolute)
+        temporary = None
+        _sync_directory(directory_fd)
+    finally:
+        if directory_fd is not None:
+            os.close(directory_fd)
+        if fd is not None:
+            os.close(fd)
+        if temporary is not None:
+            try:
+                os.unlink(temporary)
+            except FileNotFoundError:
+                pass
 
 
 def no_duplicate_keys(pairs):
@@ -805,16 +930,16 @@ def sanitize_variant(py_name):
     colliding enum variants *before* emission (the enum builder hard-rejects a
     collision or an unrepresentable member, aborting the whole emit).
 
-    This mirrors only the ASCII subset of the generator's rule -- which is all the
-    pinned Blender RNA enums exercise (every member is ASCII). The generator diverges
-    on inputs the schema never contains: it NFC-normalizes, keeps Unicode letters
-    (`café` -> `Café`, unlike this ASCII-only mirror; a lone `é` it keeps, this drops), and renames a
-    reserved `self` to `VSelf` (this yields `Self`). So if a non-ASCII or `self` enum
-    member ever appears, this mirror must be upgraded to match. The
-    `enum_variant_mirror_matches_generator` test
-    (crates/blr_sys/tests/generated_drift.rs)
-    and the drift gate guard the real surface. See pyo3_bindgen
-    `syntax::naming::enum_variant_ident`."""
+    This intentionally mirrors the pinned generator's ASCII behavior only. The
+    pinned Blender schema contains no non-ASCII members. A future non-ASCII member
+    is rejected instead of silently producing a different Rust identifier; a
+    reserved `self` spelling is handled explicitly because the pinned generator
+    maps it to `VSelf`. See pyo3_bindgen `syntax::naming::enum_variant_ident`."""
+    if not py_name.isascii():
+        raise ValueError(
+            "enum member %r is outside the ASCII naming mirror; update the provider "
+            "with pinned-generator parity before accepting it" % py_name
+        )
     out = []
     upper_next = True
     for ch in py_name:
@@ -825,7 +950,8 @@ def sanitize_variant(py_name):
             upper_next = False
         else:
             upper_next = True
-    return "".join(out)
+    value = "".join(out)
+    return "VSelf" if value == "Self" else value
 
 
 def type_anno(p):
@@ -1061,8 +1187,13 @@ schema_ir = {
 # outside `extensions`, so this also keeps the emitted IR honest against the
 # generator's checked-in `schemas/schema_ir.v1.json`. Transport-only: the
 # envelope never changes the emitted Rust bytes.
-with open_json_output(out_path) as output:
-    json.dump({"schema_version": 1, "schema": schema_ir}, output)
+if _reserved_output:
+    with open_reserved_json_output(out_path) as output:
+        json.dump({"schema_version": 1, "schema": schema_ir}, output)
+        output.flush()
+        os.fsync(output.fileno())
+else:
+    atomic_write_json(out_path, {"schema_version": 1, "schema": schema_ir})
 
 n_props = sum(len(c["properties"]) for c in classes)
 n_methods = sum(len(c["methods"]) for c in classes)

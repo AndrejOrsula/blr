@@ -97,6 +97,30 @@ fn restore_view_layer(
     }
 }
 
+fn restore_observation_passes<Apply, Readback>(
+    values: [bool; 3],
+    mut apply: Apply,
+    readback: Readback,
+) -> Result<()>
+where
+    Apply: FnMut(usize, bool) -> Result<()>,
+    Readback: FnOnce([bool; 3]) -> Result<()>,
+{
+    let mut errors = Vec::new();
+    for (index, value) in values.into_iter().enumerate() {
+        if let Err(error) = apply(index, value) {
+            errors.push(error);
+        }
+    }
+    if let Err(error) = readback(values) {
+        errors.push(error);
+    }
+    match combine_cleanup_errors(errors) {
+        Some(error) => Err(error),
+        None => Ok(()),
+    }
+}
+
 fn validate_observation_passes(
     layer: &ViewLayer,
     py: Python<'_>,
@@ -297,20 +321,17 @@ impl ViewLayerExt for ViewLayer {
             {
                 let rollback_layer = self.clone_ref(py);
                 move |values| {
-                    let mut errors = Vec::new();
-                    if let Err(error) = rollback_layer.set_use_pass_z(py, values[0]) {
-                        errors.push(error.into());
-                    }
-                    if let Err(error) = rollback_layer.set_use_pass_normal(py, values[1]) {
-                        errors.push(error.into());
-                    }
-                    if let Err(error) = rollback_layer.set_use_pass_object_index(py, values[2]) {
-                        errors.push(error.into());
-                    }
-                    match combine_cleanup_errors(errors) {
-                        Some(error) => Err(error),
-                        None => Ok(()),
-                    }
+                    let readback_layer = rollback_layer.clone_ref(py);
+                    restore_observation_passes(
+                        values,
+                        |index, value| match index {
+                            0 => Ok(rollback_layer.set_use_pass_z(py, value)?),
+                            1 => Ok(rollback_layer.set_use_pass_normal(py, value)?),
+                            2 => Ok(rollback_layer.set_use_pass_object_index(py, value)?),
+                            _ => unreachable!(),
+                        },
+                        move |expected| validate_observation_passes(&readback_layer, py, expected),
+                    )
                 }
             },
             {
@@ -336,6 +357,8 @@ mod tests {
         fail_remove: bool,
         passes: [bool; 3],
         fail_restore_at: Option<usize>,
+        noop_restore: bool,
+        noop_apply_at: Option<usize>,
         fail_readback: bool,
         events: Vec<&'static str>,
     }
@@ -534,10 +557,22 @@ mod tests {
         fail_restore_at: Option<usize>,
         fail_readback: bool,
     ) -> (Result<()>, Rc<RefCell<FakeViewLayerState>>) {
+        fake_observation_passes_with_cleanup(fail_at, fail_restore_at, fail_readback, None, false)
+    }
+
+    fn fake_observation_passes_with_cleanup(
+        fail_at: Option<usize>,
+        fail_restore_at: Option<usize>,
+        fail_readback: bool,
+        noop_apply_at: Option<usize>,
+        noop_restore: bool,
+    ) -> (Result<()>, Rc<RefCell<FakeViewLayerState>>) {
         let state = Rc::new(RefCell::new(FakeViewLayerState {
             passes: [true, false, true],
             fail_at: fail_at.unwrap_or(usize::MAX),
             fail_restore_at,
+            noop_restore,
+            noop_apply_at,
             fail_readback,
             ..FakeViewLayerState::default()
         }));
@@ -558,7 +593,9 @@ mod tests {
                     2 => "object_index",
                     _ => unreachable!(),
                 });
-                state.passes[index] = value;
+                if state.noop_apply_at != Some(index) {
+                    state.passes[index] = value;
+                }
                 if Some(step) == fail_at {
                     Err(BlError::ValueError(format!("fake pass {index} failed")))
                 } else {
@@ -566,13 +603,34 @@ mod tests {
                 }
             },
             move |values| {
-                let mut state = restore_state.borrow_mut();
-                state.events.push("restore");
-                if state.fail_restore_at.is_some() {
-                    return Err(BlError::ValueError("fake pass restore failed".to_owned()));
-                }
-                state.passes = values;
-                Ok(())
+                let readback_state = Rc::clone(&restore_state);
+                restore_observation_passes(
+                    values,
+                    |index, value| {
+                        let mut state = restore_state.borrow_mut();
+                        state.events.push("restore");
+                        if state.fail_restore_at == Some(index) {
+                            return Err(BlError::ValueError(format!(
+                                "fake pass restore {index} failed"
+                            )));
+                        }
+                        if !state.noop_restore {
+                            state.passes[index] = value;
+                        }
+                        Ok(())
+                    },
+                    move |expected| {
+                        let mut state = readback_state.borrow_mut();
+                        state.events.push("restore_readback");
+                        if state.passes != expected {
+                            return Err(BlError::ValueError(format!(
+                                "fake pass restore readback mismatch: expected {expected:?}, got {:?}",
+                                state.passes
+                            )));
+                        }
+                        Ok(())
+                    },
+                )
             },
             {
                 let readback_state = Rc::clone(&state);
@@ -606,8 +664,8 @@ mod tests {
             );
             let state = state.borrow();
             assert_eq!(state.passes, [true, false, true]);
-            assert_eq!(state.events.len(), fail_at + 2);
-            assert_eq!(state.events.last(), Some(&"restore"));
+            assert_eq!(state.events.len(), fail_at + 5);
+            assert_eq!(state.events.last(), Some(&"restore_readback"));
         }
     }
 
@@ -617,7 +675,7 @@ mod tests {
         let error = result.expect_err("injected observation-pass failure must fail");
         assert!(matches!(error, BlError::PrimaryAndCleanup { .. }));
         assert!(has_partial(&error));
-        assert_eq!(state.borrow().passes, [false, true, true]);
+        assert_eq!(state.borrow().passes, [false, false, true]);
     }
 
     #[test]
@@ -640,7 +698,34 @@ mod tests {
         assert_eq!(state.borrow().passes, [true, false, true]);
         assert_eq!(
             state.borrow().events,
-            ["depth", "normal", "object_index", "readback", "restore"]
+            [
+                "depth",
+                "normal",
+                "object_index",
+                "readback",
+                "restore",
+                "restore",
+                "restore",
+                "restore_readback"
+            ]
         );
+    }
+
+    #[test]
+    fn observation_pass_noop_restore_is_reported_with_primary_and_cleanup() {
+        let (result, state) = fake_observation_passes_with_cleanup(None, None, true, None, true);
+        let error = result.expect_err("a silent restore setter must fail readback");
+        assert!(matches!(error, BlError::PrimaryAndCleanup { .. }));
+        assert!(has_partial(&error));
+        assert_eq!(state.borrow().passes, [false, true, false]);
+    }
+
+    #[test]
+    fn observation_pass_noop_apply_is_detected_and_restored() {
+        let (result, state) =
+            fake_observation_passes_with_cleanup(None, None, false, Some(1), false);
+        let error = result.expect_err("a silent apply setter must fail readback");
+        assert!(has_partial(&error));
+        assert_eq!(state.borrow().passes, [true, false, true]);
     }
 }

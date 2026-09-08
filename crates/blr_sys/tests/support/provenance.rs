@@ -16,6 +16,7 @@ use std::{
     env,
     ffi::OsStr,
     fs::{self, DirBuilder, File, OpenOptions},
+    io::{self, ErrorKind, Seek, SeekFrom},
     path::{Component, Path, PathBuf},
     process::{Command, Output},
     sync::atomic::{AtomicU64, Ordering},
@@ -59,6 +60,19 @@ pub struct SecureTempDir {
 pub struct SecureTempFile {
     path: PathBuf,
     file: File,
+}
+
+/// A same-directory staging file for durable replacement of a generated artifact.
+/// The owner copies a completed child artifact into the reserved stage, flushes
+/// the file, atomically replaces the destination, and syncs the containing
+/// directory. The destination remains untouched if the child exits before
+/// publication. If the post-replace directory sync fails, the new bytes may
+/// already be installed but durable publication is unproven.
+pub struct AtomicOutput {
+    target: PathBuf,
+    target_mode: Option<u32>,
+    directory: File,
+    staged: Option<SecureTempFile>,
 }
 
 impl SecureTempFile {
@@ -111,6 +125,27 @@ impl SecureTempFile {
             );
         }
     }
+
+    fn path_identity_matches(&self) -> bool {
+        let Ok(path_metadata) = fs::symlink_metadata(&self.path) else {
+            return false;
+        };
+        if !path_metadata.file_type().is_file() {
+            return false;
+        }
+        #[cfg(unix)]
+        {
+            let Ok(descriptor_metadata) = self.file.metadata() else {
+                return false;
+            };
+            descriptor_metadata.dev() == path_metadata.dev()
+                && descriptor_metadata.ino() == path_metadata.ino()
+        }
+        #[cfg(not(unix))]
+        {
+            true
+        }
+    }
 }
 
 impl AsRef<Path> for SecureTempFile {
@@ -135,9 +170,14 @@ impl SecureTempDir {
         let serial = TEMP_DIRECTORY_COUNTER.fetch_add(1, Ordering::Relaxed);
         for attempt in 0..128_u32 {
             let path = parent.join(format!(".{prefix}-{pid}-{serial}-{attempt}"));
-            let mut builder = DirBuilder::new();
             #[cfg(unix)]
-            builder.mode(0o700);
+            let builder = {
+                let mut builder = DirBuilder::new();
+                builder.mode(0o700);
+                builder
+            };
+            #[cfg(not(unix))]
+            let builder = DirBuilder::new();
             match builder.create(&path) {
                 Ok(()) => {
                     // DirBuilderExt gives the create operation its private mode. Set it
@@ -196,6 +236,212 @@ impl SecureTempDir {
         let reserved = SecureTempFile { path, file };
         reserved.assert_path_identity();
         reserved
+    }
+}
+
+impl AtomicOutput {
+    /// Reserve an exclusive 0600 staging file in the destination's directory.
+    /// The destination must have a real, non-symlink parent; an existing
+    /// destination must be a regular non-symlink file.
+    #[cfg(unix)]
+    pub fn new(target: &Path) -> Self {
+        Self::new_unix(target)
+    }
+
+    /// Durable atomic output publication is unavailable on non-Unix platforms.
+    #[cfg(not(unix))]
+    pub fn new(_target: &Path) -> Self {
+        panic!("durable atomic output publication is unsupported on this platform");
+    }
+
+    #[cfg(unix)]
+    fn new_unix(target: &Path) -> Self {
+        let target_name = target
+            .file_name()
+            .unwrap_or_else(|| panic!("atomic output {} has no filename", target.display()));
+        let parent = target.parent().unwrap_or_else(|| Path::new("."));
+        let parent = if parent.is_absolute() {
+            parent.to_path_buf()
+        } else {
+            env::current_dir()
+                .unwrap_or_else(|error| panic!("failed to resolve current directory: {error}"))
+                .join(parent)
+        };
+        let canonical_parent = parent.canonicalize().unwrap_or_else(|error| {
+            panic!(
+                "atomic output parent {} is missing or unreadable: {error}",
+                parent.display()
+            )
+        });
+        assert_eq!(
+            canonical_parent,
+            parent,
+            "atomic output parent {} contains a symlink; refusing an ambiguous destination",
+            parent.display()
+        );
+        assert!(
+            canonical_parent.is_dir(),
+            "atomic output parent {} is not a directory",
+            canonical_parent.display()
+        );
+        let directory = {
+            let directory = File::open(&canonical_parent).unwrap_or_else(|error| {
+                panic!(
+                    "atomic output parent {} cannot be opened for durable sync: {error}",
+                    canonical_parent.display()
+                )
+            });
+            directory.sync_all().unwrap_or_else(|error| {
+                panic!(
+                    "atomic output parent {} does not support durable directory sync: {error}",
+                    canonical_parent.display()
+                )
+            });
+            directory
+        };
+
+        let target = parent.join(target_name);
+        let target_mode = match fs::symlink_metadata(&target) {
+            Ok(metadata) => {
+                assert!(
+                    metadata.file_type().is_file() && !metadata.file_type().is_symlink(),
+                    "atomic output {} is not a regular file",
+                    target.display()
+                );
+                Some(metadata.mode() & 0o7777)
+            }
+            Err(error) if error.kind() == ErrorKind::NotFound => None,
+            Err(error) => panic!(
+                "atomic output {} cannot inspect its destination: {error}",
+                target.display()
+            ),
+        };
+
+        let serial = TEMP_DIRECTORY_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let pid = std::process::id();
+        for attempt in 0..128_u32 {
+            let path = parent.join(format!(".blr-output-{pid}-{serial}-{attempt}"));
+            let mut options = OpenOptions::new();
+            options.read(true).write(true).create_new(true);
+            #[cfg(unix)]
+            options.mode(0o600);
+            match options.open(&path) {
+                Ok(file) => {
+                    let staged = SecureTempFile { path, file };
+                    staged.assert_path_identity();
+                    return Self {
+                        target,
+                        target_mode,
+                        directory,
+                        staged: Some(staged),
+                    };
+                }
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+                Err(error) => panic!(
+                    "failed to reserve atomic output staging file {}: {error}",
+                    path.display()
+                ),
+            }
+        }
+        panic!(
+            "could not allocate a unique atomic output staging file beside {}",
+            target.display()
+        );
+    }
+
+    /// The reserved owner staging path.
+    pub fn path(&self) -> &Path {
+        &self
+            .staged
+            .as_ref()
+            .expect("atomic output staging file already published")
+            .path
+    }
+
+    /// Copy a completed generator artifact into the reserved owner staging file.
+    /// The generator is free to atomically replace its own private output path;
+    /// this copy keeps the final destination under the owner's inode-checked
+    /// publication protocol.
+    pub fn stage_from(&mut self, source: &Path) -> io::Result<()> {
+        let staged = self
+            .staged
+            .as_mut()
+            .expect("atomic output staging file already published");
+        staged.assert_path_identity();
+        let source_metadata = fs::symlink_metadata(source)?;
+        if source_metadata.file_type().is_symlink() || !source_metadata.file_type().is_file() {
+            return Err(io::Error::new(
+                ErrorKind::InvalidInput,
+                format!(
+                    "generator output {} is not a regular non-symlink file",
+                    source.display()
+                ),
+            ));
+        }
+        let mut source_file = File::open(source)?;
+        staged.file.set_len(0)?;
+        staged.file.seek(SeekFrom::Start(0))?;
+        io::copy(&mut source_file, &mut staged.file)?;
+        staged.file.sync_all()?;
+        staged.assert_path_identity();
+        Ok(())
+    }
+
+    /// Flush the staged bytes, atomically replace the destination, then flush its
+    /// containing directory. On non-Unix platforms construction fails closed
+    /// because the required replacement and directory-sync guarantees are not
+    /// portable here.
+    pub fn publish(&mut self) -> io::Result<()> {
+        let staged = self
+            .staged
+            .as_ref()
+            .expect("atomic output staging file already published");
+        staged.assert_path_identity();
+        #[cfg(unix)]
+        if let Some(mode) = self.target_mode {
+            staged
+                .file
+                .set_permissions(fs::Permissions::from_mode(mode))?;
+        }
+        staged.file.sync_all()?;
+
+        #[cfg(unix)]
+        {
+            fs::rename(staged.path(), &self.target)?;
+            self.staged.take();
+            self.directory.sync_all()
+        }
+        #[cfg(not(unix))]
+        {
+            Err(io::Error::new(
+                ErrorKind::Unsupported,
+                "durable atomic output publication is unsupported on this platform",
+            ))
+        }
+    }
+}
+
+impl Drop for AtomicOutput {
+    fn drop(&mut self) {
+        let Some(staged) = self.staged.as_ref() else {
+            return;
+        };
+        if !staged.path.exists() {
+            return;
+        }
+        if staged.path_identity_matches() {
+            if let Err(error) = fs::remove_file(&staged.path) {
+                eprintln!(
+                    "warning: failed to clean atomic output staging file {}: {error}",
+                    staged.path.display()
+                );
+            }
+        } else {
+            eprintln!(
+                "warning: leaving replaced atomic output staging path {} untouched",
+                staged.path.display()
+            );
+        }
     }
 }
 

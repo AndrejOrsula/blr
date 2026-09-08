@@ -6,6 +6,7 @@
 
 #[cfg(test)]
 mod tests {
+    use blr::bpy::RenderSettingsMethods;
     use blr::prelude::*;
     use blr::{ImageFormatSettings_file_format, Object, ViewLayer};
     use pyo3::{intern, prelude::*};
@@ -89,6 +90,75 @@ mod tests {
                     frame.display()
                 );
             }
+            Ok(())
+        })
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run with --ignored inside the bpy container"]
+    fn scene_setters_reject_reversed_ranges_and_truncated_render_paths() -> BlResult<()> {
+        Python::initialize();
+        Python::attach(|py| -> BlResult<()> {
+            let session = BlenderSession::from_attached(py)?;
+            let access = session.access(py)?;
+            let _blend = BlendProject::empty(&session)?;
+            let scene = blr::bpy::context::scene(py)?.expect("factory scene");
+
+            scene.set_frame_range(access, 1, 250)?;
+            let previous_range = (scene.frame_start(py)?, scene.frame_end(py)?);
+            let error = scene
+                .set_frame_range(access, 300, 200)
+                .expect_err("reversed frame ranges must be rejected before mutation");
+            assert!(
+                matches!(error, BlError::ValueError(_)),
+                "reversed range error must be a preflight value error: {error:?}"
+            );
+            assert_eq!(
+                (scene.frame_start(py)?, scene.frame_end(py)?),
+                previous_range,
+                "reversed range rejection must leave both frame properties unchanged"
+            );
+            scene.set_frame_range(access, 300, 400)?;
+            assert_eq!(
+                (scene.frame_start(py)?, scene.frame_end(py)?),
+                (300, 400),
+                "a valid ascending range must survive coupled setter ordering"
+            );
+            let error = scene
+                .set_frame_range(access, 301, i32::MAX)
+                .expect_err("Blender's frame limit must fail exact readback");
+            assert!(
+                matches!(error, BlError::PartialMutation { .. }),
+                "a clamped second write must report partial mutation: {error:?}"
+            );
+            assert_eq!(
+                (scene.frame_start(py)?, scene.frame_end(py)?),
+                (300, 400),
+                "failure after both native writes must restore the original frame pair"
+            );
+
+            let output_dir = tempdir()?;
+            let long_path = output_dir.path().join("x".repeat(10_000));
+            let requested = long_path.to_str().expect("test path is UTF-8");
+            let error = scene
+                .render_to_file(access, &long_path)
+                .expect_err("Blender filepath truncation must stop before render dispatch");
+            assert!(
+                error
+                    .to_string()
+                    .contains("render filepath readback mismatch"),
+                "filepath readback error must identify the setter boundary: {error:?}"
+            );
+            let stored = scene.render(py)?.filepath(py)?;
+            assert_ne!(
+                stored, requested,
+                "a truncated filepath must never be accepted as the render destination"
+            );
+            assert_eq!(
+                std::fs::read_dir(output_dir.path())?.count(),
+                0,
+                "filepath rejection must not invoke a render that writes an output"
+            );
             Ok(())
         })
     }

@@ -478,3 +478,116 @@ fn failed_rigid_body_world_add_cleans_exact_new_identity() -> BlResult<()> {
         Ok(())
     })
 }
+
+#[test]
+#[ignore = "requires a Blender runtime"]
+fn failed_rigid_body_composition_retains_new_world_after_body_rollback() -> BlResult<()> {
+    Python::initialize();
+    Python::attach(|py| -> BlResult<()> {
+        let session = BlenderSession::from_attached(py)?;
+        let _project = BlendProject::empty(&session)?;
+        let access = session.access(py)?;
+        let scene = bpy::context::scene(py)?
+            .ok_or_else(|| BlError::ValueError("test requires an active scene".to_owned()))?;
+        assert!(
+            scene
+                .bind(py)
+                .getattr(intern!(py, "rigidbody_world"))?
+                .is_none(),
+            "test requires a scene without a rigid-body world"
+        );
+        let cube = Object::new_mesh(access, [0.0; 3], [0.0; 3])?;
+
+        // The wrapped operator commits the body, then raises. The body rollback is therefore
+        // observable while the newly created shared world remains a deliberate partial side effect.
+        let original_ops = install_failing_rigidbody_ops(py)?;
+        let result = cube.enable_rigid_body(access, &RigidBodySpec::default());
+        restore_ops(py, &original_ops)?;
+        let error = result.expect_err("injected body failure must fail composition");
+        assert!(
+            matches!(
+                &error,
+                BlError::PartialMutation { .. } | BlError::PrimaryAndCleanup { .. }
+            ),
+            "a failed composition after world creation must be structural: {error}"
+        );
+        assert!(
+            error
+                .to_string()
+                .contains("injected rigid-body object_add failure"),
+            "unexpected composition error: {error}"
+        );
+        assert!(
+            cube.rigid_body_object(access)?.is_none(),
+            "the exact body created before the injected failure must be rolled back"
+        );
+        assert!(
+            !scene
+                .bind(py)
+                .getattr(intern!(py, "rigidbody_world"))?
+                .is_none(),
+            "the newly created shared world must remain after body rollback"
+        );
+        Ok(())
+    })
+}
+
+#[test]
+#[ignore = "requires a Blender runtime"]
+fn failed_rigid_body_constraint_composition_retains_new_world_after_constraint_rollback(
+) -> BlResult<()> {
+    Python::initialize();
+    Python::attach(|py| -> BlResult<()> {
+        let session = BlenderSession::from_attached(py)?;
+        let _project = BlendProject::empty(&session)?;
+        let access = session.access(py)?;
+        let scene = bpy::context::scene(py)?
+            .ok_or_else(|| BlError::ValueError("test requires an active scene".to_owned()))?;
+        assert!(
+            scene
+                .bind(py)
+                .getattr(intern!(py, "rigidbody_world"))?
+                .is_none(),
+            "test requires a scene without a rigid-body world"
+        );
+        let first = Object::new_mesh(access, [0.0; 3], [0.0; 3])?;
+        let second = Object::new_mesh(access, [2.0, 0.0, 0.0], [0.0; 3])?;
+
+        // Constraint creation commits the role, then raises. Its exact role rollback must leave
+        // the newly created shared world as the deliberate partial side effect.
+        let original_ops = install_failing_rigidbody_ops(py)?;
+        let result = first.enable_rigid_body_constraint(
+            access,
+            &RigidBodyConstraintSpec::default(),
+            &first,
+            &second,
+        );
+        restore_ops(py, &original_ops)?;
+        let error = result.expect_err("injected constraint failure must fail composition");
+        assert!(
+            matches!(
+                &error,
+                BlError::PartialMutation { .. } | BlError::PrimaryAndCleanup { .. }
+            ),
+            "a failed constraint composition after world creation must be structural: {error}"
+        );
+        assert!(
+            error
+                .to_string()
+                .contains("injected rigid-body constraint_add failure"),
+            "unexpected constraint composition error: {error}"
+        );
+        assert!(
+            first.rigid_body_constraint_object(access)?.is_none(),
+            "the exact constraint created before the injected failure must be rolled back"
+        );
+        assert!(
+            !scene
+                .bind(py)
+                .getattr(intern!(py, "rigidbody_world"))?
+                .is_none(),
+            "the newly created shared world must remain after constraint rollback"
+        );
+        Ok(())
+    })
+}

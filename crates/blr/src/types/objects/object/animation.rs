@@ -1,4 +1,10 @@
 //! Object keyframe operations and channel-qualified outcomes.
+//!
+//! [`keyframe_transform`] is intentionally Euler-only: it inserts `location`, `rotation_euler`,
+//! and `scale` in that order without inspecting `rotation_mode`. Objects using `QUATERNION` or
+//! `AXIS_ANGLE` rotation must use the public
+//! [`crate::types::objects::ObjectExt::insert_keyframe`] method with `rotation_quaternion` or
+//! `rotation_axis_angle` explicitly.
 
 use blr_sys::bpy::types::Object;
 use blr_sys::PyObjectBase;

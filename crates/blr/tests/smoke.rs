@@ -581,18 +581,29 @@ fn operator_execution_errors_convert_structurally_at_the_blr_facade() {
         cleanup: Box::new(BlError::ValueError("cleanup".to_owned())),
     };
     let converted = BlError::from(OperatorExecutionError::Adapter(Box::new(original)));
-    assert!(matches!(converted, BlError::PrimaryAndCleanup { .. }));
+    assert!(matches!(
+        converted,
+        BlError::PartialMutation { source, .. }
+            if matches!(*source, BlError::PrimaryAndCleanup { .. })
+    ));
 
     let python_error = pyo3::exceptions::PyValueError::new_err("python adapter failure");
     let converted = BlError::from(OperatorExecutionError::Adapter(Box::new(python_error)));
-    assert!(matches!(converted, BlError::PyError(_)));
+    assert!(matches!(
+        converted,
+        BlError::PartialMutation { source, .. } if matches!(source.as_ref(), BlError::PyError(_))
+    ));
 
     let converted = BlError::from(OperatorExecutionError::Outcome(
         OperatorOutcomeError::Cancelled {
             statuses: vec![OperatorStatus::Cancelled],
         },
     ));
-    assert!(matches!(converted, BlError::ValueError(message) if message.contains("CANCELLED")));
+    assert!(matches!(
+        converted,
+        BlError::PartialMutation { source, .. }
+            if matches!(source.as_ref(), BlError::ValueError(message) if message.contains("CANCELLED"))
+    ));
 }
 
 #[test]
@@ -610,7 +621,14 @@ fn recording_adapter_errors_reach_import_facade_without_stringification() {
     let error = ObjImporter::default()
         .import_with(&mut executor, &path)
         .expect_err("adapter failures must reach the facade");
-    assert!(matches!(error, BlError::ValueError(message) if message == "preserved adapter value"));
+    assert!(matches!(
+        error,
+        BlError::PartialMutation {
+            operation: "asset import",
+            completed_steps: 0,
+            source,
+        } if matches!(source.as_ref(), BlError::ValueError(message) if message == "preserved adapter value")
+    ));
 }
 
 #[test]

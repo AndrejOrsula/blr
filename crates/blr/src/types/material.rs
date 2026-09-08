@@ -12,13 +12,14 @@ use crate::types::{
         TexturePlan,
     },
 };
+use crate::utils::{pyx::rna_pointer, transaction};
 use crate::{error::BlError, result::Result};
 use blr_sys::bpy::types::{
     MaterialMethods, Node, NodeSocketColorMethods, NodeSocketFloatFactorMethods,
     ShaderNodeBsdfPrincipled, ShaderNodeTree,
 };
 use blr_sys::{PyObjectBase, PyTypeMarker};
-use pyo3::{intern, prelude::*};
+use pyo3::{intern, prelude::*, types::PyDict};
 use std::path::Path;
 
 use crate::runtime::SessionAccess;
@@ -26,6 +27,76 @@ use crate::runtime::SessionAccess;
 // Re-exported (publicly) so callers can name the type via `blr::types::Material`; the `pub use`
 // also brings `Material` into scope for use within this module.
 pub use blr_sys::bpy::types::Material;
+
+fn collection_pointers(collection: &Bound<'_, PyAny>) -> Result<Vec<usize>> {
+    collection
+        .try_iter()?
+        .map(|value| rna_pointer(&value?))
+        .collect()
+}
+
+fn validate_removed_material(pointer: usize, before: &[usize], after: &[usize]) -> Result<()> {
+    let mut expected = before.to_vec();
+    let Some(position) = expected.iter().position(|candidate| *candidate == pointer) else {
+        return Err(BlError::ValueError(format!(
+            "material rollback target {pointer} was absent before removal"
+        )));
+    };
+    expected.remove(position);
+    if after == expected {
+        Ok(())
+    } else {
+        Err(BlError::ValueError(format!(
+            "material rollback changed collection identity/order: expected {expected:?}, got {after:?}"
+        )))
+    }
+}
+
+fn remove_material(
+    py: Python<'_>,
+    materials: &Bound<'_, PyAny>,
+    material: &Bound<'_, PyAny>,
+) -> Result<()> {
+    let pointer = rna_pointer(material)?;
+    let before = collection_pointers(materials)?;
+    if !before.contains(&pointer) {
+        return Err(BlError::ValueError(format!(
+            "material rollback target {pointer} was absent before removal"
+        )));
+    }
+    let kwargs = PyDict::new(py);
+    kwargs.set_item(intern!(py, "do_unlink"), true)?;
+    materials.call_method(intern!(py, "remove"), (material,), Some(&kwargs))?;
+    let after = collection_pointers(materials)?;
+    validate_removed_material(pointer, &before, &after)
+}
+
+fn create_material_transaction<'a, Resource, MaterialValue>(
+    operation: &'static str,
+    create: impl FnOnce() -> Result<Resource> + 'a,
+    clone_resource: impl FnOnce(&Resource) -> Resource + 'a,
+    remove: impl FnOnce(Resource) -> Result<()> + 'a,
+    extract: impl FnOnce(&Resource) -> Result<MaterialValue> + 'a,
+    setup: impl FnOnce(&MaterialValue) -> Result<()> + 'a,
+    readback: impl FnOnce(&MaterialValue) -> Result<()> + 'a,
+) -> Result<MaterialValue>
+where
+    Resource: 'a,
+    MaterialValue: 'a,
+{
+    transaction::run(operation, |runner| {
+        // Keep the raw factory result until the exact inverse is installed. Extraction and setup
+        // are fallible, while the raw resource already identifies the only value this call owns.
+        let created = runner.non_restorable_step(create)?;
+        let rollback_resource = clone_resource(&created);
+        runner.register_rollback(move || remove(rollback_resource));
+
+        let material = runner.non_restorable_step(|| extract(&created))?;
+        runner.non_restorable_step(|| setup(&material))?;
+        runner.non_restorable_step(|| readback(&material))?;
+        Ok(material)
+    })
+}
 
 /// Ergonomic extension methods for the generated [`Material`] newtype.
 ///
@@ -95,14 +166,35 @@ pub trait MaterialExt: Sized {
 impl MaterialExt for Material {
     fn new(access: SessionAccess<'_, '_>, name: &str) -> Result<Material> {
         let py = access.raw_python();
-        let material: Material = py
+        let materials = py
             .import(intern!(py, "bpy"))?
             .getattr(intern!(py, "data"))?
-            .getattr(intern!(py, "materials"))?
-            .call_method1(intern!(py, "new"), (name,))?
-            .extract()?;
-        material.set_use_nodes(py, true)?;
-        Ok(material)
+            .getattr(intern!(py, "materials"))?;
+        let rollback_materials = materials.clone().unbind();
+        create_material_transaction(
+            "create material",
+            || {
+                Ok(materials
+                    .call_method1(intern!(py, "new"), (name,))?
+                    .unbind())
+            },
+            move |created| created.clone_ref(py),
+            move |created| remove_material(py, rollback_materials.bind(py), created.bind(py)),
+            move |created| Ok(created.bind(py).extract()?),
+            move |material: &Material| {
+                material.set_use_nodes(py, true)?;
+                Ok(())
+            },
+            move |material: &Material| {
+                if material.use_nodes(py)? {
+                    Ok(())
+                } else {
+                    Err(BlError::ValueError(
+                        "material was created without use_nodes enabled".to_owned(),
+                    ))
+                }
+            },
+        )
     }
 
     fn shader_node_tree(&self, access: SessionAccess<'_, '_>) -> Result<ShaderNodeTree> {
@@ -249,5 +341,197 @@ impl MaterialExt for Material {
         let bsdf = tree.find_node_of::<ShaderNodeBsdfPrincipled>(access)?;
         let target: Node = bsdf.bind(py).extract()?;
         install_texture(access, &tree, target, image_path, TexturePlan::Normal)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{cell::RefCell, rc::Rc};
+
+    #[derive(Debug, Default, PartialEq, Eq)]
+    struct FakeMaterialState {
+        materials: Vec<usize>,
+        use_nodes: bool,
+        step: usize,
+        fail_at: usize,
+        fail_remove: bool,
+        noop_setter: bool,
+        events: Vec<&'static str>,
+    }
+
+    fn fake_material_plan(
+        fail_at: Option<usize>,
+        fail_remove: bool,
+        noop_setter: bool,
+    ) -> (Result<usize>, Rc<RefCell<FakeMaterialState>>) {
+        let state = Rc::new(RefCell::new(FakeMaterialState {
+            materials: vec![11],
+            fail_at: fail_at.unwrap_or(usize::MAX),
+            fail_remove,
+            noop_setter,
+            ..FakeMaterialState::default()
+        }));
+        let create_state = Rc::clone(&state);
+        let rollback_state = Rc::clone(&state);
+        let extract_state = Rc::clone(&state);
+        let setup_state = Rc::clone(&state);
+        let readback_state = Rc::clone(&state);
+        let result = create_material_transaction(
+            "fake create material",
+            move || {
+                let mut state = create_state.borrow_mut();
+                let step = state.step;
+                state.step += 1;
+                state.events.push("create");
+                if step == state.fail_at {
+                    return Err(BlError::ValueError(
+                        "fake material creation failed".to_owned(),
+                    ));
+                }
+                state.materials.push(22);
+                Ok(22_usize)
+            },
+            |created| *created,
+            move |created| {
+                let mut state = rollback_state.borrow_mut();
+                state.events.push("remove");
+                if state.fail_remove {
+                    return Err(BlError::ValueError(
+                        "fake material removal failed".to_owned(),
+                    ));
+                }
+                let before = state.materials.clone();
+                state.materials.retain(|material| *material != created);
+                validate_removed_material(created, &before, &state.materials)
+            },
+            move |_created| {
+                let mut state = extract_state.borrow_mut();
+                let step = state.step;
+                state.step += 1;
+                state.events.push("extract");
+                if step == state.fail_at {
+                    Err(BlError::ValueError(
+                        "fake material extraction failed".to_owned(),
+                    ))
+                } else {
+                    Ok(22_usize)
+                }
+            },
+            move |_material| {
+                let mut state = setup_state.borrow_mut();
+                let step = state.step;
+                state.step += 1;
+                state.events.push("set_use_nodes");
+                if !state.noop_setter {
+                    state.use_nodes = true;
+                }
+                if step == state.fail_at {
+                    Err(BlError::ValueError("fake material setup failed".to_owned()))
+                } else {
+                    Ok(())
+                }
+            },
+            move |_material| {
+                let mut state = readback_state.borrow_mut();
+                let step = state.step;
+                state.step += 1;
+                state.events.push("readback_use_nodes");
+                if step == state.fail_at || !state.use_nodes {
+                    Err(BlError::ValueError(
+                        "fake material use_nodes readback failed".to_owned(),
+                    ))
+                } else {
+                    Ok(())
+                }
+            },
+        );
+        (result, state)
+    }
+
+    fn has_partial(error: &BlError) -> bool {
+        match error {
+            BlError::PartialMutation { .. } => true,
+            BlError::PrimaryAndCleanup { primary, cleanup } => {
+                has_partial(primary) || has_partial(cleanup)
+            }
+            _ => false,
+        }
+    }
+
+    #[test]
+    fn material_removal_requires_the_exact_identity_and_collection_state() {
+        assert!(validate_removed_material(22, &[11, 22], &[11]).is_ok());
+        for after in [vec![11, 22], vec![22], vec![11, 33]] {
+            let error = validate_removed_material(22, &[11, 22], &after)
+                .expect_err("a no-op or collateral removal must fail");
+            assert!(error.to_string().contains("material rollback"));
+        }
+    }
+
+    #[test]
+    fn material_creation_failures_remove_only_the_new_material() {
+        for fail_at in 1..=3 {
+            let (result, state) = fake_material_plan(Some(fail_at), false, false);
+            let error = result.expect_err("injected material failure must fail");
+            assert!(has_partial(&error));
+            let state = state.borrow();
+            assert_eq!(state.materials, [11]);
+            assert_eq!(
+                state.events,
+                match fail_at {
+                    1 => vec!["create", "extract", "remove"],
+                    2 => vec!["create", "extract", "set_use_nodes", "remove"],
+                    3 => vec![
+                        "create",
+                        "extract",
+                        "set_use_nodes",
+                        "readback_use_nodes",
+                        "remove",
+                    ],
+                    _ => unreachable!(),
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn material_noop_setup_is_detected_and_rolled_back() {
+        let (result, state) = fake_material_plan(None, false, true);
+        let error = result.expect_err("a silent use_nodes setter must fail readback");
+        assert!(has_partial(&error));
+        assert_eq!(state.borrow().materials, [11]);
+        assert_eq!(
+            state.borrow().events,
+            [
+                "create",
+                "extract",
+                "set_use_nodes",
+                "readback_use_nodes",
+                "remove"
+            ]
+        );
+    }
+
+    #[test]
+    fn material_cleanup_failure_preserves_primary_and_residual_identity() {
+        let (result, state) = fake_material_plan(Some(2), true, false);
+        let error = result.expect_err("setup failure must fail");
+        assert!(has_partial(&error));
+        assert!(matches!(error, BlError::PrimaryAndCleanup { .. }));
+        assert_eq!(state.borrow().materials, [11, 22]);
+    }
+
+    #[test]
+    fn successful_material_plan_commits_the_new_identity() {
+        let (result, state) = fake_material_plan(None, false, false);
+        assert_eq!(result.expect("material plan"), 22);
+        let state = state.borrow();
+        assert_eq!(state.materials, [11, 22]);
+        assert!(state.use_nodes);
+        assert_eq!(
+            state.events,
+            ["create", "extract", "set_use_nodes", "readback_use_nodes"]
+        );
     }
 }

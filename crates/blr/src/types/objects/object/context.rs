@@ -716,13 +716,9 @@ pub(super) fn set_mode(
         let kwargs = PyDict::new(py);
         kwargs.set_item(intern!(py, "mode"), mode.as_py_name())?;
         kwargs.set_item(intern!(py, "toggle"), false)?;
-        let result = bpy::ops_call(py, "object", "mode_set", &kwargs).map(|_| ());
-        // `mode_set` resynchronizes the dependency graph even when Blender reports an
-        // operator error after changing mode. Invalidate before the reconciliation readback can
-        // touch any retained evaluated-mesh handle. Keyword construction above is pre-dispatch;
-        // its failure therefore leaves unrelated reservations intact.
-        crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
-        result
+        bpy::ops_call_neutral(py, "object", "mode_set", &kwargs)
+            .map(|_| ())
+            .map_err(|error| crate::error::operator_execution_error(MODE_SET_OPERATION, error))
     });
 
     match operation {
@@ -805,8 +801,9 @@ pub(super) fn set_origin(
         let kwargs = PyDict::new(py);
         kwargs.set_item(intern!(py, "type"), r#type)?;
         kwargs.set_item(intern!(py, "center"), center)?;
-        let result = bpy::ops_call(py, "object", "origin_set", &kwargs).map(|_| ());
-        crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)
+        bpy::ops_call_neutral(py, "object", "origin_set", &kwargs)
+            .map(|_| ())
+            .map_err(|error| crate::error::operator_execution_error("object.origin_set", error))
     })
 }
 
@@ -1675,39 +1672,6 @@ sys.modules['bpy.types'] = fake_types
             assert!(matches!(postcondition_error, BlError::ValueError(_)));
             assert_context(&[101, 202], 202)?;
 
-            // Override enter failure is joined with its one best-effort exit attempt; context
-            // restoration still runs through the production path.
-            reset("both")?;
-            set_flag("fail_enter")?;
-            let enter_error = invoke_origin().expect_err("override enter fault must fail");
-            assert!(enter_error.to_string().contains("injected override enter failure"));
-            assert_context(&[101, 202], 202)?;
-
-            reset("both")?;
-            set_flag("fail_enter")?;
-            set_flag("fail_exit")?;
-            let enter_exit_error = invoke_origin()
-                .expect_err("override enter and cleanup faults must fail");
-            assert!(matches!(enter_exit_error, BlError::PrimaryAndCleanup { .. }));
-            assert!(enter_exit_error.to_string().contains("injected override enter failure"));
-            assert!(enter_exit_error.to_string().contains("injected override exit failure"));
-            assert_context(&[101, 202], 202)?;
-
-            // A successful operator followed by override exit failure is a structural partial
-            // mutation, while the caller context is still restored exactly.
-            reset("both")?;
-            set_flag("fail_exit")?;
-            let exit_error = invoke_origin().expect_err("override exit fault must fail");
-            assert!(matches!(
-                exit_error,
-                BlError::PartialMutation {
-                    operation: "object.origin_set",
-                    completed_steps: 1,
-                    ..
-                }
-            ));
-            assert_context(&[101, 202], 202)?;
-
             // Preserve both a dispatched operator failure and a context-cleanup failure.
             reset("both")?;
             set_flag("fail_operator")?;
@@ -1719,8 +1683,189 @@ sys.modules['bpy.types'] = fake_types
                 .to_string()
                 .contains("injected active restoration failure after write"));
             assert_context(&[101, 202], 202)?;
+
+            // Override enter failure is joined with its one best-effort exit attempt; context
+            // restoration still runs through the production path and the runtime remains usable.
+            reset("both")?;
+            set_flag("fail_enter")?;
+            let enter_error = invoke_origin().expect_err("override enter fault must fail");
+            assert!(enter_error.to_string().contains("injected override enter failure"));
+            assert_eq!(context.getattr(intern!(py, "exit_calls"))?.extract::<usize>()?, 1);
+            assert_context(&[101, 202], 202)?;
             Ok(())
         })
         .expect("production receiver context fault matrix must complete");
+    }
+
+    #[test]
+    fn production_receiver_context_enter_and_exit_fault_fails_closed() {
+        const CHILD: &str = "BLR_CONTEXT_ENTER_EXIT_FAULT_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            run_child(
+                "production_receiver_context_enter_and_exit_fault_fails_closed",
+                CHILD,
+            );
+            return;
+        }
+
+        let _python = crate::utils::test_tracing::python_test_lock();
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            install_receiver_context_fake(py)?;
+            let session = crate::runtime::BlenderSession::from_attached(py)?;
+            let access = session.access(py)?;
+            let bpy = py.import(intern!(py, "bpy"))?;
+            let context = bpy.getattr(intern!(py, "context"))?;
+            let receiver = Object::__from_obj(bpy.getattr(intern!(py, "receiver"))?.unbind());
+
+            let assert_context = |selected_uids: &[i64], active_uid: i64| -> Result<()> {
+                let selected = bpy::context_manifest::selected_objects(py)?;
+                let actual_selected = selected
+                    .iter()
+                    .map(|object| object.session_uid(py))
+                    .collect::<std::result::Result<Vec<_>, _>>()?;
+                assert_eq!(actual_selected, selected_uids);
+                let active = bpy::context_manifest::active_object(py)?.ok_or_else(|| {
+                    BlError::ValueError("fake context lost active object".to_owned())
+                })?;
+                assert_eq!(active.session_uid(py)?, active_uid);
+                Ok(())
+            };
+
+            context.call_method1(intern!(py, "reset"), ("both",))?;
+            context.setattr(intern!(py, "fail_enter"), true)?;
+            context.setattr(intern!(py, "fail_exit"), true)?;
+            let error = set_origin(
+                &receiver,
+                access,
+                OriginType::OriginGeometry,
+                OriginCenter::Median,
+            )
+            .expect_err("enter and exit faults must fail");
+            assert!(matches!(error, BlError::PrimaryAndCleanup { .. }));
+            assert!(error
+                .to_string()
+                .contains("injected override enter failure"));
+            assert!(error.to_string().contains("injected override exit failure"));
+            assert_eq!(
+                context
+                    .getattr(intern!(py, "enter_calls"))?
+                    .extract::<usize>()?,
+                1
+            );
+            assert_eq!(
+                context
+                    .getattr(intern!(py, "exit_calls"))?
+                    .extract::<usize>()?,
+                1
+            );
+            assert_context(&[101], 101)?;
+            assert!(matches!(
+                session.access(py),
+                Err(BlError::DependencyError(message)) if message.contains("invalidated")
+            ));
+
+            let active_writes = context
+                .getattr(intern!(py, "active_set_calls"))?
+                .extract::<usize>()?;
+            let later_error = set_active(&receiver, access)
+                .expect_err("terminal runtime must reject later context writes");
+            assert!(matches!(later_error, BlError::StaleDocument { .. }));
+            assert_eq!(
+                context
+                    .getattr(intern!(py, "active_set_calls"))?
+                    .extract::<usize>()?,
+                active_writes
+            );
+            assert_context(&[101], 101)?;
+            Ok(())
+        })
+        .expect("production enter-exit fault child must complete");
+    }
+
+    #[test]
+    fn production_receiver_context_exit_fault_fails_closed() {
+        const CHILD: &str = "BLR_CONTEXT_EXIT_FAULT_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            run_child("production_receiver_context_exit_fault_fails_closed", CHILD);
+            return;
+        }
+
+        let _python = crate::utils::test_tracing::python_test_lock();
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            install_receiver_context_fake(py)?;
+            let session = crate::runtime::BlenderSession::from_attached(py)?;
+            let access = session.access(py)?;
+            let bpy = py.import(intern!(py, "bpy"))?;
+            let context = bpy.getattr(intern!(py, "context"))?;
+            let receiver = Object::__from_obj(bpy.getattr(intern!(py, "receiver"))?.unbind());
+
+            let assert_context = |selected_uids: &[i64], active_uid: i64| -> Result<()> {
+                let selected = bpy::context_manifest::selected_objects(py)?;
+                let actual_selected = selected
+                    .iter()
+                    .map(|object| object.session_uid(py))
+                    .collect::<std::result::Result<Vec<_>, _>>()?;
+                assert_eq!(actual_selected, selected_uids);
+                let active = bpy::context_manifest::active_object(py)?.ok_or_else(|| {
+                    BlError::ValueError("fake context lost active object".to_owned())
+                })?;
+                assert_eq!(active.session_uid(py)?, active_uid);
+                Ok(())
+            };
+
+            context.call_method1(intern!(py, "reset"), ("both",))?;
+            context.setattr(intern!(py, "fail_exit"), true)?;
+            let error = set_origin(
+                &receiver,
+                access,
+                OriginType::OriginGeometry,
+                OriginCenter::Median,
+            )
+            .expect_err("exit fault must fail");
+            assert!(matches!(
+                error,
+                BlError::PartialMutation {
+                    operation: "object.origin_set",
+                    completed_steps: 1,
+                    ..
+                }
+            ));
+            assert!(error.to_string().contains("injected override exit failure"));
+            assert_eq!(
+                context
+                    .getattr(intern!(py, "enter_calls"))?
+                    .extract::<usize>()?,
+                1
+            );
+            assert_eq!(
+                context
+                    .getattr(intern!(py, "exit_calls"))?
+                    .extract::<usize>()?,
+                1
+            );
+            assert_context(&[101], 101)?;
+            assert!(matches!(
+                session.access(py),
+                Err(BlError::DependencyError(message)) if message.contains("invalidated")
+            ));
+
+            let active_writes = context
+                .getattr(intern!(py, "active_set_calls"))?
+                .extract::<usize>()?;
+            let later_error = set_active(&receiver, access)
+                .expect_err("terminal runtime must reject later context writes");
+            assert!(matches!(later_error, BlError::StaleDocument { .. }));
+            assert_eq!(
+                context
+                    .getattr(intern!(py, "active_set_calls"))?
+                    .extract::<usize>()?,
+                active_writes
+            );
+            assert_context(&[101], 101)?;
+            Ok(())
+        })
+        .expect("production exit fault child must complete");
     }
 }

@@ -5,6 +5,11 @@
 //! settings, each with a fluent builder. Running the simulation (baking, per-frame
 //! results) is out of scope — it is operator- and evaluation-driven, and the crate
 //! never calls `Depsgraph.update()`.
+//!
+//! Enabling a rigid-body object or constraint may first create the scene's shared rigid-body
+//! world. World creation is an irreversible shared side effect in a composed operation: if a
+//! later role or settings step fails, the exact newly created role is rolled back when Blender
+//! permits it, the error is [`crate::BlError::PartialMutation`], and the new world is retained.
 mod fluid;
 mod force_field;
 mod particles;
@@ -69,8 +74,14 @@ use blr_sys::bpy::types::{
 /// # }
 /// ```
 pub trait ObjectPhysicsExt {
-    /// Enables rigid-body dynamics on this object (ensuring the scene has a rigid-body
-    /// world) and applies `spec`.
+    /// Enables rigid-body dynamics on this object (ensuring the scene has a rigid-body world) and
+    /// applies `spec`.
+    ///
+    /// If the scene has no world, this operation creates its shared rigid-body world before
+    /// adding and configuring the object role. That world cannot be rolled back safely when a
+    /// later step fails. In that case the exact newly created object role is rolled back where
+    /// possible, the error is [`crate::BlError::PartialMutation`], and the new world remains on
+    /// the scene for the caller to inspect or reuse.
     fn enable_rigid_body(
         &self,
         access: SessionAccess<'_, '_>,
@@ -80,8 +91,14 @@ pub trait ObjectPhysicsExt {
     fn rigid_body_object(&self, access: SessionAccess<'_, '_>) -> Result<Option<RigidBodyObject>>;
     /// Removes rigid-body dynamics from this object.
     fn remove_rigid_body(&self, access: SessionAccess<'_, '_>) -> Result<()>;
-    /// Enables a rigid-body constraint on this object linking `object1` and `object2`,
-    /// and applies `spec`.
+    /// Enables a rigid-body constraint on this object linking `object1` and `object2`, and
+    /// applies `spec`.
+    ///
+    /// If the scene has no world, this operation creates its shared rigid-body world before
+    /// adding and configuring the constraint role. That world cannot be rolled back safely when
+    /// a later step fails. In that case the exact newly created constraint role is rolled back
+    /// where possible, the error is [`crate::BlError::PartialMutation`], and the new world remains
+    /// on the scene for the caller to inspect or reuse.
     fn enable_rigid_body_constraint(
         &self,
         access: SessionAccess<'_, '_>,

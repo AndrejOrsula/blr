@@ -1,4 +1,5 @@
 [package]
+publish = false
 name = "blr_sys"
 authors.workspace = true
 categories.workspace = true
@@ -7,7 +8,7 @@ edition.workspace = true
 keywords.workspace = true
 license.workspace = true
 # Explicit (not workspace-inherited): the workspace `readme` points at the root README,
-# which documents `blr`; `blr_sys` ships its own so its crates.io page is correct.
+# which documents `blr`; `blr_sys` ships its own raw-layer package documentation.
 readme = "README.md"
 repository.workspace = true
 rust-version.workspace = true

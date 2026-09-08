@@ -359,7 +359,6 @@ class Policy:
             "name",
             "BLR_PACKAGE_ARGS",
             "LIB_PACKAGE_NAME",
-            "CARGO_REGISTRY_TOKEN",
         }
         # These are the only executable expansions admitted by the reviewed
         # package runner. `prefix` is an argv array assembled from the
@@ -1528,38 +1527,58 @@ class Policy:
                 "credential-bearing workflow needs permissions.contents: read",
             )
 
-        if "release" in triggers:
-            if triggers != {"release"}:
+        if (
+            "workflow_dispatch" in triggers
+            and "release" not in triggers
+            and "push" not in triggers
+        ):
+            if triggers != {"workflow_dispatch"}:
                 self.error(
                     path,
                     None,
-                    "release credential workflow has an unapproved event allowlist",
+                    "manual credential workflow has an unapproved event allowlist",
                 )
-            release = self.mapping_value(trigger_node, "release")
-            types = self.mapping_value(release, "types")
-            release_types = (
-                {item.value for item in types.value if isinstance(item, ScalarNode)}
-                if isinstance(types, SequenceNode)
-                else set()
-            )
-            if release_types != {"published"}:
+            dispatch = self.mapping_value(trigger_node, "workflow_dispatch")
+            if not isinstance(dispatch, MappingNode):
                 self.error(
                     path,
                     None,
-                    "release credential workflow must allow only published releases",
+                    "manual credential workflow needs a mapped dispatch input allowlist",
                 )
+            else:
+                inputs = self.mapping_value(dispatch, "inputs")
+                if not isinstance(inputs, MappingNode):
+                    self.error(
+                        path,
+                        None,
+                        "manual credential workflow needs mapped release inputs",
+                    )
             self.guard_job(
                 path,
                 node,
                 "trusted-ref",
-                "Enforce trusted release event and ref",
+                "Enforce trusted release dispatch and source inputs",
                 (
                     "GITHUB_EVENT_NAME",
-                    "RELEASE_ACTION",
+                    "RELEASE_REPOSITORY_PRIVATE",
+                    "github.event.repository.private",
+                    "GITHUB_REF",
+                    "GITHUB_WORKFLOW_SHA",
+                    "GITHUB_WORKFLOW_REF",
+                    "AndrejOrsula/blr",
+                    "RELEASE_TAG",
+                    "RELEASE_SHA",
                     "RELEASE_TARGET",
-                    "refs/tags/v",
-                    "main|dev",
+                    "refs/heads/main|refs/heads/dev",
+                    "refs/tags/",
+                    "git show-ref",
                 ),
+            )
+        elif "release" in triggers:
+            self.error(
+                path,
+                None,
+                "release credential workflows are forbidden; use workflow_dispatch",
             )
         elif "push" in triggers:
             if triggers - {"push", "workflow_dispatch"}:

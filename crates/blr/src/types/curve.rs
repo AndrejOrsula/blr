@@ -3,10 +3,13 @@
 //! Thin extension traits for the multi-step operations (create a data-block, build splines, make a
 //! scene object); scalar properties come from the generated `CurveMethods`/`TextCurveMethods`
 //! traits, so bring those into scope (e.g. via the prelude) to set `bevel_depth`, `body`, etc.
-use crate::{error::BlError, result::Result, runtime::SessionAccess, utils::transaction};
-use blr_sys::bpy::types::Object;
-use blr_sys::{PyObjectBase, PyTypeMarker};
-use pyo3::{intern, prelude::*, types::PyDict};
+use crate::{
+    error::BlError, result::Result, runtime::SessionAccess,
+    types::objects::creation::register_datablock_rollback, utils::transaction,
+};
+use blr_sys::bpy::types::{Object, ViewLayerMethods};
+use blr_sys::PyObjectBase;
+use pyo3::{intern, prelude::*};
 
 // Re-exported so callers can name the types via `blr::Curve` etc.; the `pub use` also brings them
 // into scope for the `impl` targets below.
@@ -40,28 +43,29 @@ fn object_from_data<'py>(
         .getattr(intern!(py, "scene"))?
         .getattr(intern!(py, "collection"))?
         .getattr(intern!(py, "objects"))?;
+    let view_layer = crate::bpy::context::view_layer(py)?.ok_or_else(|| {
+        BlError::ValueError(
+            "Blender context has no view layer to synchronize a new curve object".to_owned(),
+        )
+    })?;
     transaction::run("create linked curve object", |runner| {
-        let object: Object = runner.non_restorable_step(|| {
+        let raw_object = runner.non_restorable_step(|| {
             let result = objects.call_method1(intern!(py, "new"), (name, data));
             let result = crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
-            Ok(result.extract()?)
+            Ok(result)
         })?;
-        let rollback_object = object.clone_ref(py);
-        runner.register_rollback(move || {
-            let kwargs = PyDict::new(py);
-            kwargs.set_item(intern!(py, "do_unlink"), true)?;
-            let result = objects.call_method(
-                intern!(py, "remove"),
-                (rollback_object.bind(py),),
-                Some(&kwargs),
-            );
-            crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
-            Ok(())
-        });
+        // Register the exact raw ID before any fallible identity proof or generated-wrapper
+        // extraction. Those failures must still attempt cleanup of this constructor's object.
+        register_datablock_rollback(runner, py, &objects, &raw_object)?;
+        let object: Object = runner.non_restorable_step(|| Ok(raw_object.extract()?))?;
         runner.non_restorable_step(|| {
             let result = scene_objects.call_method1(intern!(py, "link"), (object.bind(py),));
             crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
             Ok(())
+        })?;
+        runner.irreversible_step(|| {
+            let result = view_layer.update(py).map_err(Into::into);
+            crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)
         })?;
         Ok(object)
     })
@@ -459,17 +463,21 @@ pub trait CurveExt: Sized {
 impl CurveExt for Curve {
     fn new(access: SessionAccess<'_, '_>, name: &str) -> Result<Curve> {
         let py = access.raw_python();
+        let curves = py
+            .import(intern!(py, "bpy"))?
+            .getattr(intern!(py, "data"))?
+            .getattr(intern!(py, "curves"))?;
         transaction::run("create curve datablock", |runner| {
-            runner.non_restorable_step(|| {
-                let result = py
-                    .import(intern!(py, "bpy"))?
-                    .getattr(intern!(py, "data"))?
-                    .getattr(intern!(py, "curves"))?
-                    .call_method1(intern!(py, "new"), (name, "CURVE"));
+            let raw_curve = runner.non_restorable_step(|| {
+                let result = curves.call_method1(intern!(py, "new"), (name, "CURVE"));
                 let result =
                     crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
-                Ok(result.extract()?)
-            })
+                Ok(result)
+            })?;
+            // Keep the exact raw returned ID as the rollback witness before identity proof or
+            // generated-wrapper extraction can fail.
+            register_datablock_rollback(runner, py, &curves, &raw_curve)?;
+            runner.non_restorable_step(|| Ok(raw_curve.extract()?))
         })
     }
 
@@ -564,17 +572,19 @@ pub trait TextCurveExt: Sized {
 impl TextCurveExt for TextCurve {
     fn new(access: SessionAccess<'_, '_>, name: &str) -> Result<TextCurve> {
         let py = access.raw_python();
+        let curves = py
+            .import(intern!(py, "bpy"))?
+            .getattr(intern!(py, "data"))?
+            .getattr(intern!(py, "curves"))?;
         transaction::run("create text datablock", |runner| {
-            runner.non_restorable_step(|| {
-                let result = py
-                    .import(intern!(py, "bpy"))?
-                    .getattr(intern!(py, "data"))?
-                    .getattr(intern!(py, "curves"))?
-                    .call_method1(intern!(py, "new"), (name, "FONT"));
+            let raw_curve = runner.non_restorable_step(|| {
+                let result = curves.call_method1(intern!(py, "new"), (name, "FONT"));
                 let result =
                     crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
-                Ok(result.extract()?)
-            })
+                Ok(result)
+            })?;
+            register_datablock_rollback(runner, py, &curves, &raw_curve)?;
+            runner.non_restorable_step(|| Ok(raw_curve.extract()?))
         })
     }
 

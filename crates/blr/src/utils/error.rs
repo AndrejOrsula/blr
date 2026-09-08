@@ -1,5 +1,5 @@
 //! Error type for `blr` operations.
-use crate::runtime::OperatorExecutionError;
+use crate::runtime::{OperatorExecutionError, OperatorExecutionPhase};
 use std::thread::ThreadId;
 use thiserror::Error;
 
@@ -88,20 +88,59 @@ pub enum BlError {
     ValueError(String),
 }
 
+/// Converts an operator failure while retaining whether the production adapter had reached the
+/// invocation boundary.
+///
+/// The phase marker is private to the runtime. An unmarked adapter error is produced by a custom
+/// [`crate::runtime::OperatorExecutor`], whose point of failure is unknown; it is therefore
+/// conservatively reported as a partial mutation. The original [`BlError`] or [`pyo3::PyErr`]
+/// remains the nested source instead of being flattened into a string.
+pub(crate) fn operator_execution_error(
+    operation: &'static str,
+    error: OperatorExecutionError,
+) -> BlError {
+    match error {
+        OperatorExecutionError::Adapter(error) => {
+            let (phase, error) = OperatorExecutionError::adapter_parts(error);
+            let error = adapter_error(error);
+            match phase {
+                OperatorExecutionPhase::Preflight => error,
+                OperatorExecutionPhase::Dispatched | OperatorExecutionPhase::Unknown => {
+                    partial_operator_error(operation, error)
+                }
+            }
+        }
+        OperatorExecutionError::Outcome(error) => {
+            partial_operator_error(operation, BlError::ValueError(error.to_string()))
+        }
+    }
+}
+
+fn adapter_error(error: Box<dyn std::error::Error + 'static>) -> BlError {
+    match error.downcast::<BlError>() {
+        Ok(error) => *error,
+        Err(error) => match error.downcast::<pyo3::PyErr>() {
+            Ok(error) => BlError::PyError(*error),
+            Err(error) => BlError::DependencyError(format!("Operator adapter failed: {error}")),
+        },
+    }
+}
+
+fn partial_operator_error(operation: &'static str, source: BlError) -> BlError {
+    if matches!(&source, BlError::PartialMutation { .. }) {
+        source
+    } else {
+        BlError::PartialMutation {
+            operation,
+            completed_steps: 0,
+            source: Box::new(source),
+        }
+    }
+}
+
 impl From<OperatorExecutionError> for BlError {
     fn from(error: OperatorExecutionError) -> Self {
-        match error {
-            OperatorExecutionError::Adapter(error) => match error.downcast::<BlError>() {
-                Ok(error) => *error,
-                Err(error) => match error.downcast::<pyo3::PyErr>() {
-                    Ok(error) => Self::PyError(*error),
-                    Err(error) => {
-                        Self::DependencyError(format!("Operator adapter failed: {error}"))
-                    }
-                },
-            },
-            OperatorExecutionError::Outcome(error) => Self::ValueError(error.to_string()),
-        }
+        operator_execution_error("Blender operator", error)
     }
 }
 

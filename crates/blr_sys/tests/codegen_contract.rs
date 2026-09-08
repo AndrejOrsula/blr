@@ -419,6 +419,46 @@ fn provider_accepts_synthetic_schema_only_with_explicit_argument() {
 }
 
 #[test]
+fn provider_rejects_enum_names_outside_the_pinned_ascii_mirror() {
+    let rna = r#"{"blender_version":[5,2,0],"blender_version_string":"5.2.0 LTS","counts":{"types":1,"operators":0,"functions":0,"functions_on_types":0,"function_args_total":0,"operator_args_total":0,"properties_total":1,"enum_properties":1,"typed_pointer_props":0,"max_inheritance_depth":0},"types":{"Camera":{"module":"bpy.types","base":null,"bases":[],"nested":null,"n_functions":0,"functions":[],"properties":[{"identifier":"test_enum","type":"enum","subtype":"","is_array":false,"array_length":0,"array_dimensions":[],"is_readonly":false,"is_required":false,"is_never_none":false,"is_argument_optional":false,"default_str":"","fixed_type":null,"collection_srna":null,"is_enum_flag":false,"enum_items":[["café","café","",0,0]]}] }},"operators":{}}"#;
+    let (success, contents) = run_provider_fixture("provider_unicode_enum", rna);
+    assert!(
+        !success,
+        "provider silently accepted an unsupported Unicode enum name"
+    );
+    assert_eq!(contents, b"sentinel", "failed provider replaced the old IR");
+}
+
+#[cfg(unix)]
+#[test]
+fn provider_reserved_output_preserves_the_reserved_inode() {
+    let temp = provenance::SecureTempDir::new("provider_reserved_output");
+    let input = temp.create_file("rna.json");
+    fs::write(input.path(), minimal_valid_rna()).expect("write reserved RNA input");
+    let output = temp.create_file("schema_ir.json");
+    let provider = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tools/build_schema_ir.py");
+    let result = Command::new(python_bin())
+        .arg(provider)
+        .arg("--allow-absent-used-types")
+        .arg("--reserved-output")
+        .arg(input.path())
+        .arg(output.path())
+        .output()
+        .expect("spawn provider with a reserved IR output");
+    assert!(
+        result.status.success(),
+        "provider failed in reserved-output mode:\n{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    output.assert_path_identity();
+    assert_ne!(
+        fs::read(output.path()).expect("read reserved IR output"),
+        Vec::<u8>::new(),
+        "provider emitted no reserved IR bytes"
+    );
+}
+
+#[test]
 fn provider_ignores_ambient_synthetic_escape() {
     let (success, contents) =
         run_provider_fixture_without_escape("provider_ambient_escape", &minimal_valid_rna());
@@ -772,6 +812,206 @@ fn secure_temp_descriptor_rejects_path_replacement() {
     assert!(
         result.is_err(),
         "secure temp descriptor accepted a replaced path"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn atomic_output_preserves_destination_when_child_fails() {
+    let fixture = fixture_dir("atomic_output_failure");
+    let target = fixture.join("artifact.rs");
+    fs::write(&target, b"old").expect("write original artifact");
+    let output = provenance::AtomicOutput::new(&target);
+    let staging = output.path().to_owned();
+
+    let child = Command::new(python_bin())
+        .arg("-c")
+        .arg(
+            r#"import os, sys
+with open(sys.argv[1], 'wb') as stream:
+    stream.write(b'partial')
+    stream.flush()
+    os.fsync(stream.fileno())
+os._exit(17)
+"#,
+        )
+        .arg(&staging)
+        .status()
+        .expect("spawn interrupted atomic-output child");
+    assert!(!child.success(), "failing child unexpectedly succeeded");
+    drop(output);
+
+    assert_eq!(fs::read(&target).expect("read preserved artifact"), b"old");
+    assert!(
+        !staging.exists(),
+        "failed atomic publication left its staging path behind"
+    );
+    let _ = fs::remove_dir_all(&fixture);
+}
+
+#[cfg(unix)]
+#[test]
+fn atomic_output_flushes_and_replaces_in_the_same_directory() {
+    let fixture = fixture_dir("atomic_output_success");
+    let target = fixture.join("artifact.rs");
+    fs::write(&target, b"old").expect("write original artifact");
+    let mut output = provenance::AtomicOutput::new(&target);
+    let staging = output.path().to_owned();
+    assert_eq!(
+        staging.parent(),
+        target.parent(),
+        "atomic staging escaped the destination directory"
+    );
+    let source = fixture.join("source.rs");
+    fs::write(&source, b"new").expect("write completed source artifact");
+    output
+        .stage_from(&source)
+        .expect("copy completed source artifact into staging");
+    output.publish().expect("publish staged artifact");
+
+    assert_eq!(fs::read(&target).expect("read published artifact"), b"new");
+    assert!(
+        !staging.exists(),
+        "published atomic output retained its staging path"
+    );
+    let _ = fs::remove_dir_all(&fixture);
+}
+
+#[cfg(unix)]
+#[test]
+fn atomic_output_drop_cleans_staging_after_mode_preservation() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fixture = fixture_dir("atomic_output_mode_cleanup");
+    let target = fixture.join("artifact.rs");
+    fs::write(&target, b"old").expect("write original artifact");
+    let output = provenance::AtomicOutput::new(&target);
+    let staging = output.path().to_owned();
+    fs::set_permissions(&staging, fs::Permissions::from_mode(0o644))
+        .expect("set staged mode to the destination mode");
+    drop(output);
+
+    assert!(
+        !staging.exists(),
+        "mode-preserved staging file was not cleaned after publication setup failed"
+    );
+    assert_eq!(fs::read(&target).expect("read preserved artifact"), b"old");
+    let _ = fs::remove_dir_all(&fixture);
+}
+
+#[cfg(unix)]
+#[test]
+fn python_atomic_helpers_preserve_and_report_durable_outputs() {
+    let fixture = fixture_dir("python_atomic_helpers");
+    let provider = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tools/build_schema_ir.py");
+    let dumper = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tools/dump_rna.py");
+    let provider_output = fixture.join("provider.json");
+    let dumper_output = fixture.join("dumper.json");
+
+    // Load the exact helper definitions from each production script. This keeps the
+    // fixture independent of Blender while still exercising the source implementation,
+    // including its private capability checks and cleanup path.
+    let script = r#"
+import ast, json, os, pathlib, stat, sys, tempfile
+
+def load_atomic(source_path):
+    tree = ast.parse(pathlib.Path(source_path).read_text(encoding="utf-8"), source_path)
+    names = {"_secure_open_flags", "_output_directory", "_open_sync_directory", "_sync_directory", "atomic_write_json"}
+    body = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names]
+    namespace = {"__builtins__": __builtins__, "json": json, "os": os, "stat": stat, "tempfile": tempfile}
+    exec(compile(ast.Module(body=body, type_ignores=[]), source_path, "exec"), namespace)
+    return namespace
+
+def assert_no_staging(path):
+    leaked = [item for item in path.parent.iterdir() if item.name.startswith("." + path.name + "-")]
+    assert not leaked, "staging files survived: %r" % leaked
+
+def check_helper(namespace, path):
+    path.write_bytes(b"old")
+    try:
+        namespace["atomic_write_json"](path, {"partial": ["prefix", object()]})
+    except TypeError:
+        pass
+    else:
+        raise AssertionError("partial serialization unexpectedly succeeded")
+    assert path.read_bytes() == b"old", "serialization failure replaced the destination"
+    assert_no_staging(path)
+
+    path.write_bytes(b"old")
+    real_fsync = namespace["os"].fsync
+    calls = [0]
+    def fail_file_sync(fd):
+        calls[0] += 1
+        if calls[0] == 1:
+            raise OSError("injected file fsync failure")
+        return real_fsync(fd)
+    namespace["os"].fsync = fail_file_sync
+    try:
+        try:
+            namespace["atomic_write_json"](path, {"blocked": [1]})
+        except OSError as error:
+            assert "injected file fsync failure" in str(error)
+        else:
+            raise AssertionError("file fsync failure was swallowed")
+    finally:
+        namespace["os"].fsync = real_fsync
+    assert path.read_bytes() == b"old", "file fsync failure replaced the destination"
+    assert_no_staging(path)
+
+    path.write_bytes(b"old")
+    real_fsync = namespace["os"].fsync
+    calls = [0]
+    def fail_directory_sync(fd):
+        calls[0] += 1
+        if calls[0] == 2:
+            raise OSError("injected directory fsync failure")
+        return real_fsync(fd)
+    namespace["os"].fsync = fail_directory_sync
+    try:
+        try:
+            namespace["atomic_write_json"](path, {"new": [1]})
+        except OSError as error:
+            assert "injected directory fsync failure" in str(error)
+        else:
+            raise AssertionError("directory fsync failure was swallowed")
+    finally:
+        namespace["os"].fsync = real_fsync
+    assert json.loads(path.read_text(encoding="utf-8")) == {"new": [1]}, "post-rename bytes lost"
+    assert_no_staging(path)
+
+    for capability in ("O_NOFOLLOW", "O_DIRECTORY"):
+        path.write_bytes(b"old")
+        original = getattr(namespace["os"], capability)
+        setattr(namespace["os"], capability, 0)
+        try:
+            try:
+                namespace["atomic_write_json"](path, {"blocked": True})
+            except RuntimeError as error:
+                assert "unsupported" in str(error)
+            else:
+                raise AssertionError("missing %s capability was accepted" % capability)
+        finally:
+            setattr(namespace["os"], capability, original)
+        assert path.read_bytes() == b"old", "capability failure replaced the destination"
+        assert_no_staging(path)
+
+check_helper(load_atomic(sys.argv[1]), pathlib.Path(sys.argv[3]))
+check_helper(load_atomic(sys.argv[2]), pathlib.Path(sys.argv[4]))
+"#;
+    let result = Command::new(python_bin())
+        .arg("-c")
+        .arg(script)
+        .arg(&provider)
+        .arg(&dumper)
+        .arg(&provider_output)
+        .arg(&dumper_output)
+        .output()
+        .expect("spawn source-loaded Python atomic durability fixture");
+    let _ = fs::remove_dir_all(&fixture);
+    assert!(
+        result.status.success(),
+        "Python atomic durability fixture failed:\n{}",
+        String::from_utf8_lossy(&result.stderr)
     );
 }
 

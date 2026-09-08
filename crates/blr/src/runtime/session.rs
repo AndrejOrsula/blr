@@ -179,12 +179,24 @@ impl ProcessRuntime {
 
     fn invalidate_document_locked(lifecycle: &mut LifecycleState) {
         lifecycle.document = DocumentState::Invalidated;
-        clear_document_caches_safely();
     }
 
     fn invalidate_document(&self) {
+        {
+            let mut lifecycle = lock(&self.lifecycle);
+            Self::invalidate_document_locked(&mut lifecycle);
+        }
+        if self.clear_document_caches_safely() {
+            self.terminally_invalidate();
+        }
+    }
+
+    fn terminally_invalidate(&self) -> bool {
         let mut lifecycle = lock(&self.lifecycle);
-        Self::invalidate_document_locked(&mut lifecycle);
+        let was_valid = lifecycle.state != SessionState::Invalidated;
+        lifecycle.state = SessionState::Invalidated;
+        lifecycle.document = DocumentState::Invalidated;
+        was_valid
     }
 
     /// Permanently invalidates both the process and its current document as one transition.
@@ -192,13 +204,8 @@ impl ProcessRuntime {
     /// This method is also used by native callbacks, so diagnostics and cache cleanup are
     /// contained against panics. A callback must never unwind through the Python FFI boundary.
     fn invalidate(&self) {
-        let was_valid = {
-            let mut lifecycle = lock(&self.lifecycle);
-            let was_valid = lifecycle.state != SessionState::Invalidated;
-            lifecycle.state = SessionState::Invalidated;
-            Self::invalidate_document_locked(&mut lifecycle);
-            was_valid
-        };
+        let was_valid = self.terminally_invalidate();
+        self.clear_document_caches_safely();
 
         if was_valid {
             let _ = std::panic::catch_unwind(AssertUnwindSafe(|| {
@@ -237,15 +244,26 @@ impl ProcessRuntime {
             return;
         }
 
-        let mut lifecycle = lock(&self.lifecycle);
-        if lifecycle.state == SessionState::Active
-            && matches!(
-                lifecycle.document,
-                DocumentState::Ready { .. } | DocumentState::Invalidated
-            )
-        {
-            lifecycle.document = DocumentState::Transitioning(TransitionOrigin::External);
-            clear_document_caches_safely();
+        let should_clear = {
+            let mut lifecycle = lock(&self.lifecycle);
+            if lifecycle.state == SessionState::Active
+                && matches!(
+                    lifecycle.document,
+                    DocumentState::Ready { .. } | DocumentState::Invalidated
+                )
+            {
+                lifecycle.document = DocumentState::Transitioning(TransitionOrigin::External);
+                true
+            } else {
+                false
+            }
+        };
+        if should_clear && self.clear_document_caches_safely() {
+            // Blender may have changed native context state before the persistent callback ran.
+            // An external load therefore cannot certify a fresh safe runtime while an override was
+            // live; keep the process terminally invalidated instead of allowing a later load_post
+            // to make the raw document look safe again.
+            self.terminally_invalidate();
         }
     }
 
@@ -254,22 +272,31 @@ impl ProcessRuntime {
             return;
         }
 
-        let mut lifecycle = lock(&self.lifecycle);
-        if lifecycle.state != SessionState::Active {
-            return;
-        }
-        let ownership = match lifecycle.document {
-            DocumentState::Transitioning(TransitionOrigin::Project) => ReadyOwnership::Project,
-            DocumentState::Transitioning(TransitionOrigin::External) => ReadyOwnership::External,
-            DocumentState::Ready { .. } | DocumentState::Invalidated => return,
+        let needs_cache_clear = {
+            let mut lifecycle = lock(&self.lifecycle);
+            if lifecycle.state != SessionState::Active {
+                return;
+            }
+            let ownership = match lifecycle.document {
+                DocumentState::Transitioning(TransitionOrigin::Project) => ReadyOwnership::Project,
+                DocumentState::Transitioning(TransitionOrigin::External) => {
+                    ReadyOwnership::External
+                }
+                DocumentState::Ready { .. } | DocumentState::Invalidated => return,
+            };
+            match Self::allocate_epoch(&mut lifecycle) {
+                Ok(epoch) => {
+                    lifecycle.document = DocumentState::Ready { epoch, ownership };
+                    false
+                }
+                Err(_) => {
+                    Self::invalidate_document_locked(&mut lifecycle);
+                    true
+                }
+            }
         };
-        match Self::allocate_epoch(&mut lifecycle) {
-            Ok(epoch) => {
-                lifecycle.document = DocumentState::Ready { epoch, ownership };
-            }
-            Err(_) => {
-                Self::invalidate_document_locked(&mut lifecycle);
-            }
+        if needs_cache_clear && self.clear_document_caches_safely() {
+            self.terminally_invalidate();
         }
     }
 
@@ -280,6 +307,12 @@ impl ProcessRuntime {
     }
 
     fn begin_project_transition(&self) -> BlResult<()> {
+        if crate::types::temp_override::has_active_overrides() {
+            return Err(BlError::ValueError(
+                "document transitions require all temporary context overrides to be closed"
+                    .to_owned(),
+            ));
+        }
         let mut lifecycle = lock(&self.lifecycle);
         if lifecycle.state != SessionState::Active {
             return Err(invalidated_runtime());
@@ -288,32 +321,43 @@ impl ProcessRuntime {
             return Err(stale_document(0, None));
         }
         lifecycle.document = DocumentState::Transitioning(TransitionOrigin::Project);
-        clear_document_caches_safely();
+        drop(lifecycle);
+        self.clear_document_caches_safely();
         Ok(())
     }
 
     fn finish_project_transition(&self, success: bool) -> BlResult<()> {
-        let mut lifecycle = lock(&self.lifecycle);
-        if lifecycle.state != SessionState::Active {
-            return Err(invalidated_runtime());
-        }
-        if !success {
-            Self::invalidate_document_locked(&mut lifecycle);
-            return Ok(());
-        }
-        if matches!(
-            lifecycle.document,
-            DocumentState::Ready {
-                ownership: ReadyOwnership::Project,
-                ..
+        let missing_load_post = {
+            let mut lifecycle = lock(&self.lifecycle);
+            if lifecycle.state != SessionState::Active {
+                return Err(invalidated_runtime());
             }
-        ) {
-            return Ok(());
+            if !success {
+                Self::invalidate_document_locked(&mut lifecycle);
+                false
+            } else if matches!(
+                lifecycle.document,
+                DocumentState::Ready {
+                    ownership: ReadyOwnership::Project,
+                    ..
+                }
+            ) {
+                return Ok(());
+            } else {
+                Self::invalidate_document_locked(&mut lifecycle);
+                true
+            }
+        };
+        if self.clear_document_caches_safely() {
+            self.terminally_invalidate();
         }
-        Self::invalidate_document_locked(&mut lifecycle);
-        Err(BlError::DependencyError(
-            "Blender document load completed without invoking load_post".to_owned(),
-        ))
+        if missing_load_post {
+            Err(BlError::DependencyError(
+                "Blender document load completed without invoking load_post".to_owned(),
+            ))
+        } else {
+            Ok(())
+        }
     }
 
     fn claim_document(&self, expected: DocumentState) -> BlResult<u64> {
@@ -347,19 +391,33 @@ impl ProcessRuntime {
             DocumentState::Transitioning(_) => Err(stale_document(0, None)),
         }
     }
+
+    fn clear_document_caches_safely(&self) -> bool {
+        // Poison before releasing any Python context managers. Their destructors can execute
+        // arbitrary Python and reenter safe APIs while the registry borrow is released.
+        let mut had_overrides = crate::types::temp_override::has_active_overrides();
+        if had_overrides {
+            self.terminally_invalidate();
+        }
+        let _ = std::panic::catch_unwind(AssertUnwindSafe(|| {
+            had_overrides |= clear_document_caches();
+        }));
+        if had_overrides {
+            self.terminally_invalidate();
+        }
+        had_overrides
+    }
 }
 
 // Document-owned caches clear at the runtime boundary before Blender replaces its data. Keep the
 // hook narrow: feature modules own their registries, while the process runtime owns transition
 // ordering.
-fn clear_document_caches() {
+fn clear_document_caches() -> bool {
+    let had_overrides = crate::types::temp_override::invalidate_all();
     crate::types::objects::object::clear_mode_contexts();
     crate::types::nodes::clear_document_cache();
     crate::types::objects::physics::clear_document_cache();
-}
-
-fn clear_document_caches_safely() {
-    let _ = std::panic::catch_unwind(AssertUnwindSafe(clear_document_caches));
+    had_overrides
 }
 
 /// Reads the process-wide current document epoch without touching Python.
@@ -1384,6 +1442,27 @@ impl<'session, 'py> SessionAccess<'session, 'py> {
     #[must_use]
     pub fn owner_thread(&self) -> ThreadId {
         self.session.owner_thread()
+    }
+
+    /// Captures the current document epoch for a temporary context override.
+    pub(crate) fn temp_override_epoch(self) -> BlResult<u64> {
+        self.session.runtime.current_document_epoch()
+    }
+
+    /// Returns a no-Python poison operation for uncertain temporary-context cleanup.
+    ///
+    /// A context manager can have changed Blender state before a failing `__exit__` reports its
+    /// error. The runtime is therefore terminally invalidated; document reattachment cannot prove
+    /// that the native context stack was restored.
+    pub(crate) fn temp_override_poisoner(self) -> Arc<dyn Fn() + Send + Sync + 'static> {
+        let process = Arc::clone(&self.session.runtime.process);
+        Arc::new(move || process.invalidate())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn temp_override_invalidation_probe(self) -> Arc<dyn Fn() -> bool + Send + Sync> {
+        let process = Arc::clone(&self.session.runtime.process);
+        Arc::new(move || process.state() == SessionState::Invalidated)
     }
 }
 

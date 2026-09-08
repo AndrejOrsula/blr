@@ -85,7 +85,10 @@ pub fn unregister_tool(py: Python, tool_cls: &Bound<'_, PyAny>) -> Result<()> {
     Ok(())
 }
 
-/// `bpy.utils.blend_paths()` — returns absolute paths to all blend files in the current search path.
+/// `bpy.utils.blend_paths()` — returns paths to external files referenced by the loaded `.blend` file.
+///
+/// Returned paths may be relative (for example, Blender's `//` paths); they are not guaranteed to
+/// be absolute.
 pub fn blend_paths(py: Python) -> Result<Vec<PathBuf>> {
     Ok(utils(py)?
         .call_method0(intern!(py, "blend_paths"))?
@@ -175,11 +178,14 @@ pub fn refresh_script_paths(py: Python) -> Result<()> {
     Ok(())
 }
 
-/// `bpy.utils.execfile(filepath, mod)` — executes a Python source file in the context of `mod`.
+/// `bpy.utils.execfile(filepath, *, mod)` — executes a Python source file in the context of `mod`.
 pub fn execfile<'py>(
     py: Python<'py>,
     filepath: &Path,
     r#mod: &Bound<'py, PyAny>,
 ) -> Result<Bound<'py, PyAny>> {
-    Ok(utils(py)?.call_method1(intern!(py, "execfile"), (filepath, r#mod))?)
+    let filepath = crate::bpy::filepath_arg(filepath)?;
+    let kwargs = PyDict::new(py);
+    kwargs.set_item(intern!(py, "mod"), r#mod)?;
+    Ok(utils(py)?.call_method(intern!(py, "execfile"), (filepath,), Some(&kwargs))?)
 }

@@ -96,7 +96,7 @@ const CONTRACT: &[ContractRow] = &[
         "warn",
         "bpy operator failed",
         &["error"],
-        1,
+        2,
     ),
     row(
         "bpy/mod.rs",

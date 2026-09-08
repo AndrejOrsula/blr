@@ -4,7 +4,7 @@ Generated raw [PyO3](https://pyo3.rs) bindings for Blender's Python API (`bpy`),
 from a pinned Blender RNA schema via
 [`pyo3_bindgen`](https://github.com/AndrejOrsula/pyo3_bindgen).
 
-Most users want the higher-level [`blr`](https://crates.io/crates/blr) crate, which wraps
+Most users want the higher-level [`blr`](https://github.com/AndrejOrsula/blr) crate, which wraps
 these bindings in an idiomatic, hand-written layer. Depend on `blr_sys` directly only when
 you need the raw generated surface.
 
@@ -28,13 +28,14 @@ The committed artifact is verified against the pinned schema and the pinned gene
 by an opt-in, fail-closed drift check (`BLR_CHECK_GENERATED`). Because that check is opt-in, a
 normal host test alone does not prove freshness.
 
-## Published package boundary
+## Package boundary
 
-The published archive contains the committed generated binding and runtime-facing compile tests.
+Registry publication is disabled under the private-only distribution policy. The verified
+package archive contains the committed generated binding and runtime-facing compile tests.
 The repository-only RNA schema, provider tools, generator example, and provenance-backed drift
 target are excluded: regeneration and drift verification require the repository checkout and its
 pinned generator. The release package gate extracts both crates and runs locked builds, tests, and
-docs in each advertised feature mode before publication.
+docs in each advertised feature mode before any distribution.
 
 ## License
 

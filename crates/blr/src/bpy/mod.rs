@@ -103,21 +103,29 @@ pub(crate) fn ops_call_neutral<'py>(
         keyword_count = kwargs.len(),
     );
     let _entered = span.enter();
-    tracing::debug!("dispatching bpy operator");
 
-    let result = (|| -> PyResult<Bound<'py, PyAny>> {
-        let function = py
-            .import(intern!(py, "bpy"))?
-            .getattr(intern!(py, "ops"))?
-            .getattr(module)?
-            .getattr(op)?;
-        function.call((), Some(kwargs))
-    })();
+    // Resolve before announcing dispatch. Attribute lookup does not enter the operator body, so
+    // its failures are safe to return as ordinary preflight errors.
+    let function = match resolve_operator(py, module, op) {
+        Ok(function) => function,
+        Err(error) => {
+            tracing::warn!(error = %error, "bpy operator failed");
+            return Err(error);
+        }
+    };
+
+    tracing::debug!("dispatching bpy operator");
+    // A resolved call is about to cross the invocation boundary. Invalidate evaluated-mesh
+    // reservations before entering Python so reentrant operator callbacks cannot observe handles
+    // whose dependency-graph stability is no longer guaranteed. This also covers calls that
+    // raise before returning a status.
+    crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
+    let result = function.call((), Some(kwargs));
     let result = match result {
         Ok(result) => result,
         Err(error) => {
             tracing::warn!(error = %error, "bpy operator failed");
-            return Err(OperatorExecutionError::Adapter(Box::new(error)));
+            return Err(OperatorExecutionError::dispatched_adapter(error));
         }
     };
 
@@ -141,6 +149,21 @@ pub(crate) fn ops_call_neutral<'py>(
 
     tracing::debug!(statuses = ?outcome.statuses(), "bpy operator completed");
     Ok(outcome)
+}
+
+fn resolve_operator<'py>(
+    py: Python<'py>,
+    module: &str,
+    op: &str,
+) -> OperatorResult<Bound<'py, PyAny>> {
+    py.import(intern!(py, "bpy"))
+        .map_err(OperatorExecutionError::preflight_adapter)?
+        .getattr(intern!(py, "ops"))
+        .map_err(OperatorExecutionError::preflight_adapter)?
+        .getattr(module)
+        .map_err(OperatorExecutionError::preflight_adapter)?
+        .getattr(op)
+        .map_err(OperatorExecutionError::preflight_adapter)
 }
 
 fn parse_operator_outcome(
@@ -168,7 +191,18 @@ fn parse_operator_outcome(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::ffi::CString;
+    use std::{ffi::CString, process::Command};
+
+    fn run_child(test_name: &str, variable: &str) {
+        let status = Command::new(std::env::current_exe().expect("test binary path"))
+            .arg(test_name)
+            .arg("--exact")
+            .arg("--nocapture")
+            .env(variable, "1")
+            .status()
+            .expect("child test process should start");
+        assert!(status.success(), "child test process failed: {status}");
+    }
 
     #[test]
     fn ops_call_enforces_fake_bpy_status_sets() {
@@ -226,6 +260,148 @@ fake_bpy.ops.test.malformed = lambda **kwargs: []\n",
         assert!(malformed
             .expect_err("a non-set return must be rejected")
             .contains("expected a Python set"));
+    }
+
+    #[test]
+    fn ops_call_distinguishes_preflight_from_invoked_failures() {
+        const CHILD: &str = "BLR_BPY_OPERATOR_PHASE_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            run_child(
+                "bpy::tests::ops_call_distinguishes_preflight_from_invoked_failures",
+                CHILD,
+            );
+            return;
+        }
+
+        use crate::utils::test_tracing::python_test_lock;
+
+        let _python = python_test_lock();
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            let sys = py.import("sys")?;
+            let modules_object = sys.getattr("modules")?;
+            let modules = modules_object
+                .cast::<pyo3::types::PyDict>()
+                .map_err(|_| BlError::TypeError("sys.modules was not a dict".to_owned()))?;
+            let previous = modules.get_item("bpy")?;
+            let globals = pyo3::types::PyDict::new(py);
+            let code = CString::new(concat!(
+                "import types\n",
+                "fake_bpy = types.SimpleNamespace()\n",
+                "fake_bpy.ops = types.SimpleNamespace()\n",
+                "fake_bpy.ops.test = types.SimpleNamespace()\n",
+                "calls = {'raises': 0, 'malformed': 0, 'cancelled': 0}\n",
+                "def raises(**kwargs):\n",
+                "    calls['raises'] += 1\n",
+                "    raise RuntimeError('dispatch failure')\n",
+                "fake_bpy.ops.test.raises = raises\n",
+                "def malformed(**kwargs):\n",
+                "    calls['malformed'] += 1\n",
+                "    return []\n",
+                "fake_bpy.ops.test.malformed = malformed\n",
+                "def cancelled(**kwargs):\n",
+                "    calls['cancelled'] += 1\n",
+                "    return {'CANCELLED'}\n",
+                "fake_bpy.ops.test.cancelled = cancelled\n",
+            ))
+            .expect("test Python source has no interior NUL");
+            py.run(code.as_c_str(), Some(&globals), None)?;
+            let fake_bpy = globals
+                .get_item("fake_bpy")?
+                .ok_or_else(|| BlError::ValueError("fake bpy module was not created".to_owned()))?;
+            modules.set_item("bpy", fake_bpy)?;
+            let kwargs = PyDict::new(py);
+            let reservation =
+                crate::types::objects::mesh_geometry::EvaluatedMeshReservation::reserve(
+                    0x5107_0000_0000_0001,
+                    0x5107_0001,
+                    0x5107_0002,
+                )?;
+
+            // Missing operator lookup is proven preflight and cannot be a partial mutation.
+            let lookup = ops_call(py, "test", "missing", &kwargs)
+                .expect_err("missing operator must fail before dispatch");
+            assert!(matches!(lookup, BlError::PyError(_)));
+            let still_reserved =
+                crate::types::objects::mesh_geometry::EvaluatedMeshReservation::reserve(
+                    0x5107_0000_0000_0001,
+                    0x5107_0001,
+                    0x5107_0002,
+                );
+            assert!(matches!(
+                still_reserved,
+                Err(BlError::ValueError(message))
+                    if message.contains("outstanding mesh temporary")
+            ));
+
+            let calls = globals
+                .get_item("calls")?
+                .ok_or_else(|| BlError::ValueError("fake call stats were not created".to_owned()))?;
+            // Once invocation is attempted, both an exception and an unparseable status are
+            // uncertain and remain partial, with the native Python error preserved as a source.
+            let dispatch = ops_call(py, "test", "raises", &kwargs)
+                .expect_err("dispatch exception must fail");
+            assert!(matches!(
+                dispatch,
+                BlError::PartialMutation {
+                    operation: "Blender operator",
+                    completed_steps: 0,
+                    source,
+                } if matches!(*source, BlError::PyError(_))
+            ));
+            let poisoned =
+                crate::types::objects::mesh_geometry::EvaluatedMeshReservation::reserve(
+                    0x5107_0000_0000_0001,
+                    0x5107_0001,
+                    0x5107_0002,
+                );
+            assert!(matches!(
+                poisoned,
+                Err(BlError::ValueError(message))
+                    if message.contains("slot is uncertain")
+            ));
+            let malformed = ops_call(py, "test", "malformed", &kwargs)
+                .expect_err("malformed status must fail");
+            assert!(matches!(
+                malformed,
+                BlError::PartialMutation {
+                    operation: "Blender operator",
+                    completed_steps: 0,
+                    source,
+                } if matches!(source.as_ref(), BlError::ValueError(message) if message.contains("malformed"))
+            ));
+            let cancelled = ops_call(py, "test", "cancelled", &kwargs)
+                .expect_err("cancelled status must fail");
+            assert!(matches!(
+                cancelled,
+                BlError::PartialMutation {
+                    operation: "Blender operator",
+                    completed_steps: 0,
+                    source,
+                } if matches!(source.as_ref(), BlError::ValueError(message) if message.contains("CANCELLED"))
+            ));
+
+            assert_eq!(
+                calls.get_item("raises")?.extract::<i32>()?,
+                1
+            );
+            assert_eq!(
+                calls.get_item("malformed")?.extract::<i32>()?,
+                1
+            );
+            assert_eq!(
+                calls.get_item("cancelled")?.extract::<i32>()?,
+                1
+            );
+
+            drop(reservation);
+            match previous {
+                Some(previous) => modules.set_item("bpy", previous)?,
+                None => modules.del_item("bpy")?,
+            }
+            Ok(())
+        })
+        .expect("operator phase test must initialize Python");
     }
 
     #[test]

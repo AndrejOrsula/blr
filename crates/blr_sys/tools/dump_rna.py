@@ -10,7 +10,9 @@ Run with the python that bpy was BUILT against (the bundled lib/.../python).
 """
 import json
 import os
+import stat
 import sys
+import tempfile
 import time
 
 out_path = sys.argv[1] if len(sys.argv) > 1 else "rna_dump.json"
@@ -50,16 +52,109 @@ def required_attr(obj, name, owner):
         ) from exc
 
 
-def open_json_output(path):
-    """Open an output without following a replacement symlink."""
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
-    nofollow = getattr(os, "O_NOFOLLOW", 0)
-    if nofollow:
-        fd = os.open(path, flags | nofollow, 0o600)
-        return os.fdopen(fd, "w", encoding="utf-8")
-    if os.path.islink(path):
-        raise RuntimeError("refusing to write JSON output through a symlink: %s" % path)
-    return open(path, "w", encoding="utf-8")
+def _secure_open_flags():
+    """Return the flags needed by the fail-closed file handoff policy."""
+    nofollow = getattr(os, "O_NOFOLLOW", None)
+    if nofollow in (None, 0):
+        raise RuntimeError(
+            "secure JSON I/O is unsupported on this platform: os.O_NOFOLLOW is unavailable"
+        )
+    return nofollow | getattr(os, "O_CLOEXEC", 0)
+
+
+def _output_directory(path):
+    absolute = os.path.abspath(os.fspath(path))
+    directory = os.path.dirname(absolute) or os.curdir
+    if os.path.realpath(directory) != directory:
+        raise RuntimeError(
+            "durable JSON output requires a canonical parent directory without symlink components: %s"
+            % directory
+        )
+    if not os.path.isdir(directory):
+        raise RuntimeError(
+            "durable JSON output parent is not a directory: %s" % directory
+        )
+    return absolute, directory
+
+
+def _open_sync_directory(directory):
+    nofollow = _secure_open_flags()
+    directory_flag = getattr(os, "O_DIRECTORY", None)
+    if directory_flag in (None, 0):
+        raise RuntimeError(
+            "durable JSON output is unsupported on this platform: os.O_DIRECTORY is unavailable"
+        )
+    return os.open(directory, os.O_RDONLY | directory_flag | nofollow)
+
+
+def _sync_directory(fd):
+    os.fsync(fd)
+
+
+def atomic_write_json(path, value):
+    """Serialize JSON to a same-directory 0600 file, then publish atomically.
+
+    The file is flushed and fsynced before ``os.replace``; the containing directory
+    is fsynced afterward. Existing regular destinations stay intact until the
+    replacement. Symlink destinations and symlinked parent paths are rejected.
+    This protects against interruption and accidental replacement; a same-UID
+    process that races after these checks remains outside the tooling guarantee.
+    If the post-replacement directory fsync fails, the new bytes may already be
+    installed but durable publication is unproven.
+    """
+    absolute, directory = _output_directory(path)
+    directory_fd = _open_sync_directory(directory)
+    target_mode = None
+    if os.path.lexists(absolute):
+        if os.path.islink(absolute):
+            os.close(directory_fd)
+            raise RuntimeError(
+                "refusing to replace a symlink JSON output: %s" % absolute
+            )
+        if not os.path.isfile(absolute):
+            os.close(directory_fd)
+            raise RuntimeError("JSON output is not a regular file: %s" % absolute)
+        try:
+            target_mode = stat.S_IMODE(os.stat(absolute, follow_symlinks=False).st_mode)
+        except OSError:
+            os.close(directory_fd)
+            raise
+
+    temporary = None
+    fd = None
+    try:
+        fd, temporary = tempfile.mkstemp(
+            prefix=".%s-" % os.path.basename(absolute),
+            dir=directory,
+        )
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as output:
+            fd = None
+            json.dump(value, output, indent=1)
+            output.flush()
+            if target_mode is not None:
+                os.fchmod(output.fileno(), target_mode)
+            os.fsync(output.fileno())
+
+        # A symlink appearing after the initial check is still rejected at the
+        # publication boundary. The remaining same-UID check/replace race is an
+        # explicitly documented trust boundary.
+        if os.path.lexists(absolute) and os.path.islink(absolute):
+            raise RuntimeError(
+                "refusing to replace a symlink JSON output: %s" % absolute
+            )
+        os.replace(temporary, absolute)
+        temporary = None
+        _sync_directory(directory_fd)
+    finally:
+        os.close(directory_fd)
+        if fd is not None:
+            os.close(fd)
+        if temporary is not None:
+            try:
+                os.unlink(temporary)
+            except FileNotFoundError:
+                pass
 
 
 def required_str(obj, name, owner, allow_empty=False):
@@ -273,8 +368,7 @@ result = {
     "operators": ops_out,
 }
 
-with open_json_output(out_path) as f:
-    json.dump(result, f, indent=1)
+atomic_write_json(out_path, result)
 
 c = result["counts"]
 print("=== RNA DUMP OK (%.1fs) ===" % (time.time() - t0))

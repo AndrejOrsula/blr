@@ -1099,6 +1099,8 @@ mod tests {
 
     #[test]
     fn graph_mutation_invalidates_every_evaluated_slot() {
+        // Operator phase tests also inspect this process-wide registry before dispatch.
+        let _python = crate::utils::test_tracing::python_test_lock();
         let epoch = 0x5e09_0000_0000_0003;
         let first = EvaluatedMeshReservation::reserve(epoch, 0x5e09, usize::MAX - 0x5e09_0003)
             .expect("first reservation");
@@ -1113,6 +1115,25 @@ mod tests {
         assert!(!second.is_active(), "graph mutation must poison every slot");
         drop(first);
         drop(second);
+    }
+
+    #[test]
+    fn failed_dispatch_invalidates_every_evaluated_slot_before_error_readback() {
+        let _python = crate::utils::test_tracing::python_test_lock();
+        let epoch = 0x5e09_0000_0000_0004;
+        let reservation =
+            EvaluatedMeshReservation::reserve(epoch, 0x5e0b, usize::MAX - 0x5e09_0004)
+                .expect("reservation");
+        let error = invalidate_after_dispatch::<(), _>(Err(BlError::ValueError(
+            "dispatch failed".to_owned(),
+        )))
+        .expect_err("failed dispatch must remain an error");
+        assert!(matches!(error, BlError::ValueError(message) if message == "dispatch failed"));
+        assert!(
+            !reservation.is_active(),
+            "a failed dispatch can still have resynchronized Blender's graph"
+        );
+        drop(reservation);
     }
 
     #[test]

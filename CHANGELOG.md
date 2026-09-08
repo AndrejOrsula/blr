@@ -8,6 +8,34 @@ All notable changes to this project are documented here. The format is based on
 
 ### Changed
 
+- Both crates now disable registry publication with `publish = false`; repository metadata and
+  installation guidance identify the private `AndrejOrsula/blr` source.
+- Blender executable-path assignment and `bpy.utils.execfile` pass UTF-8 Python strings;
+  `execfile` passes its module through Blender's keyword-only `mod` argument. Non-UTF-8 paths
+  fail before Python assignment or execution. `blend_paths` documentation now describes external
+  file references, which can include relative paths.
+- `keyframe_transform` documentation now states its existing Euler-only channel policy.
+  Quaternion and axis-angle animation use explicit `rotation_quaternion` and
+  `rotation_axis_angle` keyframe insertion. Rigid-body role documentation now explains that a
+  newly created shared world remains when later role setup fails with `PartialMutation`.
+- `TempOverride` now enforces owner-thread LIFO cleanup. Out-of-order explicit close rejects
+  without consuming the guard; out-of-order Drop defers cleanup until inner guards close.
+  Uncertain entry or exit terminally invalidates the runtime before releasing Python managers.
+  Safe document replacement requires all overrides closed; external replacement with a live
+  override requires a fresh process.
+- Operator execution distinguishes proven preflight failures from invocation and post-dispatch
+  uncertainty while preserving source errors and the public executor signature. Private adapter
+  markers carry phase information; unclassified custom-adapter failures remain conservative.
+- Material creation registers exact-resource rollback before typed extraction or node setup.
+  Scene world/compositor removal and observation-pass restoration verify their postconditions;
+  resolution, frame-range and compositor assignments retain primary and cleanup diagnostics.
+  Frame ranges reject descending bounds and verify the final coupled pair. Render filepath
+  readback rejects truncation before dispatch. Failed rendering reports possible partial mutation
+  and never deletes external output files.
+- Direct object constructors register raw-resource cleanup before extraction, and synchronize the
+  view layer before returning linked objects. Constructor mutations invalidate evaluated-mesh
+  reservations on both success and failure. Dynamic operator invocation invalidates reservations
+  before entering Python, after callable lookup and argument preflight.
 - Bulk `foreach_set` writes now hand Blender a native `array.array` built from the values'
   machine bytes instead of a Python list holding one float object per value. Image pixel writes,
   shape-key positions, and float/vector/colour/UV attribute writes all share the helper; the data
@@ -247,4 +275,8 @@ All notable changes to this project are documented here. The format is based on
 
 ## blr_sys \[0.1.0\] - unreleased
 
+- Durable schema and generated-output writes use same-directory atomic replacement and file plus
+  directory synchronization. Reserved IR output retains its inode-checked protocol. Unsupported
+  secure-output platforms fail closed; failure after replacement can leave new bytes installed
+  without proving durability. Generated binding bytes and the generator revision are unchanged.
 - Initial release of the generated raw bindings crate.

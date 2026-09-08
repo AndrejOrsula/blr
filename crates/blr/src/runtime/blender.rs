@@ -34,7 +34,7 @@ impl OperatorExecutor for BlenderOperatorExecutor<'_, '_> {
         );
         let _entered = span.enter();
         let kwargs = arguments_to_kwargs(py, request.arguments())
-            .map_err(|error| OperatorExecutionError::Adapter(Box::new(error)))?;
+            .map_err(OperatorExecutionError::preflight_adapter)?;
         bpy::ops_call_neutral(py, operator.module(), operator.name(), &kwargs)
     }
 }

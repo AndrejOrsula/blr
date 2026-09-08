@@ -4,7 +4,7 @@
 #[cfg(test)]
 mod tests {
     use blr::prelude::*;
-    use blr::Object; // BlError comes from the prelude glob
+    use blr::{Object, Object_mode}; // BlError comes from the prelude glob
     use pyo3::prelude::*;
 
     #[test]
@@ -26,10 +26,29 @@ mod tests {
                 .expect("armatures");
             let object_count = objects.len().expect("object count");
             let armature_count = armatures.len().expect("armature count");
+            let cube =
+                Object::new_mesh_primitive_cube(access, 1.0, true, [0.0; 3], [0.0; 3], [1.0; 3])
+                    .expect("cube");
+            let depsgraph = blr::bpy::evaluated_depsgraph_get(py).expect("depsgraph");
+            let mut evaluated_mesh = cube
+                .evaluated_mesh(access, &depsgraph)
+                .expect("evaluated mesh");
             let armature = Object::new_armature(access, [0.0; 3], [0.0; 3]).expect("armature");
+            assert!(matches!(
+                evaluated_mesh.positions(access),
+                Err(BlError::ValueError(message)) if message.contains("invalidated")
+            ));
+            assert!(evaluated_mesh.close(access).is_err());
+            armature.set_active(access).expect("armature active");
+            armature
+                .set_mode(access, Object_mode::Edit)
+                .expect("armature edit mode");
+            armature
+                .set_mode(access, Object_mode::Object)
+                .expect("armature object mode");
             assert_eq!(
                 objects.len().expect("objects after create"),
-                object_count + 1
+                object_count + 2
             );
             assert_eq!(
                 armatures.len().expect("armatures after create"),

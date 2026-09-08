@@ -7,7 +7,7 @@
   },
   "provider": {
     "path": "tools/build_schema_ir.py",
-    "sha256": "95f6220da04b499a6b399b6cd91bc135ddca47629a47ab0ada1fbf749b235ea6"
+    "sha256": "36e7f57ff767e76bc6828421741fc7454bb542e579115c865bc06eeaa6541ca7"
   },
   "generator": {
     "repository": "https://github.com/AndrejOrsula/pyo3_bindgen",

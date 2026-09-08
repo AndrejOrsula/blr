@@ -9,10 +9,44 @@
 #[cfg(test)]
 mod tests {
     use blr::prelude::*;
+    use blr::raw::blr_sys::bpy::types::Object_rotation_mode;
     use blr::{ImageFormatSettings_file_format, Light_type, Material, Object};
     use pyo3::prelude::*;
     use pyo3::types::PyDictMethods;
     use tempfile::tempdir;
+
+    fn action_data_paths(py: Python<'_>, object: &Object) -> BlResult<Vec<String>> {
+        let animation_data = object
+            .bind(py)
+            .getattr(pyo3::intern!(py, "animation_data"))?;
+        if animation_data.is_none() {
+            return Ok(Vec::new());
+        }
+        let action = animation_data.getattr(pyo3::intern!(py, "action"))?;
+        if action.is_none() {
+            return Ok(Vec::new());
+        }
+        let action_slot = animation_data.getattr(pyo3::intern!(py, "action_slot"))?;
+        let mut paths = Vec::new();
+        for layer in action.getattr(pyo3::intern!(py, "layers"))?.try_iter()? {
+            let layer = layer?;
+            for strip in layer.getattr(pyo3::intern!(py, "strips"))?.try_iter()? {
+                let strip = strip?;
+                let channelbag =
+                    strip.call_method1(pyo3::intern!(py, "channelbag"), (&action_slot,))?;
+                if channelbag.is_none() {
+                    continue;
+                }
+                for curve in channelbag
+                    .getattr(pyo3::intern!(py, "fcurves"))?
+                    .try_iter()?
+                {
+                    paths.push(curve?.getattr(pyo3::intern!(py, "data_path"))?.extract()?);
+                }
+            }
+        }
+        Ok(paths)
+    }
 
     #[test]
     #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
@@ -162,6 +196,77 @@ mod tests {
                 }
             }
 
+            Ok(())
+        })
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
+    fn keyframe_transform_is_euler_only_and_explicit_rotation_channels_work() -> BlResult<()> {
+        Python::initialize();
+        Python::attach(|py| -> BlResult<()> {
+            let session = BlenderSession::from_attached(py)?;
+            let _blend = BlendProject::empty(&session)?;
+            let access = session.access(py)?;
+
+            let euler = Object::new_mesh(access, [0.0; 3], [0.0; 3])?;
+            let outcome = euler.keyframe_transform(access, Some(1))?;
+            assert!(
+                outcome.all_inserted(),
+                "Euler keyframe outcome: {outcome:?}"
+            );
+            let euler_paths = action_data_paths(py, &euler)?;
+            for channel in ["location", "rotation_euler", "scale"] {
+                assert!(
+                    euler_paths.iter().any(|path| path == channel),
+                    "keyframe_transform must insert {channel}; paths: {euler_paths:?}"
+                );
+            }
+
+            let quaternion = Object::new_mesh(access, [2.0, 0.0, 0.0], [0.0; 3])?;
+            quaternion.set_rotation_mode(py, &Object_rotation_mode::Quaternion)?;
+            quaternion.set_rotation_quaternion(py, &[0.923_879_5, 0.0, 0.382_683_4, 0.0])?;
+            let quaternion_outcome = quaternion.keyframe_transform(access, Some(1))?;
+            assert!(
+                quaternion_outcome.all_inserted(),
+                "Euler-only helper still reports its three requested channels: {quaternion_outcome:?}"
+            );
+            let quaternion_paths = action_data_paths(py, &quaternion)?;
+            assert!(
+                quaternion_paths.iter().any(|path| path == "rotation_euler"),
+                "Euler-only helper must create its documented Euler channel: {quaternion_paths:?}"
+            );
+            assert!(
+                quaternion_paths
+                    .iter()
+                    .all(|path| path != "rotation_quaternion"),
+                "Euler-only helper must leave the active quaternion channel to the caller: {quaternion_paths:?}"
+            );
+            assert!(quaternion.insert_keyframe(access, "rotation_quaternion", Some(2))?);
+            let quaternion_paths = action_data_paths(py, &quaternion)?;
+            assert!(
+                quaternion_paths
+                    .iter()
+                    .any(|path| path == "rotation_quaternion"),
+                "explicit quaternion keyframe must create its active channel: {quaternion_paths:?}"
+            );
+
+            let axis_angle = Object::new_mesh(access, [4.0, 0.0, 0.0], [0.0; 3])?;
+            axis_angle.set_rotation_mode(py, &Object_rotation_mode::AxisAngle)?;
+            axis_angle
+                .set_rotation_axis_angle(py, &[std::f64::consts::FRAC_PI_3, 0.0, 0.0, 1.0])?;
+            assert!(axis_angle.insert_keyframe(access, "rotation_axis_angle", Some(1))?);
+            let axis_angle_paths = action_data_paths(py, &axis_angle)?;
+            assert!(
+                axis_angle_paths
+                    .iter()
+                    .any(|path| path == "rotation_axis_angle"),
+                "explicit axis-angle keyframe must create its active channel: {axis_angle_paths:?}"
+            );
+            assert!(
+                axis_angle_paths.iter().all(|path| path != "rotation_euler"),
+                "explicit axis-angle keyframe must not create Euler channel: {axis_angle_paths:?}"
+            );
             Ok(())
         })
     }

@@ -27,7 +27,8 @@ fn locate_binary(program: &str) -> Result<PathBuf> {
 /// # Errors
 ///
 /// Returns [`BlError::DependencyError`] when no `blender` executable is on `PATH`, and propagates
-/// the Python error if the assignment itself fails.
+/// the Python error if the assignment itself fails. A resolved executable path that is not valid
+/// UTF-8 is rejected before the Python assignment.
 pub fn try_autoupdate_app_binary_path(access: SessionAccess<'_, '_>) -> Result<()> {
     let binary = locate_binary(BLENDER_PROGRAM)?;
     bpy::app::set_binary_path(access.raw_python(), &binary)

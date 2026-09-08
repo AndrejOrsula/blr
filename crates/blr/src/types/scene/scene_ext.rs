@@ -16,20 +16,58 @@ use blr_sys::{PyObjectBase, PyTypeMarker};
 use pyo3::{intern, prelude::*, types::PyDict};
 use std::path::Path;
 
-/// Removes one exact datablock handle from a Blender collection.
+fn collection_pointers(collection: &Bound<'_, PyAny>) -> Result<Vec<usize>> {
+    collection
+        .try_iter()?
+        .map(|value| rna_pointer(&value?))
+        .collect()
+}
+
+fn validate_removed_datablock(
+    kind: &'static str,
+    pointer: usize,
+    before: &[usize],
+    after: &[usize],
+) -> Result<()> {
+    let mut expected = before.to_vec();
+    let Some(position) = expected.iter().position(|candidate| *candidate == pointer) else {
+        return Err(BlError::ValueError(format!(
+            "{kind} rollback target {pointer} was absent before removal"
+        )));
+    };
+    expected.remove(position);
+    if after == expected {
+        Ok(())
+    } else {
+        Err(BlError::ValueError(format!(
+            "{kind} rollback changed collection identity/order: expected {expected:?}, got {after:?}"
+        )))
+    }
+}
+
+/// Removes one exact datablock handle from a Blender collection and proves the collection delta.
 ///
 /// The handle comes from the collection's own creation result.  In particular, this helper never
 /// resolves a name during rollback: Blender may have uniquified the requested name, and a later
-/// lookup by that name could select an unrelated datablock.
+/// lookup by that name could select an unrelated datablock. A no-op or collateral removal is a
+/// cleanup failure so the transaction retains the residual state in its error.
 fn remove_datablock(
     py: Python<'_>,
     collection: &Bound<'_, PyAny>,
     value: &Bound<'_, PyAny>,
 ) -> Result<()> {
+    let pointer = rna_pointer(value)?;
+    let before = collection_pointers(collection)?;
+    if !before.contains(&pointer) {
+        return Err(BlError::ValueError(format!(
+            "datablock rollback target {pointer} was absent before removal"
+        )));
+    }
     let kwargs = PyDict::new(py);
     kwargs.set_item(intern!(py, "do_unlink"), true)?;
     collection.call_method(intern!(py, "remove"), (value,), Some(&kwargs))?;
-    Ok(())
+    let after = collection_pointers(collection)?;
+    validate_removed_datablock("datablock", pointer, &before, &after)
 }
 
 /// Removes the rigid-body world only when the scene still owns the exact RNA value that was
@@ -152,6 +190,113 @@ fn finish_mutation_with_cleanup<T>(
     }
 }
 
+/// One scene property write with the exact value restoration required if a later write fails.
+///
+/// Property assignment can report an error after changing the RNA value. The write therefore
+/// registers its inverse before dispatch, and its apply/rollback closures both read the exact
+/// property back so a silent setter cannot be reported as success.
+struct ScenePropertyWrite<'a> {
+    apply: Box<dyn FnOnce() -> Result<()> + 'a>,
+    rollback: Box<dyn FnOnce() -> Result<()> + 'a>,
+}
+
+impl<'a> ScenePropertyWrite<'a> {
+    fn new(
+        apply: impl FnOnce() -> Result<()> + 'a,
+        rollback: impl FnOnce() -> Result<()> + 'a,
+    ) -> Self {
+        Self {
+            apply: Box::new(apply),
+            rollback: Box::new(rollback),
+        }
+    }
+}
+
+fn execute_scene_property_writes<'a>(
+    operation: &'static str,
+    writes: impl IntoIterator<Item = ScenePropertyWrite<'a>>,
+) -> Result<()> {
+    execute_scene_property_writes_with_final_readback(operation, writes, || Ok(()), || Ok(()))
+}
+
+fn execute_scene_property_writes_with_final_readback<'a>(
+    operation: &'static str,
+    writes: impl IntoIterator<Item = ScenePropertyWrite<'a>>,
+    final_readback: impl FnOnce() -> Result<()> + 'a,
+    rollback_final_readback: impl FnOnce() -> Result<()> + 'a,
+) -> Result<()> {
+    transaction::run(operation, |runner| {
+        // This action is registered first so it runs last, after every property inverse. It proves
+        // that coupled setters restored the complete pre-operation state rather than only each
+        // field in isolation.
+        runner.register_rollback(rollback_final_readback);
+        for write in writes {
+            runner.register_rollback(write.rollback);
+            runner.non_restorable_step(write.apply)?;
+        }
+        runner.non_restorable_step(final_readback)?;
+        Ok(())
+    })
+}
+
+fn validate_i64_property(
+    operation: &'static str,
+    property: &'static str,
+    expected: i64,
+    actual: i64,
+) -> Result<()> {
+    if actual == expected {
+        Ok(())
+    } else {
+        Err(BlError::ValueError(format!(
+            "{operation} {property} readback mismatch: expected {expected}, got {actual}"
+        )))
+    }
+}
+
+fn validate_optional_pointer(
+    operation: &'static str,
+    property: &'static str,
+    expected: Option<usize>,
+    actual: Option<usize>,
+) -> Result<()> {
+    if actual == expected {
+        Ok(())
+    } else {
+        Err(BlError::ValueError(format!(
+            "{operation} {property} readback mismatch: expected {expected:?}, got {actual:?}"
+        )))
+    }
+}
+
+fn validate_filepath(expected: &str, actual: &str) -> Result<()> {
+    if actual == expected {
+        Ok(())
+    } else {
+        Err(BlError::ValueError(format!(
+            "render filepath readback mismatch: requested {} byte(s), Blender stored {} byte(s)",
+            expected.len(),
+            actual.len(),
+        )))
+    }
+}
+
+fn validate_frame_range(
+    operation: &'static str,
+    expected_start: i64,
+    expected_end: i64,
+    actual_start: i64,
+    actual_end: i64,
+) -> Result<()> {
+    if actual_start == expected_start && actual_end == expected_end {
+        Ok(())
+    } else {
+        Err(BlError::ValueError(format!(
+            "{operation} frame range readback mismatch: requested ({expected_start}, {expected_end}), got ({actual_start}, {actual_end})"
+        )))
+    }
+}
+
 fn validate_pointer_postcondition(
     operation: &'static str,
     expected: usize,
@@ -164,6 +309,49 @@ fn validate_pointer_postcondition(
             "{operation} did not retain the created RNA identity: expected pointer {expected}, got {actual:?}"
         )))
     }
+}
+
+fn validate_scene_clear(operation: &'static str, actual: Option<usize>) -> Result<()> {
+    if actual.is_none() {
+        Ok(())
+    } else {
+        Err(BlError::ValueError(format!(
+            "{operation} did not clear the scene assignment: found {actual:?}"
+        )))
+    }
+}
+
+fn scene_world_pointer(scene: &Scene, py: Python<'_>) -> Result<Option<usize>> {
+    let value = scene.bind(py).getattr(intern!(py, "world"))?;
+    if value.is_none() {
+        Ok(None)
+    } else {
+        Ok(Some(rna_pointer(value.as_any())?))
+    }
+}
+
+fn clear_scene_world(py: Python<'_>, scene: &Scene) -> Result<()> {
+    scene.set_world(py, None)?;
+    validate_scene_clear("scene world rollback", scene_world_pointer(scene, py)?)
+}
+
+fn scene_compositor_pointer(scene: &Scene, py: Python<'_>) -> Result<Option<usize>> {
+    let value = scene
+        .bind(py)
+        .getattr(intern!(py, "compositing_node_group"))?;
+    if value.is_none() {
+        Ok(None)
+    } else {
+        Ok(Some(rna_pointer(value.as_any())?))
+    }
+}
+
+fn clear_scene_compositor(py: Python<'_>, scene: &Scene) -> Result<()> {
+    scene.set_compositing_node_group(py, None)?;
+    validate_scene_clear(
+        "scene compositor rollback",
+        scene_compositor_pointer(scene, py)?,
+    )
 }
 
 fn validate_world_use_nodes(use_nodes: bool) -> Result<()> {
@@ -191,7 +379,9 @@ pub trait SceneExt: Sized {
     fn render_still(&self, access: SessionAccess<'_, '_>) -> Result<()>;
     /// Renders the full frame range to the configured output path (`render(animation=True)`).
     fn render_animation(&self, access: SessionAccess<'_, '_>) -> Result<()>;
-    /// Sets the render output filepath (`scene.render.filepath`).
+    /// Sets the render output filepath (`scene.render.filepath`) and verifies the exact readback.
+    /// A setter error or readback mismatch is reported as [`BlError::PartialMutation`] because
+    /// Blender may have changed the property before reporting the failure.
     fn set_render_filepath(&self, access: SessionAccess<'_, '_>, filepath: &Path) -> Result<()>;
     /// Sets the output resolution and forces 100% render scale
     /// (`resolution_x`, `resolution_y`, `resolution_percentage`).
@@ -217,6 +407,8 @@ pub trait SceneExt: Sized {
     /// which does not re-evaluate the scene.
     fn set_frame(&self, access: SessionAccess<'_, '_>, frame: i32) -> Result<()>;
     /// Sets the scene's playback/render frame range (`frame_start`, `frame_end`).
+    /// Descending ranges are rejected before mutation; coupled setter effects are checked against
+    /// the complete requested pair before success is returned.
     fn set_frame_range(&self, access: SessionAccess<'_, '_>, start: i32, end: i32) -> Result<()>;
     /// Returns the scene's [`World`], creating a new node-based one and assigning it if the scene
     /// has none (factory-empty scenes have no world). Useful before configuring the environment.
@@ -251,8 +443,22 @@ pub trait SceneExt: Sized {
 
 impl SceneExt for Scene {
     fn render_to_file(&self, access: SessionAccess<'_, '_>, filepath: &Path) -> Result<()> {
-        self.set_render_filepath(access, filepath)?;
-        self.render_still(access)
+        // Validate the path before entering the mutation plan. This is a pure caller error and
+        // must remain an ordinary value error rather than being mislabeled as a partial render.
+        filepath.to_str().ok_or_else(|| {
+            BlError::ValueError(format!(
+                "Render filepath is not valid UTF-8: {}",
+                filepath.display()
+            ))
+        })?;
+        transaction::run("render to file", |runner| {
+            // The path assignment is part of this operation's confirmed mutation history. The
+            // rendered file is external state and has no safe inverse, so it is deliberately left
+            // in place when the later render dispatch fails.
+            runner.non_restorable_step(|| self.set_render_filepath(access, filepath))?;
+            runner.non_restorable_step(|| self.render_still(access))?;
+            Ok(())
+        })
     }
 
     fn render_still(&self, access: SessionAccess<'_, '_>) -> Result<()> {
@@ -289,17 +495,99 @@ impl SceneExt for Scene {
                 filepath.display()
             ))
         })?;
-        self.render(py)?.set_filepath(py, path)?;
-        Ok(())
+        let render = self.render(py)?;
+        transaction::run("set render filepath", |runner| {
+            runner.non_restorable_step(|| {
+                render.set_filepath(py, path)?;
+                let actual = render.filepath(py)?;
+                validate_filepath(path, &actual)
+            })
+        })
     }
 
     fn set_render_resolution(&self, access: SessionAccess<'_, '_>, x: u32, y: u32) -> Result<()> {
         let py = access.raw_python();
         let render = self.render(py)?;
-        render.set_resolution_x(py, i64::from(x))?;
-        render.set_resolution_y(py, i64::from(y))?;
-        render.set_resolution_percentage(py, 100)?;
-        Ok(())
+        let previous_x = render.resolution_x(py)?;
+        let previous_y = render.resolution_y(py)?;
+        let previous_percentage = render.resolution_percentage(py)?;
+        let apply_render = render.clone_ref(py);
+        let rollback_render = render.clone_ref(py);
+        let requested_x = i64::from(x);
+        let requested_y = i64::from(y);
+        execute_scene_property_writes(
+            "set render resolution",
+            [
+                ScenePropertyWrite::new(
+                    move || {
+                        apply_render.set_resolution_x(py, requested_x)?;
+                        validate_i64_property(
+                            "set render resolution",
+                            "resolution_x",
+                            requested_x,
+                            apply_render.resolution_x(py)?,
+                        )
+                    },
+                    move || {
+                        rollback_render.set_resolution_x(py, previous_x)?;
+                        validate_i64_property(
+                            "restore render resolution",
+                            "resolution_x",
+                            previous_x,
+                            rollback_render.resolution_x(py)?,
+                        )
+                    },
+                ),
+                {
+                    let apply_render = render.clone_ref(py);
+                    let rollback_render = render.clone_ref(py);
+                    ScenePropertyWrite::new(
+                        move || {
+                            apply_render.set_resolution_y(py, requested_y)?;
+                            validate_i64_property(
+                                "set render resolution",
+                                "resolution_y",
+                                requested_y,
+                                apply_render.resolution_y(py)?,
+                            )
+                        },
+                        move || {
+                            rollback_render.set_resolution_y(py, previous_y)?;
+                            validate_i64_property(
+                                "restore render resolution",
+                                "resolution_y",
+                                previous_y,
+                                rollback_render.resolution_y(py)?,
+                            )
+                        },
+                    )
+                },
+                {
+                    let apply_render = render.clone_ref(py);
+                    let rollback_render = render.clone_ref(py);
+                    ScenePropertyWrite::new(
+                        move || {
+                            apply_render.set_resolution_percentage(py, 100)?;
+                            validate_i64_property(
+                                "set render resolution",
+                                "resolution_percentage",
+                                100,
+                                apply_render.resolution_percentage(py)?,
+                            )
+                        },
+                        move || {
+                            rollback_render.set_resolution_percentage(py, previous_percentage)?;
+                            validate_i64_property(
+                                "restore render resolution",
+                                "resolution_percentage",
+                                previous_percentage,
+                                rollback_render.resolution_percentage(py)?,
+                            )
+                        },
+                    )
+                },
+            ],
+        )
     }
 
     fn set_render_engine(&self, access: SessionAccess<'_, '_>, engine: &str) -> Result<()> {
@@ -345,10 +633,93 @@ impl SceneExt for Scene {
     }
 
     fn set_frame_range(&self, access: SessionAccess<'_, '_>, start: i32, end: i32) -> Result<()> {
+        if start > end {
+            return Err(BlError::ValueError(format!(
+                "frame range start {start} must not exceed end {end}"
+            )));
+        }
         let py = access.raw_python();
-        self.set_frame_start(py, i64::from(start))?;
-        self.set_frame_end(py, i64::from(end))?;
-        Ok(())
+        let previous_start = self.frame_start(py)?;
+        let previous_end = self.frame_end(py)?;
+        let requested_start = i64::from(start);
+        let requested_end = i64::from(end);
+        let start_write = {
+            let apply_scene = self.clone_ref(py);
+            let rollback_scene = self.clone_ref(py);
+            ScenePropertyWrite::new(
+                move || {
+                    apply_scene.set_frame_start(py, requested_start)?;
+                    validate_i64_property(
+                        "set frame range",
+                        "frame_start",
+                        requested_start,
+                        apply_scene.frame_start(py)?,
+                    )
+                },
+                move || {
+                    rollback_scene.set_frame_start(py, previous_start)?;
+                    validate_i64_property(
+                        "restore frame range",
+                        "frame_start",
+                        previous_start,
+                        rollback_scene.frame_start(py)?,
+                    )
+                },
+            )
+        };
+        let end_write = {
+            let apply_scene = self.clone_ref(py);
+            let rollback_scene = self.clone_ref(py);
+            ScenePropertyWrite::new(
+                move || {
+                    apply_scene.set_frame_end(py, requested_end)?;
+                    validate_i64_property(
+                        "set frame range",
+                        "frame_end",
+                        requested_end,
+                        apply_scene.frame_end(py)?,
+                    )
+                },
+                move || {
+                    rollback_scene.set_frame_end(py, previous_end)?;
+                    validate_i64_property(
+                        "restore frame range",
+                        "frame_end",
+                        previous_end,
+                        rollback_scene.frame_end(py)?,
+                    )
+                },
+            )
+        };
+        let writes = if requested_start > previous_end {
+            [end_write, start_write]
+        } else {
+            [start_write, end_write]
+        };
+        let final_scene = self.clone_ref(py);
+        let rollback_scene = self.clone_ref(py);
+        execute_scene_property_writes_with_final_readback(
+            "set frame range",
+            writes,
+            move || {
+                validate_frame_range(
+                    "set frame range",
+                    requested_start,
+                    requested_end,
+                    final_scene.frame_start(py)?,
+                    final_scene.frame_end(py)?,
+                )
+            },
+            move || {
+                validate_frame_range(
+                    "restore frame range",
+                    previous_start,
+                    previous_end,
+                    rollback_scene.frame_start(py)?,
+                    rollback_scene.frame_end(py)?,
+                )
+            },
+        )
     }
 
     fn ensure_world(&self, access: SessionAccess<'_, '_>) -> Result<World> {
@@ -383,10 +754,7 @@ impl SceneExt for Scene {
             // The scene was known to have no world before creation.  Restore that exact state
             // before removing the newly-created datablock on every later failure.
             let rollback_scene = self.clone_ref(py);
-            runner.register_rollback(move || {
-                rollback_scene.set_world(py, None)?;
-                Ok(())
-            });
+            runner.register_rollback(move || clear_scene_world(py, &rollback_scene));
             runner.non_restorable_step(|| {
                 self.set_world(py, Some(world.clone_ref(py)))?;
                 Ok(())
@@ -416,7 +784,39 @@ impl SceneExt for Scene {
     ) -> Result<()> {
         let py = access.raw_python();
         let tree: &NodeTree = tree.as_ref();
-        Ok(self.set_compositing_node_group(py, Some(tree.clone_ref(py)))?)
+        let previous = self.compositing_node_group(py)?;
+        let previous_pointer = previous
+            .as_ref()
+            .map(|value| rna_pointer(value.bind(py).as_any()))
+            .transpose()?;
+        let expected_pointer = rna_pointer(tree.bind(py).as_any())?;
+        let apply_scene = self.clone_ref(py);
+        let rollback_scene = self.clone_ref(py);
+        execute_scene_property_writes(
+            "set scene compositor",
+            [ScenePropertyWrite::new(
+                move || {
+                    apply_scene.set_compositing_node_group(py, Some(tree.clone_ref(py)))?;
+                    let actual = scene_compositor_pointer(&apply_scene, py)?;
+                    validate_optional_pointer(
+                        "set scene compositor",
+                        "compositing_node_group",
+                        Some(expected_pointer),
+                        actual,
+                    )
+                },
+                move || {
+                    rollback_scene.set_compositing_node_group(py, previous)?;
+                    let actual = scene_compositor_pointer(&rollback_scene, py)?;
+                    validate_optional_pointer(
+                        "restore scene compositor",
+                        "compositing_node_group",
+                        previous_pointer,
+                        actual,
+                    )
+                },
+            )],
+        )
     }
 
     fn compositor(&self, access: SessionAccess<'_, '_>) -> Result<Option<CompositorNodeTree>> {
@@ -463,10 +863,7 @@ impl SceneExt for Scene {
             // Creation was performed while the scene had no compositor group.  Restore that
             // pre-state before removing the exact new node tree during rollback.
             let rollback_scene = self.clone_ref(py);
-            runner.register_rollback(move || {
-                rollback_scene.set_compositing_node_group(py, None)?;
-                Ok(())
-            });
+            runner.register_rollback(move || clear_scene_compositor(py, &rollback_scene));
             runner.non_restorable_step(|| {
                 let tree: &NodeTree = tree.as_ref();
                 self.set_compositing_node_group(py, Some(tree.clone_ref(py)))?;
@@ -559,7 +956,22 @@ mod tests {
         assigned: bool,
         step: usize,
         fail_at: usize,
+        fail_clear: bool,
+        noop_clear: bool,
         events: Vec<&'static str>,
+    }
+
+    fn fake_clear_scene(state: &mut FakeSceneState) -> Result<()> {
+        state.events.push("clear_scene");
+        if state.fail_clear {
+            return Err(BlError::ValueError(
+                "fake scene clear setter failed".to_owned(),
+            ));
+        }
+        if !state.noop_clear {
+            state.assigned = false;
+        }
+        validate_scene_clear("fake scene rollback", state.assigned.then_some(7))
     }
 
     fn fake_scene_step(
@@ -589,6 +1001,131 @@ mod tests {
             }
             _ => false,
         }
+    }
+
+    #[derive(Debug, Default, PartialEq, Eq)]
+    struct FakeSceneProperties {
+        values: [i64; 3],
+        step: usize,
+        fail_at: Option<usize>,
+        noop_apply_at: Option<usize>,
+        fail_restore_at: Option<usize>,
+        noop_restore: bool,
+        events: Vec<&'static str>,
+    }
+
+    fn fake_scene_property_write(
+        state: &Rc<RefCell<FakeSceneProperties>>,
+        index: usize,
+        requested: i64,
+        previous: i64,
+    ) -> ScenePropertyWrite<'static> {
+        let apply_state = Rc::clone(state);
+        let rollback_state = Rc::clone(state);
+        ScenePropertyWrite::new(
+            move || {
+                let mut state = apply_state.borrow_mut();
+                let step = state.step;
+                state.step += 1;
+                state.events.push("apply");
+                if state.noop_apply_at != Some(index) {
+                    state.values[index] = requested;
+                }
+                if state.fail_at == Some(step) {
+                    return Err(BlError::ValueError(format!(
+                        "fake scene property {index} failed"
+                    )));
+                }
+                validate_i64_property(
+                    "fake scene properties",
+                    match index {
+                        0 => "resolution_x",
+                        1 => "resolution_y",
+                        2 => "resolution_percentage",
+                        _ => unreachable!(),
+                    },
+                    requested,
+                    state.values[index],
+                )
+            },
+            move || {
+                let mut state = rollback_state.borrow_mut();
+                state.events.push("restore");
+                if state.fail_restore_at == Some(index) {
+                    return Err(BlError::ValueError(format!(
+                        "fake scene property {index} restore failed"
+                    )));
+                }
+                if !state.noop_restore {
+                    state.values[index] = previous;
+                }
+                validate_i64_property(
+                    "restore fake scene properties",
+                    match index {
+                        0 => "resolution_x",
+                        1 => "resolution_y",
+                        2 => "resolution_percentage",
+                        _ => unreachable!(),
+                    },
+                    previous,
+                    state.values[index],
+                )
+            },
+        )
+    }
+
+    fn fake_scene_property_plan(
+        fail_at: Option<usize>,
+        noop_apply_at: Option<usize>,
+        fail_restore_at: Option<usize>,
+        noop_restore: bool,
+    ) -> (Result<()>, Rc<RefCell<FakeSceneProperties>>) {
+        let state = Rc::new(RefCell::new(FakeSceneProperties {
+            values: [640, 480, 50],
+            fail_at,
+            noop_apply_at,
+            fail_restore_at,
+            noop_restore,
+            ..FakeSceneProperties::default()
+        }));
+        let result = execute_scene_property_writes(
+            "fake scene properties",
+            [
+                fake_scene_property_write(&state, 0, 1920, 640),
+                fake_scene_property_write(&state, 1, 1080, 480),
+                fake_scene_property_write(&state, 2, 100, 50),
+            ],
+        );
+        (result, state)
+    }
+
+    #[test]
+    fn scene_property_writes_restore_all_prior_values_after_a_later_failure() {
+        let (result, state) = fake_scene_property_plan(Some(1), None, None, false);
+        let error = result.expect_err("the second property failure must fail");
+        assert!(has_partial(&error));
+        assert_eq!(state.borrow().values, [640, 480, 50]);
+        assert_eq!(
+            state.borrow().events,
+            ["apply", "apply", "restore", "restore"]
+        );
+    }
+
+    #[test]
+    fn scene_property_noop_setter_is_detected_and_rolled_back() {
+        let (result, state) = fake_scene_property_plan(None, Some(1), None, false);
+        let error = result.expect_err("a silent scene property setter must fail readback");
+        assert!(has_partial(&error));
+        assert_eq!(state.borrow().values, [640, 480, 50]);
+    }
+
+    #[test]
+    fn scene_property_restore_failure_preserves_the_primary_and_residual_value() {
+        let (result, state) = fake_scene_property_plan(Some(1), None, Some(0), false);
+        let error = result.expect_err("a failed scene property restore must fail");
+        assert!(has_partial(&error));
+        assert!(matches!(error, BlError::PrimaryAndCleanup { .. }));
+        assert_eq!(state.borrow().values, [1920, 480, 50]);
     }
 
     fn fake_world_plan(fail_at: usize) -> (Result<()>, Rc<RefCell<FakeSceneState>>) {
@@ -633,9 +1170,7 @@ mod tests {
             let clear_state = Rc::clone(&state);
             runner.register_rollback(move || {
                 let mut state = clear_state.borrow_mut();
-                state.events.push("clear_scene");
-                state.assigned = false;
-                Ok(())
+                fake_clear_scene(&mut state)
             });
 
             let assign_state = Rc::clone(&state);
@@ -660,6 +1195,27 @@ mod tests {
                 matches!(error, BlError::ValueError(message) if message.contains("scene world"))
             );
         }
+    }
+
+    #[test]
+    fn datablock_removal_requires_exact_identity_and_no_collateral_delta() {
+        assert!(validate_removed_datablock("world", 22, &[11, 22], &[11]).is_ok());
+        for after in [vec![11, 22], vec![22], vec![11, 33]] {
+            let error = validate_removed_datablock("world", 22, &[11, 22], &after)
+                .expect_err("a no-op or collateral removal must fail");
+            assert!(error.to_string().contains("collection identity/order"));
+        }
+        let error = validate_removed_datablock("world", 22, &[11], &[])
+            .expect_err("a foreign identity must not be removed");
+        assert!(error.to_string().contains("absent before removal"));
+    }
+
+    #[test]
+    fn scene_clear_readback_rejects_a_noop_setter() {
+        assert!(validate_scene_clear("scene world rollback", None).is_ok());
+        let error = validate_scene_clear("scene world rollback", Some(22))
+            .expect_err("a no-op scene clear must fail readback");
+        assert!(error.to_string().contains("did not clear"));
     }
 
     #[test]
@@ -804,6 +1360,51 @@ mod tests {
                 _ => unreachable!(),
             }
         }
+    }
+
+    #[test]
+    fn scene_clear_failure_is_paired_and_retains_the_assignment() {
+        let state = Rc::new(RefCell::new(FakeSceneState {
+            assigned: true,
+            fail_clear: true,
+            ..FakeSceneState::default()
+        }));
+        let rollback_state = Rc::clone(&state);
+        let error = transaction::run("fake scene clear", |runner| {
+            runner.register_rollback(move || {
+                let mut state = rollback_state.borrow_mut();
+                fake_clear_scene(&mut state)
+            });
+            runner.non_restorable_step(|| {
+                Err::<(), _>(BlError::ValueError("fake scene primary failed".to_owned()))
+            })
+        })
+        .expect_err("primary failure must run scene clear");
+        assert!(matches!(error, BlError::PrimaryAndCleanup { .. }));
+        assert!(has_partial(&error));
+        assert!(state.borrow().assigned);
+    }
+
+    #[test]
+    fn scene_clear_noop_is_reported_as_cleanup_failure() {
+        let state = Rc::new(RefCell::new(FakeSceneState {
+            assigned: true,
+            noop_clear: true,
+            ..FakeSceneState::default()
+        }));
+        let rollback_state = Rc::clone(&state);
+        let error = transaction::run("fake scene clear", |runner| {
+            runner.register_rollback(move || {
+                let mut state = rollback_state.borrow_mut();
+                fake_clear_scene(&mut state)
+            });
+            runner.non_restorable_step(|| {
+                Err::<(), _>(BlError::ValueError("fake scene primary failed".to_owned()))
+            })
+        })
+        .expect_err("primary failure must run scene clear");
+        assert!(matches!(error, BlError::PrimaryAndCleanup { .. }));
+        assert!(state.borrow().assigned);
     }
 
     #[derive(Debug, Default, PartialEq, Eq)]
@@ -963,14 +1564,37 @@ mod tests {
         next: usize,
         step: usize,
         fail_at: usize,
+        fail_clear: bool,
+        noop_clear: bool,
+        noop_remove: bool,
+        collateral_remove: bool,
         events: Vec<&'static str>,
     }
 
     fn fake_compositor_plan(fail_at: usize) -> (Result<usize>, Rc<RefCell<FakeCompositorState>>) {
+        fake_compositor_plan_with_cleanup(fail_at, CompositorCleanupFaults::default())
+    }
+
+    #[derive(Default)]
+    struct CompositorCleanupFaults {
+        fail_clear: bool,
+        noop_clear: bool,
+        noop_remove: bool,
+        collateral_remove: bool,
+    }
+
+    fn fake_compositor_plan_with_cleanup(
+        fail_at: usize,
+        faults: CompositorCleanupFaults,
+    ) -> (Result<usize>, Rc<RefCell<FakeCompositorState>>) {
         let state = Rc::new(RefCell::new(FakeCompositorState {
             datablocks: vec![(11, "Comp".to_owned())],
             next: 22,
             fail_at,
+            fail_clear: faults.fail_clear,
+            noop_clear: faults.noop_clear,
+            noop_remove: faults.noop_remove,
+            collateral_remove: faults.collateral_remove,
             ..FakeCompositorState::default()
         }));
         let result = transaction::run("fake scene compositor", |runner| {
@@ -997,8 +1621,15 @@ mod tests {
             runner.register_rollback(move || {
                 let mut state = remove_state.borrow_mut();
                 state.events.push("remove");
-                state.datablocks.retain(|(id, _)| *id != created);
-                Ok(())
+                let before: Vec<_> = state.datablocks.iter().map(|(id, _)| *id).collect();
+                if !state.noop_remove {
+                    state.datablocks.retain(|(id, _)| *id != created);
+                    if state.collateral_remove {
+                        state.datablocks.retain(|(id, _)| *id != 11);
+                    }
+                }
+                let after: Vec<_> = state.datablocks.iter().map(|(id, _)| *id).collect();
+                validate_removed_datablock("compositor", created, &before, &after)
             });
 
             let extract_state = Rc::clone(&state);
@@ -1020,8 +1651,15 @@ mod tests {
             runner.register_rollback(move || {
                 let mut state = clear_state.borrow_mut();
                 state.events.push("clear_scene");
-                state.assigned = None;
-                Ok(())
+                if state.fail_clear {
+                    return Err(BlError::ValueError(
+                        "fake compositor clear setter failed".to_owned(),
+                    ));
+                }
+                if !state.noop_clear {
+                    state.assigned = None;
+                }
+                validate_scene_clear("fake compositor rollback", state.assigned)
             });
             let assign_state = Rc::clone(&state);
             runner.non_restorable_step(|| {
@@ -1108,6 +1746,46 @@ mod tests {
                 }
                 _ => unreachable!(),
             }
+        }
+    }
+
+    #[test]
+    fn compositor_cleanup_rejects_noop_or_collateral_removal() {
+        for (noop_remove, collateral_remove) in [(true, false), (false, true)] {
+            let (result, state) = fake_compositor_plan_with_cleanup(
+                2,
+                CompositorCleanupFaults {
+                    noop_remove,
+                    collateral_remove,
+                    ..CompositorCleanupFaults::default()
+                },
+            );
+            let error = result.expect_err("injected post-assignment failure must fail");
+            assert!(has_partial(&error));
+            assert!(matches!(error, BlError::PrimaryAndCleanup { .. }));
+            assert_eq!(
+                state.borrow().datablocks.len(),
+                if noop_remove { 2 } else { 0 }
+            );
+        }
+    }
+
+    #[test]
+    fn compositor_clear_noop_and_setter_failure_keep_paired_diagnostics() {
+        for (fail_clear, noop_clear) in [(true, false), (false, true)] {
+            let (result, state) = fake_compositor_plan_with_cleanup(
+                2,
+                CompositorCleanupFaults {
+                    fail_clear,
+                    noop_clear,
+                    ..CompositorCleanupFaults::default()
+                },
+            );
+            let error = result.expect_err("injected assignment failure must fail");
+            assert!(has_partial(&error));
+            assert!(matches!(error, BlError::PrimaryAndCleanup { .. }));
+            assert_eq!(state.borrow().assigned, Some(22));
+            assert_eq!(state.borrow().datablocks, [(11, "Comp".to_owned())]);
         }
     }
 }

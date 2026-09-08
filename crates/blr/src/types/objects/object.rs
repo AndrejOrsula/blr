@@ -55,7 +55,8 @@ pub(crate) fn invalidate_mode_context_identity(document_epoch: u64, session_uid:
     });
 }
 
-/// Per-channel result of [`ObjectExt::keyframe_transform`].
+/// Per-channel result of [`ObjectExt::keyframe_transform`]'s location, Euler-rotation, and scale
+/// writes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct KeyframeTransformOutcome {
     /// Whether Blender inserted the location keyframe.
@@ -67,7 +68,7 @@ pub struct KeyframeTransformOutcome {
 }
 
 impl KeyframeTransformOutcome {
-    /// Returns `true` only when Blender reported insertion for all three transform channels.
+    /// Returns `true` only when Blender reported insertion for all three Euler-transform channels.
     #[must_use]
     pub const fn all_inserted(self) -> bool {
         self.location && self.rotation_euler && self.scale
@@ -316,8 +317,9 @@ pub trait ObjectExt: Sized {
     fn add_material(&self, access: SessionAccess<'_, '_>, material: &Material) -> Result<()>;
 
     /// Inserts a keyframe on the given RNA `data_path` (e.g. `"location"`, `"rotation_euler"`,
-    /// `"scale"`) at `frame` (or the current frame when `None`). Returns whether a keyframe was
-    /// inserted.
+    /// `"rotation_quaternion"`, `"rotation_axis_angle"`, or `"scale"`) at `frame` (or the
+    /// current frame when `None`). The caller selects the rotation channel explicitly to match
+    /// the object's `rotation_mode`. Returns whether a keyframe was inserted.
     fn insert_keyframe(
         &self,
         access: SessionAccess<'_, '_>,
@@ -332,9 +334,13 @@ pub trait ObjectExt: Sized {
         data_path: &str,
         frame: Option<i32>,
     ) -> Result<bool>;
-    /// Keyframes the full transform (`location`, `rotation_euler`, `scale`) at `frame` (or the
-    /// current frame when `None`) and reports each Blender insertion result. Calls are sequential:
-    /// an exception returns `Err`, but an earlier channel may already have been inserted.
+    /// Keyframes the Euler transform channels (`location`, `rotation_euler`, `scale`) at `frame`
+    /// (or the current frame when `None`) and reports each Blender insertion result. This helper
+    /// is Euler-only: it does not inspect `rotation_mode` or key `rotation_quaternion` and
+    /// `rotation_axis_angle`. For those active rotation modes, call [`Self::insert_keyframe`] with
+    /// `"rotation_quaternion"` or `"rotation_axis_angle"` explicitly, plus `location` and
+    /// `scale` if those channels are needed. Calls are sequential: an exception returns `Err`,
+    /// but an earlier channel may already have been inserted.
     fn keyframe_transform(
         &self,
         access: SessionAccess<'_, '_>,

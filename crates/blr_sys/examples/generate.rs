@@ -6,8 +6,9 @@
 //!    envelope (`{"schema_version": 1, "schema": {...}}`). Lives in blr so
 //!    `pyo3_bindgen` stays Blender-free. The provider validates pinned schema
 //!    invariants before emitting.
-//! 2. `pyo3_bindgen --ir <tmp>/schema_ir.json -o generated/blr.rs --report ...` — the
-//!    generic SchemaIr -> Rust emit via the external schema-source seam.
+//! 2. `pyo3_bindgen --ir <tmp>/schema_ir.json -o <private-tmp>/generated.rs --report ...` —
+//!    the generic SchemaIr -> Rust emit via the external schema-source seam. The owner then
+//!    stages that completed artifact beside `generated/blr.rs` and publishes it atomically.
 //!
 //! ```bash
 //! cargo run -p blr_sys --example generate            # regenerate generated/blr.rs
@@ -48,6 +49,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     let provider = &provenance.provider_path;
     let ir_out = temp.create_file("schema_ir.json");
     let generated = &provenance.output_path;
+    let mut staged_output = (!check).then(|| provenance::AtomicOutput::new(generated));
+    let generated_temp = (!check).then(|| temp.path("generated.rs"));
     let report = temp.path("report.json");
 
     // Step 1 — RNA -> generic SchemaIr envelope (always runs; deterministic transform).
@@ -56,6 +59,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     )
     .env_remove("BLR_SCHEMA_IR_ALLOW_ABSENT_USED_TYPES")
     .arg(provider)
+    .arg("--reserved-output")
     .arg(dump)
     .arg(ir_out.path())
     .status()?;
@@ -70,13 +74,17 @@ fn main() -> Result<(), Box<dyn Error>> {
     //
     // `-o`/`--report` are passed in BOTH modes: under `--check` the CLI uses the
     // output path as the existing-file comparison target (it diffs, it does not
-    // write), and `--check` requires that target to be set.
+    // write), and `--check` requires that target to be set. A normal regeneration
+    // emits into the private temporary directory, then the owner copies the
+    // completed artifact into a same-directory staging path and publishes it only
+    // after the child succeeds.
+    let generated_for_emit = generated_temp.as_deref().unwrap_or(generated.as_path());
     let mut cmd = provenance.generator_command();
     cmd.env("CARGO_TARGET_DIR", temp.path("generator-target"));
     cmd.arg("--ir")
         .arg(ir_out.path())
         .arg("-o")
-        .arg(generated)
+        .arg(generated_for_emit)
         .arg("--report")
         .arg(&report)
         // blr's RNA-shaped IR declares its enum lowering per enum in the IR document
@@ -97,6 +105,21 @@ fn main() -> Result<(), Box<dyn Error>> {
     let status = cmd.status();
     match status {
         Ok(s) if s.success() => {
+            if let Some(staged) = staged_output.as_mut() {
+                staged.stage_from(generated_temp.as_deref().expect("generation output path"))
+                    .map_err(|error| {
+                        format!(
+                            "[2/2] generated artifact could not be staged for durable replacement of {}: {error}",
+                            generated.display()
+                        )
+                    })?;
+                staged.publish().map_err(|error| {
+                    format!(
+                        "[2/2] emitted staging file but durable replacement of {} failed: {error}",
+                        generated.display()
+                    )
+                })?;
+            }
             if check {
                 eprintln!("[2/2] up to date -> {}", generated.display());
             } else {

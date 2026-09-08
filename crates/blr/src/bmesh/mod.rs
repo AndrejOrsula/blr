@@ -502,30 +502,37 @@ impl BMesh {
         let _entered = span.enter();
         let result: Result<BmGeom> = (|| {
             self.check_geom(geom)?;
-            // Invalidate BEFORE running the operator, not after: a bmesh op can free C elements and then
-            // raise, which would otherwise leave snapshots captured before this call wrongly "current"
-            // (a use-after-free on next use). Bumping the generation first rejects them regardless of how
-            // the operator exits. `stamp` below re-stamps the RESULT at the new generation, so the
-            // returned geometry stays immediately usable.
-            self.invalidate_geom();
+            // Resolve the operation before poisoning snapshots. Lookup is preflight and cannot
+            // have changed the bmesh; once the callable is found, every error in the attempted
+            // call or result harvest remains uncertain and must retain the poison transition.
             let ops = import_bmesh(py)?.getattr(intern!(py, "ops"))?;
-            let result = ops.call_method(name, (self.live_object(py)?,), Some(kwargs))?;
-            let dict = result.cast_into::<PyDict>().map_err(|e| {
-                BlError::TypeError(format!("bmesh.ops.{name} did not return a dict: {e}"))
-            })?;
-            let mut all: Vec<Bound<PyAny>> = Vec::new();
-            for (_key, value) in dict.iter() {
-                // Harvest only list-valued entries. Some ops (e.g. triangulate) also return dict-valued
-                // metadata (face_map / face_map_double) whose iteration would yield spurious "result"
-                // elements; those are not geometry, so skip any non-list value.
-                if value.is_instance_of::<PyList>() {
-                    for elem in value.try_iter()? {
-                        all.push(elem?);
+            let function = ops.getattr(name)?;
+            self.invalidate_geom();
+            let result = (|| -> Result<BmGeom> {
+                let result = function.call((self.live_object(py)?,), Some(kwargs))?;
+                let dict = result.cast_into::<PyDict>().map_err(|e| {
+                    BlError::TypeError(format!("bmesh.ops.{name} did not return a dict: {e}"))
+                })?;
+                let mut all: Vec<Bound<PyAny>> = Vec::new();
+                for (_key, value) in dict.iter() {
+                    // Harvest only list-valued entries. Some ops (e.g. triangulate) also return
+                    // dict-valued metadata (face_map / face_map_double) whose iteration would
+                    // yield spurious "result" elements; those are not geometry, so skip any
+                    // non-list value.
+                    if value.is_instance_of::<PyList>() {
+                        for elem in value.try_iter()? {
+                            all.push(elem?);
+                        }
                     }
                 }
-            }
-            let result = partition(py, all)?;
-            Ok(self.stamp(result))
+                let result = partition(py, all)?;
+                Ok(self.stamp(result))
+            })();
+            result.map_err(|source| BlError::PartialMutation {
+                operation: "bmesh operator",
+                completed_steps: 0,
+                source: Box::new(source),
+            })
         })();
 
         match &result {
@@ -568,12 +575,21 @@ impl BMesh {
         let _entered = span.enter();
         let result: Result<()> = (|| {
             self.check_geom(geom)?;
-            // See `run_op_returning`: invalidate before the call so a free-then-raise op cannot leave a
-            // snapshot captured before it looking current.
-            self.invalidate_geom();
+            // Keep lookup outside the poison boundary. Once a callable is resolved, the
+            // generation is bumped before invocation so a free-then-raise operation cannot leave
+            // a snapshot captured before this call looking current.
             let ops = import_bmesh(py)?.getattr(intern!(py, "ops"))?;
-            ops.call_method(name, (self.live_object(py)?,), Some(kwargs))?;
-            Ok(())
+            let function = ops.getattr(name)?;
+            self.invalidate_geom();
+            let result = function.call((self.live_object(py)?,), Some(kwargs));
+            result
+                .map(|_| ())
+                .map_err(BlError::from)
+                .map_err(|source| BlError::PartialMutation {
+                    operation: "bmesh operator",
+                    completed_steps: 0,
+                    source: Box::new(source),
+                })
         })();
 
         match &result {
@@ -803,6 +819,39 @@ mod tests {
             .extract()?)
     }
 
+    fn install_fake_bmesh_operator_failure(py: Python<'_>) -> Result<Bound<'_, PyDict>> {
+        let stats = install_fake_bmesh(py)?;
+        stats.set_item("mutated", false)?;
+        stats.set_item("returning_mutated", false)?;
+        stats.set_item("returning_malformed", 0)?;
+        let globals = PyDict::new(py);
+        globals.set_item("stats", stats.clone())?;
+        let code = CString::new(concat!(
+            "import types\n",
+            "def mutate_then_raise(_bmesh, **_kwargs):\n",
+            "    stats['mutated'] = True\n",
+            "    raise RuntimeError('mutating bmesh op failure')\n",
+            "def returning_mutate_then_raise(_bmesh, **_kwargs):\n",
+            "    stats['returning_mutated'] = True\n",
+            "    raise RuntimeError('returning mutating bmesh op failure')\n",
+            "def returning_malformed(_bmesh, **_kwargs):\n",
+            "    stats['returning_malformed'] += 1\n",
+            "    return []\n",
+            "fake_bmesh_ops = types.SimpleNamespace(\n",
+            "    mutate_then_raise=mutate_then_raise,\n",
+            "    returning_mutate_then_raise=returning_mutate_then_raise,\n",
+            "    returning_malformed=returning_malformed,\n",
+            ")\n",
+        ))
+        .expect("fake bmesh operator source has no interior NUL");
+        py.run(code.as_c_str(), Some(&globals), None)?;
+        let ops = globals
+            .get_item("fake_bmesh_ops")?
+            .ok_or_else(|| BlError::ValueError("fake bmesh ops were not created".to_owned()))?;
+        py.import("bmesh")?.setattr("ops", ops)?;
+        Ok(stats)
+    }
+
     #[test]
     #[ignore = "requires a live bpy runtime; run alone (one process per test) inside the bpy container"]
     fn drop_releases_real_bmesh_handle_without_gc() -> Result<()> {
@@ -896,5 +945,154 @@ mod tests {
             })
         })
         .expect("BMesh guard test child must complete");
+    }
+
+    #[test]
+    fn operator_failure_poisoning_stays_after_lookup_preflight() {
+        const CHILD: &str = "BLR_BMESH_OPERATOR_FAILURE_PHASE_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            run_child(
+                "bmesh::tests::operator_failure_poisoning_stays_after_lookup_preflight",
+                CHILD,
+            );
+            return;
+        }
+
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            let stats = install_fake_bmesh_operator_failure(py)?;
+            let session = BlenderSession::from_attached(py)?;
+            session.with_python(|access| -> Result<()> {
+                let mut bmesh = BMesh::new(access)?;
+                let geom = bmesh.stamp(super::BmGeom {
+                    verts: vec![py.None()],
+                    ..Default::default()
+                });
+                let kwargs = PyDict::new(py);
+
+                // An absent callable is proven lookup preflight. It must not poison the
+                // snapshot, so the generation remains usable for the subsequent dispatch.
+                let lookup = bmesh
+                    .run_op_inplace(py, "missing", &geom, &kwargs)
+                    .expect_err("missing bmesh callable must fail during lookup");
+                assert!(matches!(lookup, BlError::PyError(_)));
+                assert_eq!(bmesh.generation, 0);
+
+                // The fake operation records a mutation before raising. Once its callable was
+                // resolved, the generation bump is retained and the native Python error remains
+                // nested below the structural partial outcome.
+                let failure = bmesh
+                    .run_op_inplace(py, "mutate_then_raise", &geom, &kwargs)
+                    .expect_err("mutating bmesh failure must be reported");
+                assert!(matches!(
+                    failure,
+                    BlError::PartialMutation {
+                        operation: "bmesh operator",
+                        completed_steps: 0,
+                        source,
+                    } if matches!(*source, BlError::PyError(_))
+                ));
+                assert!(
+                    stats
+                        .get_item("mutated")?
+                        .ok_or_else(|| BlError::ValueError(
+                            "missing fake bmesh mutation marker".to_owned()
+                        ))?
+                        .extract::<bool>()?,
+                    "fake bmesh operator must cross its mutation point before raising"
+                );
+                assert_eq!(bmesh.generation, 1);
+
+                let stale = bmesh
+                    .translate(access, [0.0; 3], &geom)
+                    .expect_err("old geometry must be rejected after the failed dispatch");
+                assert!(matches!(
+                    stale,
+                    BlError::ValueError(message) if message.contains("BmGeom is stale")
+                ));
+
+                // Geometry-returning operators use the same poison boundary. The callable runs
+                // past its mutation point before raising, so its native Python error stays nested
+                // under PartialMutation and the input snapshot is stale afterward.
+                let returning_geom = bmesh.stamp(super::BmGeom {
+                    verts: vec![py.None()],
+                    ..Default::default()
+                });
+                let returning_failure = bmesh
+                    .run_op_returning(
+                        py,
+                        "returning_mutate_then_raise",
+                        &returning_geom,
+                        &kwargs,
+                    )
+                    .err()
+                    .expect("returning bmesh failure must be reported");
+                assert!(matches!(
+                    returning_failure,
+                    BlError::PartialMutation {
+                        operation: "bmesh operator",
+                        completed_steps: 0,
+                        source,
+                    } if matches!(*source, BlError::PyError(_))
+                ));
+                assert!(
+                    stats
+                        .get_item("returning_mutated")?
+                        .ok_or_else(|| BlError::ValueError(
+                            "missing returning mutation marker".to_owned()
+                        ))?
+                        .extract::<bool>()?,
+                    "returning bmesh operator must cross its mutation point before raising"
+                );
+                assert_eq!(bmesh.generation, 2);
+                let returning_stale = bmesh
+                    .translate(access, [0.0; 3], &returning_geom)
+                    .expect_err("returning failure must stale its input geometry");
+                assert!(matches!(
+                    returning_stale,
+                    BlError::ValueError(message) if message.contains("BmGeom is stale")
+                ));
+
+                // A successful Python call with an unusable result still crosses the returning
+                // operator boundary. Result conversion therefore reports PartialMutation and
+                // keeps the conversion error as its structural source.
+                let malformed_geom = bmesh.stamp(super::BmGeom {
+                    verts: vec![py.None()],
+                    ..Default::default()
+                });
+                let malformed = bmesh
+                    .run_op_returning(py, "returning_malformed", &malformed_geom, &kwargs)
+                    .err()
+                    .expect("malformed returning bmesh result must be reported");
+                assert!(matches!(
+                    malformed,
+                    BlError::PartialMutation {
+                        operation: "bmesh operator",
+                        completed_steps: 0,
+                        source,
+                    } if matches!(source.as_ref(), BlError::TypeError(message) if message.contains("did not return a dict"))
+                ));
+                assert_eq!(
+                    stats
+                        .get_item("returning_malformed")?
+                        .ok_or_else(|| BlError::ValueError(
+                            "missing malformed result marker".to_owned()
+                        ))?
+                        .extract::<usize>()?,
+                    1
+                );
+                assert_eq!(bmesh.generation, 3);
+                let malformed_stale = bmesh
+                    .translate(access, [0.0; 3], &malformed_geom)
+                    .expect_err("malformed result must stale its input geometry");
+                assert!(matches!(
+                    malformed_stale,
+                    BlError::ValueError(message) if message.contains("BmGeom is stale")
+                ));
+                bmesh.close(access)?;
+                Ok(())
+            })
+        })
+        .expect("BMesh operator phase test must initialize Python");
     }
 }

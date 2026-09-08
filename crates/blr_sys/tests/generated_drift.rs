@@ -54,6 +54,7 @@ fn committed_blr_rs_matches_pinned_schema() {
     let step1 = Command::new(provenance::python_interpreter())
         .env_remove("BLR_SCHEMA_IR_ALLOW_ABSENT_USED_TYPES")
         .arg(&provenance.provider_path)
+        .arg("--reserved-output")
         .arg(&provenance.schema_path)
         .arg(ir_out.path())
         .status()
@@ -122,7 +123,7 @@ fn enum_variant_mirror_matches_generator() {
     // Minimal RNA-shaped dump: one kept USED_TYPE ("Camera") with a single enum property.
     // enum_items are RNA-style [identifier, name, description, icon, value]; the provider reads
     // item[0] as the Python member name.
-    let rna = r#"{"blender_version":[5,2,0],"blender_version_string":"5.2.0 LTS","counts":{"types":1,"operators":0,"functions":0,"functions_on_types":0,"function_args_total":0,"operator_args_total":0,"properties_total":1,"enum_properties":1,"typed_pointer_props":0,"max_inheritance_depth":0},"types":{"Camera":{"module":"bpy.types","base":null,"bases":[],"nested":null,"n_functions":0,"functions":[],"properties":[{"identifier":"test_enum","type":"enum","subtype":"","is_array":false,"array_length":0,"array_dimensions":[],"is_readonly":false,"is_required":false,"is_never_none":false,"is_argument_optional":false,"default_str":"","fixed_type":null,"collection_srna":null,"is_enum_flag":false,"enum_items":[["ALPHA","Alpha","",0,0],["BETA","Beta","",0,0],["AL_PHA","Al pha","",0,0],["al_pha","al pha","",0,0],["3GAMMA","3 gamma","",0,0],["!!!","","",0,0],["@#$","","",0,0]]}] }},"operators":{}}"#;
+    let rna = r#"{"blender_version":[5,2,0],"blender_version_string":"5.2.0 LTS","counts":{"types":1,"operators":0,"functions":0,"functions_on_types":0,"function_args_total":0,"operator_args_total":0,"properties_total":1,"enum_properties":1,"typed_pointer_props":0,"max_inheritance_depth":0},"types":{"Camera":{"module":"bpy.types","base":null,"bases":[],"nested":null,"n_functions":0,"functions":[],"properties":[{"identifier":"test_enum","type":"enum","subtype":"","is_array":false,"array_length":0,"array_dimensions":[],"is_readonly":false,"is_required":false,"is_never_none":false,"is_argument_optional":false,"default_str":"","fixed_type":null,"collection_srna":null,"is_enum_flag":false,"enum_items":[["ALPHA","Alpha","",0,0],["BETA","Beta","",0,0],["AL_PHA","Al pha","",0,0],["al_pha","al pha","",0,0],["3GAMMA","3 gamma","",0,0],["self","self","",0,0],["SELF","SELF","",0,0],["!!!","","",0,0],["@#$","","",0,0]]}] }},"operators":{}}"#;
     std::fs::write(&dump, rna).expect("write synthetic RNA dump");
     dump.assert_path_identity();
 
@@ -133,6 +134,7 @@ fn enum_variant_mirror_matches_generator() {
     // runs the provider strict against the real schema.
     let step1 = Command::new(provenance::python_interpreter())
         .arg(&provenance.provider_path)
+        .arg("--reserved-output")
         .arg("--allow-absent-used-types")
         .arg(dump.path())
         .arg(ir.path())
@@ -168,7 +170,7 @@ fn enum_variant_mirror_matches_generator() {
 
     let mut variants = emitted_variants(&emitted, "Camera_test_enum");
     variants.sort();
-    let mut expected: Vec<String> = ["Alpha", "Beta", "AlPha", "V3gamma"]
+    let mut expected: Vec<String> = ["Alpha", "Beta", "AlPha", "V3gamma", "VSelf"]
         .iter()
         .map(|s| s.to_string())
         .collect();

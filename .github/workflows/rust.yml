@@ -36,7 +36,7 @@ env:
 
 jobs:
   rustfmt:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64, ubuntu-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -60,7 +60,7 @@ jobs:
 
   cargo:
     needs: rustfmt
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64, ubuntu-latest]
     strategy:
       fail-fast: false
       matrix:
@@ -119,7 +119,7 @@ jobs:
 
   coverage-line:
     needs: rustfmt
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64, ubuntu-latest]
     env:
       CARGO_LLVM_COV_SETUP: "no"
     steps:
@@ -191,7 +191,7 @@ jobs:
 
   coverage-branch:
     needs: rustfmt
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64, ubuntu-latest]
     env:
       CARGO_LLVM_COV_SETUP: "no"
     steps:
@@ -262,7 +262,7 @@ jobs:
   # old evidence shape explicit: this is a visible skip, never a green drift pass.
   drift-skip:
     if: ${{ github.event_name == 'pull_request' }}
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64, ubuntu-latest]
     permissions:
       contents: read
     steps:
@@ -274,7 +274,7 @@ jobs:
   # Advisory gate: scripts/check_deny.sh requires exit 0, all four
   # per-check verdicts, and no parser/database failure text.
   deny:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64, ubuntu-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
