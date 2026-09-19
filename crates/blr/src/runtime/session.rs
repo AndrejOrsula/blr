@@ -51,6 +51,14 @@ pub(crate) enum TransitionOrigin {
     External,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ProjectCallbackPhase {
+    AwaitingPre,
+    Loading,
+    Completed,
+    Ambiguous,
+}
+
 /// State of the Blender document currently exposed by the process runtime.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum DocumentState {
@@ -75,6 +83,7 @@ struct LifecycleState {
     state: SessionState,
     document: DocumentState,
     next_epoch: u64,
+    project_callback_phase: Option<ProjectCallbackPhase>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -122,6 +131,7 @@ impl ProcessRuntime {
                 state: SessionState::Initializing,
                 document: DocumentState::Invalidated,
                 next_epoch: 0,
+                project_callback_phase: None,
             }),
             handlers: Mutex::new(None),
         }
@@ -138,6 +148,7 @@ impl ProcessRuntime {
                     ownership: ReadyOwnership::Project,
                 },
                 next_epoch: 1,
+                project_callback_phase: None,
             }),
             handlers: Mutex::new(None),
         }
@@ -179,6 +190,7 @@ impl ProcessRuntime {
 
     fn invalidate_document_locked(lifecycle: &mut LifecycleState) {
         lifecycle.document = DocumentState::Invalidated;
+        lifecycle.project_callback_phase = None;
     }
 
     fn invalidate_document(&self) {
@@ -196,6 +208,7 @@ impl ProcessRuntime {
         let was_valid = lifecycle.state != SessionState::Invalidated;
         lifecycle.state = SessionState::Invalidated;
         lifecycle.document = DocumentState::Invalidated;
+        lifecycle.project_callback_phase = None;
         was_valid
     }
 
@@ -235,6 +248,7 @@ impl ProcessRuntime {
             epoch,
             ownership: ReadyOwnership::Session,
         };
+        lifecycle.project_callback_phase = None;
         lifecycle.state = SessionState::Active;
         Ok(())
     }
@@ -246,12 +260,19 @@ impl ProcessRuntime {
 
         let should_clear = {
             let mut lifecycle = lock(&self.lifecycle);
-            if lifecycle.state == SessionState::Active
-                && matches!(
-                    lifecycle.document,
-                    DocumentState::Ready { .. } | DocumentState::Invalidated
-                )
-            {
+            if lifecycle.state != SessionState::Active {
+                false
+            } else if lifecycle.project_callback_phase.is_some() {
+                lifecycle.project_callback_phase = Some(match lifecycle.project_callback_phase {
+                    Some(ProjectCallbackPhase::AwaitingPre) => ProjectCallbackPhase::Loading,
+                    Some(_) | None => ProjectCallbackPhase::Ambiguous,
+                });
+                lifecycle.document = DocumentState::Transitioning(TransitionOrigin::Project);
+                false
+            } else if matches!(
+                lifecycle.document,
+                DocumentState::Ready { .. } | DocumentState::Invalidated
+            ) {
                 lifecycle.document = DocumentState::Transitioning(TransitionOrigin::External);
                 true
             } else {
@@ -277,22 +298,31 @@ impl ProcessRuntime {
             if lifecycle.state != SessionState::Active {
                 return;
             }
-            let ownership = match lifecycle.document {
-                DocumentState::Transitioning(TransitionOrigin::Project) => ReadyOwnership::Project,
-                DocumentState::Transitioning(TransitionOrigin::External) => {
-                    ReadyOwnership::External
-                }
-                DocumentState::Ready { .. } | DocumentState::Invalidated => return,
-            };
-            match Self::allocate_epoch(&mut lifecycle) {
-                Ok(epoch) => {
-                    lifecycle.document = DocumentState::Ready { epoch, ownership };
+            match lifecycle.document {
+                DocumentState::Transitioning(TransitionOrigin::Project) => {
+                    lifecycle.project_callback_phase =
+                        Some(match lifecycle.project_callback_phase {
+                            Some(ProjectCallbackPhase::Loading) => ProjectCallbackPhase::Completed,
+                            Some(_) | None => ProjectCallbackPhase::Ambiguous,
+                        });
                     false
                 }
-                Err(_) => {
-                    Self::invalidate_document_locked(&mut lifecycle);
-                    true
+                DocumentState::Transitioning(TransitionOrigin::External) => {
+                    match Self::allocate_epoch(&mut lifecycle) {
+                        Ok(epoch) => {
+                            lifecycle.document = DocumentState::Ready {
+                                epoch,
+                                ownership: ReadyOwnership::External,
+                            };
+                            false
+                        }
+                        Err(_) => {
+                            Self::invalidate_document_locked(&mut lifecycle);
+                            true
+                        }
+                    }
                 }
+                DocumentState::Ready { .. } | DocumentState::Invalidated => return,
             }
         };
         if needs_cache_clear && self.clear_document_caches_safely() {
@@ -302,7 +332,25 @@ impl ProcessRuntime {
 
     fn load_post_fail(&self) {
         if self.callback_on_owner() {
-            self.invalidate_document();
+            let project_transition = {
+                let mut lifecycle = lock(&self.lifecycle);
+                if lifecycle.state == SessionState::Active
+                    && lifecycle.project_callback_phase.is_some()
+                {
+                    lifecycle.document = DocumentState::Transitioning(TransitionOrigin::Project);
+                    lifecycle.project_callback_phase = Some(ProjectCallbackPhase::Ambiguous);
+                    true
+                } else {
+                    false
+                }
+            };
+            if project_transition {
+                if self.clear_document_caches_safely() {
+                    self.terminally_invalidate();
+                }
+            } else {
+                self.invalidate_document();
+            }
         }
     }
 
@@ -321,43 +369,64 @@ impl ProcessRuntime {
             return Err(stale_document(0, None));
         }
         lifecycle.document = DocumentState::Transitioning(TransitionOrigin::Project);
+        lifecycle.project_callback_phase = Some(ProjectCallbackPhase::AwaitingPre);
         drop(lifecycle);
         self.clear_document_caches_safely();
         Ok(())
     }
 
     fn finish_project_transition(&self, success: bool) -> BlResult<()> {
-        let missing_load_post = {
+        let failure = {
             let mut lifecycle = lock(&self.lifecycle);
             if lifecycle.state != SessionState::Active {
                 return Err(invalidated_runtime());
             }
             if !success {
                 Self::invalidate_document_locked(&mut lifecycle);
-                false
+                None
             } else if matches!(
                 lifecycle.document,
-                DocumentState::Ready {
+                DocumentState::Transitioning(TransitionOrigin::Project)
+            ) && lifecycle.project_callback_phase == Some(ProjectCallbackPhase::Completed)
+            {
+                let epoch = match Self::allocate_epoch(&mut lifecycle) {
+                    Ok(epoch) => epoch,
+                    Err(error) => {
+                        Self::invalidate_document_locked(&mut lifecycle);
+                        drop(lifecycle);
+                        if self.clear_document_caches_safely() {
+                            self.terminally_invalidate();
+                        }
+                        return Err(error);
+                    }
+                };
+                lifecycle.document = DocumentState::Ready {
+                    epoch,
                     ownership: ReadyOwnership::Project,
-                    ..
-                }
-            ) {
+                };
+                lifecycle.project_callback_phase = None;
                 return Ok(());
             } else {
+                let error = if lifecycle.project_callback_phase
+                    == Some(ProjectCallbackPhase::Ambiguous)
+                {
+                    BlError::DependencyError(
+                        "Blender document load callbacks were ambiguous during the project transition"
+                            .to_owned(),
+                    )
+                } else {
+                    BlError::DependencyError(
+                        "Blender document load completed without invoking load_post".to_owned(),
+                    )
+                };
                 Self::invalidate_document_locked(&mut lifecycle);
-                true
+                Some(error)
             }
         };
         if self.clear_document_caches_safely() {
             self.terminally_invalidate();
         }
-        if missing_load_post {
-            Err(BlError::DependencyError(
-                "Blender document load completed without invoking load_post".to_owned(),
-            ))
-        } else {
-            Ok(())
-        }
+        failure.map_or(Ok(()), Err)
     }
 
     fn claim_document(&self, expected: DocumentState) -> BlResult<u64> {
@@ -606,7 +675,8 @@ impl SessionRuntime {
             if !matches!(
                 lifecycle.document,
                 DocumentState::Transitioning(TransitionOrigin::Project)
-            ) {
+            ) || lifecycle.project_callback_phase != Some(ProjectCallbackPhase::AwaitingPre)
+            {
                 return Err(stale_for_documents(
                     DocumentState::Transitioning(TransitionOrigin::Project),
                     lifecycle.document,
@@ -631,17 +701,18 @@ impl SessionRuntime {
 
         let valid = match (entry, exit) {
             (PythonEntry::Stable(expected), _) => lifecycle.document == expected,
-            (PythonEntry::ProjectTransition, false) => matches!(
-                lifecycle.document,
-                DocumentState::Transitioning(TransitionOrigin::Project)
-            ),
-            (PythonEntry::ProjectTransition, true) => matches!(
-                lifecycle.document,
-                DocumentState::Ready {
-                    ownership: ReadyOwnership::Project,
-                    ..
-                }
-            ),
+            (PythonEntry::ProjectTransition, false) => {
+                matches!(
+                    lifecycle.document,
+                    DocumentState::Transitioning(TransitionOrigin::Project)
+                ) && lifecycle.project_callback_phase == Some(ProjectCallbackPhase::AwaitingPre)
+            }
+            (PythonEntry::ProjectTransition, true) => {
+                matches!(
+                    lifecycle.document,
+                    DocumentState::Transitioning(TransitionOrigin::Project)
+                ) && lifecycle.project_callback_phase == Some(ProjectCallbackPhase::Completed)
+            }
         };
         if valid {
             Ok(())
@@ -1803,6 +1874,132 @@ mod tests {
     }
 
     #[test]
+    fn project_transition_accepts_only_one_callback_pair() {
+        let process = ProcessRuntime::active_for_test(thread::current().id());
+        process
+            .begin_project_transition()
+            .expect("active test session should begin a transition");
+
+        process.load_pre();
+        process.load_post();
+
+        assert_eq!(
+            process.document(),
+            DocumentState::Transitioning(TransitionOrigin::Project)
+        );
+        process
+            .finish_project_transition(true)
+            .expect("one matching callback pair should complete the transition");
+        assert_eq!(
+            process.document(),
+            DocumentState::Ready {
+                epoch: 2,
+                ownership: ReadyOwnership::Project,
+            }
+        );
+    }
+
+    #[test]
+    fn nested_project_callbacks_make_the_outer_transition_ambiguous() {
+        let process = ProcessRuntime::active_for_test(thread::current().id());
+        process
+            .begin_project_transition()
+            .expect("active test session should begin a transition");
+
+        process.load_pre();
+        process.load_pre();
+        process.load_post();
+        process.load_post();
+
+        assert_eq!(
+            process.document(),
+            DocumentState::Transitioning(TransitionOrigin::Project)
+        );
+        assert!(process.finish_project_transition(true).is_err());
+        assert_eq!(process.document(), DocumentState::Invalidated);
+    }
+
+    #[test]
+    fn callbacks_after_outer_post_make_the_transition_ambiguous() {
+        let process = ProcessRuntime::active_for_test(thread::current().id());
+        process
+            .begin_project_transition()
+            .expect("active test session should begin a transition");
+
+        process.load_pre();
+        process.load_post();
+        assert_eq!(
+            process.document(),
+            DocumentState::Transitioning(TransitionOrigin::Project)
+        );
+
+        process.load_pre();
+        process.load_post();
+
+        assert_eq!(
+            process.document(),
+            DocumentState::Transitioning(TransitionOrigin::Project)
+        );
+        assert!(process.finish_project_transition(true).is_err());
+        assert_eq!(process.document(), DocumentState::Invalidated);
+    }
+
+    #[test]
+    fn extra_project_callback_without_pre_is_rejected() {
+        let process = ProcessRuntime::active_for_test(thread::current().id());
+        process
+            .begin_project_transition()
+            .expect("active test session should begin a transition");
+
+        process.load_post();
+
+        assert_eq!(
+            process.document(),
+            DocumentState::Transitioning(TransitionOrigin::Project)
+        );
+        assert!(process.finish_project_transition(true).is_err());
+        assert_eq!(process.document(), DocumentState::Invalidated);
+    }
+
+    #[test]
+    fn project_callback_failure_stays_ambiguous_until_outer_finish() {
+        let process = ProcessRuntime::active_for_test(thread::current().id());
+        process
+            .begin_project_transition()
+            .expect("active test session should begin a transition");
+
+        process.load_pre();
+        process.load_post_fail();
+        process.load_pre();
+        process.load_post();
+
+        assert_eq!(
+            process.document(),
+            DocumentState::Transitioning(TransitionOrigin::Project)
+        );
+        assert!(process.finish_project_transition(true).is_err());
+        assert_eq!(process.document(), DocumentState::Invalidated);
+    }
+
+    #[test]
+    fn project_transition_epoch_overflow_is_terminal_at_finish() {
+        let process = ProcessRuntime::active_for_test(thread::current().id());
+        process.set_next_epoch_for_test(u64::MAX);
+        process
+            .begin_project_transition()
+            .expect("active test session should begin a transition");
+        process.load_pre();
+        process.load_post();
+
+        assert!(matches!(
+            process.finish_project_transition(true),
+            Err(BlError::ValueError(message)) if message.contains("epoch overflowed")
+        ));
+        assert_eq!(process.document(), DocumentState::Invalidated);
+        assert_eq!(process.lifecycle().next_epoch, u64::MAX);
+    }
+
+    #[test]
     fn document_epoch_overflow_is_terminal_for_document_liveness() {
         let process = ProcessRuntime::active_for_test(thread::current().id());
         process.set_next_epoch_for_test(u64::MAX);
@@ -2267,6 +2464,58 @@ registry._blr_load_pre_callback._bpy_persistent = True\n",
             Ok::<(), BlError>(())
         })
         .expect("external-load attachment child must complete");
+    }
+
+    #[test]
+    fn ambiguous_project_load_can_be_recovered_with_explicit_attachment() {
+        const CHILD: &str = "BLR_SESSION_AMBIGUOUS_PROJECT_ATTACH_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            run_child(
+                "ambiguous_project_load_can_be_recovered_with_explicit_attachment",
+                CHILD,
+            );
+            return;
+        }
+
+        Python::initialize();
+        Python::attach(|py| {
+            install_fake_bpy(py, (5, 2, 0));
+            let session = BlenderSession::from_attached(py)?;
+            py.run(
+                c"import bpy
+
+def ambiguous_read(**kwargs):
+    handlers = bpy.app.handlers
+    [handler() for handler in list(handlers.load_pre)]
+    [handler() for handler in list(handlers.load_pre)]
+    [handler() for handler in list(handlers.load_post)]
+    [handler() for handler in list(handlers.load_post)]
+    return {'FINISHED'}
+
+ambiguous_read.poll = lambda: True
+bpy.ops.wm.read_factory_settings = ambiguous_read
+",
+                None,
+                None,
+            )?;
+
+            let result = crate::project::BlendProject::empty(&session);
+            assert!(matches!(result, Err(BlError::StaleDocument { .. })));
+            assert_eq!(session.runtime.document(), DocumentState::Invalidated);
+
+            let attached = crate::project::BlendProject::attach_current(&session)
+                .expect("ambiguous project load must remain recoverable");
+            assert_eq!(
+                session.runtime.document(),
+                DocumentState::Ready {
+                    epoch: 2,
+                    ownership: ReadyOwnership::Project,
+                }
+            );
+            drop(attached);
+            Ok::<(), BlError>(())
+        })
+        .expect("ambiguous-project attachment child must complete");
     }
 
     #[test]

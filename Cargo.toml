@@ -16,6 +16,7 @@ keywords = ["3D", "blend", "blender"]
 license = "MIT OR Apache-2.0"
 readme = "README.md"
 repository = "https://github.com/AndrejOrsula/blr"
+homepage = "https://andrejorsula.github.io/blr/"
 rust-version = "1.92"
 # Workspace-inherited version. `blr_sys` uses this (0.1.0); `blr` overrides it to 0.2.0 in
 # its own manifest (see CHANGELOG.md). Keep the two in sync with the CHANGELOG on release.

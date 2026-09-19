@@ -28,6 +28,11 @@ spec.loader.exec_module(parser)
 
 CHECKOUT = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7"
 SETUP_PYTHON = "actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7"
+UPLOAD_ARTIFACT = "actions/upload-artifact@0123456789abcdef0123456789abcdef01234567 # v7"
+DOWNLOAD_ARTIFACT = "actions/download-artifact@fedcba9876543210fedcba9876543210fedcba98 # v4"
+CONFIGURE_PAGES = "actions/configure-pages@abcdef0123456789abcdef0123456789abcdef01 # v5"
+UPLOAD_PAGES = "actions/upload-pages-artifact@1234567890abcdef1234567890abcdef12345678 # v3"
+DEPLOY_PAGES = "actions/deploy-pages@234567890abcdef1234567890abcdef123456789 # v4"
 VALID_WORKFLOW = f"""\
 name: fixture
 env:
@@ -45,6 +50,82 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo deny check
       - run: cargo llvm-cov clean --workspace
+"""
+VALID_PAGES_WORKFLOW = f"""\
+name: Pages fixture
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      deploy:
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Enforce public manual Pages source
+        if: ${{{{ github.event_name == 'workflow_dispatch' }}}}
+        env:
+          EVENT_NAME: ${{{{ github.event_name }}}}
+          REPOSITORY: ${{{{ github.repository }}}}
+          REPOSITORY_PRIVATE: ${{{{ github.event.repository.private }}}}
+          REF: ${{{{ github.ref }}}}
+          WORKFLOW_REF: ${{{{ github.workflow_ref }}}}
+        run: |
+          set -euo pipefail
+          [[ "${{EVENT_NAME}}" == workflow_dispatch ]] || exit 1
+          [[ "${{REPOSITORY}}" == AndrejOrsula/blr ]] || exit 1
+          [[ "${{REPOSITORY_PRIVATE}}" == false ]] || exit 1
+          [[ "${{REF}}" == refs/heads/main ]] || exit 1
+          [[ "${{WORKFLOW_REF}}" == AndrejOrsula/blr/.github/workflows/pages.yml@refs/heads/main ]] || exit 1
+      - uses: {CHECKOUT}
+        with:
+          persist-credentials: false
+      - run: bash scripts/build_docs.sh
+      - uses: {UPLOAD_ARTIFACT}
+        with:
+          name: blr-pages-site
+          path: target/site
+  deploy:
+    needs: build
+    if: ${{{{ github.event_name == 'workflow_dispatch' && inputs.deploy == true }}}}
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+    steps:
+      - name: Enforce trusted Pages deployment
+        env:
+          EVENT_NAME: ${{{{ github.event_name }}}}
+          REPOSITORY: ${{{{ github.repository }}}}
+          REPOSITORY_PRIVATE: ${{{{ github.event.repository.private }}}}
+          REF: ${{{{ github.ref }}}}
+          WORKFLOW_REF: ${{{{ github.workflow_ref }}}}
+          DEPLOY_REQUESTED: ${{{{ inputs.deploy }}}}
+        run: |
+          set -euo pipefail
+          [[ "${{EVENT_NAME}}" == workflow_dispatch ]] || exit 1
+          [[ "${{REPOSITORY}}" == AndrejOrsula/blr ]] || exit 1
+          [[ "${{REPOSITORY_PRIVATE}}" == false ]] || exit 1
+          [[ "${{REF}}" == refs/heads/main ]] || exit 1
+          [[ "${{WORKFLOW_REF}}" == AndrejOrsula/blr/.github/workflows/pages.yml@refs/heads/main ]] || exit 1
+          [[ "${{DEPLOY_REQUESTED}}" == true ]] || exit 1
+      - uses: {DOWNLOAD_ARTIFACT}
+        with:
+          name: blr-pages-site
+          path: target/site
+      - uses: {CONFIGURE_PAGES}
+      - uses: {UPLOAD_PAGES}
+        with:
+          path: target/site
+      - uses: {DEPLOY_PAGES}
 """
 VALID_PRE_COMMIT = """\
 repos:
@@ -81,6 +162,7 @@ def write_fixture(
     workflows = root / ".github" / "workflows"
     workflows.mkdir(parents=True)
     (workflows / "fixed.yml").write_text(VALID_WORKFLOW, encoding="utf-8")
+    (workflows / "pages.yml").write_text(VALID_PAGES_WORKFLOW, encoding="utf-8")
     if workflow is not None:
         # Deliberately use a new filename and the .yaml suffix: fixed-file
         # scanners must not be able to ignore a newly added workflow.
@@ -734,6 +816,81 @@ jobs:
           if [[ "${GITHUB_EVENT_NAME}" != push && "${GITHUB_EVENT_NAME}" != workflow_dispatch ]]; then exit 1; fi
           case "${GITHUB_REF}" in refs/heads/main|refs/heads/dev) ;; *) exit 1 ;; esac
 """,
+)
+
+rejected(
+    "Pages workflow has an unsafe trigger",
+    VALID_PAGES_WORKFLOW.replace("  pull_request:\n", "  push:\n"),
+)
+rejected(
+    "Pages workflow exposes a PR secret",
+    VALID_PAGES_WORKFLOW.replace(
+        "    permissions:\n      contents: read\n    steps:",
+        "    permissions:\n      contents: read\n    env:\n      TOKEN: ${{ secrets.TOKEN }}\n    steps:",
+        1,
+    ),
+)
+rejected(
+    "Pages workflow escalates deploy permissions",
+    VALID_PAGES_WORKFLOW.replace("      pages: write", "      contents: write"),
+)
+rejected(
+    "Pages workflow deploys on a self-hosted runner",
+    VALID_PAGES_WORKFLOW.replace(
+        "  deploy:\n    needs: build\n    if: ${{ github.event_name == 'workflow_dispatch' && inputs.deploy == true }}\n    runs-on: ubuntu-latest",
+        "  deploy:\n    needs: build\n    if: ${{ github.event_name == 'workflow_dispatch' && inputs.deploy == true }}\n    runs-on: self-hosted",
+    ),
+)
+rejected(
+    "Pages workflow skips the build dependency",
+    VALID_PAGES_WORKFLOW.replace("    needs: build", "    needs: docs"),
+)
+rejected(
+    "Pages workflow runs an action before its guard",
+    VALID_PAGES_WORKFLOW.replace(
+        "      - name: Enforce trusted Pages deployment",
+        f"      - uses: {DOWNLOAD_ARTIFACT}\n      - name: Enforce trusted Pages deployment",
+    ),
+)
+rejected(
+    "Pages workflow guard accepts the wrong repository",
+    VALID_PAGES_WORKFLOW.replace("AndrejOrsula/blr", "attacker/blr"),
+)
+rejected(
+    "Pages workflow guard accepts a non-public repository",
+    VALID_PAGES_WORKFLOW.replace('[[ "${REPOSITORY_PRIVATE}" == false ]] || exit 1', "# public check removed"),
+)
+rejected(
+    "Pages workflow build guard is skippable on manual dispatch",
+    VALID_PAGES_WORKFLOW.replace(
+        "if: ${{ github.event_name == 'workflow_dispatch' }}",
+        "if: ${{ github.event_name != 'workflow_dispatch' }}",
+    ),
+)
+rejected(
+    "Pages workflow deploy input defaults to enabled",
+    VALID_PAGES_WORKFLOW.replace("        default: false", "        default: true"),
+)
+rejected(
+    "Pages workflow deploy condition ignores explicit input",
+    VALID_PAGES_WORKFLOW.replace(
+        "if: ${{ github.event_name == 'workflow_dispatch' && inputs.deploy == true }}",
+        "if: ${{ github.event_name == 'workflow_dispatch' }}",
+    ),
+)
+rejected(
+    "Pages workflow deploy condition broadens its event allowlist",
+    VALID_PAGES_WORKFLOW.replace(
+        "github.event_name == 'workflow_dispatch' && inputs.deploy == true",
+        "github.event_name == 'workflow_dispatch' || inputs.deploy == true",
+    ),
+)
+rejected(
+    "Pages workflow guard checks the wrong workflow ref",
+    VALID_PAGES_WORKFLOW.replace(
+        "AndrejOrsula/blr/.github/workflows/pages.yml@refs/heads/main",
+        "attacker/blr/.github/workflows/pages.yml@refs/heads/main",
+    ),
 )
 
 # Semantic traversal fixtures: flow maps, quoted keys, aliases, duplicate keys,

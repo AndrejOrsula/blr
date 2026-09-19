@@ -15,13 +15,14 @@ concurrency:
 permissions:
   contents: read
 
+
 env:
   PYTHON_VERSION: "3.10.9"
   SKIP: cargo-fmt,cargo-update,cargo-clippy,cargo-check,cargo-test,cargo-test-doc,cargo-doc,cargo-deny-check
 
 jobs:
   pre-commit:
-    runs-on: [self-hosted, Linux, X64, ubuntu-latest]
+    runs-on: ${{ github.repository == 'AndrejOrsula/blr' && github.event.repository.private == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && fromJSON('["self-hosted","Linux","X64","ubuntu-latest"]') || fromJSON('["ubuntu-latest"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:

@@ -12,9 +12,8 @@ concurrency:
   group: "${{ github.workflow }} @ ${{ github.event.pull_request.head.label || github.head_ref || github.ref }}"
   cancel-in-progress: true
 
-# This workflow is intentionally secretless. It is allowed to build and execute
-# pull-request source, so credential-bearing drift and release jobs live in the
-# trusted workflows below.
+# This workflow is intentionally secretless. It is allowed to build and execute pull-request source,
+# so credential-bearing drift and release jobs live in the trusted workflows below.
 permissions:
   contents: read
 
@@ -36,7 +35,7 @@ env:
 
 jobs:
   rustfmt:
-    runs-on: [self-hosted, Linux, X64, ubuntu-latest]
+    runs-on: ${{ github.repository == 'AndrejOrsula/blr' && github.event.repository.private == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && fromJSON('["self-hosted","Linux","X64","ubuntu-latest"]') || fromJSON('["ubuntu-latest"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -59,6 +58,10 @@ jobs:
             --requirement scripts/supply_chain_parser_requirements.txt
       - name: Supply-chain policy
         run: bash scripts/check_supply_chain.sh
+      - name: Select Cargo installation directory
+        run: |
+          echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
+          echo "RUSTUP_TOOLCHAIN=$STABLE_TOOLCHAIN" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # master, pinned 2026-09-03
         with:
           toolchain: ${{ env.STABLE_TOOLCHAIN }}
@@ -68,7 +71,7 @@ jobs:
 
   cargo:
     needs: rustfmt
-    runs-on: [self-hosted, Linux, X64, ubuntu-latest]
+    runs-on: ${{ github.repository == 'AndrejOrsula/blr' && github.event.repository.private == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && fromJSON('["self-hosted","Linux","X64","ubuntu-latest"]') || fromJSON('["ubuntu-latest"]') }}
     strategy:
       fail-fast: false
       matrix:
@@ -76,10 +79,16 @@ jobs:
           - "1.92.0"
           - "1.98.0"
           - "1.99.0-beta.3"
+    env:
+      RUSTUP_TOOLCHAIN: ${{ matrix.toolchain }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - name: Select Cargo installation directory
+        run: |
+          echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
+          echo "RUSTUP_TOOLCHAIN=$RUSTUP_TOOLCHAIN" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # master, pinned 2026-09-03
         with:
           toolchain: ${{ matrix.toolchain }}
@@ -97,6 +106,8 @@ jobs:
           "${RUNNER_TEMP}/blr-python-link-probe"
 
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        # Hosted validation is intentionally uncached.
+        if: ${{ github.repository == 'AndrejOrsula/blr' && github.event.repository.private == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') }}
         with:
           prefix-key: self-hosted-v1-${{ runner.name }}
           env-vars: PYO3_PYTHON LIBRARY_PATH
@@ -137,9 +148,12 @@ jobs:
 
   coverage-line:
     needs: rustfmt
-    runs-on: [self-hosted, Linux, X64, ubuntu-latest]
+    runs-on: ${{ github.repository == 'AndrejOrsula/blr' && github.event.repository.private == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && fromJSON('["self-hosted","Linux","X64","ubuntu-latest"]') || fromJSON('["ubuntu-latest"]') }}
     env:
       CARGO_LLVM_COV_SETUP: "no"
+      # Host linker flags can suppress LLVM profile output (observed with mold).
+      RUSTFLAGS: ""
+      CARGO_ENCODED_RUSTFLAGS: ""
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -155,6 +169,10 @@ jobs:
           libname="python${PYTHON_VERSION%.*}"
           printf 'extern const char *Py_GetVersion(void); int main(void) { return Py_GetVersion() == 0; }\n' | cc -x c - -L"${pythonLocation}/lib" -l"${libname}" -o "${RUNNER_TEMP}/blr-python-link-probe"
           "${RUNNER_TEMP}/blr-python-link-probe"
+      - name: Select Cargo installation directory
+        run: |
+          echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
+          echo "RUSTUP_TOOLCHAIN=$STABLE_TOOLCHAIN" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # master, pinned 2026-09-03
         with:
           toolchain: ${{ env.STABLE_TOOLCHAIN }}
@@ -217,9 +235,12 @@ jobs:
 
   coverage-branch:
     needs: rustfmt
-    runs-on: [self-hosted, Linux, X64, ubuntu-latest]
+    runs-on: ${{ github.repository == 'AndrejOrsula/blr' && github.event.repository.private == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && fromJSON('["self-hosted","Linux","X64","ubuntu-latest"]') || fromJSON('["ubuntu-latest"]') }}
     env:
       CARGO_LLVM_COV_SETUP: "no"
+      # Host linker flags can suppress LLVM profile output (observed with mold).
+      RUSTFLAGS: ""
+      CARGO_ENCODED_RUSTFLAGS: ""
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -235,6 +256,12 @@ jobs:
           libname="python${PYTHON_VERSION%.*}"
           printf 'extern const char *Py_GetVersion(void); int main(void) { return Py_GetVersion() == 0; }\n' | cc -x c - -L"${pythonLocation}/lib" -l"${libname}" -o "${RUNNER_TEMP}/blr-python-link-probe"
           "${RUNNER_TEMP}/blr-python-link-probe"
+      - name: Select Cargo installation directory
+        env:
+          SELECTED_TOOLCHAIN: nightly-2026-07-26
+        run: |
+          echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
+          echo "RUSTUP_TOOLCHAIN=$SELECTED_TOOLCHAIN" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # master, pinned 2026-09-03
         with:
           toolchain: nightly-2026-07-26
@@ -296,7 +323,7 @@ jobs:
   # old evidence shape explicit: this is a visible skip, never a green drift pass.
   drift-skip:
     if: ${{ github.event_name == 'pull_request' }}
-    runs-on: [self-hosted, Linux, X64, ubuntu-latest]
+    runs-on: ${{ github.repository == 'AndrejOrsula/blr' && github.event.repository.private == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && fromJSON('["self-hosted","Linux","X64","ubuntu-latest"]') || fromJSON('["ubuntu-latest"]') }}
     permissions:
       contents: read
     steps:
@@ -308,13 +335,17 @@ jobs:
   # Advisory gate: scripts/check_deny.sh requires exit 0, all four
   # per-check verdicts, and no parser/database failure text.
   deny:
-    runs-on: [self-hosted, Linux, X64, ubuntu-latest]
+    runs-on: ${{ github.repository == 'AndrejOrsula/blr' && github.event.repository.private == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && fromJSON('["self-hosted","Linux","X64","ubuntu-latest"]') || fromJSON('["ubuntu-latest"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       # The installer uses Cargo's executable path to select .cargo/bin, which
       # the advisory oracle requires. Initialize Rust before installing the tool.
+      - name: Select Cargo installation directory
+        run: |
+          echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
+          echo "RUSTUP_TOOLCHAIN=$STABLE_TOOLCHAIN" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # master, pinned 2026-09-03
         with:
           toolchain: ${{ env.STABLE_TOOLCHAIN }}

@@ -345,7 +345,7 @@ impl ViewLayerExt for ViewLayer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{cell::RefCell, rc::Rc};
+    use std::{cell::RefCell, ffi::CString, process::Command, rc::Rc};
 
     #[derive(Debug, Default, PartialEq, Eq)]
     struct FakeViewLayerState {
@@ -550,6 +550,240 @@ mod tests {
         );
         assert_eq!(state.layers, [101, 202, 303]);
         assert_eq!(state.active, 202);
+    }
+
+    fn run_child(test_name: &str, variable: &str) {
+        let status = Command::new(std::env::current_exe().expect("test binary path"))
+            .arg(test_name)
+            .arg("--exact")
+            .arg("--nocapture")
+            .env(variable, "1")
+            .status()
+            .expect("child test process should start");
+        assert!(status.success(), "child test process failed: {status}");
+    }
+
+    fn install_view_layer_fake(py: Python<'_>) -> Result<()> {
+        let source = CString::new(
+            r#"import sys, types
+
+fake_bpy = types.ModuleType('bpy')
+fake_bpy.__path__ = []
+fake_bpy.app = types.SimpleNamespace()
+fake_bpy.app.version = (5, 2, 0)
+fake_bpy.app.handlers = types.SimpleNamespace()
+fake_bpy.app.handlers.load_pre = []
+fake_bpy.app.handlers.load_post = []
+fake_bpy.app.handlers.load_post_fail = []
+def persistent(callback):
+    callback._bpy_persistent = None
+    return callback
+fake_bpy.app.handlers.persistent = persistent
+
+stats = {'remove_calls': [], 'created_names': [], 'remove_mode': 'exact', 'active_mode': 'new', 'next_pointer': 303}
+
+class FakeViewLayer:
+    def __init__(self, pointer, name):
+        self.pointer = pointer
+        self.name = name
+
+    def as_pointer(self):
+        return self.pointer
+
+class FakeViewLayers:
+    def __init__(self, items):
+        self.items = items
+
+    def __iter__(self):
+        return iter(self.items)
+
+    def __len__(self):
+        return len(self.items)
+
+    def remove(self, target):
+        stats['remove_calls'].append(target.as_pointer())
+        if stats['remove_mode'] == 'exact':
+            self.items.remove(target)
+        elif stats['remove_mode'] == 'noop':
+            return None
+        elif stats['remove_mode'] == 'wrong':
+            self.items.pop(0)
+        elif stats['remove_mode'] == 'collateral':
+            self.items.remove(target)
+            self.items.pop(0)
+        else:
+            raise RuntimeError('unknown fake removal mode')
+
+class FakeScene:
+    def __init__(self, view_layers):
+        self.view_layers = view_layers
+
+class FakeWindow:
+    def __init__(self, context):
+        self.context = context
+
+    @property
+    def view_layer(self):
+        return self.context.view_layer
+
+    @view_layer.setter
+    def view_layer(self, value):
+        self.context.view_layer = value
+
+class FakeContext:
+    def __init__(self):
+        self.scene = fake_bpy.scene
+        self.view_layer = fake_bpy.sibling
+        self.window = FakeWindow(self)
+
+class FakeSceneOps:
+    def view_layer_add(self, **kwargs):
+        if kwargs['type'] not in ('NEW', 'COPY', 'EMPTY'):
+            raise RuntimeError('unexpected view-layer add type')
+        pointer = stats['next_pointer']
+        stats['next_pointer'] += 1
+        created = FakeViewLayer(pointer, 'Layer')
+        stats['created_names'].append(created.name)
+        fake_bpy.scene.view_layers.items.append(created)
+        if stats['active_mode'] == 'new':
+            fake_bpy.context.view_layer = created
+        elif stats['active_mode'] == 'wrong':
+            fake_bpy.context.view_layer = fake_bpy.sibling
+        else:
+            raise RuntimeError('unknown fake active mode')
+        return {'FINISHED'}
+
+fake_bpy.base = FakeViewLayer(101, 'Layer')
+fake_bpy.sibling = FakeViewLayer(202, 'Sibling')
+fake_bpy.scene = FakeScene(FakeViewLayers([fake_bpy.base, fake_bpy.sibling]))
+fake_bpy.context = FakeContext()
+fake_bpy.ops = types.SimpleNamespace(scene=FakeSceneOps())
+
+def reset(remove_mode, active_mode):
+    stats['remove_calls'] = []
+    stats['created_names'] = []
+    stats['remove_mode'] = remove_mode
+    stats['active_mode'] = active_mode
+    fake_bpy.scene.view_layers.items[:] = [fake_bpy.base, fake_bpy.sibling]
+    fake_bpy.context.view_layer = fake_bpy.sibling
+
+fake_bpy.stats = stats
+fake_bpy.reset = reset
+fake_types = types.ModuleType('bpy.types')
+fake_types.Context = FakeContext
+fake_types.Scene = FakeScene
+fake_types.Window = FakeWindow
+fake_types.ViewLayer = FakeViewLayer
+fake_bpy.types = fake_types
+sys.modules['bpy'] = fake_bpy
+sys.modules['bpy.types'] = fake_types
+"#,
+        )
+        .expect("view-layer fake source has no interior NUL");
+        py.run(source.as_c_str(), None, None)?;
+        Ok(())
+    }
+
+    fn reset_view_layer_fake(py: Python<'_>, remove_mode: &str, active_mode: &str) -> Result<()> {
+        py.import(intern!(py, "bpy"))?
+            .getattr(intern!(py, "reset"))?
+            .call1((remove_mode, active_mode))?;
+        Ok(())
+    }
+
+    fn fake_remove_calls(py: Python<'_>) -> Result<Vec<usize>> {
+        Ok(py
+            .import(intern!(py, "bpy"))?
+            .getattr(intern!(py, "stats"))?
+            .get_item(intern!(py, "remove_calls"))?
+            .extract()?)
+    }
+
+    fn fake_created_names(py: Python<'_>) -> Result<Vec<String>> {
+        Ok(py
+            .import(intern!(py, "bpy"))?
+            .getattr(intern!(py, "stats"))?
+            .get_item(intern!(py, "created_names"))?
+            .extract()?)
+    }
+
+    fn fake_layer_pointers(py: Python<'_>) -> Result<Vec<usize>> {
+        let scene = bpy::context::scene(py)?
+            .ok_or_else(|| BlError::ValueError("fake scene is unavailable".to_owned()))?;
+        let layers = scene.view_layers(py)?;
+        view_layer_pointers(py, &layers)
+    }
+
+    fn fake_active_pointer(py: Python<'_>) -> Result<usize> {
+        let active = bpy::context::view_layer(py)?.ok_or_else(|| {
+            BlError::ValueError("fake active view layer is unavailable".to_owned())
+        })?;
+        rna_pointer(active.bind(py).as_any())
+    }
+
+    #[test]
+    fn production_view_layer_creation_uses_exact_identity_and_pairs_inverse_failures() {
+        const CHILD: &str = "BLR_VIEW_LAYER_PRODUCTION_IDENTITY_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            run_child(
+                "types::scene::view_layer::tests::production_view_layer_creation_uses_exact_identity_and_pairs_inverse_failures",
+                CHILD,
+            );
+            return;
+        }
+
+        let _python = crate::utils::test_tracing::python_test_lock();
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            install_view_layer_fake(py)?;
+            let session = crate::runtime::BlenderSession::from_attached(py)?;
+            let access = session.access(py)?;
+
+            // The newly-created layer intentionally shares the existing layer's name. The fake
+            // operator leaves the old layer active, so success depends on the pointer delta and
+            // the inverse must remove the new pointer captured by the production path.
+            reset_view_layer_fake(py, "exact", "wrong")?;
+            let error = ViewLayer::new_copy(access)
+                .expect_err("a wrong active handoff must fail the postcondition");
+            assert!(matches!(error, BlError::PartialMutation { .. }));
+            assert_eq!(
+                py.import(intern!(py, "bpy"))?
+                    .getattr(intern!(py, "base"))?
+                    .getattr(intern!(py, "name"))?
+                    .extract::<String>()?,
+                "Layer"
+            );
+            assert_eq!(fake_created_names(py)?, ["Layer"]);
+            let remove_calls = fake_remove_calls(py)?;
+            assert_eq!(remove_calls.len(), 1);
+            let created_pointer = remove_calls[0];
+            assert!(![101, 202].contains(&created_pointer));
+            assert_eq!(fake_layer_pointers(py)?, [101, 202]);
+            assert_eq!(fake_active_pointer(py)?, 202);
+
+            for remove_mode in ["noop", "wrong", "collateral"] {
+                reset_view_layer_fake(py, remove_mode, "wrong")?;
+                let error = ViewLayer::new_empty(access)
+                    .expect_err("a failed inverse must retain paired diagnostics");
+                assert!(matches!(error, BlError::PrimaryAndCleanup { .. }));
+                assert!(error.to_string().contains("identity/order"));
+
+                let remove_calls = fake_remove_calls(py)?;
+                assert_eq!(remove_calls.len(), 1);
+                let created_pointer = remove_calls[0];
+                assert!(![101, 202].contains(&created_pointer));
+                let actual_layers = fake_layer_pointers(py)?;
+                match remove_mode {
+                    "noop" => assert_eq!(actual_layers, [101, 202, created_pointer]),
+                    "wrong" => assert_eq!(actual_layers, [202, created_pointer]),
+                    "collateral" => assert_eq!(actual_layers, [202]),
+                    _ => unreachable!(),
+                }
+                assert_eq!(fake_active_pointer(py)?, 202);
+            }
+            Ok(())
+        })
+        .expect("production view-layer identity child must complete");
     }
 
     fn fake_observation_passes(

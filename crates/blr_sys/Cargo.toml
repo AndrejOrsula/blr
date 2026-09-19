@@ -1,5 +1,5 @@
 [package]
-publish = false
+publish = ["crates-io"]
 name = "blr_sys"
 authors.workspace = true
 categories.workspace = true
@@ -11,6 +11,8 @@ license.workspace = true
 # which documents `blr`; `blr_sys` ships its own raw-layer package documentation.
 readme = "README.md"
 repository.workspace = true
+homepage.workspace = true
+documentation = "https://andrejorsula.github.io/blr/blr_sys/"
 rust-version.workspace = true
 version.workspace = true
 # The pinned RNA dump and the regeneration tooling are only needed to *re*generate

@@ -87,3 +87,45 @@ registry._blr_load_pre_callback._bpy_persistent = True\n",
         Ok(())
     })
 }
+
+#[test]
+#[ignore = "requires a live bpy runtime; run in the Blender 5.2 container"]
+fn extra_load_post_from_persistent_handler_is_ambiguous() -> BlResult<()> {
+    Python::initialize();
+    Python::attach(|py| {
+        let session = BlenderSession::from_attached(py)?;
+        let _initial = BlendProject::empty(&session)?;
+        py.run(
+            c"import bpy
+
+from _blr_runtime_handlers import _blr_load_post_callback
+blr_extra_post_sent = False
+
+@bpy.app.handlers.persistent
+def blr_extra_load_post(filepath):
+    global blr_extra_post_sent
+    _blr_load_post_callback(filepath)
+    blr_extra_post_sent = True
+
+bpy.app.handlers.load_post.append(blr_extra_load_post)
+",
+            None,
+            None,
+        )?;
+
+        // Real recursive Blender loads crash before the outer operator returns; the pure-bpy
+        // reproduction lives under scripts/quarantine. Here a real load receives an extra
+        // callback without recursively replacing native Blender document storage.
+        let result = BlendProject::empty(&session);
+        assert!(py
+            .import("__main__")?
+            .getattr("blr_extra_post_sent")?
+            .extract::<bool>()?);
+        assert!(
+            result.is_err(),
+            "extra load_post must make the outer project transition ambiguous"
+        );
+        let _recovered = BlendProject::attach_current(&session)?;
+        Ok(())
+    })
+}

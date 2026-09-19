@@ -11,7 +11,8 @@ All notable changes to this project are documented here. The format is based on
 Performance timings below are historical September 3 diagnostic measurements from a dirty
 worktree, not release benchmarks.
 
-- Both crates now disable registry publication with `publish = false`; repository metadata and installation guidance identify the private `AndrejOrsula/blr` source.
+- Both crates target crates.io and the public `AndrejOrsula/blr` repository, with GitHub Pages API
+  documentation.
 - Blender executable-path assignment and `bpy.utils.execfile` pass UTF-8 Python strings;
   `execfile` passes its module through Blender's keyword-only `mod` argument. Non-UTF-8 paths
   fail before Python assignment or execution. `blend_paths` documentation now describes external
@@ -25,6 +26,11 @@ worktree, not release benchmarks.
   Uncertain entry or exit terminally invalidates the runtime before releasing Python managers.
   Safe document replacement requires all overrides closed; external replacement with a live
   override requires a fresh process.
+- Safe project loads reject nested or extra document callbacks instead of attributing an inner
+  raw load to the outer project's document epoch. Once the outer operation and raw callbacks
+  have settled, `BlendProject::attach_current` remains the explicit recovery path.
+  Recursive raw Blender loads from load handlers remain unsupported: Blender 5.2 can crash
+  before returning, as reproduced independently of blr.
 - Operator execution distinguishes proven preflight failures from invocation and post-dispatch
   uncertainty while preserving source errors and the public executor signature. Private adapter
   markers carry phase information; unclassified custom-adapter failures remain conservative.
@@ -271,8 +277,11 @@ worktree, not release benchmarks.
 
 ## blr_sys \[0.1.0\] - unreleased
 
+- Generator provenance now pins `1ddd76df17c8bc055a927f14c23aa3ee42f66636`; the generated
+  binding is byte-identical to the previous pin's output.
+- Package metadata targets crates.io, `AndrejOrsula/blr`, and its GitHub Pages API documentation.
 - Durable schema and generated-output writes use same-directory atomic replacement and file plus
   directory synchronization. Reserved IR output retains its inode-checked protocol. Unsupported
   secure-output platforms fail closed; failure after replacement can leave new bytes installed
-  without proving durability. Generated binding bytes and the generator revision are unchanged.
+  without proving durability. These durability changes do not alter generated binding bytes.
 - Initial release of the generated raw bindings crate.

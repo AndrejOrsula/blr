@@ -133,6 +133,45 @@ APPROVED_TOOLCHAIN_EXPRESSIONS = {
 }
 APPROVED_PYTHON_EXPRESSIONS = {"${{ env.PYTHON_VERSION }}"}
 
+PAGES_WORKFLOW_ACTIONS = {
+    "actions/configure-pages",
+    "actions/deploy-pages",
+    "actions/upload-pages-artifact",
+}
+PAGES_TRIGGER_NAMES = {"pull_request", "workflow_dispatch"}
+PAGES_JOB_NAMES = {"build", "deploy"}
+PAGES_BUILD_ACTIONS = {
+    "actions/checkout",
+    "actions/upload-artifact",
+}
+PAGES_DEPLOY_ACTIONS = {
+    "actions/configure-pages",
+    "actions/deploy-pages",
+    "actions/download-artifact",
+    "actions/upload-pages-artifact",
+}
+RUNNER_POLICY_WORKFLOWS = {
+    "docker.yml",
+    "drift.yml",
+    "pre-commit.yml",
+    "release.yml",
+    "rust.yml",
+}
+TRUSTED_RUNNER_CONDITION = (
+    "${{ github.repository == 'AndrejOrsula/blr' && "
+    "github.event.repository.private == true && "
+    "(github.event_name == 'push' || github.event_name == 'workflow_dispatch') && "
+    "(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') }}"
+)
+HOSTED_FALLBACK_RUNNER = (
+    "${{ github.repository == 'AndrejOrsula/blr' && "
+    "github.event.repository.private == true && "
+    "(github.event_name == 'push' || github.event_name == 'workflow_dispatch') && "
+    "(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && "
+    'fromJSON(\'["self-hosted","Linux","X64","ubuntu-latest"]\') '
+    "|| fromJSON('[\"ubuntu-latest\"]') }}"
+)
+
 
 class Policy:
     def __init__(self, root: Path) -> None:
@@ -1450,6 +1489,500 @@ class Policy:
             triggers = set()
         return triggers, trigger_node
 
+    @staticmethod
+    def workflow_actions(node: Node | None) -> set[str]:
+        """Return the repository/action part of every parsed ``uses`` value."""
+
+        actions: set[str] = set()
+        seen: set[int] = set()
+
+        def walk(current: Node | None) -> None:
+            if current is None:
+                return
+            identity = id(current)
+            if identity in seen:
+                return
+            seen.add(identity)
+            if isinstance(current, MappingNode):
+                for key, value in current.value:
+                    if Policy.scalar(key) == "uses":
+                        raw = Policy.scalar(value)
+                        if raw is not None:
+                            actions.add(raw.rsplit("@", 1)[0])
+                    walk(key)
+                    walk(value)
+            elif isinstance(current, SequenceNode):
+                for item in current.value:
+                    walk(item)
+
+        walk(node)
+        return actions
+
+    @staticmethod
+    def shell_executable_text(script: str) -> str:
+        """Strip shell comments while preserving quoted ``#`` characters."""
+
+        result: list[str] = []
+        quote: str | None = None
+        in_comment = False
+        escaped = False
+        for char in script:
+            if in_comment:
+                if char == "\n":
+                    in_comment = False
+                    result.append(char)
+                continue
+            if escaped:
+                result.append(char)
+                escaped = False
+                continue
+            if char == "\\" and quote != "'":
+                result.append(char)
+                escaped = True
+                continue
+            if quote is not None:
+                result.append(char)
+                if char == quote:
+                    quote = None
+                continue
+            if char in {"'", '"'}:
+                quote = char
+                result.append(char)
+            elif char == "#":
+                result.append("\n")
+                in_comment = True
+            else:
+                result.append(char)
+        return "".join(result)
+
+    def workflow_runner_policy(self, path: Path, workflow: Node) -> None:
+        """Keep untrusted workflows on hosted runners and trusted jobs isolated.
+
+        The public Pages workflow has its own hosted-only policy below. Every other
+        repository workflow uses one exact repository/event/ref expression; only the
+        private main/dev push or dispatch path can select the labelled runner.
+        """
+
+        jobs = self.mapping_value(workflow, "jobs")
+        if not isinstance(jobs, MappingNode):
+            return
+        workflow_name = path.name
+        for key, value in jobs.value:
+            job_name = self.scalar(key) or "<unknown>"
+            runner = self.mapping_value(value, "runs-on")
+            line = key.start_mark.line + 1
+            if workflow_name in RUNNER_POLICY_WORKFLOWS:
+                if self.scalar(runner) != HOSTED_FALLBACK_RUNNER:
+                    self.error(
+                        path,
+                        line,
+                        f"job {job_name!r} must use the exact trusted-hosted runner expression",
+                    )
+            elif workflow_name == "pages.yml":
+                continue
+            else:
+                value_text = " ".join(self.scalar_values(runner))
+                if "self-hosted" in value_text:
+                    self.error(
+                        path,
+                        line,
+                        f"job {job_name!r} introduces an unapproved persistent runner",
+                    )
+
+        if workflow_name != "rust.yml":
+            return
+
+        seen_cache = False
+        seen_nodes: set[int] = set()
+
+        def walk(current: Node | None) -> None:
+            nonlocal seen_cache
+            if current is None:
+                return
+            identity = id(current)
+            if identity in seen_nodes:
+                return
+            seen_nodes.add(identity)
+            if isinstance(current, MappingNode):
+                uses = self.scalar(self.mapping_value(current, "uses"))
+                if uses is not None and uses.rsplit("@", 1)[0] == "Swatinem/rust-cache":
+                    seen_cache = True
+                    cache_if = self.scalar(self.mapping_value(current, "if"))
+                    if cache_if != TRUSTED_RUNNER_CONDITION:
+                        self.error(
+                            path,
+                            current.start_mark.line + 1,
+                            "Rust cache must be restricted to the trusted private runner condition",
+                        )
+                for key, value in current.value:
+                    walk(key)
+                    walk(value)
+            elif isinstance(current, SequenceNode):
+                for item in current.value:
+                    walk(item)
+
+        walk(workflow)
+        if not seen_cache:
+            self.error(
+                path, None, "rust.yml must keep its repository-pinned cache step"
+            )
+
+    def pages_workflow_policy(
+        self, path: Path, workflow: Node, actions: set[str]
+    ) -> None:
+        """Enforce the public, manually deployed rustdoc Pages workflow.
+
+        This is selected by the canonical Pages filename or Pages actions, so a
+        new workflow cannot evade the destination's trust boundary by being renamed.
+        """
+
+        triggers, trigger_node = self.workflow_triggers(workflow)
+        if triggers != PAGES_TRIGGER_NAMES or not isinstance(trigger_node, MappingNode):
+            self.error(
+                path,
+                None,
+                "Pages workflow must allow exactly pull_request and workflow_dispatch",
+            )
+
+        expression_ref = re.compile(r"\$\{\{(?:(?!\}\}).)*\}\}", re.DOTALL)
+        if any(
+            re.search(r"\bsecrets\b", expression.group(0))
+            for value in self.scalar_values(workflow)
+            for expression in expression_ref.finditer(value)
+        ):
+            self.error(path, None, "Pages workflow must not reference secrets")
+
+        permissions = self.mapping_value(workflow, "permissions")
+        if not isinstance(permissions, MappingNode):
+            self.error(
+                path,
+                None,
+                "Pages workflow needs a mapped read-only top-level permissions policy",
+            )
+        else:
+            entries: dict[str, str | None] = {}
+            for key, value in permissions.value:
+                name = self.scalar(key)
+                if name is None:
+                    self.error(
+                        path, key.start_mark.line + 1, "permission name must be scalar"
+                    )
+                    continue
+                entries[name] = self.scalar(value)
+            if entries != {"contents": "read"}:
+                self.error(
+                    path,
+                    permissions.start_mark.line + 1,
+                    "Pages workflow top-level permissions must be exactly contents: read",
+                )
+
+        jobs = self.mapping_value(workflow, "jobs")
+        if not isinstance(jobs, MappingNode):
+            self.error(path, None, "Pages workflow needs mapped build and deploy jobs")
+            return
+        job_nodes: dict[str, MappingNode] = {}
+        for key, value in jobs.value:
+            name = self.scalar(key)
+            if name is None or not isinstance(value, MappingNode):
+                self.error(
+                    path,
+                    key.start_mark.line + 1,
+                    "Pages job names and definitions must be scalar/mapping pairs",
+                )
+                continue
+            job_nodes[name] = value
+            if name not in PAGES_JOB_NAMES:
+                self.error(path, key.start_mark.line + 1, f"unknown Pages job {name!r}")
+
+            runner = self.scalar(self.mapping_value(value, "runs-on"))
+            if runner != "ubuntu-latest":
+                self.error(
+                    path,
+                    value.start_mark.line + 1,
+                    f"Pages job {name!r} must use hosted ubuntu-latest",
+                )
+
+        for required in sorted(PAGES_JOB_NAMES):
+            if required not in job_nodes:
+                self.error(path, None, f"Pages workflow needs job {required!r}")
+        build = job_nodes.get("build")
+        deploy = job_nodes.get("deploy")
+        if build is None or deploy is None:
+            return
+
+        def permission_entries(
+            job: MappingNode, job_name: str
+        ) -> dict[str, str | None] | None:
+            node = self.mapping_value(job, "permissions")
+            if not isinstance(node, MappingNode):
+                self.error(
+                    path,
+                    job.start_mark.line + 1,
+                    f"Pages {job_name} job needs a mapped permissions policy",
+                )
+                return None
+            entries: dict[str, str | None] = {}
+            for key, value in node.value:
+                name = self.scalar(key)
+                if name is None:
+                    self.error(
+                        path, key.start_mark.line + 1, "permission name must be scalar"
+                    )
+                    continue
+                entries[name] = self.scalar(value)
+            return entries
+
+        build_permissions = self.mapping_value(build, "permissions")
+        build_entries = permission_entries(build, "build")
+        if build_entries != {"contents": "read"}:
+            self.error(
+                path,
+                (
+                    build_permissions.start_mark.line + 1
+                    if build_permissions is not None
+                    else build.start_mark.line + 1
+                ),
+                "Pages build permissions must be exactly contents: read",
+            )
+        deploy_entries = permission_entries(deploy, "deploy")
+        if deploy_entries != {"pages": "write", "id-token": "write"}:
+            node = self.mapping_value(deploy, "permissions")
+            self.error(
+                path,
+                (
+                    node.start_mark.line + 1
+                    if node is not None
+                    else deploy.start_mark.line + 1
+                ),
+                "Pages deploy permissions must be exactly pages/id-token: write",
+            )
+
+        needs = self.mapping_value(deploy, "needs")
+        if isinstance(needs, ScalarNode):
+            needs_names = {self.scalar(needs)}
+        elif isinstance(needs, SequenceNode):
+            needs_names = {self.scalar(item) for item in needs.value}
+        else:
+            needs_names = set()
+        if "build" not in needs_names:
+            self.error(path, deploy.start_mark.line + 1, "Pages deploy must need build")
+
+        environment = self.mapping_value(deploy, "environment")
+        if (
+            not isinstance(environment, MappingNode)
+            or self.scalar(self.mapping_value(environment, "name")) != "github-pages"
+        ):
+            self.error(
+                path,
+                deploy.start_mark.line + 1,
+                "Pages deploy must use the github-pages environment",
+            )
+        dispatch = self.mapping_value(trigger_node, "workflow_dispatch")
+        inputs = self.mapping_value(dispatch, "inputs")
+        deploy_input = self.mapping_value(inputs, "deploy")
+        if not isinstance(deploy_input, MappingNode):
+            self.error(
+                path,
+                dispatch.start_mark.line + 1 if dispatch else None,
+                "Pages dispatch needs a deploy input",
+            )
+        else:
+            if self.scalar(self.mapping_value(deploy_input, "type")) != "boolean":
+                self.error(
+                    path,
+                    deploy_input.start_mark.line + 1,
+                    "Pages deploy input must be boolean",
+                )
+            if self.scalar(self.mapping_value(deploy_input, "default")) != "false":
+                self.error(
+                    path,
+                    deploy_input.start_mark.line + 1,
+                    "Pages deploy input must default to false",
+                )
+
+        deploy_if = self.scalar(self.mapping_value(deploy, "if"))
+        if (
+            deploy_if is None
+            or re.fullmatch(
+                r"\$\{\{\s*github\.event_name\s*==\s*['\"]workflow_dispatch['\"]\s*&&\s*inputs\.deploy\s*==\s*true\s*\}\}",
+                deploy_if,
+            )
+            is None
+        ):
+            self.error(
+                path,
+                deploy.start_mark.line + 1,
+                "Pages deploy must require manual dispatch with inputs.deploy == true",
+            )
+
+        build_actions = self.workflow_actions(build)
+        if not PAGES_BUILD_ACTIONS <= build_actions:
+            missing = sorted(PAGES_BUILD_ACTIONS - build_actions)
+            self.error(
+                path,
+                build.start_mark.line + 1,
+                f"Pages build is missing required actions: {', '.join(missing)}",
+            )
+        if "actions/upload-pages-artifact" in build_actions:
+            self.error(
+                path,
+                build.start_mark.line + 1,
+                "Pages build must hand off a generic artifact before deploy permissions",
+            )
+        if "actions/checkout" not in build_actions:
+            self.error(
+                path, build.start_mark.line + 1, "Pages build must check out the source"
+            )
+        if not any(
+            "scripts/build_docs" in value
+            for value in self.scalar_values(build)
+            if isinstance(value, str)
+        ):
+            self.error(
+                path,
+                build.start_mark.line + 1,
+                "Pages build must invoke scripts/build_docs",
+            )
+        deploy_actions = self.workflow_actions(deploy)
+        if not PAGES_DEPLOY_ACTIONS <= deploy_actions:
+            missing = sorted(PAGES_DEPLOY_ACTIONS - deploy_actions)
+            self.error(
+                path,
+                deploy.start_mark.line + 1,
+                f"Pages deploy is missing required actions: {', '.join(missing)}",
+            )
+        if "actions/checkout" in deploy_actions:
+            self.error(
+                path,
+                deploy.start_mark.line + 1,
+                "Pages deploy must not check out source",
+            )
+
+        def guard_step(job: MappingNode, job_name: str, manual_only: bool) -> None:
+            steps = self.mapping_value(job, "steps")
+            if not isinstance(steps, SequenceNode) or not steps.value:
+                self.error(
+                    path,
+                    job.start_mark.line + 1,
+                    f"Pages {job_name} needs a guard as its first step",
+                )
+                return
+            first = steps.value[0]
+            if not isinstance(first, MappingNode):
+                self.error(
+                    path,
+                    job.start_mark.line + 1,
+                    f"Pages {job_name} guard must be a step mapping",
+                )
+                return
+            if self.mapping_value(first, "uses") is not None:
+                self.error(
+                    path,
+                    first.start_mark.line + 1,
+                    f"Pages {job_name} guard must run before any action",
+                )
+            if self.mapping_value(first, "continue-on-error") is not None:
+                self.error(
+                    path,
+                    first.start_mark.line + 1,
+                    f"Pages {job_name} guard must not be skippable",
+                )
+            condition = self.scalar(self.mapping_value(first, "if"))
+            manual_condition = re.compile(
+                r"\$\{\{\s*github\.event_name\s*==\s*['\"]workflow_dispatch['\"]\s*\}\}"
+            )
+            if manual_only:
+                if condition is None or manual_condition.fullmatch(condition) is None:
+                    self.error(
+                        path,
+                        first.start_mark.line + 1,
+                        f"Pages {job_name} guard must run for manual dispatch",
+                    )
+            elif condition is not None:
+                self.error(
+                    path,
+                    first.start_mark.line + 1,
+                    f"Pages {job_name} guard must not be skippable",
+                )
+            guard = self.scalar(self.mapping_value(first, "run"))
+            if guard is None:
+                self.error(
+                    path,
+                    first.start_mark.line + 1,
+                    f"Pages {job_name} guard needs executable run text",
+                )
+                return
+            env = self.mapping_value(first, "env")
+            alias_env = {
+                "EVENT_NAME": "${{ github.event_name }}",
+                "REPOSITORY": "${{ github.repository }}",
+                "REPOSITORY_PRIVATE": "${{ github.event.repository.private }}",
+                "REF": "${{ github.ref }}",
+                "WORKFLOW_REF": "${{ github.workflow_ref }}",
+            }
+            if job_name == "deploy":
+                alias_env["DEPLOY_REQUESTED"] = "${{ inputs.deploy }}"
+            guard = self.shell_executable_text(guard)
+            alias_used = all(
+                re.search(rf"\b{re.escape(variable)}\b", guard)
+                for variable in alias_env
+            )
+            if alias_used:
+                shell_names = {variable: variable for variable in alias_env}
+                bindings = alias_env
+            else:
+                shell_names = {
+                    "EVENT_NAME": "GITHUB_EVENT_NAME",
+                    "REPOSITORY": "GITHUB_REPOSITORY",
+                    "REPOSITORY_PRIVATE": "GITHUB_REPOSITORY_PRIVATE",
+                    "REF": "GITHUB_REF",
+                    "WORKFLOW_REF": "GITHUB_WORKFLOW_REF",
+                }
+                if job_name == "deploy":
+                    shell_names["DEPLOY_REQUESTED"] = "INPUTS_DEPLOY"
+                bindings = {
+                    "GITHUB_REPOSITORY_PRIVATE": "${{ github.event.repository.private }}"
+                }
+                if job_name == "deploy":
+                    bindings["INPUTS_DEPLOY"] = "${{ inputs.deploy }}"
+            expected_values = {
+                "EVENT_NAME": "workflow_dispatch",
+                "REPOSITORY": "AndrejOrsula/blr",
+                "REPOSITORY_PRIVATE": "false",
+                "REF": "refs/heads/main",
+                "WORKFLOW_REF": "AndrejOrsula/blr/.github/workflows/pages.yml@refs/heads/main",
+                "DEPLOY_REQUESTED": "true",
+            }
+            for variable, expression in bindings.items():
+                if self.scalar(self.mapping_value(env, variable)) != expression:
+                    self.error(
+                        path,
+                        first.start_mark.line + 1,
+                        f"Pages {job_name} guard must bind {variable} from {expression}",
+                    )
+            for variable, expected in expected_values.items():
+                if variable not in shell_names:
+                    continue
+                comparison = re.compile(
+                    rf"\[\[.*?\b{re.escape(shell_names[variable])}\b.*?(?:==|!=).*?{re.escape(expected)}.*?\]\]",
+                    re.DOTALL,
+                )
+                if comparison.search(guard) is None:
+                    self.error(
+                        path,
+                        first.start_mark.line + 1,
+                        f"Pages {job_name} guard must check {variable} against {expected}",
+                    )
+            if not re.search(r"\bexit\s+1\b", guard):
+                self.error(
+                    path,
+                    first.start_mark.line + 1,
+                    f"Pages {job_name} guard must fail with exit 1",
+                )
+
+        guard_step(build, "build", manual_only=True)
+        guard_step(deploy, "deploy", manual_only=False)
+
     def workflow_trust_policy(self, path: Path, node: Node) -> None:
         """Enforce event/secret boundaries from the parsed workflow tree.
 
@@ -1457,6 +1990,10 @@ class Policy:
         this policy only treats YAML scalar values as executable policy data, so
         comments and filenames cannot accidentally authorize a credential.
         """
+
+        actions = self.workflow_actions(node)
+        if path.name == "pages.yml" or actions & PAGES_WORKFLOW_ACTIONS:
+            self.pages_workflow_policy(path, node, actions)
 
         triggers, trigger_node = self.workflow_triggers(node)
         if "pull_request_target" in triggers:
@@ -1570,6 +2107,21 @@ class Policy:
                     "RELEASE_SHA",
                     "RELEASE_TARGET",
                     "refs/heads/main|refs/heads/dev",
+                    "git show-ref",
+                ),
+            )
+            self.guard_job(
+                path,
+                node,
+                "source-identity",
+                "Enforce approved public source inputs",
+                (
+                    "PUBLIC_REPOSITORY",
+                    "AndrejOrsula/blr",
+                    "PUBLIC_BRANCH",
+                    "main",
+                    "RELEASE_TAG",
+                    "RELEASE_SHA",
                     "refs/tags/",
                     "git show-ref",
                 ),
@@ -1695,6 +2247,7 @@ class Policy:
         for path in files:
             node, text = self.load(path)
             if node is not None and text is not None:
+                self.workflow_runner_policy(path, node)
                 self.workflow_trust_policy(path, node)
                 self.walk_workflow(path, text, node)
 
