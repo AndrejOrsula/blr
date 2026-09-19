@@ -32,6 +32,9 @@
 #           unfiltered run remains the reference triage pass).
 set -uo pipefail
 
+# Bash timestamps, awk arithmetic and printed evidence must share dot decimals.
+export LC_ALL=C
+
 # Anchor to the repo root regardless of the caller's CWD.
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${REPO_ROOT}" || exit $?

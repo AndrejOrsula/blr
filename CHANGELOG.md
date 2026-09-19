@@ -8,8 +8,10 @@ All notable changes to this project are documented here. The format is based on
 
 ### Changed
 
-- Both crates now disable registry publication with `publish = false`; repository metadata and
-  installation guidance identify the private `AndrejOrsula/blr` source.
+Performance timings below are historical September 3 diagnostic measurements from a dirty
+worktree, not release benchmarks.
+
+- Both crates now disable registry publication with `publish = false`; repository metadata and installation guidance identify the private `AndrejOrsula/blr` source.
 - Blender executable-path assignment and `bpy.utils.execfile` pass UTF-8 Python strings;
   `execfile` passes its module through Blender's keyword-only `mod` argument. Non-UTF-8 paths
   fail before Python assignment or execution. `blend_paths` documentation now describes external
@@ -148,17 +150,11 @@ All notable changes to this project are documented here. The format is based on
 - Element-typed RNA collection properties bind as the typed read surface
   `PyCollection<Element>` (`len`/`get`/`iter`), re-exported by the prelude; hand-layer
   internals adopted it (public signatures unchanged).
-- Release workflow: secretless PR validation is separated from trusted generated drift and release
-  jobs; all checkouts disable credential persistence. Crate uploads classify exact crates.io
-  versions, fail on ambiguous registry responses or a missing token for pending versions, and remain
-  idempotent when both versions are already published. Publication installs the same immutable Rust
-  action and exact toolchain used by its package gate before invoking Cargo. Semantic workflow
-  policy rejects whole-context, dynamically indexed, and inherited secrets from untrusted workflows.
-  Extracted archives now run locked feature-matrix package checks before credentials are exposed.
-  Live runners enforce a versioned nonzero runnable-test baseline and strict quarantine metadata.
-  Pinned line and branch coverage jobs publish revision-bound artifacts without imposing an
-  arbitrary threshold; their text artifacts capture the default summary table instead of annotated
-  source.
+- Release verification separates secretless PR validation from trusted drift/release jobs, disables
+  checkout credential persistence, binds source/tag/archive identities and promotes private
+  artifacts only after host, advisory, drift, extracted-package and live gates. No registry or image
+  publication is enabled. Live runners enforce nonzero discovery and strict quarantine metadata;
+  coverage jobs retain revision-bound host line/branch evidence.
 
 ### Added
 

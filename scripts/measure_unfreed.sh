@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+#
 # MEM-01 measurement harness (Docker-only, investigation-only — produces numbers and a
 # rule-based classification, changes nothing).
 #
@@ -17,6 +18,7 @@
 # cannot repeat in-process, the repeatable core operation is owner-checked Python
 # access acquisition via `with_python`).
 #
+# Classification rule:
 #   `blr-attributable retention` iff the case median exceeds the bpy floor beyond the
 #   floor's observed spread (median > floor max, for count or bytes) AND the growth
 #   probe is positive (100x > 1x); otherwise `Blender shutdown residue`.

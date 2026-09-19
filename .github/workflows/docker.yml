@@ -47,8 +47,9 @@ jobs:
           images: |
             name=ghcr.io/${{ github.repository }},enable=true
 
-      ## The image build IS the live gate: the Dockerfile test stage runs the host suite and then
-      ## the quarantine-aware live bpy suite (scripts/run_live_tests.sh, unfiltered).
+      ## The image build IS the live gate: the Dockerfile test stage runs the host suite
+      ## and then the quarantine-aware live bpy suite (scripts/run_live_tests.sh,
+      ## unfiltered). Public image publication is not enabled.
       - name: Build (without push)
         id: build
         uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7

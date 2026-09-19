@@ -44,6 +44,11 @@ set -euo pipefail
 if [[ "${FAKE_AWK_MODE:-}" == fail ]]; then
   exit "${FAKE_AWK_STATUS:-43}"
 fi
+# Model mawk's comma-decimal output when the caller does not pin its locale.
+if [[ "${FAKE_AWK_MODE:-}" == decimal && "${LC_ALL:-}" != C ]]; then
+  printf '0,0'
+  exit 0
+fi
 exec /usr/bin/awk "$@"
 EOF
 chmod 0755 "${FAKE_BIN}/awk"
@@ -140,6 +145,11 @@ FAKE_TEST_STATUS=37
 run_runner collect_live_tests.sh one 37 >/dev/null
 FAKE_TEST_STATUS=0
 unset FAKE_AWK_MODE FAKE_AWK_STATUS
+
+# A caller's numeric locale must not turn valid timing into a parser failure.
+FAKE_AWK_MODE=decimal
+LC_ALL=C.UTF-8 run_runner collect_live_tests.sh one 0 >/dev/null
+unset FAKE_AWK_MODE
 
 # The collector must expose complete per-binary metadata for a runnable test.
 category_output="$(run_runner collect_live_tests.sh one 0)"

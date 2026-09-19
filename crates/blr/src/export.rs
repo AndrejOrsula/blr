@@ -630,7 +630,7 @@ impl BlendExport for DaeExporter {
     }
 
     fn operator(&self) -> Result<OperatorId> {
-        // TODO(port): COLLADA (.dae) export was removed in Blender 5.2 (no operator exists).
+        // Legacy compatibility: COLLADA (.dae) export was removed in Blender 5.2 (no operator exists).
         Err(BlError::ValueError(
             "COLLADA (.dae) export is not supported in Blender 5.2".to_string(),
         ))
@@ -1602,7 +1602,7 @@ impl BlendExport for X3dExporter {
     }
 
     fn operator(&self) -> Result<OperatorId> {
-        // TODO(port): X3D export was removed in Blender 5.2 (no operator exists).
+        // Legacy compatibility: X3D export was removed in Blender 5.2 (no operator exists).
         Err(BlError::ValueError(
             "X3D (.x3d) export is not supported in Blender 5.2".to_string(),
         ))

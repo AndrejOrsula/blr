@@ -382,7 +382,7 @@ impl BlendImport for DaeImporter {
     const EXTENSIONS: &'static [&'static str] = &["dae"];
 
     fn operator(&self) -> Result<OperatorId> {
-        // TODO(port): COLLADA (.dae) import was removed in Blender 5.2 (no operator exists).
+        // Legacy compatibility: COLLADA (.dae) import was removed in Blender 5.2 (no operator exists).
         Err(BlError::ValueError(
             "COLLADA (.dae) import is not supported in Blender 5.2".to_string(),
         ))
@@ -940,7 +940,7 @@ impl BlendImport for X3dImporter {
     const EXTENSIONS: &'static [&'static str] = &["x3d", "wrl"];
 
     fn operator(&self) -> Result<OperatorId> {
-        // TODO(port): X3D import was removed in Blender 5.2 (no operator exists).
+        // Legacy compatibility: X3D import was removed in Blender 5.2 (no operator exists).
         Err(BlError::ValueError(
             "X3D (.x3d/.wrl) import is not supported in Blender 5.2".to_string(),
         ))

@@ -16,6 +16,6 @@ Run inside the image:
 "$PYO3_PYTHON" scripts/quarantine/mantaflow_fluid_crash.py
 ```
 
-A reproduction that prints `SURVIVED` (exit 0) means the upstream bug is fixed: remove the
-corresponding quarantine entry, delete the reproduction, and let the live suite cover the test
-again.
+A reproduction that prints `SURVIVED` (exit 0) permits testing the formerly excluded case in an
+isolated process on the supported Blender build. Remove the quarantine entry and reproduction only
+after that test and the full live suite pass.

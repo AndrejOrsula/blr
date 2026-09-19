@@ -11,12 +11,8 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-/// The interpreter these tests spawn, resolved the way the rest of the repository
-/// resolves it.
-///
-/// This file was the only place that hardcoded `python3`, so all twenty of its spawning tests
-/// failed inside `docker build --target test .` with `Os { code: 2, kind: NotFound }` -- a
-/// resolution defect, not a codegen one.
+/// Match the repository's interpreter selection. The Blender image exposes its
+/// bundled interpreter through `PYO3_PYTHON` and has no `python3` on PATH.
 fn python_bin() -> std::ffi::OsString {
     env::var_os("PYO3_PYTHON").unwrap_or_else(|| std::ffi::OsString::from("python3"))
 }

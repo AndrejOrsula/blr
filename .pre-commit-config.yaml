@@ -54,6 +54,7 @@ repos:
     rev: 745eface02aef23e168a8afb6b5737818efbea95 # v0.11.0.1
     hooks:
       - id: shellcheck
+        args: ["-x"]
 
   - repo: https://github.com/psf/black
     rev: e7fb048281a83733f0b162fc7fa85e48044ea9ec # 24.4.1

@@ -1,48 +1,17 @@
-# `blr_sys` codegen tools (offline)
+# RNA schema tools
 
-These produce the pinned schema that drives `blr_sys` generation. They run **offline**,
-once per Blender release, and require a built `bpy` — not needed for normal `cargo build`.
+Normal consumers build the committed binding without these tools. Re-dumping the schema requires
+real Blender `bpy`; building its source/dependencies requires network access. The dump/provider
+steps run locally without fetching data.
 
-| file | role |
-|---|---|
-| `dump_rna.py` | Runs `_rna_info.BuildRNAInfo()` against a built `bpy`, emits `../schema/rna_5_2.json` (full RNA: types, inheritance, typed pointers, collections, enums, operator + function arg schemas). Any type/property introspection failure is fatal; the dumper never writes an incomplete schema. The final JSON uses same-directory atomic replacement after file and directory fsync. |
-| `build_schema_ir.py` | Translates the full `rna_5_2.json` into the **generic, Blender-free**, reduced `SchemaIr` consumed by `pyo3_bindgen` (wrapped in the versioned external-IR envelope, `schema_version: 1`). Before reachability reduction, it validates every non-null `fixed_type`, `collection_srna`, and `nested` reference against the full set of declared RNA type identities. The pinned schema has no external or builtin targets for these fields, so no broad exception list exists. References to declared types omitted from the reduced surface intentionally degrade to `Any`/`list[Any]`. It keeps the manually audited `USED_TYPES` based on `crates/blr/src`, `crates/blr/tests`, and committed `crates/blr_sys/tests`, plus ancestors, emits 215 classes/427 enums at the current pin, and drops all operators. `USED_TYPES` entries absent from the schema are a **hard error** by default; deliberate divergences go in the commented `USED_TYPES_ABSENCE_ALLOWLIST` (empty at the current pin), and only synthetic-schema test harnesses may pass `--allow-absent-used-types` to downgrade the error to a warning. Production generation never reads an ambient escape variable. Enum names outside the pinned ASCII naming mirror fail closed; the reserved `self` spelling maps to `VSelf`. Ordinary output uses same-directory atomic replacement after file and directory fsync. The generator and drift tests pass the explicit `--reserved-output` mode only for their exclusive 0600 IR reservation, whose device/inode is checked after the child exits. Lives here so `pyo3_bindgen` remains Blender-agnostic. Its SHA-256 is recorded in `../generated/provenance.json`; changing it requires regenerating and updating that manifest. |
-| `Dockerfile.blr` | Digest-pinned amd64 Ubuntu 24.04 + `gcc-14` + Blender's Debian build deps (Blender 5.2 needs GCC ≥ 14 / Clang ≥ 17; host toolchains are too old). |
-
-Both JSON tools require `O_NOFOLLOW`; durable publication also requires `O_DIRECTORY` and a
-directory `fsync`. They fail closed on platforms without those primitives, rather than falling back
-to a check-then-open race. The atomic path protects the previous destination until replacement and
-cleans staging files when publication fails in the current process. A process terminated during
-serialization can leave an unreferenced staging file, while the previous destination remains
-intact. A same-UID process racing after the checks is outside the
-tooling trust boundary. A directory-sync failure after replacement can leave the new bytes installed
-while making durability uncertain, so callers must treat that error as an indeterminate publication.
-
-## Reproducibility pins
-
-The two Docker recipes use amd64 explicitly. Facts below were checked against the primary
-sources on 2026-09-03 (UTC):
-
-- Base image: `ubuntu:24.04@sha256:33ceb71981b602c1a7443a53469e4dba065f7503eab3078a2d7a57a2ab987517`
-  ([Docker Official Image layer](https://hub.docker.com/layers/library/ubuntu/24.04/)).
-- APT: snapshot `20260810T000000Z` from the
-  [Ubuntu Snapshot Service](https://snapshot.ubuntu.com/). Every direct package in both
-  recipes carries its exact version; sources use the Ubuntu archive keyring and APT's signed
-  Release metadata.
-- Blender source: tag `v5.2.0` must resolve to
-  `fbe6228777e7d9afefcd61a413844e790ae75db7`; its `lib/linux_x64` checkout must resolve to
-  `30d9f881c4b62c52323fd11637eeea56d460e35c` and pass
-  `git lfs fsck --objects --pointers` (the pinned Git LFS supports these explicit object and
-  pointer checks; see the [Git LFS 3.4.1 fsck reference](https://github.com/git-lfs/git-lfs/blob/v3.4.1/docs/man/git-lfs-fsck.adoc).
-  See the [Blender source commit](https://projects.blender.org/blender/blender/commit/fbe6228777e7d9afefcd61a413844e790ae75db7)
-  and [linux_x64 library commit](https://projects.blender.org/blender/lib-linux_x64/commit/30d9f881c4b62c52323fd11637eeea56d460e35c).
-- Rust bootstrap: x86_64 `rustup-init` 1.29.1 is downloaded from the
-  [official archive](https://static.rust-lang.org/rustup/archive/1.29.1/x86_64-unknown-linux-gnu/rustup-init),
-  checked against SHA-256
-  `dda7234360b7f578ca8b0ddcb80145646fa61a67c1720a5abc7051b35c9fcb71` (the
-  [official checksum](https://static.rust-lang.org/rustup/archive/1.29.1/x86_64-unknown-linux-gnu/rustup-init.sha256)),
-  then executed to install exact Rust `1.92.0`. The Docker recipes do not stream an installer
-  into a shell.
+- `dump_rna.py` uses `_rna_info.BuildRNAInfo()` and fails on introspection errors rather than
+  publishing an incomplete dump.
+- `build_schema_ir.py` reduces that dump for the generic generator. Its keep-set, type/enum
+  validation, reserved-output protocol and durable publication contract are documented once in
+  [generated/README.md](../generated/README.md).
+- `Dockerfile.blr` is the standalone amd64 gcc-14 builder. Its base, signed apt snapshot/package
+  and verified installer pins must stay aligned with the root Dockerfile; tooling contracts check
+  them. The recipes are the canonical version list.
 
 ## Producing the pinned dump
 
@@ -110,9 +79,9 @@ cp "$schema_output/rna_5_2.json" "$WS/blr/crates/blr_sys/schema/rna_5_2.json"
 
 # 3. (optional) regenerate + self-check the generic IR.
 python3 "$WS/blr/crates/blr_sys/tools/build_schema_ir.py" \
-  "$WS/blr/crates/blr_sys/schema/rna_5_2.json" /tmp/schema_ir.json
+  "$WS/blr/crates/blr_sys/schema/rna_5_2.json" "$schema_output/schema_ir.json"
 ```
 
-> Pinned to the **final 5.2.0 LTS release** (tag `v5.2.0`). Re-run this pipeline and the
-> drift check only when re-pinning to a newer Blender release, and dry-run it end to end
-> first — the paths above are anchored to `$WS` so they resolve regardless of your CWD.
+After a deliberate schema update, regenerate bindings, update provenance, and run enforced drift,
+all-target compilation and the isolated Blender suite. A schema re-dump changes the input;
+ordinary freshness checks use the existing dump and do not require rebuilding Blender.
