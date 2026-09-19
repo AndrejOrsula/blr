@@ -226,12 +226,29 @@ mod tests {
             let scene = blr::bpy::context::scene(py)?.expect("factory scene");
             let base = blr::bpy::context::view_layer(py)?.expect("factory view layer");
             let initial_layers = scene.view_layers(py)?.len(py)?;
+            let initial_pointers = scene
+                .view_layers(py)?
+                .iter(py)?
+                .into_iter()
+                .map(|layer| rna_pointer(py, layer.bind(py).as_any()))
+                .collect::<BlResult<Vec<_>>>()?;
             base.set_use_pass_z(py, true)?;
 
             // Directly invoke both uncovered constructors. Blender makes each returned layer
             // active, so the context layer also proves that the operator delivered the result.
             let copied = ViewLayer::new_copy(access)?;
-            assert_eq!(scene.view_layers(py)?.len(py)?, initial_layers + 1);
+            let after_copy_pointers = scene
+                .view_layers(py)?
+                .iter(py)?
+                .into_iter()
+                .map(|layer| rna_pointer(py, layer.bind(py).as_any()))
+                .collect::<BlResult<Vec<_>>>()?;
+            assert_eq!(after_copy_pointers.len(), initial_layers + 1);
+            assert_eq!(
+                &after_copy_pointers[..initial_pointers.len()],
+                initial_pointers.as_slice(),
+                "COPY must preserve every pre-existing view-layer identity and its order"
+            );
             assert!(
                 copied.use_pass_z(py)?,
                 "COPY should preserve source settings"
@@ -249,7 +266,28 @@ mod tests {
             );
 
             let empty = ViewLayer::new_empty(access)?;
-            assert_eq!(scene.view_layers(py)?.len(py)?, initial_layers + 2);
+            let after_empty_pointers = scene
+                .view_layers(py)?
+                .iter(py)?
+                .into_iter()
+                .map(|layer| rna_pointer(py, layer.bind(py).as_any()))
+                .collect::<BlResult<Vec<_>>>()?;
+            assert_eq!(after_empty_pointers.len(), initial_layers + 2);
+            assert_eq!(
+                &after_empty_pointers[..initial_pointers.len()],
+                initial_pointers.as_slice(),
+                "EMPTY must preserve every pre-existing view-layer identity and its order"
+            );
+            assert_eq!(
+                after_empty_pointers[initial_pointers.len()],
+                rna_pointer(py, copied.bind(py).as_any())?,
+                "EMPTY must append after the existing copied layer"
+            );
+            assert_eq!(
+                after_empty_pointers[initial_pointers.len() + 1],
+                rna_pointer(py, empty.bind(py).as_any())?,
+                "EMPTY must return the appended layer identity"
+            );
             assert!(
                 !empty.use_pass_z(py)?,
                 "EMPTY should use blank layer settings"

@@ -1,11 +1,9 @@
 #!/usr/bin/env bash
 #
 # Build, package, extract, and test the two published crates. `blr` depends on `blr_sys`,
-# so the raw crate is packaged and verified first. Cargo cannot resolve a not-yet-published path
-# dependency while preparing a registry-shaped hand-layer archive, so the gate uses a temporary
-# registry-shaped workspace for that packaging step. The normalized archive still contains the
-# registry dependency used by a published `blr` crate; the extracted hand-layer matrix below uses
-# the already-verified extracted raw archive.
+# so the raw crate is packaged and verified first. The shared package-stage seam then prepares the
+# registry-shaped hand-layer archive from a temporary plain root; the same root can be used by
+# a later publisher to prove that verification and publication select identical archive bytes.
 #
 # Usage:
 #   scripts/package_gate.sh [--allow-dirty] [--target-dir DIR]
@@ -15,6 +13,8 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=scripts/package_stage.lib.sh
+source "${REPO_ROOT}/scripts/package_stage.lib.sh"
 # Release callers use the toolchain-selected `cargo` on PATH. Reject an ambient executable
 # override so an unreviewed CARGO path cannot replace the package verifier.
 if [[ -n "${CARGO:-}" ]]; then
@@ -97,6 +97,7 @@ fi
 WORK_DIR="$(mktemp -d -t blr-package-gate.XXXXXX)"
 
 cleanup() {
+  blr_package_stage_cleanup || true
   rm -rf "${WORK_DIR}"
   if ((REMOVE_TARGET)); then
     rm -rf "${TARGET_DIR}"
@@ -104,37 +105,6 @@ cleanup() {
 }
 
 trap cleanup EXIT
-
-package_crate() {
-  local crate="$1"
-  local -a args=(package --locked --package "${crate}" --target-dir "${TARGET_DIR}")
-  if ((ALLOW_DIRTY)); then
-    args+=(--allow-dirty)
-  fi
-  echo "== package ${crate} =="
-  "${CARGO_BIN}" "${args[@]}"
-}
-
-single_archive() {
-  local crate="$1"
-  local discovery="${WORK_DIR}/archive-${crate}.nul"
-  local find_status
-  local -a archives=()
-  if find "${TARGET_DIR}/package" -maxdepth 1 -type f -name "${crate}-*.crate" -print0 >"${discovery}"; then
-    :
-  else
-    find_status=$?
-    echo "ERROR: failed to discover ${crate} package archive in ${TARGET_DIR}/package" >&2
-    exit "${find_status}"
-  fi
-  mapfile -d '' -t archives <"${discovery}"
-  if ((${#archives[@]} != 1)); then
-    echo "ERROR: expected exactly one ${crate} package archive in ${TARGET_DIR}/package" >&2
-    printf '  | %s\n' "${archives[@]}" >&2
-    exit 1
-  fi
-  printf '%s\n' "${archives[0]}"
-}
 
 assert_archive_excludes() {
   local archive="$1"
@@ -211,8 +181,14 @@ run_matrix() {
   done
 }
 
-package_crate blr_sys
-SYS_ARCHIVE="$(single_archive blr_sys)"
+if blr_package_stage_create "${REPO_ROOT}" "${TARGET_DIR}" "${WORK_DIR}" \
+  "${CARGO_BIN}" "${ALLOW_DIRTY}"; then
+  :
+else
+  stage_status=$?
+  exit "${stage_status}"
+fi
+SYS_ARCHIVE="${BLR_PACKAGE_STAGE_SYS_ARCHIVE}"
 assert_archive_excludes "${SYS_ARCHIVE}" \
   "examples/generate.rs" \
   "tests/codegen_contract.rs" \
@@ -220,34 +196,8 @@ assert_archive_excludes "${SYS_ARCHIVE}" \
   "tests/support/provenance.rs"
 SYS_ROOT="$(extract_archive "${SYS_ARCHIVE}" "${WORK_DIR}/sys")"
 run_matrix blr_sys "${SYS_ROOT}"
-
-# Cargo's package resolver rewrites a path dependency to a registry dependency. Until blr_sys is
-# published, prepare the hand-layer archive from a disposable copy whose manifest has the
-# registry-shaped dependency and whose workspace patch points at the checked-out raw crate. The
-# exact archive-to-archive proof below uses SYS_ROOT, so this preparation copy cannot conceal a
-# mismatch in the published blr_sys contents.
 SYS_ROOT="$(cd "${SYS_ROOT}" && pwd)"
-BLR_STAGE="${WORK_DIR}/blr-stage"
-mkdir -p "${BLR_STAGE}/crates"
-cp -a "${REPO_ROOT}/Cargo.toml" "${REPO_ROOT}/Cargo.lock" "${REPO_ROOT}/README.md" "${BLR_STAGE}/"
-cp -a "${REPO_ROOT}/crates/blr" "${BLR_STAGE}/crates/blr"
-sed -i '/"crates\/blr_sys"/d' "${BLR_STAGE}/Cargo.toml"
-sed -i 's/path = "..\/blr_sys", //' "${BLR_STAGE}/crates/blr/Cargo.toml"
-BLR_PACKAGE_CONFIG="patch.crates-io.blr_sys.path=\"${REPO_ROOT}/crates/blr_sys\""
-echo "== package blr (registry-shaped disposable workspace) =="
-BLR_PACKAGE_ARGS=(
-  --config "${BLR_PACKAGE_CONFIG}"
-  package
-  --locked
-  --package blr
-  --manifest-path "${BLR_STAGE}/crates/blr/Cargo.toml"
-  --target-dir "${TARGET_DIR}"
-)
-if ((ALLOW_DIRTY)); then
-  BLR_PACKAGE_ARGS+=(--allow-dirty)
-fi
-"${CARGO_BIN}" "${BLR_PACKAGE_ARGS[@]}"
-BLR_ARCHIVE="$(single_archive blr)"
+BLR_ARCHIVE="${BLR_PACKAGE_STAGE_BLR_ARCHIVE}"
 assert_archive_excludes "${BLR_ARCHIVE}" \
   "tests/ci_contract.rs" \
   "tests/package_contract.rs" \

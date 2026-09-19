@@ -1,7 +1,8 @@
 # blr
 
-Public release is being prepared; source currently requires access to
-[AndrejOrsula/blr](https://github.com/AndrejOrsula/blr), and registry publication is disabled.
+The next release is being prepared for [AndrejOrsula/blr](https://github.com/AndrejOrsula/blr) and
+crates.io. This checkout targets `blr` 0.2.0 and `blr_sys` 0.1.0; the published `blr` 0.1.0 uses an
+earlier API.
 
 Rust interface for the Python API of [Blender](https://www.blender.org), facilitated via [PyO3](https://pyo3.rs). The type layer is **generated** from Blender's own RNA schema with [`pyo3_bindgen`](https://github.com/AndrejOrsula/pyo3_bindgen), then wrapped in a hand-written idiomatic API. The bindings target **Blender 5.2 LTS**.
 
@@ -30,16 +31,34 @@ dot is an explicitly present empty extension and is rejected, as are other non-`
 
 ## Using blr
 
-For a checkout adjacent to your consuming project:
+Most applications need only `blr`; it includes the generated bindings. Once 0.2.0 is published,
+add it to your project:
+
+```toml
+[dependencies]
+blr = "0.2.0"
+```
+
+While this release candidate is under review, use the local checkout instead:
 
 ```toml
 [dependencies]
 blr = { path = "../blr/crates/blr" }
 ```
 
-For Git dependencies, use `https://github.com/AndrejOrsula/blr` and pin `rev` to the full
-reviewed commit SHA. Git authentication belongs to your development environment; do not embed
-credentials in a manifest. Neither crate is currently configured for registry publication.
+The runtime must provide Blender 5.2.0's importable `bpy` module and its matching Python
+interpreter; adding the Rust dependency does not install Blender. The [Docker setup](#docker)
+builds and configures that environment from pinned sources. No prebuilt runtime image is currently
+published. See the [example](#example) for session initialization and creating a scene.
+
+Inside the configured runtime, try the runnable example from this checkout:
+
+```bash
+cargo run --locked -p blr --example hello_blender
+```
+
+It creates one cube and prints `Created one cube in Blender.` without writing files.
+Use [hello_blender.rs](crates/blr/examples/hello_blender.rs) as a minimal application template.
 
 ### Features
 
@@ -64,13 +83,22 @@ in-process. Start a separate process when a fresh Blender runtime is required.
 
 All sessions in one process share runtime liveness and the current document generation. Activation
 installs persistent `load_pre`, `load_post`, and `load_post_fail` handlers. A load transition makes
-existing `BlendProject` handles stale before Blender replaces the document; successful `load_post`
-creates a fresh generation. A safe facade load marks that generation project-owned; a successful
-raw/external load marks it externally advanced until `BlendProject::attach_current(&session)`
+existing `BlendProject` handles stale before Blender replaces the document. A safe facade load
+creates a project-owned generation only after its matching callbacks and outer operation finish;
+a successful raw/external `load_post` creates an externally advanced generation until
+`BlendProject::attach_current(&session)`
 claims it exactly once after validating the current `bpy.data`. Path, encoding, argument, and poll
 failures proved before operator dispatch preserve the ready document. A dispatched load failure or
 ambiguous callback boundary leaves the document invalidated, which the same explicit attachment
 path can recover.
+During a safe facade load, exactly one matching `load_pre`/`load_post` callback pair may certify
+the new project document. Nested callback sequences or extra callbacks make that operation
+ambiguous; if the outer operator returns, the facade returns an error rather than claiming the
+inner document. After the outer operation returns and all raw callbacks settle, explicitly attach
+the current document to recover. Do not recursively load documents from raw Blender load handlers:
+Blender 5.2 can crash before returning, independently of blr. The
+[pure-bpy reproduction](scripts/quarantine/nested_document_load_crash.py) records this unsupported
+raw boundary; callback tracking cannot prevent Blender's native crash.
 Direct `bpy`/`blr_sys` document loads still run the installed handlers and stale existing project
 handles; `BlendProject::attach_current(&session)` can claim the resulting externally advanced
 generation. Other direct state mutation remains outside safe-facade liveness guarantees. Removing

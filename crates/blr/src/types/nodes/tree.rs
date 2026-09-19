@@ -1827,12 +1827,37 @@ links = FakeLinks([FakeLink(11, 1, 10, True), FakeLink(33, 3, 30, False)])
         use pyo3::types::PyDict;
         use std::ffi::CString;
 
+        const CHILD: &str = "BLR_RAW_NODE_EXTRACTION_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "types::nodes::tree::tests::raw_node_is_removed_when_post_insertion_extraction_fails",
+                    "--nocapture",
+                ])
+                .env(CHILD, "1")
+                .status()
+                .expect("spawn isolated node extraction test");
+            assert!(status.success(), "isolated node extraction test failed");
+            return;
+        }
+
         let _python = crate::utils::test_tracing::python_test_lock();
         Python::initialize();
         Python::attach(|py| -> Result<()> {
             let globals = PyDict::new(py);
             let code = CString::new(
 r#"from types import SimpleNamespace
+import sys, types
+
+# Generated extraction imports bpy.types before checking isinstance. Keep this host fixture
+# independent of any real Blender installation; the child owns these temporary modules.
+fake_bpy = types.ModuleType('bpy')
+fake_types = types.ModuleType('bpy.types')
+fake_types.Node = type('Node', (), {})
+fake_bpy.types = fake_types
+sys.modules['bpy'] = fake_bpy
+sys.modules['bpy.types'] = fake_types
 
 class FakeNode:
     def __init__(self, name, pointer):

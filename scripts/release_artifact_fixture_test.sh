@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Adversarial fixtures for the private release artifact contract.
+# Adversarial fixtures for the release artifact contract.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -57,6 +57,14 @@ cp -a "${ARTIFACT_DIR}" "${MISSING_METADATA_DIR}"
 rm "${MISSING_METADATA_DIR}/release-metadata.txt"
 expect_failure 'missing metadata' bash "${ARTIFACT_SCRIPT}" verify \
   --artifact-dir "${MISSING_METADATA_DIR}" --source-sha "${SOURCE_SHA}" --tag "${TAG}"
+
+for field in source_repository registry format; do
+  WRONG_DESTINATION_DIR="${TEMP_DIR}/wrong-${field}"
+  cp -a "${ARTIFACT_DIR}" "${WRONG_DESTINATION_DIR}"
+  sed -i "s|^${field}=.*|${field}=unapproved|" "${WRONG_DESTINATION_DIR}/release-metadata.txt"
+  expect_failure "wrong ${field}" bash "${ARTIFACT_SCRIPT}" verify \
+    --artifact-dir "${WRONG_DESTINATION_DIR}" --source-sha "${SOURCE_SHA}" --tag "${TAG}"
+done
 
 EXTRA_FILE_DIR="${TEMP_DIR}/extra-file"
 cp -a "${ARTIFACT_DIR}" "${EXTRA_FILE_DIR}"

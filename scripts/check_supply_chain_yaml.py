@@ -133,6 +133,28 @@ APPROVED_TOOLCHAIN_EXPRESSIONS = {
 }
 APPROVED_PYTHON_EXPRESSIONS = {"${{ env.PYTHON_VERSION }}"}
 
+RUNNER_POLICY_WORKFLOWS = {
+    "docker.yml",
+    "drift.yml",
+    "pre-commit.yml",
+    "release.yml",
+    "rust.yml",
+}
+TRUSTED_RUNNER_CONDITION = (
+    "${{ github.repository == 'AndrejOrsula/blr' && "
+    "github.event.repository.private == true && "
+    "(github.event_name == 'push' || github.event_name == 'workflow_dispatch') && "
+    "(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') }}"
+)
+HOSTED_FALLBACK_RUNNER = (
+    "${{ github.repository == 'AndrejOrsula/blr' && "
+    "github.event.repository.private == true && "
+    "(github.event_name == 'push' || github.event_name == 'workflow_dispatch') && "
+    "(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && "
+    'fromJSON(\'["self-hosted","Linux","X64","ubuntu-latest"]\') '
+    "|| fromJSON('[\"ubuntu-latest\"]') }}"
+)
+
 
 class Policy:
     def __init__(self, root: Path) -> None:
@@ -1450,6 +1472,75 @@ class Policy:
             triggers = set()
         return triggers, trigger_node
 
+    def workflow_runner_policy(self, path: Path, workflow: Node) -> None:
+        """Keep untrusted workflows on hosted runners and trusted jobs isolated.
+
+        Every repository workflow uses one exact repository/event/ref expression; only the
+        private main/dev push or dispatch path can select the labelled runner.
+        """
+
+        jobs = self.mapping_value(workflow, "jobs")
+        if not isinstance(jobs, MappingNode):
+            return
+        workflow_name = path.name
+        for key, value in jobs.value:
+            job_name = self.scalar(key) or "<unknown>"
+            runner = self.mapping_value(value, "runs-on")
+            line = key.start_mark.line + 1
+            if workflow_name in RUNNER_POLICY_WORKFLOWS:
+                if self.scalar(runner) != HOSTED_FALLBACK_RUNNER:
+                    self.error(
+                        path,
+                        line,
+                        f"job {job_name!r} must use the exact trusted-hosted runner expression",
+                    )
+            else:
+                value_text = " ".join(self.scalar_values(runner))
+                if "self-hosted" in value_text:
+                    self.error(
+                        path,
+                        line,
+                        f"job {job_name!r} introduces an unapproved persistent runner",
+                    )
+
+        if workflow_name != "rust.yml":
+            return
+
+        seen_cache = False
+        seen_nodes: set[int] = set()
+
+        def walk(current: Node | None) -> None:
+            nonlocal seen_cache
+            if current is None:
+                return
+            identity = id(current)
+            if identity in seen_nodes:
+                return
+            seen_nodes.add(identity)
+            if isinstance(current, MappingNode):
+                uses = self.scalar(self.mapping_value(current, "uses"))
+                if uses is not None and uses.rsplit("@", 1)[0] == "Swatinem/rust-cache":
+                    seen_cache = True
+                    cache_if = self.scalar(self.mapping_value(current, "if"))
+                    if cache_if != TRUSTED_RUNNER_CONDITION:
+                        self.error(
+                            path,
+                            current.start_mark.line + 1,
+                            "Rust cache must be restricted to the trusted private runner condition",
+                        )
+                for key, value in current.value:
+                    walk(key)
+                    walk(value)
+            elif isinstance(current, SequenceNode):
+                for item in current.value:
+                    walk(item)
+
+        walk(workflow)
+        if not seen_cache:
+            self.error(
+                path, None, "rust.yml must keep its repository-pinned cache step"
+            )
+
     def workflow_trust_policy(self, path: Path, node: Node) -> None:
         """Enforce event/secret boundaries from the parsed workflow tree.
 
@@ -1570,6 +1661,21 @@ class Policy:
                     "RELEASE_SHA",
                     "RELEASE_TARGET",
                     "refs/heads/main|refs/heads/dev",
+                    "git show-ref",
+                ),
+            )
+            self.guard_job(
+                path,
+                node,
+                "source-identity",
+                "Enforce approved public source inputs",
+                (
+                    "PUBLIC_REPOSITORY",
+                    "AndrejOrsula/blr",
+                    "PUBLIC_BRANCH",
+                    "main",
+                    "RELEASE_TAG",
+                    "RELEASE_SHA",
                     "refs/tags/",
                     "git show-ref",
                 ),
@@ -1695,6 +1801,7 @@ class Policy:
         for path in files:
             node, text = self.load(path)
             if node is not None and text is not None:
+                self.workflow_runner_policy(path, node)
                 self.workflow_trust_policy(path, node)
                 self.walk_workflow(path, text, node)
 

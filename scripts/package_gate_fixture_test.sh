@@ -17,7 +17,13 @@ cat >"${FAKE_BIN}/cargo" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 
-printf 'x' >>"${FAKE_CARGO_LOG}"
+if [[ "${1:-}" == package ]]; then
+  printf 'P' >>"${FAKE_CARGO_LOG}"
+elif [[ "${1:-}" == --config ]]; then
+  printf 'R' >>"${FAKE_CARGO_LOG}"
+else
+  printf 'B' >>"${FAKE_CARGO_LOG}"
+fi
 
 if [[ "${1:-}" == package ]]; then
   target_dir=''
@@ -97,6 +103,100 @@ exit "${FAKE_TAR_STATUS}"
 EOF
 chmod 0755 "${FAKE_BIN}/tar"
 
+# A small fake Cargo/Git pair exercises the real shared staging seam twice. The
+# archive payload is fixed so this fixture proves that separate clean staging
+# roots select byte-identical archives without contacting a registry.
+DETERMINISTIC_BIN="${FIXTURE_ROOT}/deterministic-bin"
+mkdir -p "${DETERMINISTIC_BIN}"
+cat >"${DETERMINISTIC_BIN}/cargo" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+
+target_dir=''
+crate='blr'
+for ((index = 1; index <= $#; index++)); do
+  argument="${!index}"
+  if [[ "${argument}" == --target-dir ]]; then
+    next=$((index + 1))
+    target_dir="${!next}"
+  elif [[ "${argument}" == blr_sys ]]; then
+    crate='blr_sys'
+  fi
+done
+[[ -n "${target_dir}" ]]
+mkdir -p "${target_dir}/package"
+printf 'deterministic-%s-archive-v1\n' "${crate}" \
+  >"${target_dir}/package/${crate}-0.1.0.crate"
+EOF
+chmod 0755 "${DETERMINISTIC_BIN}/cargo"
+
+cat >"${DETERMINISTIC_BIN}/git" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ "${1:-}" == -C ]]; then
+  shift 2
+fi
+if [[ "${1:-}" == status ]]; then
+  printf ' M crates/blr/Cargo.toml\n'
+  exit 0
+fi
+echo "unexpected fake git invocation: $*" >&2
+exit 1
+EOF
+chmod 0755 "${DETERMINISTIC_BIN}/git"
+
+# A dirty hand-layer source must fail the trusted path before Cargo is invoked.
+dirty_target="${FIXTURE_ROOT}/dirty-source-target"
+dirty_work="${FIXTURE_ROOT}/dirty-source-work"
+mkdir -p "${dirty_target}" "${dirty_work}"
+dirty_status=0
+if PATH="${DETERMINISTIC_BIN}:${ORIGINAL_PATH}" bash -c '
+    set -euo pipefail
+    source "$1/scripts/package_stage.lib.sh"
+    blr_package_stage_create "$1" "$2" "$3" "$4" 0
+  ' _ "${REPO_ROOT}" "${dirty_target}" "${dirty_work}" "${DETERMINISTIC_BIN}/cargo"; then
+  dirty_status=0
+else
+  dirty_status=$?
+fi
+[[ "${dirty_status}" -eq 1 ]] || {
+  echo 'dirty source was accepted on the clean release path' >&2
+  exit 1
+}
+[[ ! -e "${dirty_target}/package" ]] || {
+  echo 'dirty source reached Cargo before the clean-path guard' >&2
+  exit 1
+}
+echo 'dirty source guard: PASS — modified blr source rejected without --allow-dirty'
+
+run_deterministic_stage() {
+  local label="$1"
+  local target_dir="${FIXTURE_ROOT}/${label}-target"
+  local work_dir="${FIXTURE_ROOT}/${label}-work"
+  mkdir -p "${target_dir}" "${work_dir}"
+  PATH="${DETERMINISTIC_BIN}:${ORIGINAL_PATH}" BLR_PACKAGE_STAGE_FIXTURE_LABEL="${label}" bash -c '
+      set -euo pipefail
+      source "$1/scripts/package_stage.lib.sh"
+      blr_package_stage_create "$1" "$2" "$3" "$4" 1
+      for archive in "$BLR_PACKAGE_STAGE_SYS_ARCHIVE" "$BLR_PACKAGE_STAGE_BLR_ARCHIVE"; do
+        hash_line="$(/usr/bin/sha256sum -- "$archive")"
+        printf "%s  %s\\n" "${hash_line%% *}" "${archive##*/}"
+      done
+      blr_package_stage_cleanup
+    ' _ "${REPO_ROOT}" "${target_dir}" "${work_dir}" "${DETERMINISTIC_BIN}/cargo"
+}
+
+deterministic_first="$(run_deterministic_stage deterministic-staged-packaging-first)"
+deterministic_second="$(run_deterministic_stage deterministic-staged-packaging-second)"
+if [[ "${deterministic_first}" != "${deterministic_second}" ]]; then
+  echo 'deterministic staged packaging: archive hashes differ' >&2
+  diff -u <(printf '%s\n' "${deterministic_first}") \
+    <(printf '%s\n' "${deterministic_second}") >&2 || true
+  exit 1
+fi
+echo 'deterministic staged packaging: PASS — two clean staging runs selected identical archive hashes'
+
 run_gate() {
   local label="$1" expected_status="$2" target_dir="$3"
   local cargo_log="${FIXTURE_ROOT}/${label}.cargo"
@@ -114,7 +214,7 @@ run_gate() {
     FAKE_FIND_FAILURE_CALL="${FAKE_FIND_FAILURE_CALL}" \
     FAKE_FIND_OUTPUT_PATH="${FAKE_FIND_OUTPUT_PATH}" \
     FAKE_FIND_STATUS="${FAKE_FIND_STATUS}" \
-    FAKE_NON_PACKAGE_STATUS=89 \
+    FAKE_NON_PACKAGE_STATUS=0 \
     FAKE_TAR_LOG="${tar_log}" \
     FAKE_TAR_STATUS="${FAKE_TAR_STATUS}" \
     PATH="${FAKE_BIN}:${ORIGINAL_PATH}" \
@@ -189,7 +289,7 @@ FAKE_FIND_OUTPUT_PATH="${archive_path}"
 FAKE_FIND_STATUS=37
 FAKE_TAR_STATUS=79
 run_gate emitted-output-error 37 "${normal_target}"
-[[ "$(wc -c <"${FIXTURE_ROOT}/emitted-output-error.cargo")" == 1 ]] || {
+[[ "$(<"${FIXTURE_ROOT}/emitted-output-error.cargo")" == P ]] || {
   echo 'archive find failure was ignored and later package work progressed' >&2
   exit 1
 }
@@ -210,7 +310,7 @@ FAKE_FIND_OUTPUT_PATH=__ROOT__
 FAKE_FIND_STATUS=41
 FAKE_TAR_STATUS=0
 run_gate emitted-root-error 41 "${root_target}"
-[[ "$(wc -c <"${FIXTURE_ROOT}/emitted-root-error.cargo")" == 1 ]] || {
+[[ "$(<"${FIXTURE_ROOT}/emitted-root-error.cargo")" == PR ]] || {
   echo 'root find failure was ignored and extracted-crate build progressed' >&2
   exit 1
 }

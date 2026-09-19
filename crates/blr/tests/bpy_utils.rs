@@ -80,6 +80,136 @@ module = ModuleType('blr_execfile_module')
     }
 
     #[test]
+    fn load_scripts_passes_keyword_flags_to_python() -> BlResult<()> {
+        // This host seam catches a regression where either keyword-only flag is passed
+        // positionally. The isolated live fixture below covers actual script loading.
+        let _python = python_test_lock();
+        Python::initialize();
+        Python::attach(|py| -> BlResult<()> {
+            let globals = PyDict::new(py);
+            let code = CString::new(
+                r#"from types import ModuleType
+
+class Utils:
+    def __init__(self):
+        self.calls = []
+
+    def load_scripts(self, *, reload_scripts=False, refresh_scripts=False):
+        self.calls.append((reload_scripts, refresh_scripts))
+
+fake_bpy = ModuleType('bpy')
+fake_bpy.utils = Utils()
+"#,
+            )
+            .expect("fake load_scripts source has no interior NUL");
+            py.run(code.as_c_str(), Some(&globals), None)?;
+            let fake_bpy = globals
+                .get_item("fake_bpy")?
+                .ok_or_else(|| BlError::ValueError("fake bpy module was not created".to_owned()))?;
+            let fake_utils = fake_bpy.getattr(intern!(py, "utils"))?;
+
+            let sys = py.import(intern!(py, "sys"))?;
+            let modules_object = sys.getattr(intern!(py, "modules"))?;
+            let modules = modules_object
+                .cast::<PyDict>()
+                .map_err(|_| BlError::TypeError("sys.modules was not a dict".to_owned()))?;
+            let previous = modules.get_item("bpy")?;
+            modules.set_item("bpy", &fake_bpy)?;
+
+            let result = (|| -> BlResult<()> {
+                bpy::utils::load_scripts(py, true, false)?;
+                bpy::utils::load_scripts(py, false, true)?;
+                let calls = fake_utils
+                    .getattr(intern!(py, "calls"))?
+                    .extract::<Vec<(bool, bool)>>()?;
+                assert_eq!(calls, [(true, false), (false, true)]);
+                Ok(())
+            })();
+
+            match previous {
+                Some(previous) => modules.set_item("bpy", previous)?,
+                None => modules.del_item("bpy")?,
+            }
+            result
+        })
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run with --ignored inside the bpy container"]
+    fn bpy_utils_load_scripts_loads_fixture_and_reloads_in_order() -> BlResult<()> {
+        let directory = tempdir()?;
+        let startup = directory.path().join("startup");
+        std::fs::create_dir(&startup)?;
+        let events = directory.path().join("load_scripts_events.log");
+        std::fs::write(&events, b"")?;
+
+        std::fs::write(
+            startup.join("blr_load_scripts_probe.py"),
+            br#"import os
+
+def _record(event):
+    with open(os.environ["BLR_BPY_UTILS_LOAD_SCRIPTS_EVENTS"], "a", encoding="utf-8") as stream:
+        stream.write(event + "\n")
+
+def register():
+    _record("register")
+
+def unregister():
+    _record("unregister")
+"#,
+        )?;
+
+        let original_script_paths = std::env::var_os("BLENDER_SYSTEM_SCRIPTS");
+        let original_events_path = std::env::var_os("BLR_BPY_UTILS_LOAD_SCRIPTS_EVENTS");
+        std::env::set_var("BLENDER_SYSTEM_SCRIPTS", directory.path());
+        std::env::set_var("BLR_BPY_UTILS_LOAD_SCRIPTS_EVENTS", &events);
+
+        Python::initialize();
+        let result = Python::attach(|py| -> BlResult<()> {
+            let session = BlenderSession::from_attached(py)?;
+            let _blend = BlendProject::empty(&session)?;
+            assert!(
+                bpy::utils::script_paths(py)?
+                    .iter()
+                    .any(|path| path == directory.path()),
+                "BLENDER_SYSTEM_SCRIPTS fixture must be visible to bpy.utils"
+            );
+            bpy::utils::refresh_script_paths(py)?;
+
+            let read_events = || -> BlResult<Vec<String>> {
+                Ok(std::fs::read_to_string(&events)?
+                    .lines()
+                    .map(str::to_owned)
+                    .collect())
+            };
+
+            // Importing bpy registered the fixture exactly once.
+            assert_eq!(read_events()?, ["register"]);
+
+            // Refresh skips modules already present in sys.modules, leaving the fixture's
+            // registration state untouched.
+            bpy::utils::load_scripts(py, false, true)?;
+            assert_eq!(read_events()?, ["register"]);
+
+            // Reload first unregisters the prior module, then registers it again after the
+            // source scan. The fixture writes only from these callbacks.
+            bpy::utils::load_scripts(py, true, false)?;
+            assert_eq!(read_events()?, ["register", "unregister", "register"]);
+            Ok(())
+        });
+
+        match original_script_paths {
+            Some(path) => std::env::set_var("BLENDER_SYSTEM_SCRIPTS", path),
+            None => std::env::remove_var("BLENDER_SYSTEM_SCRIPTS"),
+        }
+        match original_events_path {
+            Some(path) => std::env::set_var("BLR_BPY_UTILS_LOAD_SCRIPTS_EVENTS", path),
+            None => std::env::remove_var("BLR_BPY_UTILS_LOAD_SCRIPTS_EVENTS"),
+        }
+        result
+    }
+
+    #[test]
     #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
     fn bpy_utils_path_queries() -> BlResult<()> {
         Python::initialize();
@@ -257,6 +387,213 @@ classes = (BlrQaOperator,)
             assert!(types.getattr(registered_type_name).is_ok());
             unregister.call0()?;
             assert!(types.getattr(registered_type_name).is_err());
+            Ok(())
+        })
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run with --ignored inside the bpy container"]
+    fn bpy_utils_submodule_factory_registers_in_order_and_cleans_modules() -> BlResult<()> {
+        let directory = tempdir()?;
+        let package_name = "blr_live_submodule_probe";
+        let package = directory.path().join(package_name);
+        std::fs::create_dir(&package)?;
+        std::fs::write(package.join("__init__.py"), b"events = []\n")?;
+        std::fs::write(
+            package.join("first.py"),
+            br#"import sys
+
+def register():
+    sys.modules[__package__].events.append("first.register")
+
+def unregister():
+    sys.modules[__package__].events.append("first.unregister")
+"#,
+        )?;
+        std::fs::write(
+            package.join("second.py"),
+            br#"import sys
+
+def register():
+    sys.modules[__package__].events.append("second.register")
+
+def unregister():
+    sys.modules[__package__].events.append("second.unregister")
+"#,
+        )?;
+
+        Python::initialize();
+        Python::attach(|py| -> BlResult<()> {
+            let session = BlenderSession::from_attached(py)?;
+            let _blend = BlendProject::empty(&session)?;
+            let sys = py.import(intern!(py, "sys"))?;
+            let sys_path = sys.getattr(intern!(py, "path"))?;
+            let directory_string = directory.path().to_str().ok_or_else(|| {
+                BlError::ValueError("temporary submodule path is not UTF-8".to_owned())
+            })?;
+            sys_path.call_method1(intern!(py, "insert"), (0, directory_string))?;
+
+            let (register, unregister) =
+                bpy::utils::register_submodule_factory(py, package_name, vec!["first", "second"])?;
+            register.call0()?;
+
+            let modules_object = sys.getattr(intern!(py, "modules"))?;
+            let modules = modules_object
+                .cast::<PyDict>()
+                .map_err(|_| BlError::TypeError("sys.modules was not a dict".to_owned()))?;
+            let package_module = modules.get_item(package_name)?.ok_or_else(|| {
+                BlError::ValueError("submodule package was not imported".to_owned())
+            })?;
+            let events = package_module
+                .getattr(intern!(py, "events"))?
+                .extract::<Vec<String>>()?;
+            assert_eq!(events, ["first.register", "second.register"]);
+            assert!(modules
+                .get_item("blr_live_submodule_probe.first")?
+                .is_some());
+            assert!(modules
+                .get_item("blr_live_submodule_probe.second")?
+                .is_some());
+
+            unregister.call0()?;
+
+            let events = package_module
+                .getattr(intern!(py, "events"))?
+                .extract::<Vec<String>>()?;
+            assert_eq!(
+                events,
+                [
+                    "first.register",
+                    "second.register",
+                    "second.unregister",
+                    "first.unregister",
+                ]
+            );
+            assert!(package_module.getattr(intern!(py, "first")).is_err());
+            assert!(package_module.getattr(intern!(py, "second")).is_err());
+            assert!(modules
+                .get_item("blr_live_submodule_probe.first")?
+                .is_none());
+            assert!(modules
+                .get_item("blr_live_submodule_probe.second")?
+                .is_none());
+            Ok(())
+        })
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run with --ignored inside the bpy container"]
+    fn bpy_utils_manual_map_hook_is_first_and_unregisters_cleanly() -> BlResult<()> {
+        Python::initialize();
+        Python::attach(|py| -> BlResult<()> {
+            let session = BlenderSession::from_attached(py)?;
+            let _blend = BlendProject::empty(&session)?;
+            let globals = PyDict::new(py);
+            let code = CString::new(
+                r#"hook_calls = []
+
+def blr_manual_map_hook():
+    hook_calls.append('called')
+    return ('https://example.invalid/blr-manual', [('BLR_QA', 'utility')])
+"#,
+            )
+            .expect("manual map source has no interior NUL");
+            py.run(code.as_c_str(), Some(&globals), None)?;
+            let hook = globals
+                .get_item("blr_manual_map_hook")?
+                .ok_or_else(|| BlError::ValueError("manual map hook was not created".to_owned()))?;
+
+            bpy::utils::register_manual_map(py, &hook)?;
+            let first = bpy::utils::manual_map(py)?.call_method0(intern!(py, "__next__"))?;
+            let (prefix, mapping): (String, Vec<(String, String)>) = first.extract()?;
+            assert_eq!(prefix, "https://example.invalid/blr-manual");
+            assert_eq!(mapping, [("BLR_QA".to_owned(), "utility".to_owned())]);
+            assert_eq!(
+                globals
+                    .get_item("hook_calls")?
+                    .ok_or_else(|| BlError::ValueError("manual hook calls missing".to_owned()))?
+                    .extract::<Vec<String>>()?,
+                ["called"]
+            );
+
+            bpy::utils::unregister_manual_map(py, &hook)?;
+            let first_after_unregister =
+                bpy::utils::manual_map(py)?.call_method0(intern!(py, "__next__"))?;
+            let (prefix_after_unregister, _): (String, Py<PyAny>) =
+                first_after_unregister.extract()?;
+            assert_ne!(
+                prefix_after_unregister,
+                "https://example.invalid/blr-manual"
+            );
+            assert_eq!(
+                globals
+                    .get_item("hook_calls")?
+                    .ok_or_else(|| BlError::ValueError("manual hook calls missing".to_owned()))?
+                    .extract::<Vec<String>>()?,
+                ["called"]
+            );
+            Ok(())
+        })
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run with --ignored inside the bpy container"]
+    fn bpy_utils_tool_registration_preserves_group_separator_and_cleanup() -> BlResult<()> {
+        Python::initialize();
+        Python::attach(|py| -> BlResult<()> {
+            let session = BlenderSession::from_attached(py)?;
+            let _blend = BlendProject::empty(&session)?;
+            let globals = PyDict::new(py);
+            let code = CString::new(
+                r#"import bpy
+from bl_ui.space_toolsystem_common import ToolSelectPanelHelper
+
+class BlrQaTool(bpy.types.WorkSpaceTool):
+    bl_idname = 'blr_qa.utility_tool'
+    bl_label = 'BLR QA Utility Tool'
+    bl_space_type = 'VIEW_3D'
+    bl_context_mode = 'OBJECT'
+
+def tool_ids():
+    tools = ToolSelectPanelHelper._tool_class_from_space_type('VIEW_3D')._tools['OBJECT']
+    return [item.idname for item in ToolSelectPanelHelper._tools_flatten(tools) if item is not None]
+
+def tool_tail_shape():
+    tools = ToolSelectPanelHelper._tool_class_from_space_type('VIEW_3D')._tools['OBJECT']
+    return (tools[-2] is None, isinstance(tools[-1], tuple), len(tools[-1]), tools[-1][0].idname)
+"#,
+            )
+            .expect("tool registration source has no interior NUL");
+            py.run(code.as_c_str(), Some(&globals), None)?;
+            let tool = globals
+                .get_item("BlrQaTool")?
+                .ok_or_else(|| BlError::ValueError("tool class was not created".to_owned()))?;
+            let tool_ids = globals
+                .get_item("tool_ids")?
+                .ok_or_else(|| BlError::ValueError("tool id helper was not created".to_owned()))?;
+            let tool_tail_shape = globals.get_item("tool_tail_shape")?.ok_or_else(|| {
+                BlError::ValueError("tool shape helper was not created".to_owned())
+            })?;
+            let before = tool_ids.call0()?.extract::<Vec<String>>()?;
+
+            bpy::utils::register_tool(py, &tool, true, true)?;
+            let after = tool_ids.call0()?.extract::<Vec<String>>()?;
+            assert_eq!(after, {
+                let mut expected = before.clone();
+                expected.push("blr_qa.utility_tool".to_owned());
+                expected
+            });
+            assert_eq!(
+                tool_tail_shape
+                    .call0()?
+                    .extract::<(bool, bool, usize, String)>()?,
+                (true, true, 1, "blr_qa.utility_tool".to_owned())
+            );
+            assert!(tool.getattr(intern!(py, "_bl_tool")).is_ok());
+
+            bpy::utils::unregister_tool(py, &tool)?;
+            assert_eq!(tool_ids.call0()?.extract::<Vec<String>>()?, before);
+            assert!(tool.getattr(intern!(py, "_bl_tool")).is_err());
             Ok(())
         })
     }

@@ -30,11 +30,11 @@ normal host test alone does not prove freshness.
 
 ## Package boundary
 
-The verified package archive contains the committed generated binding and runtime-facing compile
-tests. The repository-only RNA schema, provider tools, generator example, and provenance-backed
-drift target are excluded: regeneration and drift verification require the repository checkout and
-its pinned generator. The release package gate extracts both crates and runs locked builds, tests,
-and docs in each advertised feature mode before any distribution.
+The package archive contains the committed generated binding and runtime-facing compile tests. The
+repository-only RNA schema, provider tools, generator example, and provenance-backed drift target
+are excluded: regeneration and drift verification require the repository checkout and its pinned
+generator. The release package gate extracts both crates and runs locked builds, tests, and docs in
+each advertised feature mode before any distribution.
 
 ## License
 

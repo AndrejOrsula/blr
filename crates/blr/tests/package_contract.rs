@@ -93,63 +93,6 @@ macro_rules! require_repo_meta {
     };
 }
 
-fn executable_lines(source: &str) -> String {
-    source
-        .lines()
-        .filter(|line| !line.trim_start().starts_with('#'))
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-fn job_block(workflow: &str, name: &str) -> String {
-    let start = workflow
-        .lines()
-        .enumerate()
-        .find(|(_, line)| *line == format!("  {}:", name))
-        .map(|(line, _)| line)
-        .unwrap_or_else(|| panic!("release workflow has no `{}` job", name));
-    let lines: Vec<&str> = workflow.lines().collect();
-    let end = lines
-        .iter()
-        .enumerate()
-        .skip(start + 1)
-        .find(|(_, line)| line.starts_with("  ") && !line.starts_with("    "))
-        .map_or(lines.len(), |(line, _)| line);
-    lines[start..end].join("\n")
-}
-
-fn package_policy(workflow: &str) -> Result<(), String> {
-    let executable = executable_lines(workflow);
-    if executable.contains("--no-verify") {
-        return Err("package/release flow must not bypass Cargo verification".into());
-    }
-    let package = job_block(workflow, "package");
-    if !package.contains("needs: [cargo, deny, drift]") {
-        return Err("package job must depend on host, advisory, and drift gates".into());
-    }
-    if !package.contains("bash scripts/package_gate.sh") {
-        return Err("package job must run the extracted package gate".into());
-    }
-    if package.contains("secrets.") || package.contains("CARGO_REGISTRY_TOKEN") {
-        return Err("package verification must run before registry credentials are exposed".into());
-    }
-    for required in [
-        "bash scripts/release_artifact.sh create",
-        "bash scripts/release_artifact.sh verify",
-        "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
-        "if-no-files-found: error",
-        "artifact-digest",
-    ] {
-        if !package.contains(required) {
-            return Err(format!("private package artifact is missing {required:?}"));
-        }
-    }
-    if workflow.lines().any(|line| line == "  publish:") {
-        return Err("private release workflow must not define a public publish job".into());
-    }
-    Ok(())
-}
-
 #[test]
 fn readme_doctest_is_staged_into_out_dir() {
     let lib = read("crates/blr/src/lib.rs");
@@ -199,12 +142,49 @@ fn blr_repository_contract_targets_are_excluded() {
 }
 
 #[test]
-fn private_release_manifests_disable_registry_publication() {
-    for manifest in ["crates/blr/Cargo.toml", "crates/blr_sys/Cargo.toml"] {
+fn public_release_manifests_bind_registry_and_documentation() {
+    let workspace = read("Cargo.toml");
+    assert!(
+        workspace.contains("repository = \"https://github.com/AndrejOrsula/blr\""),
+        "workspace repository must identify the approved public source"
+    );
+    assert!(
+        workspace.contains("homepage = \"https://andrejorsula.github.io/blr/\""),
+        "workspace homepage must identify the approved public homepage"
+    );
+
+    for (manifest, documentation) in [
+        (
+            "crates/blr/Cargo.toml",
+            "documentation = \"https://docs.rs/blr\"",
+        ),
+        (
+            "crates/blr_sys/Cargo.toml",
+            "documentation = \"https://docs.rs/blr_sys\"",
+        ),
+    ] {
         let source = read(manifest);
         assert!(
-            source.lines().any(|line| line.trim() == "publish = false"),
-            "{manifest} must set publish = false"
+            source
+                .lines()
+                .any(|line| line.trim() == "publish = [\"crates-io\"]"),
+            "{manifest} must publish only to crates.io"
+        );
+        assert!(
+            source
+                .lines()
+                .any(|line| line.trim() == "repository.workspace = true"),
+            "{manifest} must inherit the approved public repository"
+        );
+        assert!(
+            source
+                .lines()
+                .any(|line| line.trim() == "homepage.workspace = true"),
+            "{manifest} must inherit the approved public homepage"
+        );
+        assert!(
+            source.contains(documentation),
+            "{manifest} must name its public documentation path"
         );
     }
 }
@@ -232,6 +212,33 @@ fn embedded_nopie_truth_table_is_pinned() {
 }
 
 #[test]
+fn package_stage_library_is_the_publisher_seam() {
+    require_repo_meta!();
+    let stage = read("scripts/package_stage.lib.sh");
+    for required in [
+        "blr_package_stage_create",
+        "blr_package_stage_cleanup",
+        "git -C \"${repo_root}\" status --porcelain --untracked-files=all",
+        "BLR_PACKAGE_STAGE_BLR_MANIFEST",
+        "BLR_PACKAGE_STAGE_SYS_ARCHIVE",
+        "BLR_PACKAGE_STAGE_BLR_ARCHIVE",
+        "same temporary plain staging root",
+        "package --locked",
+        "checkout is dirty; omit --allow-dirty",
+        "--allow-dirty",
+    ] {
+        assert!(
+            stage.contains(required),
+            "shared package-stage seam missing {required:?}"
+        );
+    }
+    assert!(
+        !stage.contains("--no-verify"),
+        "shared package-stage seam must retain Cargo verification"
+    );
+}
+
+#[test]
 fn package_gate_fixture_contract_is_executable() {
     require_repo_meta!();
     let fixture = repo_root().join("scripts/package_gate_fixture_test.sh");
@@ -243,6 +250,7 @@ fn package_gate_fixture_contract_is_executable() {
         "fake-cargo-override",
         "emitted-output-error",
         "emitted-root-error",
+        "deterministic staged packaging",
         "FAKE_FIND_STATUS=37",
         "FAKE_FIND_FAILURE_CALL=3",
         "spaces and an embedded newline",
@@ -286,6 +294,18 @@ fn release_artifact_fixture_contract_is_executable() {
             "release artifact fixture missing coverage marker {needle:?}"
         );
     }
+    let artifact_script = read("scripts/release_artifact.sh");
+    for required in [
+        "readonly FORMAT='blr-release-artifact-v2'",
+        "readonly SOURCE_REPOSITORY='AndrejOrsula/blr'",
+        "readonly REGISTRY='https://crates.io'",
+        "artifact_count=2",
+    ] {
+        assert!(
+            artifact_script.contains(required),
+            "release artifact contract missing {required:?}"
+        );
+    }
     let output = Command::new("bash")
         .arg(&fixture)
         .output()
@@ -297,43 +317,4 @@ fn release_artifact_fixture_contract_is_executable() {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr),
     );
-}
-
-#[test]
-fn package_policy_rejects_no_verify_fixture() {
-    let insecure = r#"
-jobs:
-  package:
-    needs: [cargo, deny, drift]
-    steps:
-      - run: cargo package --locked --no-verify
-      - run: bash scripts/release_artifact.sh create
-      - run: bash scripts/release_artifact.sh verify
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          if-no-files-found: error
-          artifact-digest: true
-"#;
-    assert!(package_policy(insecure).is_err());
-}
-
-#[test]
-fn package_policy_rejects_registry_credentials_before_verification_fixture() {
-    let insecure = r#"
-jobs:
-  package:
-    needs: [cargo, deny, drift]
-    env:
-      CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
-    steps:
-      - run: bash scripts/package_gate.sh
-      - run: cargo pkgid --locked --package blr
-      - run: bash scripts/release_artifact.sh create
-      - run: bash scripts/release_artifact.sh verify
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          if-no-files-found: error
-          artifact-digest: true
-"#;
-    assert!(package_policy(insecure).is_err());
 }

@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 #
-# Create and verify the private release artifact produced after package verification.
+# Create and verify the release artifact produced after package verification.
 # The artifact is deliberately a small, deterministic file set: two Cargo archives,
 # their SHA-256 manifest, and source/tag metadata. No registry or network operation
 # belongs here.
 set -euo pipefail
 
-readonly FORMAT='blr-private-release-artifact-v1'
+readonly FORMAT='blr-release-artifact-v2'
+readonly SOURCE_REPOSITORY='AndrejOrsula/blr'
+readonly REGISTRY='https://crates.io'
 readonly SHA256SUM_BIN='/usr/bin/sha256sum'
 readonly CMP_BIN='/usr/bin/cmp'
 WORK_DIR=''
@@ -146,6 +148,8 @@ expected_metadata() {
   lib_bytes="$(file_bytes "${lib_path}")"
   cat <<EOF
 format=${FORMAT}
+source_repository=${SOURCE_REPOSITORY}
+registry=${REGISTRY}
 source_sha=${source_sha}
 tag=${tag}
 artifact_count=2
@@ -183,7 +187,7 @@ verify_artifact() {
     case "${name}" in
       release-metadata.txt|SHA256SUMS) ;;
       *.crate) ;;
-      *) fail "unexpected private artifact file: ${name}" ;;
+      *) fail "unexpected release artifact file: ${name}" ;;
     esac
   done
   archive_listing="${work}/archives.nul"

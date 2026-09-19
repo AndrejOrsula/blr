@@ -1,5 +1,5 @@
 [package]
-publish = false
+publish = ["crates-io"]
 name = "blr"
 authors.workspace = true
 categories.workspace = true
@@ -9,6 +9,8 @@ keywords.workspace = true
 license.workspace = true
 readme.workspace = true
 repository.workspace = true
+homepage.workspace = true
+documentation = "https://docs.rs/blr"
 rust-version.workspace = true
 version = "0.2.0"
 # Repository gates, not consumer tests. They assert the state of the workflows, the Dockerfile and

@@ -2498,6 +2498,26 @@ collection = FakeItems()
     fn property_setter_failure_positions_preserve_state_and_invalidation_truth() {
         use std::sync::atomic::AtomicU64;
 
+        const CHILD: &str = "BLR_NODE_PROPERTY_RESERVATION_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            // Other session tests legitimately clear the process-wide reservation cache.
+            // Keep this transaction's reservation assertions in a fresh process.
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "types::nodes::items::tests::property_setter_failure_positions_preserve_state_and_invalidation_truth",
+                    "--nocapture",
+                ])
+                .env(CHILD, "1")
+                .status()
+                .expect("spawn isolated property reservation test");
+            assert!(
+                status.success(),
+                "isolated property reservation test failed"
+            );
+            return;
+        }
+
         static NEXT_PROPERTY_RESERVATION: AtomicU64 = AtomicU64::new(1);
         let cases = [
             (PropertyFailure::Success, true, true),

@@ -6,10 +6,18 @@
 //! crate [`blr_sys`](https://crates.io/crates/blr_sys). Most users only need `blr`; `blr_sys`
 //! is re-exported for advanced access to the generated getter/setter traits.
 //!
+//! # Installation
+//!
+//! The upcoming 0.2 release uses `blr = "0.2.0"` in your Cargo dependencies. During release
+//! preparation, use a local checkout instead. Adding the crate does not install Blender.
+//! The repository's [Docker setup](https://github.com/AndrejOrsula/blr#docker) builds the pinned
+//! runtime and configures the interpreter and library paths together.
+//!
 //! # Requirements
 //!
 //! Blender's bundled CPython interpreter (CPython 3.13 as shipped with Blender 5.2 LTS) must be
-//! reachable at runtime. `pyo3` links against it; no standalone Python installation is needed.
+//! reachable at runtime, and the matching Blender 5.2.0 `bpy` module must be importable.
+//! `pyo3` links against that interpreter; no separate Python installation is needed.
 //! Use [`BlenderSession`] to initialize and validate the process-lifetime runtime. A session is
 //! owner-thread-bound and is never finalized or reset in-process; start a separate process for a
 //! fresh Blender runtime.
@@ -40,12 +48,18 @@
 //!
 //! ```no_run
 //! use blr::prelude::*;
+//! use blr::types::Object;
 //!
 //! fn main() -> BlResult<()> {
 //!     let session = BlenderSession::initialize()?;
 //!     let project = BlendProject::empty(&session)?;
-//!     // ... drive bpy through the ergonomic extension traits ...
-//!     let _ = project;
+//!     session.with_python(|access| {
+//!         Object::new_mesh_primitive_cube(
+//!             access, 1.0, true, [0.0; 3], [0.0; 3], [1.0; 3],
+//!         )?;
+//!         Ok(())
+//!     })?;
+//!     project.save("scene.blend")?;
 //!     Ok(())
 //! }
 //! ```
