@@ -17,7 +17,7 @@ mod tests {
     use pyo3::{intern, prelude::*, types::PyDict};
     use std::{
         ffi::CString,
-        panic::{catch_unwind, AssertUnwindSafe},
+        panic::{AssertUnwindSafe, catch_unwind},
     };
 
     fn rna_pointer(value: &Bound<'_, PyAny>) -> BlResult<usize> {
@@ -273,12 +273,14 @@ mod tests {
             assert_eq!(foreign_after_rejection, foreign_before);
 
             owner.remove_constraint(access, &local)?;
-            assert!(owner
-                .bind(py)
-                .getattr(intern!(py, "constraints"))?
-                .try_iter()?
-                .next()
-                .is_none());
+            assert!(
+                owner
+                    .bind(py)
+                    .getattr(intern!(py, "constraints"))?
+                    .try_iter()?
+                    .next()
+                    .is_none()
+            );
             let foreign_after_local_remove: Vec<usize> = foreign_owner
                 .bind(py)
                 .getattr(intern!(py, "constraints"))?
@@ -948,12 +950,16 @@ mod tests {
             assert!(active_after_rejection.bind(py).is(other.bind(py).as_any()));
             let selected_after_rejection = bpy::context_manifest::selected_objects(py)?;
             assert_eq!(selected_after_rejection.len(), 2);
-            assert!(selected_after_rejection
-                .iter()
-                .any(|object| object.bind(py).is(receiver.bind(py).as_any())));
-            assert!(selected_after_rejection
-                .iter()
-                .any(|object| object.bind(py).is(other.bind(py).as_any())));
+            assert!(
+                selected_after_rejection
+                    .iter()
+                    .any(|object| object.bind(py).is(receiver.bind(py).as_any()))
+            );
+            assert!(
+                selected_after_rejection
+                    .iter()
+                    .any(|object| object.bind(py).is(other.bind(py).as_any()))
+            );
 
             receiver.set_mode(access, Object_mode::Edit)?;
             let receiver_mode: String =
@@ -989,12 +995,16 @@ mod tests {
             assert!(active.bind(py).is(other.bind(py).as_any()));
             let selected = bpy::context_manifest::selected_objects(py)?;
             assert_eq!(selected.len(), 2);
-            assert!(selected
-                .iter()
-                .any(|object| object.bind(py).is(receiver.bind(py).as_any())));
-            assert!(selected
-                .iter()
-                .any(|object| object.bind(py).is(other.bind(py).as_any())));
+            assert!(
+                selected
+                    .iter()
+                    .any(|object| object.bind(py).is(receiver.bind(py).as_any()))
+            );
+            assert!(
+                selected
+                    .iter()
+                    .any(|object| object.bind(py).is(other.bind(py).as_any()))
+            );
             let _ = receiver_modifier;
             Ok(())
         })

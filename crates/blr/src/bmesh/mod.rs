@@ -14,8 +14,8 @@ use crate::{
     runtime::SessionAccess,
     utils::{pyx::finish_with_cleanup, thread_safety},
 };
-use blr_sys::bpy::types::Mesh;
 use blr_sys::PyObjectBase;
+use blr_sys::bpy::types::Mesh;
 use pyo3::{
     intern,
     prelude::*,
@@ -25,7 +25,7 @@ use std::{
     any::Any,
     collections::HashSet,
     marker::PhantomData,
-    panic::{catch_unwind, AssertUnwindSafe},
+    panic::{AssertUnwindSafe, catch_unwind},
     rc::Rc,
     sync::atomic::{AtomicU64, Ordering},
     thread::ThreadId,
@@ -742,9 +742,9 @@ mod tests {
     use super::{BMesh, Mesh};
     use crate::{error::BlError, result::Result, runtime::BlenderSession};
     use pyo3::{
+        Bound, Python,
         exceptions::PyReferenceError,
         types::{PyAnyMethods, PyDict, PyDictMethods},
-        Bound, Python,
     };
     use std::{ffi::CString, process::Command};
 

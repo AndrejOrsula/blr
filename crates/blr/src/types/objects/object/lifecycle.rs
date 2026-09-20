@@ -1,10 +1,10 @@
 //! Object construction, lookup, deletion, and typed data access.
 
-use blr_sys::bpy::types::{
-    BlendDataMethods, Camera, Collection, IDMethods, Light, Light_type, Object, ObjectMethods,
-    Object_type,
-};
 use blr_sys::PyObjectBase;
+use blr_sys::bpy::types::{
+    BlendDataMethods, Camera, Collection, IDMethods, Light, Light_type, Object, Object_type,
+    ObjectMethods,
+};
 use pyo3::{intern, prelude::*, types::PyDict};
 
 use crate::runtime::SessionAccess;

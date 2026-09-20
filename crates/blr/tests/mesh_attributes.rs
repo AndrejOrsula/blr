@@ -597,11 +597,13 @@ mod tests {
                 active_render_index,
                 "UV length mismatch preserves active-render index"
             );
-            assert!(secondary_after
-                .getattr(intern!(py, "active_render"))
-                .unwrap()
-                .extract::<bool>()
-                .unwrap());
+            assert!(
+                secondary_after
+                    .getattr(intern!(py, "active_render"))
+                    .unwrap()
+                    .extract::<bool>()
+                    .unwrap()
+            );
 
             // Upsert reuse -> still exactly one "temp" attribute (no ".001").
             mesh.set_float_attribute(access, "temp", Attribute_domain::Point, &temps)

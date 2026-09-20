@@ -6,12 +6,12 @@
 
 #[cfg(test)]
 mod tests {
+    use blr::CompositorNodeTree;
     use blr::blr_sys::bpy::types::{
         CompositorNodeBlur, CompositorNodeGroup, CompositorNodeRLayers, NodeGroupOutput,
         NodeSocketColor, Scene, TextureNodeTree,
     };
     use blr::prelude::*;
-    use blr::CompositorNodeTree;
     use pyo3::{intern, prelude::*};
 
     fn rna_pointer(py: Python<'_>, value: &Bound<'_, PyAny>) -> BlResult<usize> {

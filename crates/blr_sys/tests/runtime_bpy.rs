@@ -25,8 +25,8 @@ use blr_sys::bpy;
 // Generated newtypes, supertrait accessor traits, and enum mirrors. The `*Methods`
 // traits must be in scope for their default-bodied accessors to be callable.
 use blr_sys::bpy::types::{
-    BlendData, BlendDataMethods, IDMethods, Mesh, MeshMethods, Object, ObjectMethods, Object_mode,
-    Object_type, ID,
+    BlendData, BlendDataMethods, ID, IDMethods, Mesh, MeshMethods, Object, Object_mode,
+    Object_type, ObjectMethods,
 };
 
 #[test]
@@ -145,7 +145,9 @@ fn run(py: Python<'_>) -> PyResult<()> {
     let mesh_name: String = mesh.name(py)?;
     let verts: usize = mesh.vertices(py)?.len(py)?; // PyCollection<MeshVertex>
     let polys: usize = mesh.polygons(py)?.len(py)?; // PyCollection<MeshPolygon>
-    println!("[downcast] ID -> Mesh OK; mesh.name = {mesh_name:?}, vertices = {verts}, polygons = {polys}");
+    println!(
+        "[downcast] ID -> Mesh OK; mesh.name = {mesh_name:?}, vertices = {verts}, polygons = {polys}"
+    );
     assert_eq!(mesh_name, "Cube");
     assert_eq!(verts, 8, "a default cube mesh has 8 vertices");
     assert_eq!(polys, 6, "a default cube mesh has 6 faces");

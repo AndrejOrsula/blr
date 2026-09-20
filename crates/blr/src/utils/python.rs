@@ -1,5 +1,5 @@
 //! Helpers for running `bpy` Python code and scripts from Rust.
-use crate::{result::Result, runtime::SessionAccess, BlError};
+use crate::{BlError, result::Result, runtime::SessionAccess};
 use pyo3::{
     prelude::*,
     types::{PyDict, PyModule},

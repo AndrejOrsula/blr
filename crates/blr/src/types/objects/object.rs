@@ -288,7 +288,7 @@ pub trait ObjectExt: Sized {
 
     /// Removes `group` from this object (`obj.vertex_groups.remove(group)`).
     fn remove_vertex_group(&self, access: SessionAccess<'_, '_>, group: &VertexGroup)
-        -> Result<()>;
+    -> Result<()>;
 
     /// Removes all vertex groups from this object (`obj.vertex_groups.clear()`).
     fn clear_vertex_groups(&self, access: SessionAccess<'_, '_>) -> Result<()>;

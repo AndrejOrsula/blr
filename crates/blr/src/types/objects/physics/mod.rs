@@ -187,7 +187,7 @@ pub trait ObjectPhysicsExt {
     /// Blender stores soft-body settings in the separate `Object.soft` allocation, not the
     /// shared `Object.pd` used by force fields and collision.
     fn soft_body_settings(&self, access: SessionAccess<'_, '_>)
-        -> Result<Option<SoftBodySettings>>;
+    -> Result<Option<SoftBodySettings>>;
     /// Adds a fluid modifier to this object, sets it as a domain, and applies `spec`.
     fn enable_fluid_domain(
         &self,

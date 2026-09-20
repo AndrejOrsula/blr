@@ -11,7 +11,7 @@ use crate::{
     error::BlError,
     macros::{enum_wrap_inner_fn, operator_config},
     result::Result,
-    runtime::{arguments_to_kwargs, BlenderOperatorExecutor, OperatorExecutor, SessionAccess},
+    runtime::{BlenderOperatorExecutor, OperatorExecutor, SessionAccess, arguments_to_kwargs},
 };
 use builder_derive_more::IntoBuilder;
 use derive_builder::Builder;

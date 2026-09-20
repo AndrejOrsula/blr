@@ -43,8 +43,8 @@
 //!     })
 //!     .unwrap();
 //! ```
-use blr_sys::bpy::types::ShapeKey;
 use blr_sys::PyObjectBase;
+use blr_sys::bpy::types::ShapeKey;
 use pyo3::{intern, prelude::*};
 
 use crate::runtime::SessionAccess;

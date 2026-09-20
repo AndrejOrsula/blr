@@ -8,8 +8,8 @@
 use crate::types::{
     nodes::{NodeExt, NodeTreeExt},
     shading_transaction::{
-        execute_shader_writes, install_texture, require_shader_readback, ShaderInputWrite,
-        TexturePlan,
+        ShaderInputWrite, TexturePlan, execute_shader_writes, install_texture,
+        require_shader_readback,
     },
 };
 use crate::{error::BlError, result::Result, runtime::SessionAccess};

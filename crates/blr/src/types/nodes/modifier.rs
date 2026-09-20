@@ -5,11 +5,11 @@
 //! static schema (and therefore `blr_sys`) cannot see. Everything below `properties` is
 //! deliberately raw attribute access. Input names are resolved through the assigned geometry
 //! interface before identifiers, so inherited property-group attributes cannot shadow a socket.
+use blr_sys::PyObjectBase;
 use blr_sys::bpy::types::{
     NodeTreeInterfaceMethods, NodeTreeMethods, NodesModifier, NodesModifierBakeMethods,
     NodesModifierMethods,
 };
-use blr_sys::PyObjectBase;
 use pyo3::exceptions::PyAttributeError;
 use pyo3::types::{PyDict, PyList};
 use pyo3::{intern, prelude::*};
@@ -21,7 +21,7 @@ use crate::{bpy, error::BlError, result::Result, runtime::SessionAccess};
 // Re-exported (publicly) so callers can name the bake config enums without reaching into `blr_sys`,
 // matching the crate's other config-enum re-exports.
 pub use blr_sys::bpy::types::{
-    NodesModifierBake_bake_mode, NodesModifierBake_bake_target, NodesModifier_bake_target,
+    NodesModifier_bake_target, NodesModifierBake_bake_mode, NodesModifierBake_bake_target,
 };
 
 /// Identity of one INPUT socket in a node-group interface.
@@ -527,15 +527,17 @@ mod lookup_tests {
             assert!(error.to_string().contains(field));
         }
 
-        assert!(parse_interface_item(
-            0,
-            InterfaceItemShape {
-                item_type: Some("PANEL".to_owned()),
-                ..InterfaceItemShape::default()
-            },
-        )
-        .expect("panels are valid non-input items")
-        .is_none());
+        assert!(
+            parse_interface_item(
+                0,
+                InterfaceItemShape {
+                    item_type: Some("PANEL".to_owned()),
+                    ..InterfaceItemShape::default()
+                },
+            )
+            .expect("panels are valid non-input items")
+            .is_none()
+        );
     }
 
     #[test]
@@ -1570,21 +1572,31 @@ class Modifier:
 
             let mut diagnostics = Vec::new();
             messages(&error, &mut diagnostics);
-            assert!(diagnostics
-                .iter()
-                .any(|message| message.contains("primary value failed")));
-            assert!(diagnostics
-                .iter()
-                .any(|message| message.contains("restore value failed")));
-            assert!(diagnostics
-                .iter()
-                .any(|message| message.contains("restore attribute_name failed")));
-            assert!(diagnostics
-                .iter()
-                .any(|message| message.contains("restore type failed")));
-            assert!(diagnostics
-                .iter()
-                .any(|message| message.contains("retag failed")));
+            assert!(
+                diagnostics
+                    .iter()
+                    .any(|message| message.contains("primary value failed"))
+            );
+            assert!(
+                diagnostics
+                    .iter()
+                    .any(|message| message.contains("restore value failed"))
+            );
+            assert!(
+                diagnostics
+                    .iter()
+                    .any(|message| message.contains("restore attribute_name failed"))
+            );
+            assert!(
+                diagnostics
+                    .iter()
+                    .any(|message| message.contains("restore type failed"))
+            );
+            assert!(
+                diagnostics
+                    .iter()
+                    .any(|message| message.contains("retag failed"))
+            );
             assert!(matches!(
                 error,
                 BlError::PrimaryAndCleanup { primary, .. }
@@ -1803,12 +1815,16 @@ class Modifier:
         .expect_err("primary and cleanup failures must both survive");
         let mut diagnostics = Vec::new();
         messages(&error, &mut diagnostics);
-        assert!(diagnostics
-            .iter()
-            .any(|message| message.contains("entry failed")));
-        assert!(diagnostics
-            .iter()
-            .any(|message| message.contains("override close failed")));
+        assert!(
+            diagnostics
+                .iter()
+                .any(|message| message.contains("entry failed"))
+        );
+        assert!(
+            diagnostics
+                .iter()
+                .any(|message| message.contains("override close failed"))
+        );
         assert!(matches!(error, BlError::PrimaryAndCleanup { .. }));
     }
 }

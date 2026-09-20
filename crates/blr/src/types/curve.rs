@@ -7,8 +7,8 @@ use crate::{
     error::BlError, result::Result, runtime::SessionAccess,
     types::objects::creation::register_datablock_rollback, utils::transaction,
 };
-use blr_sys::bpy::types::{Object, ViewLayerMethods};
 use blr_sys::PyObjectBase;
+use blr_sys::bpy::types::{Object, ViewLayerMethods};
 use pyo3::{intern, prelude::*};
 
 // Re-exported so callers can name the types via `blr::Curve` etc.; the `pub use` also brings them

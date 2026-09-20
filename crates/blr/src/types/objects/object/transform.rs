@@ -1,7 +1,7 @@
 //! Transform and parent-relationship operations.
 
-use blr_sys::bpy::types::{Object, ObjectMethods, Object_rotation_mode};
 use blr_sys::PyObjectBase;
+use blr_sys::bpy::types::{Object, Object_rotation_mode, ObjectMethods};
 use nalgebra::UnitQuaternion;
 use pyo3::{intern, prelude::*};
 

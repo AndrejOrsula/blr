@@ -24,15 +24,15 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::{
-    atomic::{AtomicU64, Ordering},
     Arc, Mutex, MutexGuard,
+    atomic::{AtomicU64, Ordering},
 };
 
 use tracing::{
+    Event, Level, Metadata, Subscriber,
     field::{Field, Visit},
     span::{Attributes, Id, Record},
     subscriber::Interest,
-    Event, Level, Metadata, Subscriber,
 };
 
 /// One span observed by [`with_capture`], in creation order.

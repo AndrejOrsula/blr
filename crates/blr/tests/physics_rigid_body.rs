@@ -1,6 +1,6 @@
 //! Live rigid-body round-trip (`#[ignore]`: needs a bpy runtime).
-use blr::prelude::*;
 use blr::Object;
+use blr::prelude::*;
 use pyo3::{
     intern,
     prelude::*,
@@ -534,8 +534,8 @@ fn failed_rigid_body_composition_retains_new_world_after_body_rollback() -> BlRe
 
 #[test]
 #[ignore = "requires a Blender runtime"]
-fn failed_rigid_body_constraint_composition_retains_new_world_after_constraint_rollback(
-) -> BlResult<()> {
+fn failed_rigid_body_constraint_composition_retains_new_world_after_constraint_rollback()
+-> BlResult<()> {
     Python::initialize();
     Python::attach(|py| -> BlResult<()> {
         let session = BlenderSession::from_attached(py)?;

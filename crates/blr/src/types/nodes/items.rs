@@ -44,7 +44,7 @@ use crate::utils::transaction;
 use crate::{
     error::BlError,
     result::Result,
-    runtime::{current_document_epoch, SessionAccess},
+    runtime::{SessionAccess, current_document_epoch},
 };
 use pyo3::{intern, prelude::*};
 use std::collections::HashMap;
@@ -699,9 +699,8 @@ pub mod runtime_probe {
 #[doc(hidden)]
 pub mod perf_probe {
     use super::{
-        clear_document_cache, collection_generation, invalidate_node_generations,
-        CollectionAttribute, CollectionGeneration, CollectionIdentity, NodeIdentity,
-        COLLECTION_GENERATIONS,
+        COLLECTION_GENERATIONS, CollectionAttribute, CollectionGeneration, CollectionIdentity,
+        NodeIdentity, clear_document_cache, collection_generation, invalidate_node_generations,
     };
     use crate::result::Result;
     use std::sync::Arc;
@@ -777,12 +776,12 @@ pub(crate) fn invalidate_node_generations(identity: &NodeIdentity) -> Result<()>
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     for (collection_identity, generation) in generations.iter() {
-        if collection_identity.node == *identity {
-            if let Some(generation) = generation.upgrade() {
-                // Invalidation is deliberately conservative and happens before Python removal.
-                // An overflow is returned without invoking Blender.
-                generation.bump()?;
-            }
+        if collection_identity.node == *identity
+            && let Some(generation) = generation.upgrade()
+        {
+            // Invalidation is deliberately conservative and happens before Python removal.
+            // An overflow is returned without invoking Blender.
+            generation.bump()?;
         }
     }
     Ok(())
@@ -1540,12 +1539,12 @@ fn exact_created_item<'py>(
     // If the returned pointer was available, require the exact returned handle to still be the
     // item selected above. This check is only meaningful before another collection mutation, and
     // remains useful for detecting a substituted `new()` return value.
-    if let (Some(pointer), Some(target)) = (returned_pointer, created_item.as_ref()) {
-        if item_pointer(target)? != pointer {
-            return Err(BlError::ValueError(format!(
-                "node item rollback returned stable identity {returned_identity:?} at an unexpected RNA pointer (expected {pointer})"
-            )));
-        }
+    if let (Some(pointer), Some(target)) = (returned_pointer, created_item.as_ref())
+        && item_pointer(target)? != pointer
+    {
+        return Err(BlError::ValueError(format!(
+            "node item rollback returned stable identity {returned_identity:?} at an unexpected RNA pointer (expected {pointer})"
+        )));
     }
     created_item.ok_or_else(|| {
         BlError::ValueError(

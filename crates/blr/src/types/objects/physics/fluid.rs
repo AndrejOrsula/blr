@@ -9,15 +9,14 @@ use crate::utils::{
     pyx::finish_with_cleanup,
     transaction::{self, RollbackRunner},
 };
-use blr_sys::bpy::types::{
-    FluidDomainSettings, FluidDomainSettingsMethods, FluidDomainSettings_cache_type,
-    FluidDomainSettings_domain_type, FluidEffectorSettings, FluidEffectorSettingsMethods,
-    FluidEffectorSettings_effector_type, FluidFlowSettings, FluidFlowSettingsMethods,
-    FluidFlowSettings_flow_behavior, FluidFlowSettings_flow_type, FluidModifier,
-    FluidModifierMethods, FluidModifier_fluid_type, Modifier, ModifierMethods, Modifier_type,
-    Object, ObjectMethods,
-};
 use blr_sys::PyTypeMarker;
+use blr_sys::bpy::types::{
+    FluidDomainSettings, FluidDomainSettings_cache_type, FluidDomainSettings_domain_type,
+    FluidDomainSettingsMethods, FluidEffectorSettings, FluidEffectorSettings_effector_type,
+    FluidEffectorSettingsMethods, FluidFlowSettings, FluidFlowSettings_flow_behavior,
+    FluidFlowSettings_flow_type, FluidFlowSettingsMethods, FluidModifier, FluidModifier_fluid_type,
+    FluidModifierMethods, Modifier, Modifier_type, ModifierMethods, Object, ObjectMethods,
+};
 
 use super::transactional::{configure_created, configure_existing};
 

@@ -2939,11 +2939,7 @@ mod probe {
         }
 
         fn repetitions(self) -> usize {
-            if self.warm {
-                REPETITIONS
-            } else {
-                1
-            }
+            if self.warm { REPETITIONS } else { 1 }
         }
     }
 
@@ -4212,8 +4208,10 @@ mod probe {
             assert_eq!(identities.len(), cells.len());
             assert!(identities.contains("BLR-PERF-01/positions-production/vertices=1024"));
             assert!(identities.contains("BLR-PERF-01/normals-production/vertices=1024"));
-            assert!(identities
-                .contains("BLR-PERF-01/scalar-attributes-prior-list-buffer/vertices=16384"));
+            assert!(
+                identities
+                    .contains("BLR-PERF-01/scalar-attributes-prior-list-buffer/vertices=16384")
+            );
             assert!(
                 identities.contains("BLR-PERF-01/vector-attributes-production/vertices=1048576")
             );
@@ -4260,22 +4258,26 @@ mod probe {
                 "unit",
             )
             .expect("exact fixture must pass");
-            assert!(perf01_retain_exact(
-                &mut retained,
-                &expected,
-                vec![0.0, 1.0, 3.0],
-                "candidate",
-                "unit",
-            )
-            .is_err());
-            assert!(perf01_retain_exact(
-                &mut retained,
-                &expected,
-                vec![0.0, 1.0],
-                "candidate",
-                "unit",
-            )
-            .is_err());
+            assert!(
+                perf01_retain_exact(
+                    &mut retained,
+                    &expected,
+                    vec![0.0, 1.0, 3.0],
+                    "candidate",
+                    "unit",
+                )
+                .is_err()
+            );
+            assert!(
+                perf01_retain_exact(
+                    &mut retained,
+                    &expected,
+                    vec![0.0, 1.0],
+                    "candidate",
+                    "unit",
+                )
+                .is_err()
+            );
             perf01_release_retained(&mut retained, expected.len(), "unit")
                 .expect("owned fixture output must release");
             assert!(retained.is_empty());
@@ -4334,9 +4336,10 @@ mod probe {
                         plan.selected_indices,
                         (0..selected_count).collect::<Vec<_>>()
                     );
-                    assert!(plan
-                        .receiver_index
-                        .is_none_or(|receiver| receiver < object_count));
+                    assert!(
+                        plan.receiver_index
+                            .is_none_or(|receiver| receiver < object_count)
+                    );
                     assert!(plan.active_index.is_none_or(|active| active < object_count));
                     seen_membership.insert(plan.membership);
                     seen_active.insert(scenario.active);
@@ -4357,13 +4360,15 @@ mod probe {
                     let mut wrong_order = expected.clone();
                     if wrong_order.selected.len() > 1 {
                         wrong_order.selected.swap(0, 1);
-                        assert!(perf04_assert_restored_state(
-                            &expected,
-                            &wrong_order,
-                            dimensions,
-                            variant,
-                        )
-                        .is_err());
+                        assert!(
+                            perf04_assert_restored_state(
+                                &expected,
+                                &wrong_order,
+                                dimensions,
+                                variant,
+                            )
+                            .is_err()
+                        );
                     }
                     let mut wrong_active = expected.clone();
                     wrong_active.active = Some(-1);
@@ -4376,13 +4381,15 @@ mod probe {
                     .is_err());
                     let mut wrong_membership = expected.clone();
                     wrong_membership.members.pop();
-                    assert!(perf04_assert_restored_state(
-                        &expected,
-                        &wrong_membership,
-                        dimensions,
-                        variant,
-                    )
-                    .is_err());
+                    assert!(
+                        perf04_assert_restored_state(
+                            &expected,
+                            &wrong_membership,
+                            dimensions,
+                            variant,
+                        )
+                        .is_err()
+                    );
                 }
             }
             assert_eq!(seen_membership.len(), 2);
@@ -5031,12 +5038,14 @@ mod probe {
             let expected = ["Missing.1", "Missing.0", "Missing.1"];
             assert!(perf07_assert_validation(&requested, &available, &expected).is_ok());
             assert!(perf07_assert_validation(&requested, &available, &[]).is_err());
-            assert!(perf07_assert_validation(
-                &requested,
-                &available,
-                &["Missing.0", "Missing.1", "Missing.1"],
-            )
-            .is_err());
+            assert!(
+                perf07_assert_validation(
+                    &requested,
+                    &available,
+                    &["Missing.0", "Missing.1", "Missing.1"],
+                )
+                .is_err()
+            );
         }
 
         #[test]

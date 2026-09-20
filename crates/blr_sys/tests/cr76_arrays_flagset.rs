@@ -15,7 +15,7 @@ use std::collections::HashSet;
 // Bringing the `*Methods` traits into scope makes the (default-bodied, external-IR
 // path) getters/setters callable on each newtype.
 use blr_sys::bpy::types::{
-    AssetShelf, AssetShelfMethods, AssetShelf_bl_options, Bone, BoneMethods, Object, ObjectMethods,
+    AssetShelf, AssetShelf_bl_options, AssetShelfMethods, Bone, BoneMethods, Object, ObjectMethods,
 };
 
 /// CR7 1-D: `Object.location` is a fixed 3-element float array, so the getter

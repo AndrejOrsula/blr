@@ -12,7 +12,7 @@ mod tests {
         ShaderNodeTexImageMethods, World,
     };
     use blr::prelude::*;
-    use blr::{error::BlError, NodeSocketFloat};
+    use blr::{NodeSocketFloat, error::BlError};
     use pyo3::{intern, prelude::*};
     use std::path::PathBuf;
 

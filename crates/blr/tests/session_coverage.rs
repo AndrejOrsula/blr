@@ -6,9 +6,9 @@ use std::{
 };
 
 use syn::{
-    visit::{self, Visit},
     Attribute, Expr, ExprCall, FnArg, ImplItem, ItemFn, ItemImpl, ItemMod, ItemTrait, ReturnType,
     Signature, TraitItem, Type, TypePath, Visibility,
+    visit::{self, Visit},
 };
 
 #[derive(Default)]
@@ -202,10 +202,10 @@ impl<'ast> Visit<'ast> for PublicSurfaceVisitor<'_> {
 
     fn visit_item_impl(&mut self, node: &'ast ItemImpl) {
         for item in &node.items {
-            if let ImplItem::Fn(method) = item {
-                if is_public(&method.vis) {
-                    self.check(&method.sig);
-                }
+            if let ImplItem::Fn(method) = item
+                && is_public(&method.vis)
+            {
+                self.check(&method.sig);
             }
         }
         visit::visit_item_impl(self, node);

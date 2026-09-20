@@ -8,8 +8,8 @@
 use crate::types::{
     nodes::{NodeExt, NodeTreeExt},
     shading_transaction::{
-        execute_shader_writes, install_texture, require_shader_readback, ShaderInputWrite,
-        TexturePlan,
+        ShaderInputWrite, TexturePlan, execute_shader_writes, install_texture,
+        require_shader_readback,
     },
 };
 use crate::utils::{pyx::rna_pointer, transaction};
@@ -149,7 +149,7 @@ pub trait MaterialExt: Sized {
     /// cleanup also fails, [`crate::error::BlError::PrimaryAndCleanup`] retains both errors and any
     /// residual.
     fn set_roughness_texture(&self, access: SessionAccess<'_, '_>, image_path: &Path)
-        -> Result<()>;
+    -> Result<()>;
     /// Loads a tangent-space normal map (non-color data) through a Normal Map node and links it to
     /// the Principled BSDF "Normal" input. Requires a node-based material.
     ///

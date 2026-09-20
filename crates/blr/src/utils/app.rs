@@ -36,7 +36,7 @@ pub fn try_autoupdate_app_binary_path(access: SessionAccess<'_, '_>) -> Result<(
 
 #[cfg(test)]
 mod tests {
-    use super::{locate_binary, BLENDER_PROGRAM};
+    use super::{BLENDER_PROGRAM, locate_binary};
     use crate::error::BlError;
 
     #[test]

@@ -9,18 +9,18 @@
 #[cfg(test)]
 mod tests {
     use blr::blr_sys::bpy::types::{
-        GeometryNodeBake, GeometryNodeExtrudeMesh, GeometryNodeExtrudeMeshMethods,
-        GeometryNodeExtrudeMesh_mode, GeometryNodeGroup, GeometryNodeSimulationInput,
+        GeometryNodeBake, GeometryNodeExtrudeMesh, GeometryNodeExtrudeMesh_mode,
+        GeometryNodeExtrudeMeshMethods, GeometryNodeGroup, GeometryNodeSimulationInput,
         GeometryNodeSimulationOutput, NodeCombineBundle, NodeEvaluateClosure, NodeGroupInput,
         NodeGroupOutput, NodeSeparateBundle, Scene, ShaderNodeMath, ShaderNodeTexImage,
         ShaderNodeTree,
     };
     use blr::prelude::*;
     use blr::{
-        error::BlError, GeometryNodeTree, Modifier_type, NodeItemCollection, NodeSocketBool,
-        NodeSocketFloat, NodeSocketGeometry, NodeSocketVector,
-        NodeTreeInterfaceSocket_attribute_domain, NodeTreeInterfaceSocket_default_input,
-        NodesModifier_bake_target, Object, SocketItemType,
+        GeometryNodeTree, Modifier_type, NodeItemCollection, NodeSocketBool, NodeSocketFloat,
+        NodeSocketGeometry, NodeSocketVector, NodeTreeInterfaceSocket_attribute_domain,
+        NodeTreeInterfaceSocket_default_input, NodesModifier_bake_target, Object, SocketItemType,
+        error::BlError,
     };
     use pyo3::{intern, prelude::*, types::PyDict};
 
@@ -842,9 +842,10 @@ mod tests {
                     wrong_family.__pyo3_obj().clone_ref(py),
                 );
             let before = node_tree_state(py, &tree, &interface)?;
-            assert!(tree
-                .add_group::<GeometryNodeGroup>(access, &forged_geometry_tree)
-                .is_err());
+            assert!(
+                tree.add_group::<GeometryNodeGroup>(access, &forged_geometry_tree)
+                    .is_err()
+            );
             assert_eq!(node_tree_state(py, &tree, &interface)?, before);
 
             // A same-family foreign object passes Rust's family preflight but Blender rejects it
@@ -976,9 +977,11 @@ foreign_geometry_tree = FakeGeometryTree()
                 .interface(py)?
                 .expect("recursive sub interface");
             let before = node_tree_state(py, &recursive_sub, &recursive_sub_interface)?;
-            assert!(recursive_sub
-                .add_group::<GeometryNodeGroup>(access, &recursive_parent)
-                .is_err());
+            assert!(
+                recursive_sub
+                    .add_group::<GeometryNodeGroup>(access, &recursive_parent)
+                    .is_err()
+            );
             assert_eq!(
                 node_tree_state(py, &recursive_sub, &recursive_sub_interface)?,
                 before
@@ -1119,12 +1122,16 @@ foreign_geometry_tree = FakeGeometryTree()
                 .extract()?;
             existing.setattr(intern!(py, "is_valid"), false)?;
             existing.setattr(intern!(py, "is_muted"), true)?;
-            assert!(!existing
-                .getattr(intern!(py, "is_valid"))?
-                .extract::<bool>()?);
-            assert!(existing
-                .getattr(intern!(py, "is_muted"))?
-                .extract::<bool>()?);
+            assert!(
+                !existing
+                    .getattr(intern!(py, "is_valid"))?
+                    .extract::<bool>()?
+            );
+            assert!(
+                existing
+                    .getattr(intern!(py, "is_muted"))?
+                    .extract::<bool>()?
+            );
 
             // Blender 5.2 may change the existing link's validity/mute metadata while inserting a
             // second link. The safe transaction must reject that collateral state and restore the
@@ -1145,12 +1152,16 @@ foreign_geometry_tree = FakeGeometryTree()
                 existing_pointer,
                 "rollback preserved existing link RNA identity"
             );
-            assert!(!restored
-                .getattr(intern!(py, "is_valid"))?
-                .extract::<bool>()?);
-            assert!(restored
-                .getattr(intern!(py, "is_muted"))?
-                .extract::<bool>()?);
+            assert!(
+                !restored
+                    .getattr(intern!(py, "is_valid"))?
+                    .extract::<bool>()?
+            );
+            assert!(
+                restored
+                    .getattr(intern!(py, "is_muted"))?
+                    .extract::<bool>()?
+            );
             Ok(())
         })
     }

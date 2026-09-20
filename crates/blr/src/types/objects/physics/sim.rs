@@ -14,9 +14,8 @@ use crate::utils::transaction::RollbackRunner;
 use crate::{error::BlError, result::Result};
 use blr_sys::bpy::types::{
     ClothModifierMethods, ClothSettings, ClothSettingsMethods, CollisionModifier,
-    CollisionModifierMethods, CollisionSettings, CollisionSettingsMethods, Modifier,
-    ModifierMethods, Modifier_type, Object, ObjectMethods, SoftBodySettings,
-    SoftBodySettingsMethods,
+    CollisionModifierMethods, CollisionSettings, CollisionSettingsMethods, Modifier, Modifier_type,
+    ModifierMethods, Object, ObjectMethods, SoftBodySettings, SoftBodySettingsMethods,
 };
 use blr_sys::{PyObjectBase, PyTypeMarker};
 

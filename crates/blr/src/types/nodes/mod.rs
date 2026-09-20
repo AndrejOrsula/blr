@@ -87,8 +87,8 @@ pub use closure::{
 };
 pub use group::NodeGroupInstance;
 pub use interface::{
-    NodeTreeInterfaceExt, NodeTreeInterfaceSocketExt, NodeTreeInterfaceSocket_attribute_domain,
-    NodeTreeInterfaceSocket_default_input,
+    NodeTreeInterfaceExt, NodeTreeInterfaceSocket_attribute_domain,
+    NodeTreeInterfaceSocket_default_input, NodeTreeInterfaceSocketExt,
 };
 pub use items::{NodeItemCollection, NodeItemKey, SocketItemType, StructureType};
 
@@ -98,8 +98,8 @@ pub(crate) fn clear_document_cache() {
 }
 
 pub use modifier::{
-    NodesModifierBake_bake_mode, NodesModifierBake_bake_target, NodesModifierExt,
-    NodesModifier_bake_target,
+    NodesModifier_bake_target, NodesModifierBake_bake_mode, NodesModifierBake_bake_target,
+    NodesModifierExt,
 };
 pub use node::NodeExt;
 pub use repeat::{

@@ -27,9 +27,9 @@ use std::{
 };
 
 use syn::{
+    Attribute, ItemMod, Macro,
     parse::{Parse, ParseStream},
     visit::{self, Visit},
-    Attribute, ItemMod, Macro,
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -702,10 +702,10 @@ impl Parse for MacroBody {
                         input.parse::<syn::Token![?]>()?;
                     }
                     let expr: syn::Expr = input.parse()?;
-                    if let syn::Expr::Lit(lit) = &expr {
-                        if let syn::Lit::Str(text) = &lit.lit {
-                            literal = Some(text.value());
-                        }
+                    if let syn::Expr::Lit(lit) = &expr
+                        && let syn::Lit::Str(text) = &lit.lit
+                    {
+                        literal = Some(text.value());
                     }
                     value = Some(expr);
                 }
@@ -785,15 +785,14 @@ impl<'ast> Visit<'ast> for ValueExprScan {
     }
 
     fn visit_expr_call(&mut self, node: &'ast syn::ExprCall) {
-        if let syn::Expr::Path(path) = node.func.as_ref() {
-            if path
+        if let syn::Expr::Path(path) = node.func.as_ref()
+            && path
                 .path
                 .segments
                 .last()
                 .is_some_and(|segment| segment.ident == "redacted_path")
-            {
-                self.calls_redacted_path = true;
-            }
+        {
+            self.calls_redacted_path = true;
         }
         visit::visit_expr_call(self, node);
     }

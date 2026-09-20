@@ -42,7 +42,7 @@
 // Re-exported (publicly) so callers can name the generated armature types and read bone data;
 // the armature methods themselves are on `ObjectExt`.
 pub use blr_sys::bpy::types::{Armature, Bone, BoneMethods, EditBone};
-use blr_sys::{bpy::types::Object, PyObjectBase};
+use blr_sys::{PyObjectBase, bpy::types::Object};
 use pyo3::{intern, prelude::*};
 use std::collections::{HashMap, HashSet};
 
@@ -332,21 +332,25 @@ mod tests {
     fn complete_bone_plan_validation_rejects_invalid_graphs() {
         let existing = HashSet::from(["existing".to_owned()]);
 
-        assert!(validate_bone_plan(
-            &[spec("root", None), spec("child", Some("root"))],
-            &existing
-        )
-        .is_ok());
+        assert!(
+            validate_bone_plan(
+                &[spec("root", None), spec("child", Some("root"))],
+                &existing
+            )
+            .is_ok()
+        );
         assert!(validate_bone_plan(&[spec("", None)], &existing).is_err());
         assert!(validate_bone_plan(&[spec("dup", None), spec("dup", None)], &existing).is_err());
         assert!(validate_bone_plan(&[spec("existing", None)], &existing).is_err());
         assert!(validate_bone_plan(&[spec("child", Some("missing"))], &existing).is_err());
         assert!(validate_bone_plan(&[spec("self", Some("self"))], &existing).is_err());
-        assert!(validate_bone_plan(
-            &[spec("left", Some("right")), spec("right", Some("left"))],
-            &existing
-        )
-        .is_err());
+        assert!(
+            validate_bone_plan(
+                &[spec("left", Some("right")), spec("right", Some("left"))],
+                &existing
+            )
+            .is_err()
+        );
 
         let mut non_finite = spec("bad", None);
         non_finite.roll = f64::NAN;

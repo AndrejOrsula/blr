@@ -20,11 +20,11 @@ use crate::result::Result;
 use blr_sys::bpy::types::{
     Action, AnnotationLayer, Armature, AssetLibraryReference, AssetRepresentation, Bone, Brush,
     Camera, ClothModifier, CollisionModifier, Curve, Curves, DynamicPaintModifier, EditBone,
-    FCurve, FileSelectEntry, FluidModifier, FreestyleLineStyle, GreasePencil, Image, Keyframe,
+    FCurve, FileSelectEntry, FluidModifier, FreestyleLineStyle, GreasePencil, ID, Image, Keyframe,
     Lattice, Light, LightProbe, Mask, Material, MaterialSlot, Mesh, MetaBall, MovieClip,
     MovieTrackingTrack, NlaStrip, NlaTrack, Node, Object, Operator, ParticleSettings,
     ParticleSystem, PointCloud, PoseBone, Property, Scene, SoftBodyModifier, Speaker, Strip,
-    StripModifier, Text, Texture, TextureSlot, UIList, Volume, World, ID,
+    StripModifier, Text, Texture, TextureSlot, UIList, Volume, World,
 };
 use pyo3::{exceptions::PyAttributeError, intern, prelude::*, types::PyString};
 

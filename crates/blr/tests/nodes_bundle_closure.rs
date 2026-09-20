@@ -128,9 +128,11 @@ mod tests {
                 combine.add_bundle_item(access, SocketItemType::Float, "first")?;
             combine.add_bundle_item(access, SocketItemType::Float, "second")?;
             assert!(stale_after_add.name(access).is_err());
-            assert!(combine
-                .remove_bundle_item(access, &stale_after_add)
-                .is_err());
+            assert!(
+                combine
+                    .remove_bundle_item(access, &stale_after_add)
+                    .is_err()
+            );
 
             // remove invalidates a key that was freshly read immediately beforehand.
             let before_remove = combine

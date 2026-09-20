@@ -106,7 +106,7 @@ pub mod perf06 {
     pub use crate::types::nodes::items::runtime_probe::raw_stale_before_python_runtime_oracle;
 
     pub use crate::types::nodes::items::perf_probe::{
-        acquire, clear, generation_of, invalidate_node, map_len, ProbeHandle,
+        ProbeHandle, acquire, clear, generation_of, invalidate_node, map_len,
     };
 
     /// Acquires a cell and retains it, so the map entry stays live for the rest of the cell.

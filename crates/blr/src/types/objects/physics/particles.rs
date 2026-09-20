@@ -3,9 +3,9 @@
 use std::collections::BTreeSet;
 
 use blr_sys::bpy::types::{
-    Object, ObjectMethods, ParticleSettings, ParticleSettingsMethods, ParticleSettings_emit_from,
+    Object, ObjectMethods, ParticleSettings, ParticleSettings_emit_from,
     ParticleSettings_physics_type, ParticleSettings_render_type, ParticleSettings_type,
-    ParticleSystem, ParticleSystemMethods,
+    ParticleSettingsMethods, ParticleSystem, ParticleSystemMethods,
 };
 use blr_sys::{PyObjectBase, PyTypeMarker};
 use pyo3::{

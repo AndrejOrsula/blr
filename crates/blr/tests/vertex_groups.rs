@@ -50,20 +50,23 @@ mod tests {
             );
 
             // Lookup by name; then remove the group.
-            assert!(cube
-                .vertex_group(access, "Group")
-                .expect("lookup")
-                .is_some());
-            assert!(cube
-                .vertex_group(access, "Nope")
-                .expect("lookup missing")
-                .is_none());
+            assert!(
+                cube.vertex_group(access, "Group")
+                    .expect("lookup")
+                    .is_some()
+            );
+            assert!(
+                cube.vertex_group(access, "Nope")
+                    .expect("lookup missing")
+                    .is_none()
+            );
             cube.remove_vertex_group(access, &group)
                 .expect("remove group");
-            assert!(cube
-                .vertex_group(access, "Group")
-                .expect("lookup after remove")
-                .is_none());
+            assert!(
+                cube.vertex_group(access, "Group")
+                    .expect("lookup after remove")
+                    .is_none()
+            );
 
             // clear_vertex_groups removes every group.
             cube.add_vertex_group(access, "A").expect("add A");

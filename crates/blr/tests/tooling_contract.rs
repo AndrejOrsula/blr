@@ -202,10 +202,10 @@ fn shell_tokens(script: &str) -> Vec<String> {
             '\'' | '"' => quote = Some(character),
             character if character.is_whitespace() => flush(&mut tokens, &mut current),
             '\\' => {
-                if let Some(escaped) = chars.next() {
-                    if escaped != '\n' {
-                        current.push(escaped);
-                    }
+                if let Some(escaped) = chars.next()
+                    && escaped != '\n'
+                {
+                    current.push(escaped);
                 }
             }
             '&' if chars.peek() == Some(&'&') => {
@@ -433,8 +433,7 @@ const BLENDER_LIB_COMMIT: &str = "30d9f881c4b62c52323fd11637eeea56d460e35c";
 const RUSTUP_INIT_SHA256: &str = "dda7234360b7f578ca8b0ddcb80145646fa61a67c1720a5abc7051b35c9fcb71";
 const RUSTUP_INIT_URL: &str =
     "https://static.rust-lang.org/rustup/archive/1.29.1/x86_64-unknown-linux-gnu/rustup-init";
-const DOCKERFILE_FRONTEND: &str =
-    "# syntax=docker/dockerfile:1@sha256:ecfaec9ed6d810b56388c508f4121597bfbba70d41a6dfeee4d8cad5f295fc32";
+const DOCKERFILE_FRONTEND: &str = "# syntax=docker/dockerfile:1@sha256:ecfaec9ed6d810b56388c508f4121597bfbba70d41a6dfeee4d8cad5f295fc32";
 const APT_KEYRING: &str = "signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg";
 const APT_SNAPSHOT_PREFIX: &str = "https://snapshot.ubuntu.com/ubuntu/";
 

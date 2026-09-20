@@ -194,9 +194,11 @@ fn failed_particle_add_cleans_only_the_exact_new_identity() -> BlResult<()> {
             ),
             "a post-dispatch particle failure must be structural: {error}"
         );
-        assert!(error
-            .to_string()
-            .contains("injected particle_system_add failure"));
+        assert!(
+            error
+                .to_string()
+                .contains("injected particle_system_add failure")
+        );
 
         let receiver_systems = receiver.particle_systems(py)?.iter(py)?;
         assert_eq!(receiver_systems.len(), 1);
@@ -246,9 +248,11 @@ fn failed_particle_remove_restores_active_index() -> BlResult<()> {
             ),
             "a post-dispatch particle removal failure must be structural: {error}"
         );
-        assert!(error
-            .to_string()
-            .contains("injected particle_system_remove failure"));
+        assert!(
+            error
+                .to_string()
+                .contains("injected particle_system_remove failure")
+        );
         let after_index: i64 = systems
             .bind(py)
             .getattr(intern!(py, "active_index"))?

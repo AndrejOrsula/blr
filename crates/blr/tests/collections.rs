@@ -25,12 +25,16 @@ mod tests {
             // Create + link into the scene.
             let props = Collection::new(access, "Props")?;
             props.link_to_scene(access)?;
-            assert!(Collection::try_from_name(access, "Props")
-                .expect("lookup")
-                .is_some());
-            assert!(Collection::try_from_name(access, "Nope")
-                .expect("lookup miss")
-                .is_none());
+            assert!(
+                Collection::try_from_name(access, "Props")
+                    .expect("lookup")
+                    .is_some()
+            );
+            assert!(
+                Collection::try_from_name(access, "Nope")
+                    .expect("lookup miss")
+                    .is_none()
+            );
 
             // Link an object; assert it appears in the collection's objects.
             let cube =
@@ -119,8 +123,8 @@ mod tests {
 
     #[test]
     #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
-    fn collection_instance_is_immediately_context_visible_and_invalidates_evaluated_mesh(
-    ) -> BlResult<()> {
+    fn collection_instance_is_immediately_context_visible_and_invalidates_evaluated_mesh()
+    -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
             let session = BlenderSession::from_attached(py)?;

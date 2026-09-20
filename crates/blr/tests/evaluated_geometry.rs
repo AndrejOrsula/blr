@@ -6,7 +6,7 @@ mod tests {
     use blr::prelude::*;
     use blr::{Mesh, Modifier_type, Object};
     use pyo3::{intern, prelude::*, types::PyAny};
-    use std::panic::{catch_unwind, AssertUnwindSafe};
+    use std::panic::{AssertUnwindSafe, catch_unwind};
 
     fn rna_pointer(value: &Bound<'_, PyAny>) -> BlResult<usize> {
         Ok(value
@@ -61,10 +61,12 @@ mod tests {
                 evaluated.normals(access).expect("eval normals").len(),
                 eval_positions.len()
             );
-            assert!(!evaluated
-                .triangles(access)
-                .expect("eval triangles")
-                .is_empty());
+            assert!(
+                !evaluated
+                    .triangles(access)
+                    .expect("eval triangles")
+                    .is_empty()
+            );
             let eval_faces = evaluated.polygon_indices(access).expect("eval faces");
             assert!(!eval_faces.is_empty());
             assert!(eval_faces.iter().all(|f| f.len() >= 3));

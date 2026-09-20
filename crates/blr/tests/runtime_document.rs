@@ -1,5 +1,5 @@
 use blr::{BlError, BlResult, BlendProject, BlenderSession};
-use pyo3::{prelude::PyAnyMethods, Python};
+use pyo3::{Python, prelude::PyAnyMethods};
 use tempfile::tempdir;
 
 #[test]
@@ -117,10 +117,11 @@ bpy.app.handlers.load_post.append(blr_extra_load_post)
         // reproduction lives under scripts/quarantine. Here a real load receives an extra
         // callback without recursively replacing native Blender document storage.
         let result = BlendProject::empty(&session);
-        assert!(py
-            .import("__main__")?
-            .getattr("blr_extra_post_sent")?
-            .extract::<bool>()?);
+        assert!(
+            py.import("__main__")?
+                .getattr("blr_extra_post_sent")?
+                .extract::<bool>()?
+        );
         assert!(
             result.is_err(),
             "extra load_post must make the outer project transition ambiguous"

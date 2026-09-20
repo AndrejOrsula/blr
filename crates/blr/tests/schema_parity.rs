@@ -35,6 +35,7 @@ use std::{
 };
 
 use blr::{
+    BlError,
     domain::{OperatorArguments, OperatorId, OperatorValue},
     enums::{AxisEnum, DirectionXYZ, PlyImportColors},
     export::{
@@ -45,7 +46,6 @@ use blr::{
         AbcImporter, BlendImport, DaeImporter, FbxImporter, GltfImporter, ObjImporter, PlyImporter,
         StlImporter, SvgImporter, UsdImporter, X3dImporter,
     },
-    BlError,
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -608,14 +608,14 @@ fn context_manifest_matches_pinned_schema() {
         if !seen.insert(member.key.clone()) {
             violations.push(format!("duplicate curated context member `{}`", member.key));
         }
-        if let Some(element) = &member.element_type {
-            if !projection.types.contains(element) {
-                violations.push(format!(
-                    "context member `{}` is typed to `{element}`, which is not a type in the \
+        if let Some(element) = &member.element_type
+            && !projection.types.contains(element)
+        {
+            violations.push(format!(
+                "context member `{}` is typed to `{element}`, which is not a type in the \
                      pinned schema (stale element type)",
-                    member.key
-                ));
-            }
+                member.key
+            ));
         }
         if projection.ctx_props.contains(&member.key)
             && !CONTEXT_RNA_OVERLAP_EXCEPTIONS.contains(&member.key.as_str())
@@ -831,7 +831,10 @@ fn ply_importer_matches_pinned_blender_52_options() {
     assert_eq!(expected_schema_keys.len(), 31);
     assert_eq!(schema_args.len(), expected_schema_keys.len());
     assert_eq!(
-        schema_args.keys().map(String::as_str).collect::<BTreeSet<_>>(),
+        schema_args
+            .keys()
+            .map(String::as_str)
+            .collect::<BTreeSet<_>>(),
         expected_schema_keys,
         "wm.ply_import schema keys must retain the exact 24-key file-browser and 7-key semantic partition"
     );
@@ -1126,22 +1129,30 @@ fn gltf_and_usd_enum_strings_match_pinned_schema_and_validate() {
             "stale USD texture token {token} must be rejected before dispatch"
         );
     }
-    assert!(GltfExporter::builder()
-        .export_image_format("PNG")
-        .build()
-        .is_err());
-    assert!(GltfExporter::builder()
-        .export_negative_frame("CLIP")
-        .build()
-        .is_err());
-    assert!(UsdExporter::builder()
-        .export_textures_mode("COPY")
-        .build()
-        .is_err());
-    assert!(UsdExporter::builder()
-        .export_textures_mode("REFERENCE")
-        .build()
-        .is_err());
+    assert!(
+        GltfExporter::builder()
+            .export_image_format("PNG")
+            .build()
+            .is_err()
+    );
+    assert!(
+        GltfExporter::builder()
+            .export_negative_frame("CLIP")
+            .build()
+            .is_err()
+    );
+    assert!(
+        UsdExporter::builder()
+            .export_textures_mode("COPY")
+            .build()
+            .is_err()
+    );
+    assert!(
+        UsdExporter::builder()
+            .export_textures_mode("REFERENCE")
+            .build()
+            .is_err()
+    );
 }
 
 /// Extension-family parity: every curated extension must appear in its operator's
@@ -1265,15 +1276,14 @@ fn literal_operator_ids() -> BTreeMap<String, BTreeSet<String>> {
                     }
                     _ => None,
                 };
-                if let Some((module, name)) = pair {
-                    if let (Some(module), Some(name)) =
+                if let Some((module, name)) = pair
+                    && let (Some(module), Some(name)) =
                         (string_literal(module), string_literal(name))
-                    {
-                        self.found
-                            .entry(format!("{module}.{name}"))
-                            .or_default()
-                            .insert(self.file.clone());
-                    }
+                {
+                    self.found
+                        .entry(format!("{module}.{name}"))
+                        .or_default()
+                        .insert(self.file.clone());
                 }
             }
             syn::visit::visit_expr_call(self, call);

@@ -3,6 +3,7 @@
 #[cfg(test)]
 mod tests {
     use blr::{
+        BlResult, Mesh, Object,
         enums::{AxisEnum, DirectionXYZ, PlyImportColors},
         export::{
             AbcExporter, BlendExport, DaeExporter, FbxExporter, GltfExporter, ObjExporter,
@@ -10,9 +11,8 @@ mod tests {
         },
         import::PlyImporter,
         prelude::*,
-        BlResult, Mesh, Object,
     };
-    use pyo3::{prelude::PyAnyMethods, Python};
+    use pyo3::{Python, prelude::PyAnyMethods};
     use std::path::Path;
     use tempfile::tempdir;
 
@@ -441,12 +441,9 @@ mod tests {
                     + matrix_world[2][3],
             ];
             assert!(
-                transformed
-                    .iter()
-                    .zip(expected)
-                    .all(|(actual, expected)| {
-                        (*actual - expected).abs() <= 1e-5 * scale.max(1.0)
-                    }),
+                transformed.iter().zip(expected).all(|(actual, expected)| {
+                    (*actual - expected).abs() <= 1e-5 * scale.max(1.0)
+                }),
                 "global scale {scale} and axis conversion must map {input:?} to {expected:?}; got {transformed:?}"
             );
         }
@@ -589,12 +586,16 @@ mod tests {
             let dir = tempdir().unwrap();
             let dirpath = dir.path();
 
-            assert!(blend
-                .export(DaeExporter::default(), dirpath.join("test.dae"))
-                .is_err());
-            assert!(blend
-                .export(X3dExporter::default(), dirpath.join("test.x3d"))
-                .is_err());
+            assert!(
+                blend
+                    .export(DaeExporter::default(), dirpath.join("test.dae"))
+                    .is_err()
+            );
+            assert!(
+                blend
+                    .export(X3dExporter::default(), dirpath.join("test.x3d"))
+                    .is_err()
+            );
         }
 
         Ok(())

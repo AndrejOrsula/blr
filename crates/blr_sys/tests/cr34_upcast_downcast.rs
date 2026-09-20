@@ -10,8 +10,8 @@
 
 // `PyObjectBase` carries the checked-downcast default methods (CR4); bringing it
 // into scope makes `try_downcast`/`downcast` callable on any newtype.
-use blr_sys::bpy::types::{Light, SpotLight, ID};
 use blr_sys::PyObjectBase;
+use blr_sys::bpy::types::{ID, Light, SpotLight};
 
 /// CR3: `SpotLight` upcasts via `AsRef` to BOTH its direct base (`Light`) and its
 /// grandbase (`ID`). `ID` is reachable only because the transitive closure is

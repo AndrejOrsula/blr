@@ -1,7 +1,7 @@
 macro_rules! enum_expand_inner_match {
     { match $value:ident for $inner:ident in [$($variant:path,)+] {
-        => $target:expr,
-        _ => $default:expr$(,)?
+        => $target:expr_2021,
+        _ => $default:expr_2021$(,)?
     }}=> {
         match $value {
             $($variant($inner) => $target,)+
@@ -9,7 +9,7 @@ macro_rules! enum_expand_inner_match {
         }
     };
     { match $value:ident for $inner:ident in [$($variant:path,)+] {
-        => $target:expr$(,)?
+        => $target:expr_2021$(,)?
     }}=> {
         match $value {
             $($variant($inner) => $target,)+

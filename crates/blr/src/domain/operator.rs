@@ -557,8 +557,10 @@ mod tests {
             running.require_finished(),
             Err(OperatorOutcomeError::NonTerminal { .. })
         ));
-        assert!(running
-            .enforce(OperatorOutcomePolicy::AllowNonTerminal)
-            .is_ok());
+        assert!(
+            running
+                .enforce(OperatorOutcomePolicy::AllowNonTerminal)
+                .is_ok()
+        );
     }
 }
