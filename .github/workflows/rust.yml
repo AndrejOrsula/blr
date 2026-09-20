@@ -60,12 +60,48 @@ jobs:
         run: bash scripts/check_supply_chain.sh
       - name: Select Cargo installation directory
         run: |
+          set -euo pipefail
+          rust_root="$(mktemp -d "${RUNNER_TEMP:?}/blr-rust.XXXXXX")"
+          export CARGO_HOME="${rust_root}/cargo"
+          export RUSTUP_HOME="${rust_root}/rustup"
+          mkdir -p "${CARGO_HOME}/bin" "${RUSTUP_HOME}"
+          ambient_rustup="$(type -P rustup || true)"
+          if [[ -n "${ambient_rustup}" && -x "${ambient_rustup}" ]]; then
+            ln -s "${ambient_rustup}" "${CARGO_HOME}/bin/rustup"
+            for proxy in cargo rustc rustdoc cargo-clippy clippy-driver rustfmt cargo-fmt; do
+              ln -s "${CARGO_HOME}/bin/rustup" "${CARGO_HOME}/bin/${proxy}"
+            done
+          fi
+          printf 'CARGO_HOME=%s\nRUSTUP_HOME=%s\n' "${CARGO_HOME}" "${RUSTUP_HOME}" >> "$GITHUB_ENV"
+          export PATH="${CARGO_HOME}/bin:${PATH}"
           echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
+          printf 'PATH=%s\n' "${PATH}" >> "$GITHUB_ENV"
           echo "RUSTUP_TOOLCHAIN=$STABLE_TOOLCHAIN" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # master, pinned 2026-09-03
         with:
           toolchain: ${{ env.STABLE_TOOLCHAIN }}
           components: rustfmt
+      - name: Verify Rustup proxies
+        run: |
+          set -euo pipefail
+          cargo_home="${CARGO_HOME:?}"
+          rustup_bin="${cargo_home}/bin"
+          for proxy in cargo rustc rustup; do
+            actual="$(type -P "${proxy}" || true)"
+            [[ "${actual}" == "${rustup_bin}/${proxy}" ]] || {
+              printf 'Rust proxy did not resolve through CARGO_HOME: %s -> %s\n' "${proxy}" "${actual}" >&2
+              exit 1
+            }
+          done
+          selected_toolchain="${RUSTUP_TOOLCHAIN:?}"
+          for tool in cargo rustc; do
+            inherited_version="$("${tool}" --version)"
+            selected_version="$(rustup run "${selected_toolchain}" "${tool}" --version)"
+            [[ "${inherited_version}" == "${selected_version}" ]] || {
+              printf 'inherited %s toolchain is wrong: %s != %s\n' "${tool}" "${inherited_version}" "${selected_version}" >&2
+              exit 1
+            }
+          done
       - name: cargo fmt
         run: cargo fmt --all --check --verbose
 
@@ -87,12 +123,48 @@ jobs:
           persist-credentials: false
       - name: Select Cargo installation directory
         run: |
+          set -euo pipefail
+          rust_root="$(mktemp -d "${RUNNER_TEMP:?}/blr-rust.XXXXXX")"
+          export CARGO_HOME="${rust_root}/cargo"
+          export RUSTUP_HOME="${rust_root}/rustup"
+          mkdir -p "${CARGO_HOME}/bin" "${RUSTUP_HOME}"
+          ambient_rustup="$(type -P rustup || true)"
+          if [[ -n "${ambient_rustup}" && -x "${ambient_rustup}" ]]; then
+            ln -s "${ambient_rustup}" "${CARGO_HOME}/bin/rustup"
+            for proxy in cargo rustc rustdoc cargo-clippy clippy-driver rustfmt cargo-fmt; do
+              ln -s "${CARGO_HOME}/bin/rustup" "${CARGO_HOME}/bin/${proxy}"
+            done
+          fi
+          printf 'CARGO_HOME=%s\nRUSTUP_HOME=%s\n' "${CARGO_HOME}" "${RUSTUP_HOME}" >> "$GITHUB_ENV"
+          export PATH="${CARGO_HOME}/bin:${PATH}"
           echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
+          printf 'PATH=%s\n' "${PATH}" >> "$GITHUB_ENV"
           echo "RUSTUP_TOOLCHAIN=$RUSTUP_TOOLCHAIN" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # master, pinned 2026-09-03
         with:
           toolchain: ${{ matrix.toolchain }}
           components: clippy
+      - name: Verify Rustup proxies
+        run: |
+          set -euo pipefail
+          cargo_home="${CARGO_HOME:?}"
+          rustup_bin="${cargo_home}/bin"
+          for proxy in cargo rustc rustup; do
+            actual="$(type -P "${proxy}" || true)"
+            [[ "${actual}" == "${rustup_bin}/${proxy}" ]] || {
+              printf 'Rust proxy did not resolve through CARGO_HOME: %s -> %s\n' "${proxy}" "${actual}" >&2
+              exit 1
+            }
+          done
+          selected_toolchain="${RUSTUP_TOOLCHAIN:?}"
+          for tool in cargo rustc; do
+            inherited_version="$("${tool}" --version)"
+            selected_version="$(rustup run "${selected_toolchain}" "${tool}" --version)"
+            [[ "${inherited_version}" == "${selected_version}" ]] || {
+              printf 'inherited %s toolchain is wrong: %s != %s\n' "${tool}" "${inherited_version}" "${selected_version}" >&2
+              exit 1
+            }
+          done
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
         with:
           python-version: ${{ env.PYTHON_VERSION }}
@@ -171,12 +243,48 @@ jobs:
           "${RUNNER_TEMP}/blr-python-link-probe"
       - name: Select Cargo installation directory
         run: |
+          set -euo pipefail
+          rust_root="$(mktemp -d "${RUNNER_TEMP:?}/blr-rust.XXXXXX")"
+          export CARGO_HOME="${rust_root}/cargo"
+          export RUSTUP_HOME="${rust_root}/rustup"
+          mkdir -p "${CARGO_HOME}/bin" "${RUSTUP_HOME}"
+          ambient_rustup="$(type -P rustup || true)"
+          if [[ -n "${ambient_rustup}" && -x "${ambient_rustup}" ]]; then
+            ln -s "${ambient_rustup}" "${CARGO_HOME}/bin/rustup"
+            for proxy in cargo rustc rustdoc cargo-clippy clippy-driver rustfmt cargo-fmt; do
+              ln -s "${CARGO_HOME}/bin/rustup" "${CARGO_HOME}/bin/${proxy}"
+            done
+          fi
+          printf 'CARGO_HOME=%s\nRUSTUP_HOME=%s\n' "${CARGO_HOME}" "${RUSTUP_HOME}" >> "$GITHUB_ENV"
+          export PATH="${CARGO_HOME}/bin:${PATH}"
           echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
+          printf 'PATH=%s\n' "${PATH}" >> "$GITHUB_ENV"
           echo "RUSTUP_TOOLCHAIN=$STABLE_TOOLCHAIN" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # master, pinned 2026-09-03
         with:
           toolchain: ${{ env.STABLE_TOOLCHAIN }}
           components: llvm-tools
+      - name: Verify Rustup proxies
+        run: |
+          set -euo pipefail
+          cargo_home="${CARGO_HOME:?}"
+          rustup_bin="${cargo_home}/bin"
+          for proxy in cargo rustc rustup; do
+            actual="$(type -P "${proxy}" || true)"
+            [[ "${actual}" == "${rustup_bin}/${proxy}" ]] || {
+              printf 'Rust proxy did not resolve through CARGO_HOME: %s -> %s\n' "${proxy}" "${actual}" >&2
+              exit 1
+            }
+          done
+          selected_toolchain="${RUSTUP_TOOLCHAIN:?}"
+          for tool in cargo rustc; do
+            inherited_version="$("${tool}" --version)"
+            selected_version="$(rustup run "${selected_toolchain}" "${tool}" --version)"
+            [[ "${inherited_version}" == "${selected_version}" ]] || {
+              printf 'inherited %s toolchain is wrong: %s != %s\n' "${tool}" "${inherited_version}" "${selected_version}" >&2
+              exit 1
+            }
+          done
       - name: Install pinned cargo llvm-cov
         uses: taiki-e/install-action@b1d53d4d726d74b5a950a5b3798a3c6ede4e0f64 # v2.87.4, cargo-llvm-cov
         with:
@@ -260,12 +368,48 @@ jobs:
         env:
           SELECTED_TOOLCHAIN: nightly-2026-07-26
         run: |
+          set -euo pipefail
+          rust_root="$(mktemp -d "${RUNNER_TEMP:?}/blr-rust.XXXXXX")"
+          export CARGO_HOME="${rust_root}/cargo"
+          export RUSTUP_HOME="${rust_root}/rustup"
+          mkdir -p "${CARGO_HOME}/bin" "${RUSTUP_HOME}"
+          ambient_rustup="$(type -P rustup || true)"
+          if [[ -n "${ambient_rustup}" && -x "${ambient_rustup}" ]]; then
+            ln -s "${ambient_rustup}" "${CARGO_HOME}/bin/rustup"
+            for proxy in cargo rustc rustdoc cargo-clippy clippy-driver rustfmt cargo-fmt; do
+              ln -s "${CARGO_HOME}/bin/rustup" "${CARGO_HOME}/bin/${proxy}"
+            done
+          fi
+          printf 'CARGO_HOME=%s\nRUSTUP_HOME=%s\n' "${CARGO_HOME}" "${RUSTUP_HOME}" >> "$GITHUB_ENV"
+          export PATH="${CARGO_HOME}/bin:${PATH}"
           echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
+          printf 'PATH=%s\n' "${PATH}" >> "$GITHUB_ENV"
           echo "RUSTUP_TOOLCHAIN=$SELECTED_TOOLCHAIN" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # master, pinned 2026-09-03
         with:
           toolchain: nightly-2026-07-26
           components: llvm-tools
+      - name: Verify Rustup proxies
+        run: |
+          set -euo pipefail
+          cargo_home="${CARGO_HOME:?}"
+          rustup_bin="${cargo_home}/bin"
+          for proxy in cargo rustc rustup; do
+            actual="$(type -P "${proxy}" || true)"
+            [[ "${actual}" == "${rustup_bin}/${proxy}" ]] || {
+              printf 'Rust proxy did not resolve through CARGO_HOME: %s -> %s\n' "${proxy}" "${actual}" >&2
+              exit 1
+            }
+          done
+          selected_toolchain="${RUSTUP_TOOLCHAIN:?}"
+          for tool in cargo rustc; do
+            inherited_version="$("${tool}" --version)"
+            selected_version="$(rustup run "${selected_toolchain}" "${tool}" --version)"
+            [[ "${inherited_version}" == "${selected_version}" ]] || {
+              printf 'inherited %s toolchain is wrong: %s != %s\n' "${tool}" "${inherited_version}" "${selected_version}" >&2
+              exit 1
+            }
+          done
       - name: Install pinned cargo llvm-cov
         uses: taiki-e/install-action@b1d53d4d726d74b5a950a5b3798a3c6ede4e0f64 # v2.87.4, cargo-llvm-cov
         with:
