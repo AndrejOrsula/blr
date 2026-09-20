@@ -56,17 +56,56 @@ pub(crate) fn filepath_arg(path: &Path) -> crate::result::Result<&str> {
 #[cfg(blr_perf_probe)]
 #[doc(hidden)]
 pub mod perf_probe {
-    use super::{ops_call, OperatorOutcome, Result};
+    use super::{ops_call, OperatorOutcome, OperatorOutcomePolicy, Result};
+    use crate::{
+        domain::OperatorArguments,
+        runtime::{OperatorExecutionError, OperatorResult, SessionAccess},
+    };
     use pyo3::prelude::*;
-    use pyo3::{intern, types::PyDict, Bound, Python};
+    use pyo3::{types::PyDict, Bound, Python};
 
     /// Only the dynamic lookup a call performs: `bpy` -> `ops` -> module -> operator.
-    pub fn resolve_only<'py>(py: Python<'py>, module: &str, op: &str) -> Result<Bound<'py, PyAny>> {
-        Ok(py
-            .import(intern!(py, "bpy"))?
-            .getattr(intern!(py, "ops"))?
-            .getattr(module)?
-            .getattr(op)?)
+    pub fn resolve_only<'session, 'py>(
+        access: SessionAccess<'session, 'py>,
+        module: &str,
+        op: &str,
+    ) -> OperatorResult<Bound<'py, PyAny>> {
+        super::resolve_operator(access.raw_python(), module, op)
+    }
+
+    /// Calls an already resolved Blender operator, including the production invalidation fence.
+    ///
+    /// Resolution and status parsing deliberately stay outside this seam so the probe can account
+    /// for the dispatch boundary independently while retaining production adapter errors.
+    pub fn call_resolved<'session, 'py>(
+        access: SessionAccess<'session, 'py>,
+        function: &Bound<'py, PyAny>,
+        kwargs: &Bound<'py, PyDict>,
+    ) -> OperatorResult<Bound<'py, PyAny>> {
+        let _py = access.raw_python();
+        super::call_resolved_operator(function, kwargs)
+    }
+
+    /// Parses one operator status set and applies the production `FinishedOnly` policy.
+    pub fn outcome_only<'session, 'py>(
+        access: SessionAccess<'session, 'py>,
+        value: &Bound<'py, PyAny>,
+    ) -> OperatorResult<OperatorOutcome> {
+        let _py = access.raw_python();
+        let outcome =
+            super::parse_operator_outcome(value).map_err(OperatorExecutionError::Outcome)?;
+        outcome
+            .enforce(OperatorOutcomePolicy::FinishedOnly)
+            .map_err(OperatorExecutionError::Outcome)?;
+        Ok(outcome)
+    }
+
+    /// Converts domain arguments through the production Python kwargs adapter.
+    pub fn kwargs_only<'session, 'py>(
+        access: SessionAccess<'session, 'py>,
+        arguments: &OperatorArguments,
+    ) -> Result<Bound<'py, PyDict>> {
+        crate::runtime::arguments_to_kwargs(access.raw_python(), arguments)
     }
 
     /// The whole production dispatch: resolve, call, and parse the status set.
@@ -115,17 +154,11 @@ pub(crate) fn ops_call_neutral<'py>(
     };
 
     tracing::debug!("dispatching bpy operator");
-    // A resolved call is about to cross the invocation boundary. Invalidate evaluated-mesh
-    // reservations before entering Python so reentrant operator callbacks cannot observe handles
-    // whose dependency-graph stability is no longer guaranteed. This also covers calls that
-    // raise before returning a status.
-    crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
-    let result = function.call((), Some(kwargs));
-    let result = match result {
+    let result = match call_resolved_operator(&function, kwargs) {
         Ok(result) => result,
         Err(error) => {
             tracing::warn!(error = %error, "bpy operator failed");
-            return Err(OperatorExecutionError::dispatched_adapter(error));
+            return Err(error);
         }
     };
 
@@ -149,6 +182,20 @@ pub(crate) fn ops_call_neutral<'py>(
 
     tracing::debug!(statuses = ?outcome.statuses(), "bpy operator completed");
     Ok(outcome)
+}
+
+fn call_resolved_operator<'py>(
+    function: &Bound<'py, PyAny>,
+    kwargs: &Bound<'py, PyDict>,
+) -> OperatorResult<Bound<'py, PyAny>> {
+    // A resolved call is about to cross the invocation boundary. Invalidate evaluated-mesh
+    // reservations before entering Python so reentrant operator callbacks cannot observe handles
+    // whose dependency-graph stability is no longer guaranteed. This also covers calls that
+    // raise before returning a status.
+    crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
+    function
+        .call((), Some(kwargs))
+        .map_err(OperatorExecutionError::dispatched_adapter)
 }
 
 fn resolve_operator<'py>(
@@ -501,6 +548,174 @@ fake_bpy.ops.test.malformed = lambda **kwargs: []\n",
             Ok(())
         })
         .expect("ops_call tracing capture test must initialize Python");
+    }
+
+    #[cfg(blr_perf_probe)]
+    fn install_perf05_fake_bpy(py: Python<'_>) -> Result<()> {
+        let code = CString::new(concat!(
+            "import sys, types\n",
+            "fake_bpy = types.ModuleType('bpy')\n",
+            "fake_bpy.app = types.SimpleNamespace()\n",
+            "fake_bpy.app.version = (5, 2, 0)\n",
+            "fake_bpy.app.handlers = types.SimpleNamespace()\n",
+            "fake_bpy.app.handlers.load_pre = []\n",
+            "fake_bpy.app.handlers.load_post = []\n",
+            "fake_bpy.app.handlers.load_post_fail = []\n",
+            "def persistent(callback):\n",
+            "    callback._bpy_persistent = None\n",
+            "    return callback\n",
+            "fake_bpy.app.handlers.persistent = persistent\n",
+            "fake_bpy.data = types.SimpleNamespace()\n",
+            "fake_bpy.ops = types.SimpleNamespace()\n",
+            "fake_bpy.ops.test = types.SimpleNamespace()\n",
+            "fake_bpy.call_count = 0\n",
+            "fake_bpy.last_kwargs = None\n",
+            "def capture(**kwargs):\n",
+            "    fake_bpy.call_count += 1\n",
+            "    fake_bpy.last_kwargs = dict(kwargs)\n",
+            "    return {'FINISHED'}\n",
+            "def cancelled(**kwargs):\n",
+            "    fake_bpy.last_kwargs = dict(kwargs)\n",
+            "    return {'CANCELLED'}\n",
+            "fake_bpy.ops.test.capture = capture\n",
+            "fake_bpy.ops.test.cancelled = cancelled\n",
+            "sys.modules['bpy'] = fake_bpy\n",
+        ))
+        .expect("PERF-05 fake bpy source has no interior NUL");
+        py.run(code.as_c_str(), None, None)?;
+        Ok(())
+    }
+
+    #[cfg(blr_perf_probe)]
+    #[test]
+    fn perf05_decomposition_and_executor_preserve_domain_arguments() {
+        const CHILD: &str = "BLR_BPY_PERF05_DECOMPOSITION_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            run_child(
+                "bpy::tests::perf05_decomposition_and_executor_preserve_domain_arguments",
+                CHILD,
+            );
+            return;
+        }
+
+        use crate::domain::{OperatorArguments, OperatorId, OperatorRequest, OperatorValue};
+        use crate::runtime::{BlenderOperatorExecutor, BlenderSession, OperatorExecutor};
+        use std::{collections::HashSet, path::PathBuf};
+
+        let _python = crate::utils::test_tracing::python_test_lock();
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            install_perf05_fake_bpy(py)?;
+            let session = BlenderSession::from_attached(py)?;
+            let access = session.access(py)?;
+
+            let tokens = HashSet::from(["ALPHA".to_owned(), "BETA".to_owned()]);
+            let arguments = OperatorArguments::new()
+                .with("boolean", OperatorValue::Bool(true))
+                .with("signed", OperatorValue::Signed(-7))
+                .with("unsigned", OperatorValue::Unsigned(11))
+                .with("float", OperatorValue::Float(2.5))
+                .with("string", OperatorValue::String("value".to_owned()))
+                .with("tokens", OperatorValue::StringSet(tokens))
+                .with(
+                    "filepath",
+                    OperatorValue::Path(PathBuf::from("fixtures/é/perf05.blend")),
+                );
+
+            let kwargs = perf_probe::kwargs_only(access, &arguments)?;
+            assert_eq!(kwargs.len(), arguments.len());
+            assert!(kwargs.get_item("boolean")?.unwrap().extract::<bool>()?);
+            assert_eq!(kwargs.get_item("signed")?.unwrap().extract::<i64>()?, -7);
+            assert_eq!(kwargs.get_item("unsigned")?.unwrap().extract::<u64>()?, 11);
+            assert_eq!(kwargs.get_item("float")?.unwrap().extract::<f64>()?, 2.5);
+            assert_eq!(
+                kwargs.get_item("string")?.unwrap().extract::<String>()?,
+                "value"
+            );
+            let token_value = kwargs.get_item("tokens")?.unwrap();
+            let tokens = token_value
+                .cast::<pyo3::types::PySet>()
+                .map_err(|error| BlError::TypeError(error.to_string()))?;
+            assert!(tokens.contains("ALPHA")?);
+            assert!(tokens.contains("BETA")?);
+            assert_eq!(
+                kwargs.get_item("filepath")?.unwrap().extract::<String>()?,
+                "fixtures/é/perf05.blend"
+            );
+
+            let resolved = perf_probe::resolve_only(access, "test", "capture")?;
+            assert_eq!(
+                resolved.getattr("__name__")?.extract::<String>()?,
+                "capture"
+            );
+            let returned = perf_probe::call_resolved(access, &resolved, &kwargs)?;
+            let outcome = perf_probe::outcome_only(access, &returned)?;
+            assert!(outcome.is_finished());
+
+            let request =
+                OperatorRequest::new(OperatorId::new("test", "capture"), arguments.clone());
+            let executor_outcome = BlenderOperatorExecutor::new(access).execute(&request)?;
+            assert!(executor_outcome.is_finished());
+
+            let bpy = py.import("bpy")?;
+            assert_eq!(bpy.getattr("call_count")?.extract::<u32>()?, 2);
+            let last_kwargs_value = bpy.getattr("last_kwargs")?;
+            let last_kwargs = last_kwargs_value
+                .cast::<pyo3::types::PyDict>()
+                .map_err(|error| BlError::TypeError(error.to_string()))?;
+            assert_eq!(last_kwargs.len(), arguments.len());
+            assert!(last_kwargs
+                .get_item("boolean")?
+                .unwrap()
+                .extract::<bool>()?);
+            assert_eq!(
+                last_kwargs.get_item("signed")?.unwrap().extract::<i64>()?,
+                -7
+            );
+            assert_eq!(
+                last_kwargs
+                    .get_item("unsigned")?
+                    .unwrap()
+                    .extract::<u64>()?,
+                11
+            );
+            assert_eq!(
+                last_kwargs.get_item("float")?.unwrap().extract::<f64>()?,
+                2.5
+            );
+            assert_eq!(
+                last_kwargs
+                    .get_item("string")?
+                    .unwrap()
+                    .extract::<String>()?,
+                "value"
+            );
+            let last_tokens_value = last_kwargs.get_item("tokens")?.unwrap();
+            let last_tokens = last_tokens_value
+                .cast::<pyo3::types::PySet>()
+                .map_err(|error| BlError::TypeError(error.to_string()))?;
+            assert!(last_tokens.contains("ALPHA")?);
+            assert!(last_tokens.contains("BETA")?);
+            assert_eq!(
+                last_kwargs
+                    .get_item("filepath")?
+                    .unwrap()
+                    .extract::<String>()?,
+                "fixtures/é/perf05.blend"
+            );
+
+            let cancelled = perf_probe::resolve_only(access, "test", "cancelled")?;
+            let cancelled_result = perf_probe::call_resolved(access, &cancelled, &kwargs)?;
+            let cancelled_outcome = perf_probe::outcome_only(access, &cancelled_result);
+            assert!(matches!(
+                cancelled_outcome,
+                Err(crate::runtime::OperatorExecutionError::Outcome(
+                    crate::domain::OperatorOutcomeError::Cancelled { .. }
+                ))
+            ));
+            Ok(())
+        })
+        .expect("PERF-05 fake bpy decomposition test must complete");
     }
 
     #[test]

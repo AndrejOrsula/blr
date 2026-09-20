@@ -28,6 +28,18 @@ pub fn rss_hwm_kb() -> Option<(u64, u64)> {
 
 /// `BLR-PERF-07` — requested-versus-available library name validation.
 pub mod perf07 {
+    use std::path::Path;
+
+    /// Validates requested names through the production library-load diagnostic path.
+    pub fn validate_names(
+        attr: &str,
+        requested: &[&str],
+        available: &[String],
+        filepath: &Path,
+    ) -> crate::BlResult<()> {
+        crate::library::validate_requested_names(attr, requested, available, filepath)
+    }
+
     /// The production search, reached through its real crate-internal seam.
     #[must_use]
     pub fn baseline<'a>(requested: &[&'a str], available: &[String]) -> Vec<&'a str> {
@@ -51,10 +63,23 @@ pub mod perf07 {
 
 /// `BLR-PERF-01` — bulk vertex-buffer read-back plumbing and the bulk write path.
 pub mod perf01 {
+    use pyo3::{prelude::*, types::PyAny};
+
     pub use crate::types::image::perf_probe::{prior_list_write_pixels, production_write_pixels};
     pub use crate::types::objects::mesh_geometry::perf_probe::{
         prior_list_buffer_positions, production_positions,
     };
+
+    /// The production native-array `foreach_get` plumbing, reached through the real utility
+    /// implementation. The probe owns only the prior Python-list comparison path.
+    pub fn production_f32_read(
+        collection: &Bound<'_, PyAny>,
+        access: crate::runtime::SessionAccess<'_, '_>,
+        attr: Option<&str>,
+        len: usize,
+    ) -> crate::result::Result<Vec<f32>> {
+        crate::utils::pyx::foreach_get_f32(collection, access.raw_python(), attr, len)
+    }
 }
 
 /// `BLR-PERF-02` — polygon (ngon) index readback.
@@ -71,11 +96,15 @@ pub mod perf04 {
 
 /// `BLR-PERF-05` — dynamic operator resolution against the operator body.
 pub mod perf05 {
-    pub use crate::bpy::perf_probe::{full_call, resolve_only};
+    pub use crate::bpy::perf_probe::{
+        call_resolved, full_call, kwargs_only, outcome_only, resolve_only,
+    };
 }
 
 /// `BLR-PERF-06` — node-item generation map, its mutex, and its dead-entry sweep.
 pub mod perf06 {
+    pub use crate::types::nodes::items::runtime_probe::raw_stale_before_python_runtime_oracle;
+
     pub use crate::types::nodes::items::perf_probe::{
         acquire, clear, generation_of, invalidate_node, map_len, ProbeHandle,
     };

@@ -91,6 +91,28 @@ probe "run.bash -e" "PROBE=${TRICKY}" \
     env BLR_TRUSTED_LOCAL=true \
     "${REPO_ROOT}/.docker/run.bash" --trusted-local-confirm I_UNDERSTAND \
     -e "PROBE=${TRICKY}" echo ok
+probe "run.bash noninteractive CMD" "${TRICKY}" \
+    env BLR_CONTAINER_INTERACTIVE=false \
+    "${REPO_ROOT}/.docker/run.bash" echo "${TRICKY}"
+
+for interactive_mode in default true false; do
+    CHECKS=$((CHECKS + 1))
+    if [[ "$interactive_mode" == default ]]; then
+        out="$(env -u BLR_CONTAINER_INTERACTIVE BLR_WRAPPER_DRY_RUN=true "$REPO_ROOT/.docker/run.bash" echo ok 2>&1)"
+    else
+        out="$(BLR_CONTAINER_INTERACTIVE="$interactive_mode" BLR_WRAPPER_DRY_RUN=true "$REPO_ROOT/.docker/run.bash" echo ok 2>&1)"
+    fi
+    for flag in --interactive --tty; do
+        if printf '%s\n' "$out" | grep -Fxq -- "$flag"; then
+            [[ "$interactive_mode" != false ]] || fail "noninteractive argv" "$flag must be absent" "$out"
+        else
+            [[ "$interactive_mode" == false ]] || fail "interactive argv" "$flag must remain enabled by default" "$out"
+        fi
+    done
+    for flag in --rm --cap-drop --security-opt --user --network --ipc; do
+        printf '%s\n' "$out" | grep -Fxq -- "$flag" || fail "interactive mode guards" "$flag is missing" "$out"
+    done
+done
 
 ## dev.bash — passes through run.bash (development-volume path)
 probe "dev.bash CMD" "${TRICKY}" \
@@ -151,6 +173,12 @@ expect_fail "run.bash rejects privileged option without trusted-local mode" \
 expect_fail "run.bash rejects invalid ENABLE_GPU value" \
     env BLR_WRAPPER_DRY_RUN=true ENABLE_GPU=perhaps \
     "$REPO_ROOT/.docker/run.bash" echo ok
+expect_fail "run.bash rejects invalid interactive mode" \
+    env BLR_WRAPPER_DRY_RUN=true BLR_CONTAINER_INTERACTIVE=perhaps \
+    "$REPO_ROOT/.docker/run.bash" echo ok
+expect_fail "noninteractive mode still rejects untrusted binds" \
+    env BLR_WRAPPER_DRY_RUN=true BLR_CONTAINER_INTERACTIVE=false BLR_TRUSTED_LOCAL=false \
+    "$REPO_ROOT/.docker/run.bash" -v "$WORKDIR:/probe:ro" echo ok
 expect_fail "run.bash rejects hostile image reference" \
     env BLR_WRAPPER_DRY_RUN=true IMAGE_NAME="$HOSTILE_IMAGE" \
     "$REPO_ROOT/.docker/run.bash" echo ok

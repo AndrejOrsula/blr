@@ -118,7 +118,9 @@ fn no_gate_sets_the_probe_cfg_or_runs_the_probe() {
             assert!(
                 !text.contains("blr_perf_probe")
                     && !text.contains("perf_probe")
-                    && !text.contains("perf_baseline"),
+                    && !text.contains("perf_baseline")
+                    && !text.contains("perf_native")
+                    && !text.contains("perf_build"),
                 "{} must not run the measurement probe",
                 path.display()
             );
@@ -134,9 +136,9 @@ fn no_gate_sets_the_probe_cfg_or_runs_the_probe() {
         );
     }
 
-    // Exactly one repository-native driver may build or run the probe. Every other script is a
-    // gate or a gate's helper, and a measurement inside a gate stops being evidence.
-    const DRIVER: &str = "perf_baseline.sh";
+    // Only these explicit manual drivers may build or run the real probe. Their fixtures use
+    // fake subprocesses; no ordinary gate invokes either driver with real tools.
+    const DRIVERS: &[&str] = &["perf_baseline.sh", "perf_native.py", "perf_build.py"];
     let scripts = root.join("scripts");
     if scripts.is_dir() {
         // `Dockerfile` absent means this is the Docker image build context, the same
@@ -150,12 +152,15 @@ fn no_gate_sets_the_probe_cfg_or_runs_the_probe() {
         // scan.
         let docker_build_context = !root.join("Dockerfile").exists();
         assert!(
-            docker_build_context || scripts.join(DRIVER).is_file(),
-            "the measurement driver must stay repository-native so a baseline is reproducible"
+            docker_build_context || DRIVERS.iter().all(|driver| scripts.join(driver).is_file()),
+            "measurement drivers must stay repository-native so a baseline is reproducible"
         );
         for entry in fs::read_dir(&scripts).expect("read scripts directory") {
             let path = entry.expect("script entry").path();
-            if path.extension().and_then(|value| value.to_str()) != Some("sh") {
+            if !matches!(
+                path.extension().and_then(|value| value.to_str()),
+                Some("sh" | "py")
+            ) {
                 continue;
             }
             let name = path
@@ -165,11 +170,19 @@ fn no_gate_sets_the_probe_cfg_or_runs_the_probe() {
                 .into_owned();
             let text = fs::read_to_string(&path).expect("read script");
             let mentions = text.contains("blr_perf_probe") || text.contains("perf_probe");
-            if name == DRIVER {
+            if DRIVERS.contains(&name.as_str()) {
                 assert!(
-                    mentions,
-                    "{DRIVER} must be the driver that builds and runs the probe"
+                    mentions || (name == "perf_build.py" && text.contains("--no-cache")),
+                    "{name} must collect its declared measurement"
                 );
+                continue;
+            }
+            if matches!(
+                name.as_str(),
+                "perf_baseline_fixture_test.sh"
+                    | "perf_native_fixture_test.py"
+                    | "perf_build_fixture_test.py"
+            ) {
                 continue;
             }
             assert!(
@@ -178,7 +191,7 @@ fn no_gate_sets_the_probe_cfg_or_runs_the_probe() {
                 path.display()
             );
             assert!(
-                !text.contains(DRIVER),
+                !DRIVERS.iter().any(|driver| text.contains(driver)),
                 "{} must not invoke the measurement driver",
                 path.display()
             );
@@ -189,10 +202,112 @@ fn no_gate_sets_the_probe_cfg_or_runs_the_probe() {
     if hooks.exists() {
         let text = fs::read_to_string(&hooks).expect("read pre-commit config");
         assert!(
-            !text.contains("perf_probe") && !text.contains("perf_baseline"),
+            !text.contains("perf_probe")
+                && !text.contains("perf_baseline")
+                && !text.contains("perf_native")
+                && !text.contains("perf_build"),
             "no pre-commit hook may run the measurement probe"
         );
     }
+}
+
+#[test]
+fn driver_failure_and_output_guards_are_exercised_with_mock_tools() {
+    let root = repo_root();
+    let fixture = root.join("scripts/perf_baseline_fixture_test.sh");
+    if !fixture.exists() {
+        assert!(
+            !root.join("Dockerfile").exists(),
+            "the mock fixture must exist outside the restricted Docker build context"
+        );
+        return;
+    }
+    let output = std::process::Command::new("bash")
+        .arg(&fixture)
+        .env_remove("CARGO")
+        .output()
+        .expect("run benchmark-driver fixture with mock tools");
+    assert!(
+        output.status.success(),
+        "mock driver fixture failed ({}):\n{}\n{}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn synthetic_sample_validation_covers_matrix_and_failure_cases() {
+    let root = repo_root();
+    let fixture = root.join("scripts/perf_samples_fixture_test.py");
+    if !fixture.exists() {
+        assert!(
+            !root.join("Dockerfile").exists(),
+            "sample validation fixtures must exist outside the Docker build context"
+        );
+        return;
+    }
+    let output = std::process::Command::new("python3")
+        .arg(&fixture)
+        .output()
+        .expect("run synthetic sample fixtures without any measurement");
+    assert!(
+        output.status.success(),
+        "sample validation fixtures failed ({}):\n{}\n{}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn native_driver_orchestration_uses_only_mocked_subprocesses_in_gates() {
+    let root = repo_root();
+    let fixture = root.join("scripts/perf_native_fixture_test.py");
+    if !fixture.exists() {
+        assert!(
+            !root.join("Dockerfile").exists(),
+            "native driver fixtures must exist outside the Docker build context"
+        );
+        return;
+    }
+    let output = std::process::Command::new("python3")
+        .arg(&fixture)
+        .env("PYTHONDONTWRITEBYTECODE", "1")
+        .output()
+        .expect("run native orchestration with mocked subprocesses only");
+    assert!(
+        output.status.success(),
+        "native driver mock fixtures failed ({}):\n{}\n{}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn cold_build_collection_uses_only_mocked_subprocesses_in_gates() {
+    let root = repo_root();
+    let fixture = root.join("scripts/perf_build_fixture_test.py");
+    if !fixture.exists() {
+        assert!(
+            !root.join("Dockerfile").exists(),
+            "cold build driver fixtures must exist outside the Docker build context"
+        );
+        return;
+    }
+    let output = std::process::Command::new("python3")
+        .arg(&fixture)
+        .env("PYTHONDONTWRITEBYTECODE", "1")
+        .output()
+        .expect("run cold build orchestration with mocked subprocesses only");
+    assert!(
+        output.status.success(),
+        "cold build driver mock fixtures failed ({}):\n{}\n{}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 #[test]
