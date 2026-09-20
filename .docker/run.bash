@@ -24,6 +24,8 @@
 #                                supplying it requires trusted-local confirmation.
 #   BLR_CONTAINER_UID/GID        Optional positive non-root numeric identity;
 #                                defaults to the image account 1000:1000.
+#   BLR_CONTAINER_INTERACTIVE    true (default) allocates stdin and a TTY; false
+#                                runs a noninteractive command without either.
 #   BLR_WRAPPER_DRY_RUN=true    Print the assembled Docker argv and exit without
 #                                contacting Docker or a registry.
 set -euo pipefail
@@ -52,6 +54,7 @@ validate_bool() {
 }
 
 DRY_RUN="${BLR_WRAPPER_DRY_RUN:-false}"
+CONTAINER_INTERACTIVE="${BLR_CONTAINER_INTERACTIVE:-true}"
 TRUSTED_LOCAL="${BLR_TRUSTED_LOCAL:-false}"
 ENABLE_GPU="${ENABLE_GPU:-false}"
 ENABLE_GUI="${ENABLE_GUI:-false}"
@@ -59,6 +62,7 @@ ENABLE_HOST_NETWORK="${ENABLE_HOST_NETWORK:-false}"
 ENABLE_HOST_IPC="${ENABLE_HOST_IPC:-false}"
 DOCKER_RUN_OPTS="${DOCKER_RUN_OPTS:-}"
 validate_bool BLR_WRAPPER_DRY_RUN "$DRY_RUN"
+validate_bool BLR_CONTAINER_INTERACTIVE "$CONTAINER_INTERACTIVE"
 validate_bool BLR_TRUSTED_LOCAL "$TRUSTED_LOCAL"
 validate_bool ENABLE_GPU "$ENABLE_GPU"
 validate_bool ENABLE_GUI "$ENABLE_GUI"
@@ -259,9 +263,11 @@ fi
 
 ## Keep the safe baseline even when trusted callers add options.  User overrides are
 ## rejected above, then this is the only user selection sent to Docker.
-DOCKER_RUN_OPT_ARGS=(
-    --interactive
-    --tty
+DOCKER_RUN_OPT_ARGS=()
+if [[ "$CONTAINER_INTERACTIVE" == true || "$CONTAINER_INTERACTIVE" == TRUE ]]; then
+    DOCKER_RUN_OPT_ARGS+=(--interactive --tty)
+fi
+DOCKER_RUN_OPT_ARGS+=(
     --rm
     --network "$NETWORK_MODE"
     --ipc "$IPC_MODE"

@@ -13,6 +13,8 @@ worktree, not release benchmarks.
 
 - Both crates target crates.io and the public `AndrejOrsula/blr` repository, with GitHub Pages API
   documentation.
+- The Docker run wrapper accepts `BLR_CONTAINER_INTERACTIVE=false` for automation without
+  stdin/TTY allocation. Interactive defaults and trusted-local access checks are preserved.
 - Blender executable-path assignment and `bpy.utils.execfile` pass UTF-8 Python strings;
   `execfile` passes its module through Blender's keyword-only `mod` argument. Non-UTF-8 paths
   fail before Python assignment or execution. `blend_paths` documentation now describes external

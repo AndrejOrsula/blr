@@ -741,7 +741,7 @@ pub mod perf_probe {
         let py = access.raw_python();
         let bound = mesh.bind(py);
         let vertex_count = bound.getattr(intern!(py, "vertices"))?.len()?;
-        read_polygon_indices_bulk(&bound, py, vertex_count)
+        read_polygon_indices_bulk(bound, py, vertex_count)
     }
 
     fn read_polygon_indices_bulk(
@@ -1153,5 +1153,298 @@ mod tests {
         )
         .expect("poisoned reservation lock must recover");
         reservation.release();
+    }
+}
+
+#[cfg(test)]
+#[cfg(blr_perf_probe)]
+mod perf_byte_tests {
+    use super::{perf_probe::bulk_polygon_indices_bytes, BlError, Mesh};
+    use crate::runtime::BlenderSession;
+    use blr_sys::PyObjectBase;
+    use pyo3::{prelude::*, types::PyDict};
+    use std::{ffi::CString, process::Command};
+
+    fn run_child(test_name: &str, variable: &str) {
+        let status = Command::new(std::env::current_exe().expect("test binary path"))
+            .arg(test_name)
+            .arg("--exact")
+            .arg("--nocapture")
+            .env(variable, "1")
+            .status()
+            .expect("child test process should start");
+        assert!(status.success(), "child test process failed: {status}");
+    }
+
+    fn install_fake_bpy(py: Python<'_>) {
+        let globals = PyDict::new(py);
+        let code = CString::new(
+            r#"import array, sys, types
+fake_bpy = types.ModuleType('bpy')
+fake_bpy.app = types.SimpleNamespace()
+fake_bpy.app.version = (5, 2, 0)
+fake_bpy.app.handlers = types.SimpleNamespace()
+fake_bpy.app.handlers.load_pre = []
+fake_bpy.app.handlers.load_post = []
+fake_bpy.app.handlers.load_post_fail = []
+def persistent(callback):
+    callback._bpy_persistent = None
+    return callback
+fake_bpy.app.handlers.persistent = persistent
+
+class FakeCollection:
+    def __init__(self, values, resize_attr, resize_mode):
+        self.values = values
+        self.resize_attr = resize_attr
+        self.resize_mode = resize_mode
+        self.array_i_calls = 0
+        self.non_array_calls = 0
+    def __len__(self):
+        return len(next(iter(self.values.values())))
+    def foreach_get(self, attr, out):
+        if type(out) is array.array and out.typecode == 'i':
+            self.array_i_calls += 1
+        else:
+            self.non_array_calls += 1
+        values = list(self.values[attr])
+        if attr == self.resize_attr and self.resize_mode == 'short':
+            values = values[:-1]
+        elif attr == self.resize_attr and self.resize_mode == 'long':
+            values.append(0)
+        del out[:]
+        out.extend(values)
+
+class Mesh:
+    def __init__(self, vertex_count, starts, totals, corners,
+                 polygon_resize_attr, polygon_resize_mode,
+                 loop_resize_attr, loop_resize_mode):
+        self.vertices = [None] * vertex_count
+        self.polygons = FakeCollection(
+            {'loop_start': starts, 'loop_total': totals},
+            polygon_resize_attr, polygon_resize_mode)
+        self.loops = FakeCollection(
+            {'vertex_index': corners}, loop_resize_attr, loop_resize_mode)
+
+fake_types = types.ModuleType('bpy.types')
+fake_types.Mesh = Mesh
+fake_bpy.types = fake_types
+sys.modules['bpy'] = fake_bpy
+sys.modules['bpy.types'] = fake_types
+"#,
+        )
+        .expect("fake bpy source has no interior NUL");
+        py.run(code.as_c_str(), Some(&globals), None)
+            .expect("fake bpy module must install");
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn fake_mesh<'py>(
+        py: Python<'py>,
+        vertex_count: usize,
+        starts: &[i32],
+        totals: &[i32],
+        corners: &[i32],
+        polygon_resize_attr: &str,
+        polygon_resize_mode: &str,
+        loop_resize_attr: &str,
+        loop_resize_mode: &str,
+    ) -> PyResult<Mesh> {
+        let mesh_type = py.import("bpy.types")?.getattr("Mesh")?;
+        let mesh_obj = mesh_type.call1((
+            vertex_count,
+            starts,
+            totals,
+            corners,
+            polygon_resize_attr,
+            polygon_resize_mode,
+            loop_resize_attr,
+            loop_resize_mode,
+        ))?;
+        Mesh::from_py_any(mesh_obj)
+    }
+
+    fn assert_value_error<T>(result: crate::result::Result<T>, case: &str) {
+        match result {
+            Err(BlError::ValueError(_)) => {}
+            Err(error) => panic!("{case} must return ValueError, got {error:?}"),
+            Ok(_) => panic!("{case} unexpectedly succeeded"),
+        }
+    }
+
+    #[test]
+    fn byte_candidate_rejects_malformed_real_array_buffers() {
+        const CHILD: &str = "BLR_PERF02_BYTE_NEGATIVE_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            run_child(
+                "types::objects::mesh_geometry::perf_byte_tests::byte_candidate_rejects_malformed_real_array_buffers",
+                CHILD,
+            );
+            return;
+        }
+
+        let _python = crate::utils::test_tracing::python_test_lock();
+        Python::initialize();
+        Python::attach(|py| -> crate::result::Result<()> {
+            install_fake_bpy(py);
+            let session = BlenderSession::from_attached(py)?;
+            let access = session.access(py)?;
+
+            let valid = fake_mesh(
+                py,
+                5,
+                &[0, 4],
+                &[4, 3],
+                &[0, 1, 2, 3, 0, 3, 4],
+                "",
+                "none",
+                "",
+                "none",
+            )?;
+            let faces = bulk_polygon_indices_bytes(&valid, access)?;
+            assert_eq!(faces, vec![vec![0, 1, 2, 3], vec![0, 3, 4]]);
+            let polygons = valid.bind(py).getattr("polygons")?;
+            let loops = valid.bind(py).getattr("loops")?;
+            assert_eq!(polygons.getattr("array_i_calls")?.extract::<usize>()?, 2);
+            assert_eq!(loops.getattr("array_i_calls")?.extract::<usize>()?, 1);
+            assert_eq!(polygons.getattr("non_array_calls")?.extract::<usize>()?, 0);
+            assert_eq!(loops.getattr("non_array_calls")?.extract::<usize>()?, 0);
+
+            for (
+                case,
+                polygon_resize_attr,
+                polygon_resize_mode,
+                loop_resize_attr,
+                loop_resize_mode,
+                starts,
+                totals,
+                corners,
+            ) in [
+                (
+                    "short starts",
+                    "loop_start",
+                    "short",
+                    "",
+                    "none",
+                    vec![0, 4],
+                    vec![4, 3],
+                    vec![0, 1, 2, 3, 0, 3, 4],
+                ),
+                (
+                    "long starts",
+                    "loop_start",
+                    "long",
+                    "",
+                    "none",
+                    vec![0, 4],
+                    vec![4, 3],
+                    vec![0, 1, 2, 3, 0, 3, 4],
+                ),
+                (
+                    "short totals",
+                    "loop_total",
+                    "short",
+                    "",
+                    "none",
+                    vec![0, 4],
+                    vec![4, 3],
+                    vec![0, 1, 2, 3, 0, 3, 4],
+                ),
+                (
+                    "long totals",
+                    "loop_total",
+                    "long",
+                    "",
+                    "none",
+                    vec![0, 4],
+                    vec![4, 3],
+                    vec![0, 1, 2, 3, 0, 3, 4],
+                ),
+                (
+                    "short corners",
+                    "",
+                    "none",
+                    "vertex_index",
+                    "short",
+                    vec![0, 4],
+                    vec![4, 3],
+                    vec![0, 1, 2, 3, 0, 3, 4],
+                ),
+                (
+                    "long corners",
+                    "",
+                    "none",
+                    "vertex_index",
+                    "long",
+                    vec![0, 4],
+                    vec![4, 3],
+                    vec![0, 1, 2, 3, 0, 3, 4],
+                ),
+                (
+                    "negative loop start",
+                    "",
+                    "none",
+                    "",
+                    "none",
+                    vec![-1, 4],
+                    vec![4, 3],
+                    vec![0, 1, 2, 3, 0, 3, 4],
+                ),
+                (
+                    "negative loop total",
+                    "",
+                    "none",
+                    "",
+                    "none",
+                    vec![0, 4],
+                    vec![-4, 3],
+                    vec![0, 1, 2, 3, 0, 3, 4],
+                ),
+                (
+                    "loop span out of range",
+                    "",
+                    "none",
+                    "",
+                    "none",
+                    vec![0, 5],
+                    vec![4, 3],
+                    vec![0, 1, 2, 3, 0, 3, 4],
+                ),
+                (
+                    "negative vertex index",
+                    "",
+                    "none",
+                    "",
+                    "none",
+                    vec![0, 4],
+                    vec![4, 3],
+                    vec![0, 1, -1, 3, 0, 3, 4],
+                ),
+                (
+                    "vertex index out of range",
+                    "",
+                    "none",
+                    "",
+                    "none",
+                    vec![0, 4],
+                    vec![4, 3],
+                    vec![0, 1, 2, 3, 0, 3, 5],
+                ),
+            ] {
+                let mesh = fake_mesh(
+                    py,
+                    5,
+                    &starts,
+                    &totals,
+                    &corners,
+                    polygon_resize_attr,
+                    polygon_resize_mode,
+                    loop_resize_attr,
+                    loop_resize_mode,
+                )?;
+                assert_value_error(bulk_polygon_indices_bytes(&mesh, access), case);
+            }
+            Ok(())
+        })
+        .expect("PERF-02 byte negative child must complete");
     }
 }

@@ -177,6 +177,8 @@ Registry images must be digest-qualified. Local tags and additional host access 
 `BLR_TRUSTED_LOCAL=true` plus a fresh TTY confirmation or the command-scoped option above.
 Exported confirmation tokens are rejected. `BLR_WRAPPER_DRY_RUN=true` prints argv without
 contacting Docker; wrapper headers document their arguments and environment options.
+For automation, set `BLR_CONTAINER_INTERACTIVE=false` to run without Docker stdin or TTY
+allocation. The default remains interactive. Trusted-local confirmation rules still apply.
 
 The ordinary [run wrapper](.docker/run.bash) uses private network/IPC namespaces, a non-root
 account, dropped capabilities and `no-new-privileges`. Only `/etc/localtime` is bound by default,

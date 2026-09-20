@@ -579,6 +579,117 @@ pub(crate) fn clear_document_cache() {
     }
 }
 
+/// Untimed ordering proof shared by the isolated host test and the manual probe child.
+/// The caller must supply a fresh process; this intentionally activates process-lifetime state.
+#[cfg(any(test, blr_perf_probe))]
+fn stale_key_runtime_oracle_impl(py: Python<'_>) -> Result<()> {
+    use std::ffi::CString;
+
+    let modules = py.import("sys")?.getattr("modules")?;
+    if modules.contains("bpy")? {
+        return Err(BlError::ValueError(
+            "PERF-06 runtime oracle requires a fresh process without an imported bpy".into(),
+        ));
+    }
+    let fake_bpy = CString::new(concat!(
+        "import sys, types\n",
+        "fake_bpy = types.SimpleNamespace()\n",
+        "fake_bpy.app = types.SimpleNamespace()\n",
+        "fake_bpy.app.version = (5, 2, 0)\n",
+        "fake_bpy.app.handlers = types.SimpleNamespace()\n",
+        "fake_bpy.app.handlers.load_pre = []\n",
+        "fake_bpy.app.handlers.load_post = []\n",
+        "fake_bpy.app.handlers.load_post_fail = []\n",
+        "def persistent(callback):\n",
+        "    callback._bpy_persistent = None\n",
+        "    return callback\n",
+        "fake_bpy.app.handlers.persistent = persistent\n",
+        "fake_bpy.data = types.SimpleNamespace()\n",
+        "fake_bpy.ops = types.SimpleNamespace()\n",
+        "fake_bpy.ops.wm = types.SimpleNamespace()\n",
+        "sys.modules['bpy'] = fake_bpy\n",
+    ))
+    .expect("fake bpy source has no interior NUL");
+    py.run(fake_bpy.as_c_str(), None, None)?;
+
+    let session = crate::runtime::BlenderSession::from_attached(py)?;
+    let initial_epoch = session.current_document_epoch()?;
+    assert_eq!(initial_epoch, 1);
+
+    let globals = pyo3::types::PyDict::new(py);
+    py.run(
+        c"calls = []\nclass Trap:\n    def __getattribute__(self, name):\n        calls.append(name)\n        return object.__getattribute__(self, name)\ntrap = Trap()\n",
+        Some(&globals),
+        None,
+    )?;
+    let owner_tree = globals
+        .get_item("trap")?
+        .ok_or_else(|| BlError::ValueError("test trap was not created".into()))?
+        .unbind();
+    let identity = NodeIdentity {
+        epoch: initial_epoch,
+        owner_session_uid: 102,
+        node_pointer: 103,
+    };
+    let collection_identity = CollectionIdentity {
+        node: identity.clone(),
+        attribute: CollectionAttribute::Bundle,
+    };
+    let state = collection_generation(&collection_identity);
+    let key = NodeItemKey {
+        owner_tree,
+        locator: NodeLocator {
+            node_pointer: identity.node_pointer,
+            rna_identifier: "NodeCombineBundle".into(),
+        },
+        collection_identity,
+        generation: state.current(),
+        state: Arc::clone(&state),
+        index: 0,
+        kind: ItemKind::NodeCombineBundle,
+    };
+
+    let handlers = py.import("bpy")?.getattr("app")?.getattr("handlers")?;
+    assert_eq!(handlers.getattr("load_pre")?.len()?, 1);
+    assert_eq!(handlers.getattr("load_post")?.len()?, 1);
+    handlers.getattr("load_pre")?.get_item(0)?.call0()?;
+    handlers.getattr("load_post")?.get_item(0)?.call0()?;
+    assert_eq!(session.current_document_epoch()?, initial_epoch + 1);
+
+    let access = session.access(py)?;
+    let error = key
+        .name(access)
+        .expect_err("a key retained across load callbacks must be stale");
+    assert!(matches!(
+        error,
+        BlError::StaleDocument {
+            expected_epoch,
+            actual_epoch: Some(actual_epoch),
+        } if expected_epoch == initial_epoch && actual_epoch == initial_epoch + 1
+    ));
+    let calls = globals
+        .get_item("calls")?
+        .ok_or_else(|| BlError::ValueError("test call counter was not created".into()))?;
+    assert_eq!(calls.len()?, 0);
+
+    drop(key);
+    drop(state);
+    clear_document_cache();
+    Ok(())
+}
+
+/// The Python/session ordering oracle is separate from the Python-free map measurement seam.
+#[cfg(blr_perf_probe)]
+#[doc(hidden)]
+pub mod runtime_probe {
+    /// Runs only in a fresh child; never executes timing loops or imports real Blender.
+    pub fn raw_stale_before_python_runtime_oracle(
+        py: pyo3::Python<'_>,
+    ) -> crate::result::Result<()> {
+        super::stale_key_runtime_oracle_impl(py)
+    }
+}
+
 /// Measurement seam for `BLR-PERF-06`.
 ///
 /// Compiled only under `--cfg blr_perf_probe`, so ordinary builds, the published package, and
@@ -1846,6 +1957,29 @@ mod tests {
         );
     }
 
+    fn run_in_fresh_test_process(test_name: &str, child_marker: &str) -> bool {
+        if std::env::var_os(child_marker).is_some() {
+            return true;
+        }
+
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", test_name, "--nocapture"])
+            .env(child_marker, "1")
+            .output()
+            .expect("spawn isolated node item cache test");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let passed_summary = "test result: ok. 1 passed; 0 failed;";
+        let summary_count =
+            stdout.matches(passed_summary).count() + stderr.matches(passed_summary).count();
+        assert!(
+            output.status.success() && summary_count == 1,
+            "isolated node item cache test did not run exactly one passing test: status={:?},\nstdout:\n{stdout}\nstderr:\n{stderr}",
+            output.status
+        );
+        false
+    }
+
     #[test]
     fn collection_generations_are_independent() {
         let first = CollectionGeneration::default();
@@ -1863,6 +1997,13 @@ mod tests {
 
     #[test]
     fn collection_identity_is_stable_per_node_and_attribute() {
+        if !run_in_fresh_test_process(
+            "types::nodes::items::tests::collection_identity_is_stable_per_node_and_attribute",
+            "BLR_NODE_ITEM_COLLECTION_IDENTITY_CHILD",
+        ) {
+            return;
+        }
+
         let node = NodeIdentity {
             epoch: 1,
             owner_session_uid: 7,
@@ -1905,6 +2046,13 @@ mod tests {
 
     #[test]
     fn dropped_collections_do_not_accumulate_generation_entries() {
+        if !run_in_fresh_test_process(
+            "types::nodes::items::tests::dropped_collections_do_not_accumulate_generation_entries",
+            "BLR_NODE_ITEM_DROPPED_COLLECTIONS_CHILD",
+        ) {
+            return;
+        }
+
         // Distinct synthetic owners, far from any real pointer, released before the next lookup.
         for owner in 0..32_usize {
             let identity = CollectionIdentity {
@@ -2186,6 +2334,21 @@ collection = FakeItems()
             Ok(())
         })
         .expect("stale-key ordering test should run");
+    }
+
+    #[test]
+    fn stale_key_rejects_before_python_after_real_runtime_epoch_advance() {
+        if !run_in_fresh_test_process(
+            "types::nodes::items::tests::stale_key_rejects_before_python_after_real_runtime_epoch_advance",
+            "BLR_NODE_ITEM_REAL_RUNTIME_STALE_KEY_CHILD",
+        ) {
+            return;
+        }
+
+        let _python = crate::utils::test_tracing::python_test_lock();
+        Python::initialize();
+        Python::attach(stale_key_runtime_oracle_impl)
+            .expect("real-runtime stale-key ordering test should run");
     }
 
     #[test]
@@ -2693,6 +2856,13 @@ collection = FakeItems()
 
     #[test]
     fn node_invalidation_bumps_every_collection_generation() {
+        if !run_in_fresh_test_process(
+            "types::nodes::items::tests::node_invalidation_bumps_every_collection_generation",
+            "BLR_NODE_ITEM_NODE_INVALIDATION_CHILD",
+        ) {
+            return;
+        }
+
         let node = NodeIdentity {
             epoch: 91,
             owner_session_uid: 92,

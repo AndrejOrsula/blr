@@ -87,6 +87,23 @@ pub(crate) fn missing_requested_names<'a>(names: &[&'a str], available: &[String
         .collect()
 }
 
+/// Validates requested library names and formats the production missing-name diagnostic.
+pub(crate) fn validate_requested_names(
+    attr: &str,
+    names: &[&str],
+    available: &[String],
+    filepath: &Path,
+) -> Result<()> {
+    let missing = missing_requested_names(names, available);
+    if missing.is_empty() {
+        return Ok(());
+    }
+    Err(BlError::ValueError(format!(
+        "{attr} {missing:?} not found in {:?} (available: {available:?})",
+        filepath.display()
+    )))
+}
+
 fn snapshot_library_collection(
     collection: &Bound<'_, PyAny>,
 ) -> Result<BTreeMap<usize, Py<PyAny>>> {
@@ -518,13 +535,7 @@ where
             let data_from = entered.get_item(0usize)?;
             let data_to = entered.get_item(1usize)?;
             let available: Vec<String> = data_from.getattr(attr)?.extract()?;
-            let missing = missing_requested_names(names, &available);
-            if !missing.is_empty() {
-                return Err(BlError::ValueError(format!(
-                    "{attr} {missing:?} not found in {:?} (available: {available:?})",
-                    filepath.display()
-                )));
-            }
+            validate_requested_names(attr, names, &available, filepath)?;
             // Blender's descriptor may report an error after changing its destination list.  The
             // before/after identity witness below decides whether that state can be removed.
             assignment_attempted.set(true);
@@ -683,6 +694,7 @@ mod tests {
     use std::{
         cell::Cell,
         collections::{BTreeMap, BTreeSet},
+        path::Path,
     };
     use tempfile::NamedTempFile;
 
@@ -825,6 +837,61 @@ data = FakeData()\n",
             .into_iter()
             .map(|(name, pointers)| (name, pointers.into_iter().collect()))
             .collect())
+    }
+
+    #[test]
+    fn requested_name_validation_accepts_empty_and_all_present_inputs() {
+        let available = vec!["Cube".to_owned(), "Sphere".to_owned()];
+        assert!(super::validate_requested_names(
+            "objects",
+            &[],
+            &available,
+            Path::new("scene.blend"),
+        )
+        .is_ok());
+        assert!(super::validate_requested_names(
+            "objects",
+            &["Cube", "Sphere", "Cube"],
+            &available,
+            Path::new("scene.blend"),
+        )
+        .is_ok());
+    }
+
+    #[test]
+    fn requested_name_validation_reports_missing_names_in_request_order_with_duplicates() {
+        let available = vec!["Present".to_owned(), "AlsoPresent".to_owned()];
+        let requested = ["Missing.1", "Present", "Missing.0", "Missing.1"];
+        let error = super::validate_requested_names(
+            "objects",
+            &requested,
+            &available,
+            Path::new("scene.blend"),
+        )
+        .expect_err("missing names must fail validation");
+        assert!(matches!(
+            error,
+            BlError::ValueError(message)
+                if message == "objects [\"Missing.1\", \"Missing.0\", \"Missing.1\"] not found in \"scene.blend\" (available: [\"Present\", \"AlsoPresent\"])"
+        ));
+    }
+
+    #[test]
+    fn requested_name_validation_preserves_quoted_unicode_path_and_values() {
+        let available = vec!["Присутствует".to_owned(), "Present".to_owned()];
+        let requested = ["Present", "Нужен", "Нужен", "Присутствует", "é"];
+        let error = super::validate_requested_names(
+            "collections",
+            &requested,
+            &available,
+            Path::new("assets/scene \"révisé\"/∆.blend"),
+        )
+        .expect_err("missing names must fail validation");
+        assert!(matches!(
+            error,
+            BlError::ValueError(message)
+                if message == "collections [\"Нужен\", \"Нужен\", \"é\"] not found in \"assets/scene \\\"révisé\\\"/∆.blend\" (available: [\"Присутствует\", \"Present\"])"
+        ));
     }
 
     fn assert_fake_context_exit(
