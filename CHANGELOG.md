@@ -279,8 +279,9 @@ worktree, not release benchmarks.
 
 ## blr_sys \[0.1.0\] - unreleased
 
-- Generator provenance now pins `1ddd76df17c8bc055a927f14c23aa3ee42f66636`; the generated
-  binding is byte-identical to the previous pin's output.
+- The exact generator revision and output identity are recorded in the
+  [provenance manifest](crates/blr_sys/generated/provenance.json). Recent generator updates
+  preserve the committed binding bytes.
 - Package metadata targets crates.io, `AndrejOrsula/blr`, and its GitHub Pages API documentation.
 - Durable schema and generated-output writes use same-directory atomic replacement and file plus
   directory synchronization. Reserved IR output retains its inode-checked protocol. Unsupported

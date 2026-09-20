@@ -688,6 +688,24 @@ env:
 jobs:
   check:
     steps: []
+    """,
+)
+rejected(
+    "GH_PAT in untrusted generator checkout",
+    """
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  check:
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: AndrejOrsula/pyo3_bindgen
+          ref: 7c748b39d4d927ea56dad3be20859297df0c23ba
+          token: ${{ secrets.GH_PAT }}
+          persist-credentials: false
 """,
 )
 rejected(
