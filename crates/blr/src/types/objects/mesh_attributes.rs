@@ -49,8 +49,8 @@
 //!     })
 //!     .unwrap();
 //! ```
-use blr_sys::bpy::types::{Attribute, Attribute_data_type, Attribute_domain, Mesh, MeshMethods};
 use blr_sys::PyObjectBase;
+use blr_sys::bpy::types::{Attribute, Attribute_data_type, Attribute_domain, Mesh, MeshMethods};
 use pyo3::{intern, prelude::*, types::PyDict};
 
 use crate::runtime::SessionAccess;
@@ -914,7 +914,7 @@ pub trait MeshAttributeExt: Sized {
     /// If a later Blender operation fails, the prior display-active and active-render identities,
     /// indices, per-layer flags, and collection count are restored when Blender permits it.
     fn set_uv_map(&self, access: SessionAccess<'_, '_>, name: &str, uvs: &[[f32; 2]])
-        -> Result<()>;
+    -> Result<()>;
 }
 
 impl MeshAttributeExt for Mesh {
@@ -1506,13 +1506,17 @@ mod tests {
                 0
             );
             assert!(!first.getattr(intern!(py, "active"))?.extract::<bool>()?);
-            assert!(first
-                .getattr(intern!(py, "active_render"))?
-                .extract::<bool>()?);
+            assert!(
+                first
+                    .getattr(intern!(py, "active_render"))?
+                    .extract::<bool>()?
+            );
             assert!(second.getattr(intern!(py, "active"))?.extract::<bool>()?);
-            assert!(!second
-                .getattr(intern!(py, "active_render"))?
-                .extract::<bool>()?);
+            assert!(
+                !second
+                    .getattr(intern!(py, "active_render"))?
+                    .extract::<bool>()?
+            );
             Ok(())
         })
     }

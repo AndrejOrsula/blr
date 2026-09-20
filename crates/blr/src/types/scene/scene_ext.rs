@@ -3,8 +3,8 @@
 //! These helpers drive `scene.render` (a [`RenderSettings`](blr_sys::bpy::types::RenderSettings))
 //! and the `bpy.ops.render.render` operator so callers can configure output and produce image
 //! files in a few typed calls, e.g. for capturing renders as observations.
-use crate::types::nodes::{bl_idname, CompositorNodeTree};
 use crate::types::TempOverride;
+use crate::types::nodes::{CompositorNodeTree, bl_idname};
 use crate::utils::pyx::{finish_with_cleanup, rna_pointer};
 use crate::utils::transaction;
 use crate::{bpy, error::BlError, result::Result, runtime::SessionAccess};
@@ -401,7 +401,7 @@ pub trait SceneExt: Sized {
     /// Toggles a transparent film background (`scene.render.film_transparent`); useful for
     /// capturing renders with an alpha channel (e.g. as segmentation masks).
     fn set_render_film_transparent(&self, access: SessionAccess<'_, '_>, value: bool)
-        -> Result<()>;
+    -> Result<()>;
     /// Sets the current frame and updates the dependency graph (`scene.frame_set`), so animated
     /// values are evaluated for that frame. Prefer this over writing `frame_current` directly,
     /// which does not re-evaluate the scene.

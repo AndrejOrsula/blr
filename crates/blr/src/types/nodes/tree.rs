@@ -14,7 +14,7 @@ use std::rc::Rc;
 
 use super::group::{reject_recursive_assignment, verify_group_assignment};
 use super::items::{invalidate_node_generations, node_identity_for_tree};
-use crate::types::nodes::{bl_idname, NodeExt, NodeGroupInstance};
+use crate::types::nodes::{NodeExt, NodeGroupInstance, bl_idname};
 use crate::utils::transaction;
 use crate::{error::BlError, result::Result, runtime::SessionAccess};
 
@@ -1328,13 +1328,15 @@ mod tests {
             endpoint: LinkEndpoint { from: 4, to: 40 },
             metadata: LinkMetadata::default(),
         };
-        assert!(validate_link_creation(
-            &before,
-            &[existing.clone(), created.clone(), collateral],
-            requested,
-            created.pointer
-        )
-        .is_err());
+        assert!(
+            validate_link_creation(
+                &before,
+                &[existing.clone(), created.clone(), collateral],
+                requested,
+                created.pointer
+            )
+            .is_err()
+        );
         assert!(validate_link_creation(&before, &[created], requested, 33).is_err());
     }
 
@@ -1358,13 +1360,15 @@ mod tests {
         let mut changed = before[0].clone();
         changed.metadata.is_valid = true;
         changed.metadata.is_muted = false;
-        assert!(validate_link_creation(
-            &before,
-            &[changed, created],
-            LinkEndpoint { from: 3, to: 30 },
-            33
-        )
-        .is_err());
+        assert!(
+            validate_link_creation(
+                &before,
+                &[changed, created],
+                LinkEndpoint { from: 3, to: 30 },
+                33
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -1444,13 +1448,10 @@ removal = [created]
 
             validate_tree_creation(&valid, &created, "GeometryNodeTree", &[(1, 10)])
                 .expect("the returned tree is the sole collection addition");
-            assert!(validate_tree_creation(
-                &substitution,
-                &existing,
-                "GeometryNodeTree",
-                &[(1, 10)]
-            )
-            .is_err());
+            assert!(
+                validate_tree_creation(&substitution, &existing, "GeometryNodeTree", &[(1, 10)])
+                    .is_err()
+            );
             assert!(
                 validate_tree_creation(&addition, &created, "GeometryNodeTree", &[(1, 10)])
                     .is_err()
@@ -1565,9 +1566,11 @@ groups = FakeGroups()
 
         let source_error = validate_link_limits(&before, requested, 1, 0, false)
             .expect_err("a full output limit must reject before links.new");
-        assert!(source_error
-            .to_string()
-            .contains("output socket link limit"));
+        assert!(
+            source_error
+                .to_string()
+                .contains("output socket link limit")
+        );
 
         let target_error = validate_link_limits(&before, requested, 0, 1, false)
             .expect_err("a full input limit must reject before links.new");
@@ -1747,12 +1750,16 @@ links = FakeLinks([existing, returned, collateral])
             restored.expect("exact link rollback should restore writable metadata");
             assert_eq!(links.getattr(intern!(py, "items"))?.len()?, 1);
             let existing = links.getattr(intern!(py, "items"))?.get_item(0)?;
-            assert!(!existing
-                .getattr(intern!(py, "is_valid"))?
-                .extract::<bool>()?);
-            assert!(existing
-                .getattr(intern!(py, "is_muted"))?
-                .extract::<bool>()?);
+            assert!(
+                !existing
+                    .getattr(intern!(py, "is_valid"))?
+                    .extract::<bool>()?
+            );
+            assert!(
+                existing
+                    .getattr(intern!(py, "is_muted"))?
+                    .extract::<bool>()?
+            );
             Ok(())
         })
     }

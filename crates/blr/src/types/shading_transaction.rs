@@ -3,11 +3,11 @@
 use std::{collections::BTreeMap, path::Path};
 
 use blr_sys::{
+    PyObjectBase, PyTypeMarker,
     bpy::types::{
         Image, Node, ShaderNodeNormalMap, ShaderNodeTexEnvironment, ShaderNodeTexImage,
         ShaderNodeTree,
     },
-    PyObjectBase, PyTypeMarker,
 };
 use pyo3::{intern, prelude::*, types::PyDict};
 

@@ -8,9 +8,9 @@
 
 #[cfg(test)]
 mod tests {
-    use blr::prelude::*;
     use blr::Mesh;
-    use pyo3::{intern, prelude::PyAnyMethods, Python};
+    use blr::prelude::*;
+    use pyo3::{Python, intern, prelude::PyAnyMethods};
 
     fn new_mesh<'py>(py: Python<'py>, name: &str) -> BlResult<Mesh> {
         Ok(py

@@ -2,8 +2,8 @@
 use crate::utils::{pyx::rna_pointer, transaction};
 use crate::{bpy, error::BlError, result::Result, runtime::SessionAccess};
 use blr_sys::{
-    bpy::types::{SceneMethods, ViewLayer, Window, WindowMethods},
     PyObjectBase, PyTypeMarker,
+    bpy::types::{SceneMethods, ViewLayer, Window, WindowMethods},
 };
 use pyo3::{intern, prelude::*, types::PyDict};
 

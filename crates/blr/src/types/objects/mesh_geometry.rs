@@ -43,18 +43,18 @@
 //!     })
 //!     .unwrap();
 //! ```
-use blr_sys::bpy::types::{Mesh, Object, ObjectMethods};
 use blr_sys::PyObjectBase;
+use blr_sys::bpy::types::{Mesh, Object, ObjectMethods};
 use pyo3::prelude::*;
-use pyo3::{intern, Bound};
+use pyo3::{Bound, intern};
 use std::{
     collections::HashMap,
     marker::PhantomData,
-    panic::{catch_unwind, AssertUnwindSafe},
+    panic::{AssertUnwindSafe, catch_unwind},
     rc::Rc,
     sync::{
-        atomic::{AtomicU64, Ordering},
         Mutex, OnceLock,
+        atomic::{AtomicU64, Ordering},
     },
     thread::{self, ThreadId},
 };
@@ -91,8 +91,8 @@ fn evaluated_mesh_slots() -> &'static Mutex<HashMap<EvaluatedMeshSlotKey, Evalua
     EVALUATED_MESH_SLOTS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn lock_evaluated_mesh_slots(
-) -> std::sync::MutexGuard<'static, HashMap<EvaluatedMeshSlotKey, EvaluatedMeshSlotState>> {
+fn lock_evaluated_mesh_slots()
+-> std::sync::MutexGuard<'static, HashMap<EvaluatedMeshSlotKey, EvaluatedMeshSlotState>> {
     evaluated_mesh_slots()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -711,12 +711,12 @@ fn read_polygon_indices(
 #[doc(hidden)]
 pub mod perf_probe {
     use super::{
-        checked_polygon_index, ensure_exact_buffer_len, foreach_get_i32, mesh_polygon_indices,
-        BlError, Mesh, Result, SessionAccess,
+        BlError, Mesh, Result, SessionAccess, checked_polygon_index, ensure_exact_buffer_len,
+        foreach_get_i32, mesh_polygon_indices,
     };
     use blr_sys::PyObjectBase;
     use pyo3::prelude::*;
-    use pyo3::{intern, Bound};
+    use pyo3::{Bound, intern};
 
     /// The production per-polygon reader, reached through its real entry point.
     pub fn production_polygon_indices(
@@ -1159,7 +1159,7 @@ mod tests {
 #[cfg(test)]
 #[cfg(blr_perf_probe)]
 mod perf_byte_tests {
-    use super::{perf_probe::bulk_polygon_indices_bytes, BlError, Mesh};
+    use super::{BlError, Mesh, perf_probe::bulk_polygon_indices_bytes};
     use crate::runtime::BlenderSession;
     use blr_sys::PyObjectBase;
     use pyo3::{prelude::*, types::PyDict};

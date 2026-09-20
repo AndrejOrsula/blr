@@ -7,9 +7,9 @@
 
 #[cfg(test)]
 mod tests {
+    use blr::Object;
     use blr::nalgebra::{Quaternion, UnitQuaternion};
     use blr::prelude::*;
-    use blr::Object;
     use pyo3::{intern, prelude::*};
 
     fn world_matrix(py: Python<'_>, object: &Object) -> BlResult<Vec<f64>> {

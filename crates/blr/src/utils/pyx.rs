@@ -1,6 +1,6 @@
 //! Shared raw-pyo3 idioms used across the hand type layer, kept in one place so the
 //! `Ext` modules don't each re-implement them.
-use pyo3::{intern, prelude::*, types::PyDict, Bound};
+use pyo3::{Bound, intern, prelude::*, types::PyDict};
 
 use crate::result::Result;
 
@@ -234,14 +234,18 @@ mod tests {
         let event = &log.events[0];
         assert_eq!(event.level, Level::WARN);
         assert_eq!(event.field_keys(), ["primary_error", "cleanup_error"]);
-        assert!(event
-            .field("primary_error")
-            .unwrap()
-            .contains("primary boom"));
-        assert!(event
-            .field("cleanup_error")
-            .unwrap()
-            .contains("cleanup boom"));
+        assert!(
+            event
+                .field("primary_error")
+                .unwrap()
+                .contains("primary boom")
+        );
+        assert!(
+            event
+                .field("cleanup_error")
+                .unwrap()
+                .contains("cleanup boom")
+        );
 
         // Cleanup-only failure: the diagnostic keeps the `cleanup_error` key.
         let (result, log) = with_capture(|| {
@@ -255,10 +259,12 @@ mod tests {
         let event = &log.events[0];
         assert_eq!(event.level, Level::WARN);
         assert_eq!(event.field_keys(), ["cleanup_error"]);
-        assert!(event
-            .field("cleanup_error")
-            .unwrap()
-            .contains("cleanup boom"));
+        assert!(
+            event
+                .field("cleanup_error")
+                .unwrap()
+                .contains("cleanup boom")
+        );
 
         // Primary-only failure and full success stay silent: the primary error is owned by the
         // failing operation's own seam, not by this combinator.

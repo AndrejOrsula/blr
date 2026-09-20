@@ -202,7 +202,8 @@ impl CollectionExt for Collection {
         // Collection links are dependency-graph mutations. Blender does not promise evaluated
         // object pointer stability across the resync, so the reservation cache is poisoned at the
         // attempted-link boundary, including when Blender reports an error after mutating.
-        let result = transaction::run("collection.objects.link", |runner| {
+
+        transaction::run("collection.objects.link", |runner| {
             let link_result = runner.irreversible_step(|| {
                 let result = objects.call_method1(intern!(py, "link"), (obj.bind(py),));
                 crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)
@@ -224,8 +225,7 @@ impl CollectionExt for Collection {
                     .irreversible_step(|| view_layer.update(py).map(|_| ()).map_err(Into::into))?;
             }
             Ok(())
-        });
-        result
+        })
     }
 
     fn unlink_object(&self, access: SessionAccess<'_, '_>, obj: &Object) -> Result<()> {
@@ -279,7 +279,7 @@ impl CollectionExt for Collection {
             return Err(duplicate_membership_error("child collection"));
         }
 
-        let result = transaction::run("collection.children.link", |runner| {
+        transaction::run("collection.children.link", |runner| {
             let link_result = runner.irreversible_step(|| {
                 let result = children.call_method1(intern!(py, "link"), (child.bind(py),));
                 crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)
@@ -293,8 +293,7 @@ impl CollectionExt for Collection {
                 ));
             }
             Ok(())
-        });
-        result
+        })
     }
 
     fn unlink_child(&self, access: SessionAccess<'_, '_>, child: &Collection) -> Result<()> {
@@ -308,7 +307,7 @@ impl CollectionExt for Collection {
             return Err(membership_error("child collection", "unlink"));
         }
 
-        let result = transaction::run("collection.children.unlink", |runner| {
+        transaction::run("collection.children.unlink", |runner| {
             let unlink_result = runner.irreversible_step(|| {
                 let result = children.call_method1(intern!(py, "unlink"), (child.bind(py),));
                 crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)
@@ -323,8 +322,7 @@ impl CollectionExt for Collection {
                 ));
             }
             Ok(())
-        });
-        result
+        })
     }
 
     fn link_to_scene(&self, access: SessionAccess<'_, '_>) -> Result<()> {
@@ -335,7 +333,8 @@ impl CollectionExt for Collection {
         if contains_rna_identity_and_uid(&children, requested_pointer, requested_uid)? {
             return Err(duplicate_membership_error("collection"));
         }
-        let result = transaction::run("collection.scene.link", |runner| {
+
+        transaction::run("collection.scene.link", |runner| {
             let link_result = runner.irreversible_step(|| {
                 let result = children.call_method1(intern!(py, "link"), (self.bind(py),));
                 crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)
@@ -350,8 +349,7 @@ impl CollectionExt for Collection {
                 ));
             }
             Ok(())
-        });
-        result
+        })
     }
 
     fn set_excluded(
@@ -426,8 +424,8 @@ mod tests {
     }
 
     #[test]
-    fn collection_membership_rejects_pointer_reuse_with_a_different_uid(
-    ) -> crate::result::Result<()> {
+    fn collection_membership_rejects_pointer_reuse_with_a_different_uid()
+    -> crate::result::Result<()> {
         Python::initialize();
         Python::attach(|py| {
             let globals = PyDict::new(py);

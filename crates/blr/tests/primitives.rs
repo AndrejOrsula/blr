@@ -6,9 +6,9 @@
 
 #[cfg(test)]
 mod tests {
+    use blr::BlResult;
     use blr::prelude::*;
     use blr::types::{Mesh, Object};
-    use blr::BlResult;
     use pyo3::prelude::*;
     use std::collections::BTreeSet;
     use std::ffi::CString;
@@ -451,7 +451,7 @@ mod tests {
             );
 
             macro_rules! reject_constructor {
-                ($label:literal, $call:expr) => {{
+                ($label:literal, $call:expr_2021) => {{
                     let error = $call.expect_err(concat!($label, " constructor must reject"));
                     assert!(matches!(error, blr::BlError::ValueError(_)), $label);
                     assert_eq!(

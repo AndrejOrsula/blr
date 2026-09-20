@@ -8,8 +8,8 @@
 //! isinstance), never a panic.
 use crate::result::Result;
 use crate::runtime::SessionAccess;
-use blr_sys::bpy::types::Constraint;
 use blr_sys::PyObjectBase;
+use blr_sys::bpy::types::Constraint;
 
 // Re-exported (publicly) so callers can name the subtype newtypes and the track-to axis enums via
 // `blr::types::*` without importing from `blr_sys`. The subtype method traits
@@ -59,7 +59,7 @@ pub trait ConstraintExt: Sized {
     fn as_armature(&self, access: SessionAccess<'_, '_>) -> Result<ArmatureConstraint>;
     /// Downcasts to the concrete [`TransformCacheConstraint`], erroring on any other constraint type.
     fn as_transform_cache(&self, access: SessionAccess<'_, '_>)
-        -> Result<TransformCacheConstraint>;
+    -> Result<TransformCacheConstraint>;
     /// Downcasts to the concrete [`SplineIKConstraint`] (spline-driven IK), erroring on any other
     /// constraint type.
     fn as_spline_ik(&self, access: SessionAccess<'_, '_>) -> Result<SplineIKConstraint>;
@@ -67,7 +67,7 @@ pub trait ConstraintExt: Sized {
     fn as_copy_scale(&self, access: SessionAccess<'_, '_>) -> Result<CopyScaleConstraint>;
     /// Downcasts to the concrete [`CopyTransformsConstraint`], erroring on any other constraint type.
     fn as_copy_transforms(&self, access: SessionAccess<'_, '_>)
-        -> Result<CopyTransformsConstraint>;
+    -> Result<CopyTransformsConstraint>;
     /// Downcasts to the concrete [`LimitDistanceConstraint`], erroring on any other constraint type.
     fn as_limit_distance(&self, access: SessionAccess<'_, '_>) -> Result<LimitDistanceConstraint>;
     /// Downcasts to the concrete [`LimitRotationConstraint`], erroring on any other constraint type.
@@ -84,7 +84,7 @@ pub trait ConstraintExt: Sized {
     fn as_object_solver(&self, access: SessionAccess<'_, '_>) -> Result<ObjectSolverConstraint>;
     /// Downcasts to the concrete [`MaintainVolumeConstraint`], erroring on any other constraint type.
     fn as_maintain_volume(&self, access: SessionAccess<'_, '_>)
-        -> Result<MaintainVolumeConstraint>;
+    -> Result<MaintainVolumeConstraint>;
     /// Downcasts to the concrete [`TransformConstraint`] (distinct from the transform-cache
     /// constraint), erroring on any other constraint type.
     fn as_transform(&self, access: SessionAccess<'_, '_>) -> Result<TransformConstraint>;

@@ -6,7 +6,7 @@
 #![allow(dead_code, unused_variables)]
 
 use blr::{
-    bpy,
+    BlError, bpy,
     domain::{
         OperatorArguments, OperatorId, OperatorOutcome, OperatorOutcomeError, OperatorRequest,
         OperatorStatus, OperatorValue,
@@ -21,7 +21,6 @@ use blr::{
     prelude::*,
     runtime::{OperatorExecutionError, OperatorExecutor, OperatorResult},
     types::{Mesh, Object},
-    BlError,
 };
 use blr_sys::bpy::types::{Light_type, Object_mode};
 use nalgebra::UnitQuaternion;
@@ -235,10 +234,12 @@ fn gltf_export_format_accepts_only_blender_tokens_at_builder_and_request() {
     }
 
     for token in ["", "glb", "gltf", "INVALID"] {
-        assert!(GltfExporter::builder()
-            .export_format(token)
-            .build()
-            .is_err());
+        assert!(
+            GltfExporter::builder()
+                .export_format(token)
+                .build()
+                .is_err()
+        );
 
         let exporter = GltfExporter {
             export_format: token.to_owned(),
@@ -248,10 +249,12 @@ fn gltf_export_format_accepts_only_blender_tokens_at_builder_and_request() {
         assert!(exporter.operator_request("scene.gltf").is_err());
 
         let mut executor = RecordingOperatorExecutor::default();
-        assert!(exporter
-            .clone()
-            .export_with(&mut executor, "scene.gltf")
-            .is_err());
+        assert!(
+            exporter
+                .clone()
+                .export_with(&mut executor, "scene.gltf")
+                .is_err()
+        );
         assert!(
             executor.requests.is_empty(),
             "invalid glTF export_format must fail before executor dispatch"
@@ -372,26 +375,36 @@ fn legacy_exporters_validate_every_string_enum_before_dispatch() {
 
 #[test]
 fn legacy_exporter_builders_validate_enum_fields() {
-    assert!(AbcExporter::builder()
-        .quad_method("INVALID")
-        .build()
-        .is_err());
-    assert!(FbxExporter::builder()
-        .apply_scale_options("INVALID")
-        .build()
-        .is_err());
-    assert!(ObjExporter::builder()
-        .export_eval_mode("INVALID")
-        .build()
-        .is_err());
-    assert!(PlyExporter::builder()
-        .export_colors("INVALID")
-        .build()
-        .is_err());
-    assert!(StlExporter::builder()
-        .evaluation_mode("INVALID")
-        .build()
-        .is_err());
+    assert!(
+        AbcExporter::builder()
+            .quad_method("INVALID")
+            .build()
+            .is_err()
+    );
+    assert!(
+        FbxExporter::builder()
+            .apply_scale_options("INVALID")
+            .build()
+            .is_err()
+    );
+    assert!(
+        ObjExporter::builder()
+            .export_eval_mode("INVALID")
+            .build()
+            .is_err()
+    );
+    assert!(
+        PlyExporter::builder()
+            .export_colors("INVALID")
+            .build()
+            .is_err()
+    );
+    assert!(
+        StlExporter::builder()
+            .evaluation_mode("INVALID")
+            .build()
+            .is_err()
+    );
 }
 
 #[test]
@@ -478,9 +491,11 @@ fn import_rejects_file_whose_extension_is_outside_the_importer_family() {
     // Blender operator is ever invoked.
     let wrong = dir.path().join("model.txt");
     std::fs::write(&wrong, b"x").unwrap();
-    assert!(ObjImporter::default()
-        .check_import_filepath(&wrong)
-        .is_err());
+    assert!(
+        ObjImporter::default()
+            .check_import_filepath(&wrong)
+            .is_err()
+    );
 
     // Existing file with a recognized extension -> accepted.
     let right = dir.path().join("model.obj");
@@ -494,9 +509,11 @@ fn import_rejects_file_whose_extension_is_outside_the_importer_family() {
     assert!(ObjImporter::default().check_import_filepath(&noext).is_ok());
 
     // Non-existent file -> still rejected (pre-existing behavior preserved).
-    assert!(ObjImporter::default()
-        .check_import_filepath(dir.path().join("nope.obj"))
-        .is_err());
+    assert!(
+        ObjImporter::default()
+            .check_import_filepath(dir.path().join("nope.obj"))
+            .is_err()
+    );
 }
 
 #[test]
@@ -936,12 +953,14 @@ fn ply_importer_valid_options_convert_to_raw_kwargs() {
                 .expect("global_scale must be a Python float"),
             2.5
         );
-        assert!(kwargs
-            .get_item("use_scene_unit")
-            .expect("use_scene_unit lookup must not fail")
-            .expect("use_scene_unit must be present")
-            .extract::<bool>()
-            .expect("use_scene_unit must be a Python bool"));
+        assert!(
+            kwargs
+                .get_item("use_scene_unit")
+                .expect("use_scene_unit lookup must not fail")
+                .expect("use_scene_unit must be present")
+                .extract::<bool>()
+                .expect("use_scene_unit must be a Python bool")
+        );
         assert_eq!(
             kwargs
                 .get_item("forward_axis")
@@ -960,12 +979,14 @@ fn ply_importer_valid_options_convert_to_raw_kwargs() {
                 .expect("up_axis must be a Python string"),
             "NEGATIVE_Y"
         );
-        assert!(kwargs
-            .get_item("merge_verts")
-            .expect("merge_verts lookup must not fail")
-            .expect("merge_verts must be present")
-            .extract::<bool>()
-            .expect("merge_verts must be a Python bool"));
+        assert!(
+            kwargs
+                .get_item("merge_verts")
+                .expect("merge_verts lookup must not fail")
+                .expect("merge_verts must be present")
+                .extract::<bool>()
+                .expect("merge_verts must be a Python bool")
+        );
         assert_eq!(
             kwargs
                 .get_item("import_colors")
@@ -975,12 +996,14 @@ fn ply_importer_valid_options_convert_to_raw_kwargs() {
                 .expect("import_colors must be a Python string"),
             "LINEAR"
         );
-        assert!(!kwargs
-            .get_item("import_attributes")
-            .expect("import_attributes lookup must not fail")
-            .expect("import_attributes must be present")
-            .extract::<bool>()
-            .expect("import_attributes must be a Python bool"));
+        assert!(
+            !kwargs
+                .get_item("import_attributes")
+                .expect("import_attributes lookup must not fail")
+                .expect("import_attributes must be present")
+                .extract::<bool>()
+                .expect("import_attributes must be a Python bool")
+        );
     });
 }
 
@@ -1129,9 +1152,11 @@ fn usd_subformat_extensions_all_validate() {
         );
     }
     // A genuinely foreign extension is still rejected.
-    assert!(UsdExporter::default()
-        .check_export_filepath("scene.obj")
-        .is_err());
+    assert!(
+        UsdExporter::default()
+            .check_export_filepath("scene.obj")
+            .is_err()
+    );
 }
 
 #[test]

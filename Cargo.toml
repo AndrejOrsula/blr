@@ -5,13 +5,13 @@ members = [
     # Generated raw bindings (pyo3_bindgen from the pinned RNA schema)
     "crates/blr_sys",
 ]
-resolver = "2"
+resolver = "3"
 
 [workspace.package]
 authors = ["Andrej Orsula <orsula.andrej@gmail.com>"]
 categories = ["graphics", "rendering"]
 description = "Rust interface for Blender"
-edition = "2021"
+edition = "2024"
 keywords = ["3D", "blend", "blender"]
 license = "MIT OR Apache-2.0"
 readme = "README.md"

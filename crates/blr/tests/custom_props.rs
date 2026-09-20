@@ -8,8 +8,8 @@
 
 #[cfg(test)]
 mod tests {
-    use blr::prelude::*;
     use blr::Object;
+    use blr::prelude::*;
     use pyo3::prelude::*;
 
     #[test]

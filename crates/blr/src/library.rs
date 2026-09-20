@@ -684,7 +684,7 @@ impl BlendProject {
 
 #[cfg(test)]
 mod tests {
-    use super::{finish_library_context, LibraryDataSnapshot};
+    use super::{LibraryDataSnapshot, finish_library_context};
     use crate::{error::BlError, result::Result};
     use pyo3::{
         intern,
@@ -709,10 +709,13 @@ mod tests {
     impl Drop for FakeBpyGuard<'_> {
         fn drop(&mut self) {
             let py = self.modules.py();
-            if let Some(previous) = self.previous.take() {
-                let _ = self.modules.set_item(intern!(py, "bpy"), previous.bind(py));
-            } else {
-                let _ = self.modules.del_item(intern!(py, "bpy"));
+            match self.previous.take() {
+                Some(previous) => {
+                    let _ = self.modules.set_item(intern!(py, "bpy"), previous.bind(py));
+                }
+                _ => {
+                    let _ = self.modules.del_item(intern!(py, "bpy"));
+                }
             }
         }
     }
@@ -842,20 +845,19 @@ data = FakeData()\n",
     #[test]
     fn requested_name_validation_accepts_empty_and_all_present_inputs() {
         let available = vec!["Cube".to_owned(), "Sphere".to_owned()];
-        assert!(super::validate_requested_names(
-            "objects",
-            &[],
-            &available,
-            Path::new("scene.blend"),
-        )
-        .is_ok());
-        assert!(super::validate_requested_names(
-            "objects",
-            &["Cube", "Sphere", "Cube"],
-            &available,
-            Path::new("scene.blend"),
-        )
-        .is_ok());
+        assert!(
+            super::validate_requested_names("objects", &[], &available, Path::new("scene.blend"),)
+                .is_ok()
+        );
+        assert!(
+            super::validate_requested_names(
+                "objects",
+                &["Cube", "Sphere", "Cube"],
+                &available,
+                Path::new("scene.blend"),
+            )
+            .is_ok()
+        );
     }
 
     #[test]
@@ -1011,12 +1013,16 @@ data = FakeData()\n",
                     .extract::<String>()?,
                 "LookupError"
             );
-            assert!(context
-                .getattr(intern!(py, "seen_value"))?
-                .is(expected.value(py)));
-            assert!(context
-                .getattr(intern!(py, "seen_traceback"))?
-                .is(&expected_traceback));
+            assert!(
+                context
+                    .getattr(intern!(py, "seen_value"))?
+                    .is(expected.value(py))
+            );
+            assert!(
+                context
+                    .getattr(intern!(py, "seen_traceback"))?
+                    .is(&expected_traceback)
+            );
             assert_closed_once(py, &context)?;
             Ok(())
         })

@@ -6,8 +6,8 @@
 //! [`crate::types::objects::ObjectExt::insert_keyframe`] method with `rotation_quaternion` or
 //! `rotation_axis_angle` explicitly.
 
-use blr_sys::bpy::types::Object;
 use blr_sys::PyObjectBase;
+use blr_sys::bpy::types::Object;
 use pyo3::{intern, prelude::*, types::PyDict};
 
 use crate::{result::Result, runtime::SessionAccess};

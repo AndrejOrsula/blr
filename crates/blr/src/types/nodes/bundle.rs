@@ -34,8 +34,8 @@
 //!     .unwrap();
 //! ```
 use super::items::{
-    items_clear, items_collection, items_move, items_new, items_remove, items_remove_at, ItemKind,
-    NodeItemCollection, NodeItemKey, SocketItemType,
+    ItemKind, NodeItemCollection, NodeItemKey, SocketItemType, items_clear, items_collection,
+    items_move, items_new, items_remove, items_remove_at,
 };
 use crate::{result::Result, runtime::SessionAccess};
 use blr_sys::bpy::types::{NodeCombineBundleMethods, NodeSeparateBundleMethods};

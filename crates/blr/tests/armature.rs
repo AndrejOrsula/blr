@@ -79,10 +79,12 @@ mod tests {
                 .expect("create bones");
 
             assert_eq!(armature.bones(access).expect("bones").len(), 2);
-            assert!(armature
-                .bone(access, "root")
-                .expect("root lookup")
-                .is_some());
+            assert!(
+                armature
+                    .bone(access, "root")
+                    .expect("root lookup")
+                    .is_some()
+            );
 
             let child = armature
                 .bone(access, "child")
@@ -104,16 +106,19 @@ mod tests {
                 .bone(access, "root")
                 .expect("root lookup")
                 .expect("root exists");
-            assert!(armature
-                .bone_parent(access, &root)
-                .expect("root parent")
-                .is_none());
+            assert!(
+                armature
+                    .bone_parent(access, &root)
+                    .expect("root parent")
+                    .is_none()
+            );
             // The generated nullable-pointer getter itself: an unparented ROOT bone reads back
             // as Ok(None) (previously an extraction Err on Python None).
-            assert!(root
-                .parent(py)
-                .expect("root parent (generated getter)")
-                .is_none());
+            assert!(
+                root.parent(py)
+                    .expect("root parent (generated getter)")
+                    .is_none()
+            );
 
             let head = child.head_local(py).expect("head_local");
             for (got, want) in head.iter().zip([0.0, 1.0, 0.0].iter()) {
@@ -123,10 +128,12 @@ mod tests {
                 );
             }
 
-            assert!(armature
-                .bone(access, "Nope")
-                .expect("missing lookup")
-                .is_none());
+            assert!(
+                armature
+                    .bone(access, "Nope")
+                    .expect("missing lookup")
+                    .is_none()
+            );
 
             // A zero-length bone (head == tail) -> ValueError BEFORE entering edit mode.
             let zero = armature.add_bones(

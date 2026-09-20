@@ -51,12 +51,16 @@ mod tests {
             assert_eq!(image.size(py).expect("size after resize"), [8, 8]);
 
             // Lookup hit/miss.
-            assert!(Image::try_from_name(access, "Tex")
-                .expect("lookup")
-                .is_some());
-            assert!(Image::try_from_name(access, "Nope")
-                .expect("lookup missing")
-                .is_none());
+            assert!(
+                Image::try_from_name(access, "Tex")
+                    .expect("lookup")
+                    .is_some()
+            );
+            assert!(
+                Image::try_from_name(access, "Nope")
+                    .expect("lookup missing")
+                    .is_none()
+            );
         });
     }
 }

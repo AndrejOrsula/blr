@@ -33,8 +33,8 @@
 //!     })
 //!     .unwrap();
 //! ```
-use blr_sys::bpy::types::VertexGroup;
 use blr_sys::PyObjectBase;
+use blr_sys::bpy::types::VertexGroup;
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::{intern, prelude::*};
 

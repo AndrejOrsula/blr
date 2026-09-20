@@ -46,10 +46,11 @@ mod tests {
 
             // Lookup hit/miss.
             assert!(cube.shape_key(access, "Morph").expect("lookup").is_some());
-            assert!(cube
-                .shape_key(access, "Nope")
-                .expect("lookup missing")
-                .is_none());
+            assert!(
+                cube.shape_key(access, "Nope")
+                    .expect("lookup missing")
+                    .is_none()
+            );
 
             // Length mismatch -> ValueError.
             let bad = morph.set_positions(access, &[[0.0f32; 3]; 3]);
@@ -57,10 +58,11 @@ mod tests {
 
             // Remove one, then clear all.
             cube.remove_shape_key(access, &morph).expect("remove");
-            assert!(cube
-                .shape_key(access, "Morph")
-                .expect("lookup after remove")
-                .is_none());
+            assert!(
+                cube.shape_key(access, "Morph")
+                    .expect("lookup after remove")
+                    .is_none()
+            );
             cube.add_shape_key(access, "A", false).expect("add A");
             cube.add_shape_key(access, "B", false).expect("add B");
             cube.clear_shape_keys(access).expect("clear");

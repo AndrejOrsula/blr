@@ -130,7 +130,7 @@ mod tests {
             let last = cube.keyframe_transform(access, Some(24))?;
             assert!(last.all_inserted(), "keyframe outcome: {last:?}");
             scene.set_frame(access, 12)?; // evaluate a mid-range frame
-                                          // Generated SceneMethods getter (via prelude) reflects the frame change.
+            // Generated SceneMethods getter (via prelude) reflects the frame change.
             assert_eq!(
                 scene.frame_current(py)?,
                 12,
@@ -190,7 +190,7 @@ mod tests {
                         return Err(BlError::PrimaryAndCleanup {
                             primary: Box::new(primary),
                             cleanup: Box::new(cleanup),
-                        })
+                        });
                     }
                     (Ok(()), Err(cleanup)) => return Err(cleanup),
                 }

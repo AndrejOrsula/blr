@@ -3,8 +3,8 @@
 //! `RigidBodyObjectMethods` / `RigidBodyConstraintMethods`; this adds the enable/read/
 //! remove flow plus specs bundling the common settings.
 use blr_sys::bpy::types::{
-    Object, RigidBodyConstraint, RigidBodyConstraintMethods, RigidBodyConstraint_type,
-    RigidBodyObject, RigidBodyObjectMethods, RigidBodyObject_collision_shape, RigidBodyObject_type,
+    Object, RigidBodyConstraint, RigidBodyConstraint_type, RigidBodyConstraintMethods,
+    RigidBodyObject, RigidBodyObject_collision_shape, RigidBodyObject_type, RigidBodyObjectMethods,
 };
 use blr_sys::{PyObjectBase, PyTypeMarker};
 use pyo3::{
@@ -521,17 +521,17 @@ fn remove_rigidbody_role(
 ) -> Result<()> {
     let py = access.raw_python();
     let before = object_role_pointer(object, py, role)?;
-    if let Some(expected) = expected {
-        if before != Some(expected) {
-            // A rollback is idempotent only when the exact value is already gone. Never remove a
-            // different role value that could have been installed by another owner.
-            if before.is_none() {
-                return Ok(());
-            }
-            return Err(BlError::ValueError(format!(
-                "refusing to remove a different {role} during rollback: expected {expected}, got {before:?}"
-            )));
+    if let Some(expected) = expected
+        && before != Some(expected)
+    {
+        // A rollback is idempotent only when the exact value is already gone. Never remove a
+        // different role value that could have been installed by another owner.
+        if before.is_none() {
+            return Ok(());
         }
+        return Err(BlError::ValueError(format!(
+            "refusing to remove a different {role} during rollback: expected {expected}, got {before:?}"
+        )));
     }
 
     let operator_result = rigidbody_operator(object, access, operator, operation);

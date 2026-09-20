@@ -4,7 +4,7 @@
 #[cfg(test)]
 mod tests {
     use blr::prelude::*;
-    use blr::{nalgebra::UnitQuaternion, Object};
+    use blr::{Object, nalgebra::UnitQuaternion};
     use pyo3::prelude::*;
 
     #[test]
@@ -30,10 +30,12 @@ mod tests {
 
             // Lookup + list.
             assert_eq!(armature.pose_bones(access).expect("pose bones").len(), 1);
-            assert!(armature
-                .pose_bone(access, "Nope")
-                .expect("missing")
-                .is_none());
+            assert!(
+                armature
+                    .pose_bone(access, "Nope")
+                    .expect("missing")
+                    .is_none()
+            );
             let root = armature
                 .pose_bone(access, "root")
                 .expect("root lookup")

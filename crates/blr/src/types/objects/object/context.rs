@@ -3,10 +3,10 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 
-use blr_sys::bpy::types::{
-    IDMethods, Object, ObjectMethods, Object_mode, ViewLayer, ViewLayerMethods,
-};
 use blr_sys::PyObjectBase;
+use blr_sys::bpy::types::{
+    IDMethods, Object, Object_mode, ObjectMethods, ViewLayer, ViewLayerMethods,
+};
 use pyo3::{intern, prelude::*, types::PyDict};
 
 use crate::runtime::SessionAccess;
@@ -44,8 +44,8 @@ fn mode_context_snapshots() -> &'static Mutex<HashMap<ObjectToken, ObjectContext
     MODE_CONTEXT_SNAPSHOTS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn lock_mode_context_snapshots(
-) -> std::sync::MutexGuard<'static, HashMap<ObjectToken, ObjectContextSnapshot>> {
+fn lock_mode_context_snapshots()
+-> std::sync::MutexGuard<'static, HashMap<ObjectToken, ObjectContextSnapshot>> {
     mode_context_snapshots()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -180,7 +180,7 @@ fn selected_tokens(py: Python<'_>, document_epoch: u64) -> Result<Vec<ObjectToke
 #[doc(hidden)]
 pub mod perf_probe {
     use super::{
-        isolate_receiver_selection, restore_object_context, Object, Result, SessionAccess,
+        Object, Result, SessionAccess, isolate_receiver_selection, restore_object_context,
     };
 
     /// Isolates `object` as the sole selected/active receiver and restores the previous context,
@@ -1284,17 +1284,21 @@ class FakeViewLayer:
             let selection_error = set_selected(py, &object, true, &view_layer)
                 .expect_err("a select_set failure after mutation must be visible");
             assert!(matches!(selection_error, BlError::PyError(_)));
-            assert!(object
-                .bind(py)
-                .getattr(intern!(py, "selected"))?
-                .extract::<bool>()?);
+            assert!(
+                object
+                    .bind(py)
+                    .getattr(intern!(py, "selected"))?
+                    .extract::<bool>()?
+            );
 
             object.bind(py).setattr(intern!(py, "fail_select"), false)?;
             set_selected(py, &object, false, &view_layer)?;
-            assert!(!object
-                .bind(py)
-                .getattr(intern!(py, "selected"))?
-                .extract::<bool>()?);
+            assert!(
+                !object
+                    .bind(py)
+                    .getattr(intern!(py, "selected"))?
+                    .extract::<bool>()?
+            );
 
             object
                 .bind(py)
@@ -1743,9 +1747,11 @@ sys.modules['bpy.types'] = fake_types
             )
             .expect_err("enter and exit faults must fail");
             assert!(matches!(error, BlError::PrimaryAndCleanup { .. }));
-            assert!(error
-                .to_string()
-                .contains("injected override enter failure"));
+            assert!(
+                error
+                    .to_string()
+                    .contains("injected override enter failure")
+            );
             assert!(error.to_string().contains("injected override exit failure"));
             assert_eq!(
                 context

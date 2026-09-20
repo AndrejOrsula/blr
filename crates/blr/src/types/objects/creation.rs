@@ -12,8 +12,8 @@ use crate::{
     },
 };
 use blr_sys::{
-    bpy::types::{Armature, BlendDataMethods, Collection, IDMethods, Object, ViewLayerMethods},
     PyObjectBase,
+    bpy::types::{Armature, BlendDataMethods, Collection, IDMethods, Object, ViewLayerMethods},
 };
 use std::collections::BTreeSet;
 

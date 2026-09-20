@@ -6,11 +6,11 @@ use pyo3::{intern, prelude::*, types::PyDict};
 use std::{
     cell::RefCell,
     marker::PhantomData,
-    panic::{catch_unwind, AssertUnwindSafe},
+    panic::{AssertUnwindSafe, catch_unwind},
     rc::Rc,
     sync::{
-        atomic::{AtomicU8, Ordering},
         Arc,
+        atomic::{AtomicU8, Ordering},
     },
     thread::{self, ThreadId},
 };
@@ -893,7 +893,7 @@ fn record_drop_cleanup(cleanup: Option<Result<()>>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{runtime::BlenderSession, BlError};
+    use crate::{BlError, runtime::BlenderSession};
     use pyo3::{
         exceptions::PyRuntimeError,
         prelude::{Bound, PyResult, Python},
@@ -903,8 +903,8 @@ mod tests {
         ffi::CString,
         process::Command,
         sync::{
-            atomic::{AtomicUsize, Ordering},
             Arc,
+            atomic::{AtomicUsize, Ordering},
         },
     };
 
@@ -1175,9 +1175,11 @@ sys.modules['bpy'] = fake_bpy
             let cleanup_events =
                 log.events_named("temporary context override cleanup failed during Drop");
             assert_eq!(cleanup_events.len(), 1);
-            assert!(cleanup_events[0]
-                .field("error")
-                .is_some_and(|error| error.contains("injected exit failure")));
+            assert!(
+                cleanup_events[0]
+                    .field("error")
+                    .is_some_and(|error| error.contains("injected exit failure"))
+            );
             Ok(())
         })
         .expect("deferred-drop failure child must complete");

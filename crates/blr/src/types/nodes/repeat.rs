@@ -43,8 +43,8 @@
 //!     .unwrap();
 //! ```
 use super::items::{
-    items_clear, items_collection, items_move, items_new, items_remove, items_remove_at, ItemKind,
-    NodeItemCollection, NodeItemKey, SocketItemType,
+    ItemKind, NodeItemCollection, NodeItemKey, SocketItemType, items_clear, items_collection,
+    items_move, items_new, items_remove, items_remove_at,
 };
 use super::tree::NodeTreeExt;
 use crate::utils::transaction;
@@ -111,7 +111,7 @@ pub trait GeometryNodeRepeatInputExt {
     /// generated [`paired_output`](GeometryNodeRepeatInputMethods::paired_output) returns the bare
     /// `Option<Node>`). Errors with [`BlError::ValueError`] if the node is unpaired.
     fn paired_output_node(&self, access: SessionAccess<'_, '_>)
-        -> Result<GeometryNodeRepeatOutput>;
+    -> Result<GeometryNodeRepeatOutput>;
 }
 
 impl<T: GeometryNodeRepeatInputMethods> GeometryNodeRepeatInputExt for T {

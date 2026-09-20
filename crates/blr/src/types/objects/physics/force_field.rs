@@ -3,8 +3,8 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::{Mutex, OnceLock};
 
 use blr_sys::bpy::types::{
-    FieldSettings, FieldSettingsMethods, FieldSettings_shape, FieldSettings_type, IDMethods,
-    Modifier, ModifierMethods, Modifier_type, Object, ObjectMethods, Object_empty_display_type,
+    FieldSettings, FieldSettings_shape, FieldSettings_type, FieldSettingsMethods, IDMethods,
+    Modifier, Modifier_type, ModifierMethods, Object, Object_empty_display_type, ObjectMethods,
     Texture,
 };
 use blr_sys::{PyObjectBase, PyTypeMarker};
@@ -123,8 +123,8 @@ fn surface_modifier_owners() -> &'static Mutex<HashMap<SurfaceModifierOwnerKey, 
     SURFACE_MODIFIER_OWNERS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn lock_surface_modifier_owners(
-) -> std::sync::MutexGuard<'static, HashMap<SurfaceModifierOwnerKey, usize>> {
+fn lock_surface_modifier_owners()
+-> std::sync::MutexGuard<'static, HashMap<SurfaceModifierOwnerKey, usize>> {
     surface_modifier_owners()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())

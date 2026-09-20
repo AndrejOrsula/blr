@@ -56,13 +56,13 @@ pub(crate) fn filepath_arg(path: &Path) -> crate::result::Result<&str> {
 #[cfg(blr_perf_probe)]
 #[doc(hidden)]
 pub mod perf_probe {
-    use super::{ops_call, OperatorOutcome, OperatorOutcomePolicy, Result};
+    use super::{OperatorOutcome, OperatorOutcomePolicy, Result, ops_call};
     use crate::{
         domain::OperatorArguments,
         runtime::{OperatorExecutionError, OperatorResult, SessionAccess},
     };
     use pyo3::prelude::*;
-    use pyo3::{types::PyDict, Bound, Python};
+    use pyo3::{Bound, Python, types::PyDict};
 
     /// Only the dynamic lookup a call performs: `bpy` -> `ops` -> module -> operator.
     pub fn resolve_only<'session, 'py>(
@@ -301,12 +301,16 @@ fake_bpy.ops.test.malformed = lambda **kwargs: []\n",
         .expect("fake bpy status test must initialize Python");
 
         assert_eq!(finished, Ok(true));
-        assert!(cancelled
-            .expect_err("CANCELLED must be rejected")
-            .contains("CANCELLED"));
-        assert!(malformed
-            .expect_err("a non-set return must be rejected")
-            .contains("expected a Python set"));
+        assert!(
+            cancelled
+                .expect_err("CANCELLED must be rejected")
+                .contains("CANCELLED")
+        );
+        assert!(
+            malformed
+                .expect_err("a non-set return must be rejected")
+                .contains("expected a Python set")
+        );
     }
 
     #[test]
@@ -664,10 +668,12 @@ fake_bpy.ops.test.malformed = lambda **kwargs: []\n",
                 .cast::<pyo3::types::PyDict>()
                 .map_err(|error| BlError::TypeError(error.to_string()))?;
             assert_eq!(last_kwargs.len(), arguments.len());
-            assert!(last_kwargs
-                .get_item("boolean")?
-                .unwrap()
-                .extract::<bool>()?);
+            assert!(
+                last_kwargs
+                    .get_item("boolean")?
+                    .unwrap()
+                    .extract::<bool>()?
+            );
             assert_eq!(
                 last_kwargs.get_item("signed")?.unwrap().extract::<i64>()?,
                 -7

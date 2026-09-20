@@ -6,7 +6,7 @@
 #[cfg(test)]
 mod tests {
     use blr::prelude::*;
-    use blr::{bpy, BlError, BlResult};
+    use blr::{BlError, BlResult, bpy};
     use pyo3::{intern, prelude::*, types::PyDict};
     use std::ffi::CString;
     use std::path::Path;
@@ -137,15 +137,17 @@ fake_bpy.utils = Utils()
     #[test]
     #[ignore = "requires a live bpy runtime; run with --ignored inside the bpy container"]
     fn bpy_utils_load_scripts_loads_fixture_and_reloads_in_order() -> BlResult<()> {
-        let directory = tempdir()?;
-        let startup = directory.path().join("startup");
-        std::fs::create_dir(&startup)?;
-        let events = directory.path().join("load_scripts_events.log");
-        std::fs::write(&events, b"")?;
+        const CHILD: &str = "BLR_TEST_LOAD_SCRIPTS_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let directory = tempdir()?;
+            let startup = directory.path().join("startup");
+            std::fs::create_dir(&startup)?;
+            let events = directory.path().join("load_scripts_events.log");
+            std::fs::write(&events, b"")?;
 
-        std::fs::write(
-            startup.join("blr_load_scripts_probe.py"),
-            br#"import os
+            std::fs::write(
+                startup.join("blr_load_scripts_probe.py"),
+                br#"import os
 
 def _record(event):
     with open(os.environ["BLR_BPY_UTILS_LOAD_SCRIPTS_EVENTS"], "a", encoding="utf-8") as stream:
@@ -157,21 +159,39 @@ def register():
 def unregister():
     _record("unregister")
 "#,
-        )?;
+            )?;
 
-        let original_script_paths = std::env::var_os("BLENDER_SYSTEM_SCRIPTS");
-        let original_events_path = std::env::var_os("BLR_BPY_UTILS_LOAD_SCRIPTS_EVENTS");
-        std::env::set_var("BLENDER_SYSTEM_SCRIPTS", directory.path());
-        std::env::set_var("BLR_BPY_UTILS_LOAD_SCRIPTS_EVENTS", &events);
+            // Configure child-only environment before the test harness and native threads start.
+            let status = std::process::Command::new(std::env::current_exe()?)
+                .args([
+                    "--exact",
+                    "tests::bpy_utils_load_scripts_loads_fixture_and_reloads_in_order",
+                    "--ignored",
+                    "--nocapture",
+                ])
+                .env(CHILD, "1")
+                .env("BLENDER_SYSTEM_SCRIPTS", directory.path())
+                .env("BLR_BPY_UTILS_LOAD_SCRIPTS_EVENTS", &events)
+                .status()?;
+            assert!(status.success(), "load-scripts child failed: {status}");
+            return Ok(());
+        }
+        let directory = std::path::PathBuf::from(
+            std::env::var_os("BLENDER_SYSTEM_SCRIPTS").expect("child script directory"),
+        );
+        let events = std::path::PathBuf::from(
+            std::env::var_os("BLR_BPY_UTILS_LOAD_SCRIPTS_EVENTS").expect("child events path"),
+        );
 
         Python::initialize();
-        let result = Python::attach(|py| -> BlResult<()> {
+
+        Python::attach(|py| -> BlResult<()> {
             let session = BlenderSession::from_attached(py)?;
             let _blend = BlendProject::empty(&session)?;
             assert!(
                 bpy::utils::script_paths(py)?
                     .iter()
-                    .any(|path| path == directory.path()),
+                    .any(|path| path == &directory),
                 "BLENDER_SYSTEM_SCRIPTS fixture must be visible to bpy.utils"
             );
             bpy::utils::refresh_script_paths(py)?;
@@ -196,17 +216,7 @@ def unregister():
             bpy::utils::load_scripts(py, true, false)?;
             assert_eq!(read_events()?, ["register", "unregister", "register"]);
             Ok(())
-        });
-
-        match original_script_paths {
-            Some(path) => std::env::set_var("BLENDER_SYSTEM_SCRIPTS", path),
-            None => std::env::remove_var("BLENDER_SYSTEM_SCRIPTS"),
-        }
-        match original_events_path {
-            Some(path) => std::env::set_var("BLR_BPY_UTILS_LOAD_SCRIPTS_EVENTS", path),
-            None => std::env::remove_var("BLR_BPY_UTILS_LOAD_SCRIPTS_EVENTS"),
-        }
-        result
+        })
     }
 
     #[test]
@@ -448,12 +458,16 @@ def unregister():
                 .getattr(intern!(py, "events"))?
                 .extract::<Vec<String>>()?;
             assert_eq!(events, ["first.register", "second.register"]);
-            assert!(modules
-                .get_item("blr_live_submodule_probe.first")?
-                .is_some());
-            assert!(modules
-                .get_item("blr_live_submodule_probe.second")?
-                .is_some());
+            assert!(
+                modules
+                    .get_item("blr_live_submodule_probe.first")?
+                    .is_some()
+            );
+            assert!(
+                modules
+                    .get_item("blr_live_submodule_probe.second")?
+                    .is_some()
+            );
 
             unregister.call0()?;
 
@@ -471,12 +485,16 @@ def unregister():
             );
             assert!(package_module.getattr(intern!(py, "first")).is_err());
             assert!(package_module.getattr(intern!(py, "second")).is_err());
-            assert!(modules
-                .get_item("blr_live_submodule_probe.first")?
-                .is_none());
-            assert!(modules
-                .get_item("blr_live_submodule_probe.second")?
-                .is_none());
+            assert!(
+                modules
+                    .get_item("blr_live_submodule_probe.first")?
+                    .is_none()
+            );
+            assert!(
+                modules
+                    .get_item("blr_live_submodule_probe.second")?
+                    .is_none()
+            );
             Ok(())
         })
     }

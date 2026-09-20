@@ -7,12 +7,12 @@
 //! the prelude'd `NodeTreeInterfaceSocketMethods`.
 //! A dispatched socket creation or attribute configuration invalidates outstanding
 //! evaluated-mesh reservations; validation failures before dispatch preserve them.
+use blr_sys::PyObjectBase;
+use blr_sys::PyTypeMarker;
 use blr_sys::bpy::types::{
     NodeTreeInterface, NodeTreeInterfaceMethods, NodeTreeInterfaceSocket,
     NodeTreeInterfaceSocketMethods,
 };
-use blr_sys::PyObjectBase;
-use blr_sys::PyTypeMarker;
 
 // Re-exported (publicly) so callers can name the interface-socket config enums without reaching
 // into `blr_sys`, matching the crate's other config-enum re-exports (`Modifier_type`, etc.).
@@ -536,27 +536,18 @@ mod tests {
 
     #[test]
     fn socket_postcondition_accepts_only_requested_direction_and_family() {
-        assert!(validate_socket_postcondition(
-            "INPUT",
-            "NodeSocketFloat",
-            "INPUT",
-            "NodeSocketFloat",
-        )
-        .is_ok());
-        assert!(validate_socket_postcondition(
-            "OUTPUT",
-            "NodeSocketFloat",
-            "INPUT",
-            "NodeSocketFloat",
-        )
-        .is_err());
-        assert!(validate_socket_postcondition(
-            "INPUT",
-            "NodeSocketInt",
-            "INPUT",
-            "NodeSocketFloat",
-        )
-        .is_err());
+        assert!(
+            validate_socket_postcondition("INPUT", "NodeSocketFloat", "INPUT", "NodeSocketFloat",)
+                .is_ok()
+        );
+        assert!(
+            validate_socket_postcondition("OUTPUT", "NodeSocketFloat", "INPUT", "NodeSocketFloat",)
+                .is_err()
+        );
+        assert!(
+            validate_socket_postcondition("INPUT", "NodeSocketInt", "INPUT", "NodeSocketFloat",)
+                .is_err()
+        );
     }
 
     #[test]
@@ -573,16 +564,20 @@ mod tests {
 
     #[test]
     fn attribute_readback_rejects_forward_and_inverse_mismatches() {
-        assert!(validate_attribute_domain_readback(
-            NodeTreeInterfaceSocket_attribute_domain::Face,
-            NodeTreeInterfaceSocket_attribute_domain::Face,
-        )
-        .is_ok());
-        assert!(validate_attribute_domain_readback(
-            NodeTreeInterfaceSocket_attribute_domain::Face,
-            NodeTreeInterfaceSocket_attribute_domain::Point,
-        )
-        .is_err());
+        assert!(
+            validate_attribute_domain_readback(
+                NodeTreeInterfaceSocket_attribute_domain::Face,
+                NodeTreeInterfaceSocket_attribute_domain::Face,
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_attribute_domain_readback(
+                NodeTreeInterfaceSocket_attribute_domain::Face,
+                NodeTreeInterfaceSocket_attribute_domain::Point,
+            )
+            .is_err()
+        );
         assert!(validate_default_attribute_name_readback("density", "density").is_ok());
         assert!(validate_default_attribute_name_readback("density", "other").is_err());
     }

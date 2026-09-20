@@ -13,7 +13,7 @@ use crate::{
     utils::{pyx::rna_pointer, transaction},
 };
 use blr_sys::bpy::types::{
-    BlendDataMethods, IDMethods, Mesh, Object, ObjectMethods, Object_mode, Object_type,
+    BlendDataMethods, IDMethods, Mesh, Object, Object_mode, Object_type, ObjectMethods,
     ViewLayerMethods,
 };
 use blr_sys::{PyObjectBase, PyTypeMarker};
@@ -384,8 +384,8 @@ impl MeshExt for Mesh {
 #[cfg(test)]
 mod tests {
     use super::{
-        populate_mesh_from_data, populate_mesh_from_data_with_preflight, validate_mesh_input,
-        MeshReceiverFacts,
+        MeshReceiverFacts, populate_mesh_from_data, populate_mesh_from_data_with_preflight,
+        validate_mesh_input,
     };
     use crate::error::BlError;
     use pyo3::{intern, prelude::*};
@@ -488,8 +488,8 @@ mod tests {
     }
 
     #[test]
-    fn mesh_population_preserves_partial_errors_and_validation_keywords(
-    ) -> crate::result::Result<()> {
+    fn mesh_population_preserves_partial_errors_and_validation_keywords()
+    -> crate::result::Result<()> {
         Python::initialize();
         Python::attach(|py| -> crate::result::Result<()> {
             let module = PyModule::from_code(
@@ -598,9 +598,11 @@ mod tests {
             );
             let kwargs = validate_mesh.getattr(intern!(py, "validate_kwargs"))?;
             assert!(!kwargs.get_item(intern!(py, "verbose"))?.extract::<bool>()?);
-            assert!(kwargs
-                .get_item(intern!(py, "clean_customdata"))?
-                .extract::<bool>()?);
+            assert!(
+                kwargs
+                    .get_item(intern!(py, "clean_customdata"))?
+                    .extract::<bool>()?
+            );
 
             let repair_mesh = mesh_type.call1(("repair",))?;
             let error = populate_mesh_from_data(

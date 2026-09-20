@@ -148,13 +148,15 @@ fn force_field_surface_modifier_round_trip_owns_exact_modifier() {
                 &ForceFieldSpec::default().shape(FieldSettings_shape::Point),
             )
             .unwrap();
-        assert!(!object
-            .modifiers(py)
-            .unwrap()
-            .iter(py)
-            .unwrap()
-            .into_iter()
-            .any(|modifier| matches!(modifier.r#type(py), Ok(Modifier_type::Surface))));
+        assert!(
+            !object
+                .modifiers(py)
+                .unwrap()
+                .iter(py)
+                .unwrap()
+                .into_iter()
+                .any(|modifier| matches!(modifier.r#type(py), Ok(Modifier_type::Surface)))
+        );
 
         object
             .set_force_field(
@@ -180,13 +182,15 @@ fn force_field_surface_modifier_round_trip_owns_exact_modifier() {
         assert_ne!(pointer_after, 0);
 
         object.clear_force_field(access).unwrap();
-        assert!(!object
-            .modifiers(py)
-            .unwrap()
-            .iter(py)
-            .unwrap()
-            .into_iter()
-            .any(|modifier| matches!(modifier.r#type(py), Ok(Modifier_type::Surface))));
+        assert!(
+            !object
+                .modifiers(py)
+                .unwrap()
+                .iter(py)
+                .unwrap()
+                .into_iter()
+                .any(|modifier| matches!(modifier.r#type(py), Ok(Modifier_type::Surface)))
+        );
         assert!(object.force_field(access).unwrap().is_none());
     });
 }
@@ -392,9 +396,11 @@ fn force_field_rejects_surface_removal_and_preserves_pointer() {
         let error = object
             .set_force_field(access, &ForceFieldSpec::default())
             .expect_err("a transition that can remove a pre-existing Surface must be rejected");
-        assert!(error
-            .to_string()
-            .contains("foreign or ambiguous Surface modifier"));
+        assert!(
+            error
+                .to_string()
+                .contains("foreign or ambiguous Surface modifier")
+        );
         assert!(object.field(py).unwrap().is_none());
         let surface_after = object
             .modifiers(py)

@@ -1573,7 +1573,8 @@ if not isinstance(document["schema"], dict):
         );
         let head = String::from_utf8_lossy(&head.stdout).trim().to_owned();
         assert_eq!(
-            head, self.generator_revision,
+            head,
+            self.generator_revision,
             "generator checkout {} is at revision {}, but generated/provenance.json pins {}; refusing to run an unpinned generator (this check never mutates the checkout)\n{fix}",
             git_root.display(),
             head,

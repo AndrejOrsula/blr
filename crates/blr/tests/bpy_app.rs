@@ -1,7 +1,7 @@
 //! Host and Blender runtime coverage for `bpy.app` helpers.
 
 use blr::prelude::*;
-use blr::{bpy, BlError, BlResult};
+use blr::{BlError, BlResult, bpy};
 use pyo3::{intern, prelude::*, types::PyDict};
 use std::ffi::CString;
 use std::sync::{Mutex, MutexGuard};
@@ -98,27 +98,40 @@ fn live_binary_path_assignment_and_autodetection_round_trip() -> BlResult<()> {
     use std::os::unix::fs::PermissionsExt;
     use tempfile::tempdir;
 
-    Python::initialize();
-    Python::attach(|py| -> BlResult<()> {
-        let session = BlenderSession::from_attached(py)?;
-        let _blend = BlendProject::empty(&session)?;
-        let original_binary_path = bpy::app::binary_path(py)?;
-        let original_path = std::env::var_os("PATH");
+    const CHILD: &str = "BLR_TEST_BINARY_PATH_CHILD";
+    if std::env::var_os(CHILD).is_none() {
         let temp = tempdir()?;
         let fake_binary = temp.path().join("blender");
         std::fs::write(&fake_binary, b"#!/bin/sh\n")?;
         let mut permissions = std::fs::metadata(&fake_binary)?.permissions();
         permissions.set_mode(0o755);
         std::fs::set_permissions(&fake_binary, permissions)?;
-
         let mut search_path = vec![temp.path().to_path_buf()];
-        if let Some(path) = &original_path {
-            search_path.extend(std::env::split_paths(path));
+        if let Some(path) = std::env::var_os("PATH") {
+            search_path.extend(std::env::split_paths(&path));
         }
         let new_path = std::env::join_paths(search_path)
             .map_err(|error| BlError::ValueError(format!("unable to construct PATH: {error}")))?;
-        std::env::set_var("PATH", &new_path);
-
+        // The child starts with PATH configured before either Python or Blender starts threads.
+        let status = std::process::Command::new(std::env::current_exe()?)
+            .args([
+                "--exact",
+                "live_binary_path_assignment_and_autodetection_round_trip",
+                "--ignored",
+                "--nocapture",
+            ])
+            .env(CHILD, &fake_binary)
+            .env("PATH", new_path)
+            .status()?;
+        assert!(status.success(), "binary-path child failed: {status}");
+        return Ok(());
+    }
+    let fake_binary = std::path::PathBuf::from(std::env::var_os(CHILD).expect("child binary path"));
+    Python::initialize();
+    Python::attach(|py| -> BlResult<()> {
+        let session = BlenderSession::from_attached(py)?;
+        let _blend = BlendProject::empty(&session)?;
+        let original_binary_path = bpy::app::binary_path(py)?;
         let result = (|| -> BlResult<()> {
             let direct = std::path::Path::new("/tmp/blr-live-binary-path");
             bpy::app::set_binary_path(py, direct)?;
@@ -130,10 +143,6 @@ fn live_binary_path_assignment_and_autodetection_round_trip() -> BlResult<()> {
             Ok(())
         })();
 
-        match original_path {
-            Some(path) => std::env::set_var("PATH", path),
-            None => std::env::remove_var("PATH"),
-        }
         bpy::app::set_binary_path(py, &original_binary_path)?;
         result
     })

@@ -107,7 +107,7 @@ pub mod prelude {
     pub use crate::types::{
         Armature, Attribute, Attribute_data_type, Attribute_domain, BezierPoint, Bone, BoneSpec,
         CameraExt, ClothCollisionSettings, ClothModifier, ClothSettings, ClothSpec, CollectionExt,
-        CollisionSettings, CollisionSpec, ConstraintExt, Constraint_type, CurveExt, Depsgraph,
+        CollisionSettings, CollisionSpec, Constraint_type, ConstraintExt, CurveExt, Depsgraph,
         EditBone, EvaluatedMesh, FieldSettings, FieldSettings_shape, FieldSettings_type,
         FluidDomainSettings, FluidDomainSettings_cache_type, FluidDomainSettings_domain_type,
         FluidDomainSpec, FluidEffectorSettings, FluidEffectorSettings_effector_type,
@@ -116,23 +116,22 @@ pub mod prelude {
         ForceFieldSpec, GeometryNodeClosureToListExt, GeometryNodeRepeatInputExt,
         GeometryNodeRepeatOutputExt, GeometryNodeSimulationInputExt,
         GeometryNodeSimulationOutputExt, IdExt, Image, ImageExt, ImageFormatSettings_file_format,
-        Key, LightExt, Light_type, MaterialExt, MeshAttributeExt, MeshExt, MeshGeometryExt,
-        MeshPrimitivesExt, ModifierExt, Modifier_type, NodeClosureInputExt, NodeClosureOutputExt,
+        Key, Light_type, LightExt, MaterialExt, MeshAttributeExt, MeshExt, MeshGeometryExt,
+        MeshPrimitivesExt, Modifier_type, ModifierExt, NodeClosureInputExt, NodeClosureOutputExt,
         NodeCombineBundleExt, NodeEvaluateClosureExt, NodeExt, NodeItemCollection, NodeItemKey,
         NodeSeparateBundleExt, NodeTreeClosureExt, NodeTreeExt, NodeTreeInterfaceExt,
-        NodeTreeInterfaceSocketExt, NodeTreeInterfaceSocket_attribute_domain,
-        NodeTreeInterfaceSocket_default_input, NodeTreeNewExt, NodeTreeRepeatExt,
-        NodeTreeSimulationExt, NodesModifierBake_bake_mode, NodesModifierBake_bake_target,
-        NodesModifierExt, NodesModifier_bake_target, Object, ObjectExt, ObjectPhysicsExt,
-        ObjectPrimitivesExt, Object_mode, ParticleSettings, ParticleSettings_emit_from,
-        ParticleSettings_physics_type, ParticleSettings_render_type, ParticleSettings_type,
-        ParticleSpec, ParticleSystem, Pose, PoseBone, PoseBoneExt, RigidBodyConstraint,
-        RigidBodyConstraintSpec, RigidBodyConstraint_type, RigidBodyObject,
-        RigidBodyObject_collision_shape, RigidBodyObject_mesh_source, RigidBodyObject_type,
-        RigidBodySpec, RigidBodyWorld, SceneExt, ShapeKey, ShapeKeyExt,
-        SimulationStateItem_attribute_domain, SocketItemType, SoftBodySettings, SoftBodySpec,
-        StructureType, TempOverride, TextCurveExt, VertexGroup, VertexGroupAssign, VertexGroupExt,
-        VertexGroups, ViewLayerExt, WorldExt,
+        NodeTreeInterfaceSocket_attribute_domain, NodeTreeInterfaceSocket_default_input,
+        NodeTreeInterfaceSocketExt, NodeTreeNewExt, NodeTreeRepeatExt, NodeTreeSimulationExt,
+        NodesModifier_bake_target, NodesModifierBake_bake_mode, NodesModifierBake_bake_target,
+        NodesModifierExt, Object, Object_mode, ObjectExt, ObjectPhysicsExt, ObjectPrimitivesExt,
+        ParticleSettings, ParticleSettings_emit_from, ParticleSettings_physics_type,
+        ParticleSettings_render_type, ParticleSettings_type, ParticleSpec, ParticleSystem, Pose,
+        PoseBone, PoseBoneExt, RigidBodyConstraint, RigidBodyConstraint_type,
+        RigidBodyConstraintSpec, RigidBodyObject, RigidBodyObject_collision_shape,
+        RigidBodyObject_mesh_source, RigidBodyObject_type, RigidBodySpec, RigidBodyWorld, SceneExt,
+        ShapeKey, ShapeKeyExt, SimulationStateItem_attribute_domain, SocketItemType,
+        SoftBodySettings, SoftBodySpec, StructureType, TempOverride, TextCurveExt, VertexGroup,
+        VertexGroupAssign, VertexGroupExt, VertexGroups, ViewLayerExt, WorldExt,
     };
     // Generated per-type method traits (the getters/setters) for the safe newtypes the ergonomics
     // above hand back. Dynamic node-item collections are deliberately omitted: their generated
@@ -143,6 +142,7 @@ pub mod prelude {
         thread_safety::{bpy_thread_id, is_current_thread_bpy_safe},
         version::{bpy_version, bpy_version_major, bpy_version_minor, bpy_version_patch},
     };
+    pub use blr_sys::PyTypeMarker;
     pub use blr_sys::bpy::types::{
         ActionConstraintMethods, AreaLightMethods, ArmatureConstraintMethods, ArrayModifierMethods,
         AttributeMethods, BevelModifierMethods, BlendDataMethods, BoneMethods,
@@ -179,7 +179,6 @@ pub mod prelude {
         TransformConstraintMethods, VertexGroupMethods, VertexGroupsMethods, ViewLayerMethods,
         WaveModifierMethods, WeldModifierMethods, WireframeModifierMethods, WorldMethods,
     };
-    pub use blr_sys::PyTypeMarker;
     pub use blr_sys::{PyCollection, PyObjectBase};
     pub use pyo3;
 }

@@ -15,7 +15,7 @@ use pyo3::{intern, prelude::*, types::PyDict};
 
 /// Builds a keyword dict from string-literal keys.
 macro_rules! kw {
-    ($py:ident { $($key:literal : $value:expr),* $(,)? }) => {{
+    ($py:ident { $($key:literal : $value:expr_2021),* $(,)? }) => {{
         let dict = PyDict::new($py);
         $( dict.set_item(intern!($py, $key), $value)?; )*
         dict
@@ -1164,14 +1164,16 @@ mod tests {
         let torus_radius_next = f64::from_bits(TORUS_RADIUS_MAX.to_bits() + 1);
 
         assert_eq!(OBJECT_ADD_SIZE_MAX, 999_999_995_904.0);
-        assert!(validate_size(
-            "primitive_cube_add",
-            OBJECT_ADD_SIZE_MAX,
-            [OBJECT_ADD_SIZE_MAX; 3],
-            [OBJECT_ADD_SIZE_MAX; 3],
-            [OBJECT_ADD_SIZE_MAX; 3]
-        )
-        .is_ok());
+        assert!(
+            validate_size(
+                "primitive_cube_add",
+                OBJECT_ADD_SIZE_MAX,
+                [OBJECT_ADD_SIZE_MAX; 3],
+                [OBJECT_ADD_SIZE_MAX; 3],
+                [OBJECT_ADD_SIZE_MAX; 3]
+            )
+            .is_ok()
+        );
         assert!(matches!(
             validate_size(
                 "primitive_cube_add",
@@ -1223,18 +1225,20 @@ mod tests {
             Err(BlError::ValueError(message)) if message.contains("scale")
         ));
 
-        assert!(validate_torus(
-            256,
-            256,
-            "MAJOR_MINOR",
-            10_000.0,
-            10_000.0,
-            10_000.0,
-            10_000.0,
-            [TORUS_TRANSFORM_MAX; 3],
-            [-TORUS_TRANSFORM_MAX; 3]
-        )
-        .is_ok());
+        assert!(
+            validate_torus(
+                256,
+                256,
+                "MAJOR_MINOR",
+                10_000.0,
+                10_000.0,
+                10_000.0,
+                10_000.0,
+                [TORUS_TRANSFORM_MAX; 3],
+                [-TORUS_TRANSFORM_MAX; 3]
+            )
+            .is_ok()
+        );
         assert!(matches!(
             validate_torus(
                 256,
@@ -1279,33 +1283,39 @@ mod tests {
         ));
 
         assert!(validate_circle(3, 0.0, "NOTHING", [0.0; 3], [0.0; 3], [0.0; 3]).is_ok());
-        assert!(validate_circle(
-            MESH_ADD_VERTS_MAX,
-            1.0,
-            "NOTHING",
-            [0.0; 3],
-            [0.0; 3],
-            [1.0; 3]
-        )
-        .is_ok());
-        assert!(validate_circle(
-            MESH_ADD_VERTS_MAX - 1,
-            1.0,
-            "NOTHING",
-            [0.0; 3],
-            [0.0; 3],
-            [1.0; 3]
-        )
-        .is_ok());
-        assert!(validate_uv_sphere(
-            UV_SPHERE_SEGMENTS_MAX,
-            UV_SPHERE_SEGMENTS_MAX,
-            1.0,
-            [0.0; 3],
-            [0.0; 3],
-            [1.0; 3]
-        )
-        .is_ok());
+        assert!(
+            validate_circle(
+                MESH_ADD_VERTS_MAX,
+                1.0,
+                "NOTHING",
+                [0.0; 3],
+                [0.0; 3],
+                [1.0; 3]
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_circle(
+                MESH_ADD_VERTS_MAX - 1,
+                1.0,
+                "NOTHING",
+                [0.0; 3],
+                [0.0; 3],
+                [1.0; 3]
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_uv_sphere(
+                UV_SPHERE_SEGMENTS_MAX,
+                UV_SPHERE_SEGMENTS_MAX,
+                1.0,
+                [0.0; 3],
+                [0.0; 3],
+                [1.0; 3]
+            )
+            .is_ok()
+        );
         assert!(matches!(
             validate_uv_sphere(
                 UV_SPHERE_SEGMENTS_MAX + 1,

@@ -5,7 +5,7 @@ mod provenance;
 
 use std::{
     env, fs,
-    panic::{catch_unwind, AssertUnwindSafe},
+    panic::{AssertUnwindSafe, catch_unwind},
     path::PathBuf,
     process::Command,
     time::{SystemTime, UNIX_EPOCH},
@@ -1036,19 +1036,24 @@ fn generator_rejects_nested_manifest_path() {
             operators_dropped: 0,
         },
     };
-    let old_manifest = env::var_os("PYO3_BINDGEN_MANIFEST_DIR");
-    let old_binary = env::var_os("PYO3_BINDGEN_BIN");
-    env::remove_var("PYO3_BINDGEN_BIN");
-    env::set_var("PYO3_BINDGEN_MANIFEST_DIR", root.join("Cargo.toml"));
+    // Configure the environment before spawning; Rust's test harness is multithreaded.
+    const CHILD: &str = "BLR_TEST_NESTED_MANIFEST_CHILD";
+    if env::var_os(CHILD).is_none() {
+        let status = Command::new(env::current_exe().expect("test executable"))
+            .args([
+                "--exact",
+                "generator_rejects_nested_manifest_path",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .env_remove("PYO3_BINDGEN_BIN")
+            .env("PYO3_BINDGEN_MANIFEST_DIR", root.join("Cargo.toml"))
+            .status()
+            .expect("spawn nested-manifest test");
+        assert!(status.success(), "nested-manifest child failed: {status}");
+        return;
+    }
     let result = catch_unwind(AssertUnwindSafe(|| provenance.generator_command()));
-    match old_manifest {
-        Some(value) => env::set_var("PYO3_BINDGEN_MANIFEST_DIR", value),
-        None => env::remove_var("PYO3_BINDGEN_MANIFEST_DIR"),
-    }
-    match old_binary {
-        Some(value) => env::set_var("PYO3_BINDGEN_BIN", value),
-        None => env::remove_var("PYO3_BINDGEN_BIN"),
-    }
     assert!(
         result.is_err(),
         "generator accepted a nested blr_sys Cargo.toml as its manifest"

@@ -2,13 +2,13 @@
 
 use std::collections::HashSet;
 
-use blr_sys::bpy::types::{Bone, Object, Object_mode, PoseBone};
 use blr_sys::PyObjectBase;
+use blr_sys::bpy::types::{Bone, Object, Object_mode, PoseBone};
 use pyo3::{intern, prelude::*};
 
 use crate::result::Result;
 use crate::runtime::SessionAccess;
-use crate::types::armature::{build_bones, validate_bone_plan, BoneSpec};
+use crate::types::armature::{BoneSpec, build_bones, validate_bone_plan};
 use crate::utils::pyx::{finish_with_cleanup, get_opt};
 
 use super::context;

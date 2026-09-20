@@ -1,5 +1,5 @@
 //! Signed XYZ axis direction for Blender operator arguments.
-use crate::{result::Result, BlError};
+use crate::{BlError, result::Result};
 use std::fmt;
 
 /// Signed axis direction used in IO operator arguments such as `forward_axis`/`up_axis`.

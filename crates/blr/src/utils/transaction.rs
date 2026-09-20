@@ -507,10 +507,12 @@ mod tests {
         assert_eq!(started.field("completed_steps"), Some("2"));
         assert_eq!(started.field("irreversible_steps"), Some("0"));
         assert_eq!(started.field("rollback_action_count"), Some("2"));
-        assert!(started
-            .field("primary_error")
-            .expect("primary_error field")
-            .contains("step pair failed"));
+        assert!(
+            started
+                .field("primary_error")
+                .expect("primary_error field")
+                .contains("step pair failed")
+        );
 
         let failures = log.events_named("rollback action failed");
         assert_eq!(failures.len(), 2, "one warning per failed rollback action");
@@ -530,10 +532,12 @@ mod tests {
                 Some(index.to_string().as_str()),
                 "rollback actions are indexed in execution (reverse registration) order"
             );
-            assert!(event
-                .field("cleanup_error")
-                .expect("cleanup_error field")
-                .contains(expected));
+            assert!(
+                event
+                    .field("cleanup_error")
+                    .expect("cleanup_error field")
+                    .contains(expected)
+            );
         }
 
         let completed = log.events_named("mutation rollback completed")[0];

@@ -42,8 +42,8 @@
 //!     .unwrap();
 //! ```
 use super::items::{
-    items_clear, items_collection, items_move, items_new, items_remove, items_remove_at, ItemKind,
-    NodeItemCollection, NodeItemKey, SocketItemType,
+    ItemKind, NodeItemCollection, NodeItemKey, SocketItemType, items_clear, items_collection,
+    items_move, items_new, items_remove, items_remove_at,
 };
 use super::tree::NodeTreeExt;
 use crate::utils::transaction;

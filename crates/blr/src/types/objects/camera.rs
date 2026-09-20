@@ -10,7 +10,7 @@ use crate::runtime::SessionAccess;
 // Re-exported (publicly) so callers can name the type / enum and reach the generated intrinsic
 // setters via `blr::types::*` without importing from `blr_sys`; the `pub use` of `CameraMethods`
 // also brings its setters into scope for the combos below.
-pub use blr_sys::bpy::types::{Camera, CameraMethods, Camera_type};
+pub use blr_sys::bpy::types::{Camera, Camera_type, CameraMethods};
 
 /// Ergonomic extension methods for the generated [`Camera`] data-block newtype.
 pub trait CameraExt: Sized {

@@ -8,8 +8,8 @@
 use crate::result::Result;
 use crate::runtime::SessionAccess;
 use crate::types::nodes::NodesModifier;
-use blr_sys::bpy::types::Modifier;
 use blr_sys::PyObjectBase;
+use blr_sys::bpy::types::Modifier;
 
 // Re-exported (publicly) so callers can name the subtype newtypes via `blr::types::*` without
 // importing from `blr_sys`. The subtype method traits (SubsurfModifierMethods, ...) are in the

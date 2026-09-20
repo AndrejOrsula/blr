@@ -1,9 +1,9 @@
 //! Modifier-stack mutation and evaluated-mesh ownership.
 
-use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 
 use blr_sys::bpy::types::{
-    Depsgraph, IDMethods, Mesh, Modifier, ModifierMethods, Modifier_type, NodesModifierMethods,
+    Depsgraph, IDMethods, Mesh, Modifier, Modifier_type, ModifierMethods, NodesModifierMethods,
     Object, ObjectMethods,
 };
 use blr_sys::{PyObjectBase, PyTypeMarker};

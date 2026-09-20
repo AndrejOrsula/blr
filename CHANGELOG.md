@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format is based on
 
 ### Changed
 
+- Both workspace crates use Rust edition 2024 and Cargo resolver 3. The minimum Rust
+  version remains 1.92, and the Blender target remains 5.2.0.
+
 Performance timings below are historical September 3 diagnostic measurements from a dirty
 worktree, not release benchmarks.
 

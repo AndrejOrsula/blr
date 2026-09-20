@@ -1,9 +1,9 @@
 //! Object-owned constraints, groups, shape keys, and material slots.
 
+use blr_sys::PyObjectBase;
 use blr_sys::bpy::types::{
     Constraint, Constraint_type, Material, Object, ObjectMethods, ShapeKey, VertexGroup,
 };
-use blr_sys::PyObjectBase;
 use pyo3::{intern, prelude::*, types::PyDict};
 
 use crate::{

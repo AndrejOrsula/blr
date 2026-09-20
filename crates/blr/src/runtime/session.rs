@@ -621,11 +621,18 @@ impl SessionRuntime {
             runtime.activate(py)?;
         } else if runtime.process.state() == SessionState::Invalidated {
             return Err(invalidated_runtime());
-        } else if let Err(error) = verify_handlers(py, runtime.process.handler_identities()) {
-            runtime.invalidate();
-            return Err(error);
-        } else if runtime.process.state() != SessionState::Active {
-            return Err(invalidated_runtime());
+        } else {
+            match verify_handlers(py, runtime.process.handler_identities()) {
+                Err(error) => {
+                    runtime.invalidate();
+                    return Err(error);
+                }
+                _ => {
+                    if runtime.process.state() != SessionState::Active {
+                        return Err(invalidated_runtime());
+                    }
+                }
+            }
         }
         Ok(runtime)
     }
