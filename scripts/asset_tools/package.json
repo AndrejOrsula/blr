@@ -1,0 +1,17 @@
+{
+  "name": "blr-asset-tools",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "test": "node --test validate.test.mjs"
+  },
+  "engines": {
+    "node": "24.21.0"
+  },
+  "devDependencies": {
+    "@google/model-viewer": "4.3.1",
+    "gltf-validator": "2.0.0-dev.3.10",
+    "playwright": "1.63.0"
+  }
+}

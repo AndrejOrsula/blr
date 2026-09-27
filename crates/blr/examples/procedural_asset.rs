@@ -1,0 +1,530 @@
+//! A complete procedural mesh, texture, save, GLB export and native CPU render workflow.
+
+use blr::{
+    Material, Mesh, Scene,
+    export::GltfExporter,
+    prelude::*,
+    pyo3::{
+        prelude::*,
+        types::{PyBytes, PyDict},
+    },
+    raw::blr_sys::bpy::types::{ShaderNodeTexImage, ShaderNodeTexImageMethods},
+};
+use std::{
+    collections::HashSet,
+    ffi::OsString,
+    fs::{self, OpenOptions},
+    io::Write,
+    path::{Path, PathBuf},
+    process::ExitCode,
+};
+
+pub(crate) const HELP: &str = "Usage: procedural_asset --output NEW_DIRECTORY [OPTIONS]\n\
+  --seed U32         Texture seed (default 7)\n\
+  --segments 3..64   Prism sides (default 8)\n\
+  --radius 0.25..4   Bottom radius in meters (default 1)\n\
+  --height 0.5..6    Height in meters (default 2)\n\
+  --resolution 64..1024  Square preview size (default 256)\n\
+  --help            Show help without starting Blender\n\
+The parent directory must exist. Existing directories are never overwritten.\n\
+Partial outputs remain on failure; only manifest.json certifies completion.";
+
+#[derive(Clone, Debug)]
+pub(crate) struct Options {
+    pub output: PathBuf,
+    pub seed: u32,
+    pub segments: u32,
+    pub radius: f64,
+    pub height: f64,
+    pub resolution: u32,
+}
+
+impl Options {
+    pub fn parse(args: impl IntoIterator<Item = OsString>) -> BlResult<Option<Self>> {
+        let mut args = args.into_iter().peekable();
+        if args.peek().is_some_and(|arg| arg == "--help") {
+            args.next();
+            if args.next().is_some() {
+                return Err(invalid("--help takes no additional arguments"));
+            }
+            return Ok(None);
+        }
+        let mut options = Self {
+            output: PathBuf::new(),
+            seed: 7,
+            segments: 8,
+            radius: 1.0,
+            height: 2.0,
+            resolution: 256,
+        };
+        let mut seen = HashSet::new();
+        while let Some(name) = args.next() {
+            let name = name
+                .to_str()
+                .ok_or_else(|| invalid("option names must be UTF-8"))?;
+            if !seen.insert(name.to_owned()) {
+                return Err(invalid(format!("duplicate option: {name}")));
+            }
+            let value = args
+                .next()
+                .ok_or_else(|| invalid(format!("missing value for {name}")))?;
+            match name {
+                "--output" => options.output = value.into(),
+                "--seed" => options.seed = number(&value, name)?,
+                "--segments" => options.segments = number(&value, name)?,
+                "--radius" => options.radius = number(&value, name)?,
+                "--height" => options.height = number(&value, name)?,
+                "--resolution" => options.resolution = number(&value, name)?,
+                _ => return Err(invalid(format!("unknown option: {name}"))),
+            }
+        }
+        options.validate()?;
+        Ok(Some(options))
+    }
+
+    pub fn validate(&self) -> BlResult<()> {
+        source_provenance()?;
+        if self.output.as_os_str().is_empty() || self.output.to_str().is_none() {
+            return Err(invalid(
+                "--output must name a new directory using a UTF-8 path",
+            ));
+        }
+        if !(3..=64).contains(&self.segments)
+            || !(0.25..=4.0).contains(&self.radius)
+            || !(0.5..=6.0).contains(&self.height)
+            || !(64..=1024).contains(&self.resolution)
+        {
+            return Err(invalid(
+                "geometry/resolution parameters are outside the ranges in --help",
+            ));
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn invalid(message: impl Into<String>) -> BlError {
+    BlError::ValueError(message.into())
+}
+
+fn source_provenance() -> BlResult<(Option<&'static str>, Option<bool>)> {
+    match (
+        option_env!("BLR_SOURCE_REVISION"),
+        option_env!("BLR_SOURCE_DIRTY"),
+    ) {
+        (None, None) => Ok((None, None)),
+        (Some(revision), Some(dirty))
+            if [40, 64].contains(&revision.len())
+                && revision.bytes().all(|byte| byte.is_ascii_hexdigit()) =>
+        {
+            match dirty {
+                "true" => Ok((Some(revision), Some(true))),
+                "false" => Ok((Some(revision), Some(false))),
+                _ => Err(invalid(
+                    "BLR_SOURCE_DIRTY must be true or false at build time",
+                )),
+            }
+        }
+        _ => Err(invalid(
+            "build provenance requires both a full hexadecimal BLR_SOURCE_REVISION and BLR_SOURCE_DIRTY",
+        )),
+    }
+}
+
+fn number<T: std::str::FromStr>(value: &OsString, name: &str) -> BlResult<T> {
+    value
+        .to_str()
+        .and_then(|text| text.parse().ok())
+        .ok_or_else(|| invalid(format!("invalid numeric value for {name}")))
+}
+
+pub(crate) struct Geometry {
+    pub vertices: Vec<[f64; 3]>,
+    pub faces: Vec<Vec<usize>>,
+    pub uvs: Vec<[f32; 2]>,
+}
+
+fn geometry(options: &Options) -> Geometry {
+    let n = options.segments as usize;
+    let mut vertices = Vec::with_capacity(2 * n);
+    for top in [false, true] {
+        for i in 0..n {
+            let angle = std::f64::consts::TAU * i as f64 / n as f64;
+            let radius = options.radius * if top { 0.7 } else { 1.0 };
+            vertices.push([
+                radius * angle.cos() + if top { options.radius * 0.18 } else { 0.0 },
+                radius * angle.sin(),
+                if top { options.height } else { 0.0 },
+            ]);
+        }
+    }
+    let mut faces = Vec::with_capacity(n + 2);
+    let mut uvs = Vec::with_capacity(6 * n);
+    for i in 0..n {
+        let next = (i + 1) % n;
+        faces.push(vec![i, next, next + n, i + n]);
+        uvs.extend([[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]);
+    }
+    faces.push((0..n).rev().collect());
+    faces.push((n..2 * n).collect());
+    for face in &faces[n..] {
+        for &index in face {
+            let [x, y, _] = vertices[index];
+            uvs.push([
+                (0.5 + x / (2.0 * options.radius)) as f32,
+                (0.5 + y / (2.0 * options.radius)) as f32,
+            ]);
+        }
+    }
+    Geometry {
+        vertices,
+        faces,
+        uvs,
+    }
+}
+
+fn checker_pixels(seed: u32) -> Vec<f32> {
+    let color = [
+        0.2 + (seed & 255) as f32 / 510.0,
+        0.2 + ((seed >> 8) & 255) as f32 / 510.0,
+        0.2 + ((seed >> 16) & 255) as f32 / 510.0,
+        1.0,
+    ];
+    let mut pixels = Vec::with_capacity(64 * 64 * 4);
+    for y in 0..64 {
+        for x in 0..64 {
+            pixels.extend(if (x / 8 + y / 8) % 2 == 0 {
+                color
+            } else {
+                [0.04, 0.12, 0.65, 1.0]
+            });
+        }
+    }
+    pixels
+}
+
+pub(crate) fn author_scene(
+    access: SessionAccess<'_, '_>,
+    options: &Options,
+    output: &Path,
+) -> BlResult<(Scene, Image)> {
+    author_geometry(access, options, output, geometry(options))
+}
+
+// Shared by the concrete asset and Geometry Nodes recipes, not a library backend abstraction.
+pub(crate) fn author_geometry(
+    access: SessionAccess<'_, '_>,
+    options: &Options,
+    output: &Path,
+    data: Geometry,
+) -> BlResult<(Scene, Image)> {
+    let py = access.raw_python();
+    let scene = blr::bpy::context::scene(py)?.ok_or_else(|| invalid("empty scene is missing"))?;
+    let asset = Object::new_mesh(access, [0.0; 3], [0.0; 3])?;
+    asset.set_name(py, "ProceduralAsset")?;
+    let mesh: Mesh = asset.bind(py).getattr("data")?.extract()?;
+    mesh.from_data(access, "TaperedPrism", data.vertices, vec![], data.faces)?;
+    mesh.set_uv_map(access, "UVMap", &data.uvs)?;
+
+    let image = Image::new(access, "CheckerSource", 64, 64)?;
+    image.write_pixels(access, &checker_pixels(options.seed))?;
+    let texture_path = output.join("checker.png");
+    image.save_as(access, &texture_path)?;
+    let material = Material::new(access, "CheckerMaterial")?;
+    material.set_pbr(access, [1.0; 4], 0.0, 0.55)?;
+    material.set_base_color_texture(access, &texture_path)?;
+    asset.add_material(access, &material)?;
+    let texture = material
+        .shader_node_tree(access)?
+        .find_node_of::<ShaderNodeTexImage>(access)?;
+    let packed_image = texture
+        .image(py)?
+        .ok_or_else(|| invalid("texture node has no image"))?;
+    packed_image.bind(py).call_method0("pack")?;
+
+    let extent = options.height.max(options.radius * 2.0);
+    let location = [
+        extent * 1.8,
+        -extent * 2.6,
+        options.height * 0.5 + extent * 1.6,
+    ];
+    let direction = [
+        -location[0],
+        -location[1],
+        options.height * 0.5 - location[2],
+    ];
+    // A raw mathutils call supplies Blender's camera convention: local -Z forward, +Y up.
+    let rotation: [f64; 3] = py
+        .import("mathutils")?
+        .getattr("Vector")?
+        .call1((direction,))?
+        .call_method1("to_track_quat", ("-Z", "Y"))?
+        .call_method0("to_euler")?
+        .extract()?;
+    let camera = Object::new_camera(access, location, rotation)?;
+    camera.set_name(py, "AssetCamera")?;
+    let camera_data = camera.camera_data(access)?;
+    camera_data.set_lens(py, 50.0)?;
+    camera_data.set_sensor(access, 36.0, 24.0)?;
+    camera_data.set_clip(access, 0.05, 250.0)?;
+    scene.set_camera(py, Some(camera))?;
+    let sun = Object::new_light(access, Light_type::Sun, [0.0; 3], rotation)?;
+    sun.set_name(py, "AssetSun")?;
+    sun.light_data(access)?.set_energy(access, 3.0)?;
+    scene
+        .ensure_world(access)?
+        .set_background(access, [0.08, 0.08, 0.08, 1.0], 0.5)?;
+    scene.set_render_engine(access, "CYCLES")?;
+    scene.set_render_resolution(access, options.resolution, options.resolution)?;
+    scene.set_render_format(access, ImageFormatSettings_file_format::Png)?;
+    scene.set_render_film_transparent(access, true)?;
+    scene.set_frame(access, 1)?;
+    // Dynamic settings stay in the example's explicit raw tier; the library need not grow
+    // convenience methods merely for a fixed recipe's renderer and display settings.
+    let raw_scene = scene.bind(py);
+    let cycles = raw_scene.getattr("cycles")?;
+    cycles.setattr("device", "CPU")?;
+    cycles.setattr("samples", 16)?;
+    cycles.setattr("use_denoising", false)?;
+    cycles.setattr(
+        "seed",
+        i32::try_from(options.seed & 0x7fff_ffff).expect("masked seed fits i32"),
+    )?;
+    let render = raw_scene.getattr("render")?;
+    render
+        .getattr("image_settings")?
+        .setattr("color_mode", "RGBA")?;
+    render
+        .getattr("image_settings")?
+        .setattr("color_depth", "8")?;
+    render.setattr("threads_mode", "FIXED")?;
+    render.setattr("threads", 4)?;
+    let view = raw_scene.getattr("view_settings")?;
+    view.setattr("view_transform", "Standard")?;
+    view.setattr("look", "None")?;
+    view.setattr("exposure", 0.0)?;
+    view.setattr("gamma", 1.0)?;
+    raw_scene
+        .getattr("unit_settings")?
+        .setattr("system", "METRIC")?;
+    raw_scene
+        .getattr("unit_settings")?
+        .setattr("scale_length", 1.0)?;
+    for object in blr::bpy::context::scene(py)?
+        .ok_or_else(|| invalid("scene missing"))?
+        .bind(py)
+        .getattr("objects")?
+        .try_iter()?
+    {
+        object?.call_method1("select_set", (false,))?;
+    }
+    asset.bind(py).call_method1("select_set", (true,))?;
+    asset.set_active(access)?;
+    Ok((scene, packed_image))
+}
+
+pub(crate) fn sha256(py: Python<'_>, bytes: &[u8]) -> BlResult<String> {
+    Ok(py
+        .import("hashlib")?
+        .getattr("sha256")?
+        .call1((PyBytes::new(py, bytes),))?
+        .call_method0("hexdigest")?
+        .extract()?)
+}
+
+pub(crate) fn manifest_record<'py>(
+    access: SessionAccess<'_, 'py>,
+    options: &Options,
+    output: &Path,
+    scene: &Scene,
+) -> BlResult<Bound<'py, PyDict>> {
+    let py = access.raw_python();
+    let record = PyDict::new(py);
+    record.set_item("schema_version", 1)?;
+    record.set_item("recipe", "procedural_asset")?;
+    record.set_item("seed", options.seed)?;
+    let parameters = PyDict::new(py);
+    parameters.set_item("segments", options.segments)?;
+    parameters.set_item("radius", options.radius)?;
+    parameters.set_item("height", options.height)?;
+    parameters.set_item("resolution", options.resolution)?;
+    record.set_item("parameters", parameters)?;
+    let source = PyDict::new(py);
+    source.set_item("crate_version", env!("CARGO_PKG_VERSION"))?;
+    let (revision, dirty) = source_provenance()?;
+    source.set_item("revision", revision)?;
+    source.set_item("dirty", dirty)?;
+    source.set_item(
+        "recipe_sha256",
+        sha256(py, include_bytes!("procedural_asset.rs"))?,
+    )?;
+    record.set_item("source", source)?;
+    let runtime = PyDict::new(py);
+    runtime.set_item("blender", blr::bpy_version(access)?.to_string())?;
+    let build_hash: Vec<u8> = py
+        .import("bpy")?
+        .getattr("app")?
+        .getattr("build_hash")?
+        .extract()?;
+    runtime.set_item(
+        "blender_build_hash",
+        String::from_utf8_lossy(&build_hash).as_ref(),
+    )?;
+    runtime.set_item("python", Python::version_str())?;
+    runtime.set_item("rustc", env!("BLR_BUILD_RUSTC"))?;
+    runtime.set_item("target", env!("BLR_BUILD_TARGET"))?;
+    runtime.set_item("engine", "CYCLES")?;
+    runtime.set_item("device", "CPU")?;
+    runtime.set_item("samples", 16)?;
+    runtime.set_item("frame", 1)?;
+    record.set_item("runtime", runtime)?;
+    let coordinate_system = PyDict::new(py);
+    coordinate_system.set_item("scene", "right-handed Z-up; meters")?;
+    coordinate_system.set_item("gltf", "right-handed Y-up; meters")?;
+    coordinate_system.set_item(
+        "camera",
+        "local -Z forward, +Y up; row-major camera-to-world matrix",
+    )?;
+    record.set_item("coordinates", coordinate_system)?;
+    let color = PyDict::new(py);
+    color.set_item("display", "sRGB")?;
+    color.set_item("view_transform", "Standard")?;
+    color.set_item("look", "None")?;
+    color.set_item("exposure", 0.0)?;
+    color.set_item("gamma", 1.0)?;
+    record.set_item("color", color)?;
+    let camera = scene
+        .camera(py)?
+        .ok_or_else(|| invalid("scene has no camera"))?;
+    let matrix: Vec<Vec<f64>> = camera.bind(py).getattr("matrix_world")?.extract()?;
+    record.set_item("camera_to_world", matrix)?;
+    record.set_item("camera_lens_mm", 50.0)?;
+    record.set_item("camera_sensor_mm", [36.0, 24.0])?;
+    let asset = Object::from_name(access, "ProceduralAsset")?;
+    let depsgraph = blr::bpy::evaluated_depsgraph_get(py)?;
+    let (vertices, triangles) =
+        asset.with_evaluated_mesh(access, &depsgraph, false, |access, mesh| {
+            Ok((mesh.positions(access)?.len(), mesh.triangles(access)?.len()))
+        })?;
+    let statistics = PyDict::new(py);
+    statistics.set_item("vertices", vertices)?;
+    statistics.set_item("triangles", triangles)?;
+    record.set_item("geometry", statistics)?;
+    let files = PyDict::new(py);
+    for (name, media_type) in [
+        ("asset.blend", "application/x-blender"),
+        ("asset.glb", "model/gltf-binary"),
+        ("preview.png", "image/png"),
+        ("checker.png", "image/png"),
+    ] {
+        let file = file_record(py, output, name, media_type)?;
+        if name == "preview.png" {
+            file.set_item("size", [options.resolution; 2])?;
+        }
+        if name == "checker.png" {
+            file.set_item("size", [64; 2])?;
+        }
+        files.set_item(name, file)?;
+    }
+    record.set_item("files", files)?;
+    Ok(record)
+}
+
+pub(crate) fn file_record<'py>(
+    py: Python<'py>,
+    output: &Path,
+    name: &str,
+    media_type: &str,
+) -> BlResult<Bound<'py, PyDict>> {
+    let bytes = fs::read(output.join(name))?;
+    if bytes.is_empty() {
+        return Err(invalid(format!("empty output: {name}")));
+    }
+    let file = PyDict::new(py);
+    file.set_item("media_type", media_type)?;
+    file.set_item("bytes", bytes.len())?;
+    file.set_item("sha256", sha256(py, &bytes)?)?;
+    Ok(file)
+}
+
+pub(crate) fn write_manifest(output: &Path, record: &Bound<'_, PyDict>) -> BlResult<()> {
+    let py = record.py();
+    let kwargs = PyDict::new(py);
+    kwargs.set_item("indent", 2)?;
+    kwargs.set_item("sort_keys", true)?;
+    kwargs.set_item("allow_nan", false)?;
+    let manifest = py
+        .import("json")?
+        .call_method("dumps", (record,), Some(&kwargs))?
+        .extract::<String>()?
+        + "\n";
+    let pending = output.join("manifest.json.pending");
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&pending)?;
+    file.write_all(manifest.as_bytes())?;
+    file.sync_all()?;
+    drop(file);
+    fs::rename(pending, output.join("manifest.json"))?;
+    Ok(())
+}
+
+pub(crate) fn run(options: &Options) -> BlResult<()> {
+    run_with_checkpoint(options, |_| Ok(()))
+}
+
+// One application-local injection point lets native regression tests provoke a real output
+// failure after export. It is not part of the library API or the command-line surface.
+pub(crate) fn run_with_checkpoint(
+    options: &Options,
+    before_render: impl FnOnce(&Path) -> BlResult<()>,
+) -> BlResult<()> {
+    options.validate()?;
+    fs::create_dir(&options.output)?;
+    let output = fs::canonicalize(&options.output)?;
+    let session = BlenderSession::initialize()?;
+    let project = BlendProject::empty(&session)?;
+    let (scene, texture) = session.with_python(|access| author_scene(access, options, &output))?;
+    let exporter = GltfExporter {
+        use_selection: true,
+        ..GltfExporter::default()
+    };
+    project.export(exporter, output.join("asset.glb"))?;
+    before_render(&output)?;
+    session.with_python(|access| scene.render_to_file(access, &output.join("preview.png")))?;
+    session.with_python(|access| {
+        // Save portable Blender-relative paths after producing the requested absolute outputs.
+        texture.set_filepath(access.raw_python(), "//checker.png")?;
+        scene.set_render_filepath(access, Path::new("//preview.png"))
+    })?;
+    project.save(output.join("asset.blend"))?;
+    session.with_python(|access| {
+        write_manifest(&output, &manifest_record(access, options, &output, &scene)?)
+    })
+}
+
+fn main() -> ExitCode {
+    match Options::parse(std::env::args_os().skip(1)) {
+        Ok(None) => {
+            println!("{HELP}");
+            ExitCode::SUCCESS
+        }
+        Ok(Some(options)) => match run(&options) {
+            Ok(()) => {
+                println!("Created {}", options.output.display());
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!(
+                    "{error}\nAny partial outputs remain in {}",
+                    options.output.display()
+                );
+                ExitCode::FAILURE
+            }
+        },
+        Err(error) => {
+            eprintln!("{error}\n{HELP}");
+            ExitCode::from(2)
+        }
+    }
+}

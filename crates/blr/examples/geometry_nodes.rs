@@ -1,0 +1,197 @@
+//! Two evaluated variants of a parameterized Geometry Nodes extrusion.
+
+#[allow(dead_code)]
+mod procedural_asset;
+
+use blr::{
+    GeometryNodeTree, NodeSocketFloat,
+    export::GltfExporter,
+    prelude::*,
+    pyo3::{prelude::*, types::PyDict},
+    raw::blr_sys::bpy::types::{GeometryNodeExtrudeMesh, NodeGroupInput, NodeGroupOutput},
+};
+pub(crate) use procedural_asset::Options;
+use procedural_asset::{Geometry, invalid};
+use std::{fs, path::Path, process::ExitCode};
+
+fn grid(options: &Options) -> Geometry {
+    let n = options.segments as usize;
+    let mut vertices = Vec::with_capacity((n + 1).pow(2));
+    for y in 0..=n {
+        for x in 0..=n {
+            vertices.push([
+                options.radius * (2.0 * x as f64 / n as f64 - 1.0),
+                options.radius * (2.0 * y as f64 / n as f64 - 1.0),
+                0.0,
+            ]);
+        }
+    }
+    let mut faces = Vec::with_capacity(n * n);
+    let mut uvs = Vec::with_capacity(4 * n * n);
+    for y in 0..n {
+        for x in 0..n {
+            let a = y * (n + 1) + x;
+            faces.push(vec![a, a + 1, a + n + 2, a + n + 1]);
+            for (u, v) in [(x, y), (x + 1, y), (x + 1, y + 1), (x, y + 1)] {
+                uvs.push([u as f32 / n as f32, v as f32 / n as f32]);
+            }
+        }
+    }
+    Geometry {
+        vertices,
+        faces,
+        uvs,
+    }
+}
+
+pub(crate) fn run(options: &Options) -> BlResult<()> {
+    run_with_checkpoint(options, |_| Ok(()))
+}
+
+pub(crate) fn run_with_checkpoint(
+    options: &Options,
+    mut before_render: impl FnMut(&Path) -> BlResult<()>,
+) -> BlResult<()> {
+    options.validate()?;
+    fs::create_dir(&options.output)?;
+    let output = fs::canonicalize(&options.output)?;
+    let session = BlenderSession::initialize()?;
+    for (name, scale) in [("low", 0.5), ("high", 1.0)] {
+        let directory = output.join(name);
+        fs::create_dir(&directory)?;
+        let mut variant = options.clone();
+        variant.height *= scale;
+        let project = BlendProject::empty(&session)?;
+        let (scene, texture) = session.with_python(|access| {
+            let py = access.raw_python();
+            let scene =
+                procedural_asset::author_geometry(access, &variant, &directory, grid(options))?;
+            let object = Object::from_name(access, "ProceduralAsset")?;
+            let tree = GeometryNodeTree::new(access, "ExtrudedGrid")?;
+            let interface = tree
+                .interface(py)?
+                .ok_or_else(|| invalid("missing node interface"))?;
+            interface.add_geometry_io(access)?;
+            interface.add_input::<NodeSocketFloat>(access, "Height")?;
+            let input = tree.add_node::<NodeGroupInput>(access)?;
+            let output = tree.add_node::<NodeGroupOutput>(access)?;
+            let extrude = tree.add_node::<GeometryNodeExtrudeMesh>(access)?;
+            extrude.set_input(access, "Individual", false)?;
+            tree.link(access, &input, "Geometry", &extrude, "Mesh")?;
+            tree.link(access, &input, "Height", &extrude, "Offset Scale")?;
+            tree.link(access, &extrude, "Mesh", &output, "Geometry")?;
+            object.add_geometry_nodes(access, &tree)?.set_input(
+                access,
+                "Height",
+                variant.height,
+            )?;
+            blr::bpy::context::view_layer(py)?
+                .ok_or_else(|| invalid("missing view layer"))?
+                .update(py)?;
+            // Return only owned numbers. The evaluated temporary closes before export or mutation.
+            let graph = blr::bpy::evaluated_depsgraph_get(py)?;
+            object.with_evaluated_mesh(access, &graph, false, |access, mesh| {
+                let vertices = mesh.positions(access)?;
+                if vertices.is_empty() || mesh.triangles(access)?.is_empty() {
+                    return Err(invalid("Geometry Nodes produced no mesh"));
+                }
+                Ok(())
+            })?;
+            Ok(scene)
+        })?;
+        project.export(
+            GltfExporter {
+                use_selection: true,
+                ..GltfExporter::default()
+            },
+            directory.join("asset.glb"),
+        )?;
+        before_render(&directory)?;
+        session.with_python(|access| {
+            scene.render_to_file(access, &directory.join("preview.png"))?;
+            scene.set_render_filepath(access, Path::new("//preview.png"))?;
+            texture.set_filepath(access.raw_python(), "//checker.png")?;
+            Ok(())
+        })?;
+        project.save(directory.join("asset.blend"))?;
+        session.with_python(|access| {
+            let record = procedural_asset::manifest_record(access, &variant, &directory, &scene)?;
+            record.set_item("recipe", "geometry_nodes")?;
+            record.set_item("variant", name)?;
+            let source = record
+                .get_item("source")?
+                .ok_or_else(|| invalid("missing source"))?;
+            source.set_item(
+                "shared_recipe_sha256",
+                procedural_asset::sha256(
+                    access.raw_python(),
+                    include_bytes!("procedural_asset.rs"),
+                )?,
+            )?;
+            source.set_item(
+                "recipe_sha256",
+                procedural_asset::sha256(access.raw_python(), include_bytes!("geometry_nodes.rs"))?,
+            )?;
+            procedural_asset::write_manifest(&directory, &record)
+        })?;
+    }
+    session.with_python(|access| {
+        let py = access.raw_python();
+        let record = py.import("json")?.call_method1(
+            "loads",
+            (fs::read_to_string(output.join("high/manifest.json"))?,),
+        )?;
+        let record = record
+            .cast_into::<PyDict>()
+            .map_err(blr::pyo3::PyErr::from)?;
+        for key in [
+            "variant",
+            "geometry",
+            "camera_to_world",
+            "camera_lens_mm",
+            "camera_sensor_mm",
+        ] {
+            record.del_item(key)?;
+        }
+        let files = PyDict::new(py);
+        for name in ["low/manifest.json", "high/manifest.json"] {
+            files.set_item(
+                name,
+                procedural_asset::file_record(py, &output, name, "application/json")?,
+            )?;
+        }
+        record.set_item("files", files)?;
+        record.set_item("variants", ["low", "high"])?;
+        procedural_asset::write_manifest(&output, &record)
+    })
+}
+
+fn main() -> ExitCode {
+    let help = procedural_asset::HELP
+        .replace("procedural_asset", "geometry_nodes")
+        .replace("Prism sides", "Grid cells per axis")
+        .replace("Bottom radius", "Grid half-width");
+    match Options::parse(std::env::args_os().skip(1)) {
+        Ok(None) => {
+            println!("{help}\nCreates low/high variants at half/full height.");
+            ExitCode::SUCCESS
+        }
+        Ok(Some(options)) => match run(&options) {
+            Ok(()) => {
+                println!("Created {}", options.output.display());
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!(
+                    "{error}\nPartial outputs remain in {}",
+                    options.output.display()
+                );
+                ExitCode::FAILURE
+            }
+        },
+        Err(error) => {
+            eprintln!("{error}\n{help}");
+            ExitCode::from(2)
+        }
+    }
+}

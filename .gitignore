@@ -13,6 +13,9 @@ target/
 **/*.pyc
 **/*$py.class
 
+## Asset validation tools
+scripts/asset_tools/node_modules/
+
 ## Shared Objects
 **/*.so
 

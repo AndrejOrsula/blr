@@ -169,11 +169,24 @@ worktree, not release benchmarks.
 
 ### Added
 
+- Runnable `doctor` example reports build, embedded Python and Blender identities and preserves
+  startup failures. README diagnosis explains build-time interpreter selection and loader errors.
+
+- `procedural_asset` creates a textured mesh, packed `.blend`, self-contained GLB and a Cycles CPU
+  preview in a new output directory. An application manifest records parameters, provenance and
+  output hashes; fresh-process regressions verify semantic roundtrips and partial-output handling.
+  A pinned Khronos glTF validation tool supplies separate structural evidence.
+
+- `geometry_nodes` exports two evaluated extrusion variants; `camera_turntable` saves eight keyed
+  camera poses and rendered frames. Native checks cover geometry, cleanup, reopening and pixel
+  reproduction. An optional pinned wheel Docker recipe provides the qualified shared-Python path.
+
 - **Breaking:** `BlendProject::attach_current` explicitly attaches a safe handle to the current Blender document
   after a failed or ambiguous load, or after a successful raw/external load callback advanced an
   otherwise unowned epoch. External ready epochs can be claimed exactly once; project-owned ready
   epochs reject duplicate attachment. Document-bound facade operations return the public
   `BlError::StaleDocument` error when their captured epoch is no longer current.
+
 - **Breaking:** `PlyImporter` now carries Blender 5.2's scale, unit, axis, vertex-merge, color,
   and attribute-import options; callers using the former fieldless `PlyImporter {}` must use
   `PlyImporter::default()` or its builder. Defaults are scale `1.0`, scene-unit conversion off,
@@ -181,43 +194,55 @@ worktree, not release benchmarks.
   finite in `[1e-6, 1e6]`, forward/up must use distinct base axes, and colors accept only
   `NONE`/`SRGB`/`LINEAR`. `SvgImporterBuilder::build` remains an empty configuration builder for
   its optionless operator.
+
 - Wire-neutral `domain::OperatorRequest` values plus the object-safe `runtime::OperatorExecutor`
   seam. Import/export configurations can now be planned and tested without Python, while
   `BlenderOperatorExecutor` preserves the existing live `bpy.ops` path.
+
 - Structured `tracing` spans/events for project, asset-I/O, operator, library, context-override,
   and cleanup lifecycles. The library does not install a global subscriber.
+
 - Generated coverage of the `bpy.types` closure reached by the hand-written layer and committed
   tests (`blr_sys`: 215 classes, 427 enums, typed collections/inheritance, no generated operators),
   plus dynamic `bpy.ops`
   dispatch and hand ergonomics for objects, meshes, curves/text, modifiers/constraints, scenes,
   materials, and `bmesh`.
+
 - Datablock and ID ergonomics: custom ID properties (`IdExt`), typed collection membership
   (`CollectionExt`), and `.blend` library linking/appending of objects, collections,
   materials, and node groups via `BlendProject`.
+
 - Mesh data ergonomics: named mesh attributes (`MeshAttributeExt`), evaluated-geometry
   readback (`ObjectExt::evaluated_mesh`/`with_evaluated_mesh` plus `MeshGeometryExt`
   positions/normals/triangles/polygon indices), vertex groups (`VertexGroupExt`), and shape
   keys (`ShapeKeyExt`).
+
 - Image datablock ergonomics (`ImageExt`): create/load/lookup with existing-datablock reuse,
   plus pixel read/write, resize, and save-as.
+
 - Armature ergonomics: rest-pose bone construction (`ObjectExt::new_armature`/`add_bones`)
   and pose-bone transform access (`PoseBoneExt`).
+
 - Physics authoring (`ObjectPhysicsExt`): rigid bodies (with constraints and world),
   force fields, cloth/collision/soft-body, fluid, and particle systems.
+
 - Typed node-graph ergonomics: geometry/shader/compositor/texture trees, nested node
   groups, `NodesModifier` value/attribute inputs, interface attribute hints, and the
   geometry-nodes bake API (static bakes + simulation zones).
+
 - Typed ergonomics for the Blender 5.2 geometry bundle/closure node family: shared
   `SocketItemType`/`StructureType` vocabulary (with conversions to every generated
   `*_socket_type`/`*_structure_type` enum), item management on
   `NodeCombineBundle`/`NodeSeparateBundle`/`NodeClosureOutput`/`NodeEvaluateClosure`/
   `GeometryNodeClosureToList`, and `NodeTreeClosureExt::add_closure_zone` for paired
   closure zones.
+
 - Simulation-zone ergonomics for Blender 5.2 geometry nodes:
   `NodeTreeSimulationExt::add_simulation_zone` (paired input/output),
   `GeometryNodeSimulationOutputExt` state-item management through the shared
   `SocketItemType` vocabulary, and typed pairing read-back. Plus prelude parity for
   `NodeSocketFloatFactor` (5.2's Principled `Roughness`/`Metallic` socket class).
+
 - Repeat-zone ergonomics completing the zone-helper family:
   `NodeTreeRepeatExt::add_repeat_zone` (paired input/output),
   `GeometryNodeRepeatOutputExt` repeat-item management through the shared `SocketItemType`
