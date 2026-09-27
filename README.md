@@ -60,6 +60,100 @@ cargo run --locked -p blr --example hello_blender
 It creates one cube and prints `Created one cube in Blender.` without writing files.
 Use [hello_blender.rs](crates/blr/examples/hello_blender.rs) as a minimal application template.
 
+### Runtime diagnosis
+
+Run the diagnostic in the environment selected for your application:
+
+```bash
+cargo run --locked -p blr --example doctor
+```
+
+It reports the compiled crate, Rust compiler and target, the actual embedded Python identity and
+library configuration, the imported Blender version, and whether session activation succeeded.
+Exit 0 means activation and metadata inspection passed; exit 1 means a runtime/diagnostic failure;
+exit 2 means invalid arguments. `--help` does not initialize Python. Output is a human-readable
+report, not a stable machine protocol. It prints selected configuration fields, never the whole
+environment, and performs no installation or file loading. Normal activation installs the persistent
+document handlers and claims the process-lifetime owner; run each diagnostic in a fresh process.
+
+`PYO3_PYTHON` selects the interpreter **at build time**. Changing it when launching an already built
+executable does not relink that executable. A missing `bpy` or unsupported Blender version appears
+as a session error; use the matching Blender 5.2.0 Python environment and rebuild. Python's embedded
+`sys.executable` can be empty or name the Rust executable; use the reported version, prefixes and
+library configuration together to identify the runtime. `sysconfig` describes that interpreter's
+build and may retain relocated paths; it is not a list of libraries actually loaded by the OS.
+
+If compilation/linking fails or the OS loader cannot start the executable, no Rust diagnostic can
+run. Check the selected interpreter directly, then rebuild in a separate Cargo target directory:
+
+```bash
+env PYO3_PYTHON=/absolute/path/to/python cargo check --locked -p blr --example doctor
+/absolute/path/to/python -c 'import sys, sysconfig; print(sys.version); print(sys.executable); print({k: sysconfig.get_config_var(k) for k in ("LIBDIR", "LDLIBRARY", "Py_ENABLE_SHARED")}); import bpy; print(bpy.app.version)'
+env PYO3_PYTHON=/absolute/path/to/python CARGO_TARGET_DIR=/absolute/path/to/new-target cargo run --locked -p blr --example doctor
+```
+
+Use actual paths for those placeholders. Configure the platform's loader search path for a shared
+`libpython` when needed; `LIBRARY_PATH` affects linking, while Linux `LD_LIBRARY_PATH` affects
+launching. The [source-built Docker environment](#docker) supplies its own static-link configuration;
+preserve its `BLR_SYS_PYLIB_DIR`, `BLR_SYS_EMBED_NOPIE` and `RUSTFLAGS` settings. A Python import
+probe alone does not prove Rust embedding, rendering or the live test suite.
+
+### Procedural asset
+
+Create a textured, tapered prism, a portable saved scene, a GLB and a CPU-rendered preview:
+
+```bash
+cargo run --locked -p blr --example procedural_asset -- --output /absolute/path/to/new-asset --seed 7
+```
+
+The parent directory must exist; the output directory must not exist. The example keeps partial
+outputs on failure and never deletes an existing directory. `manifest.json` is written last, after
+all required outputs succeed. Use `--help` for bounded geometry and image-size parameters. The
+scene uses Blender's right-handed Z-up coordinates, scene units of one meter, linear material
+values and a fixed Cycles CPU camera/render setup. GLB export uses glTF's Y-up conversion.
+The checker texture is packed into the `.blend` and embedded in the GLB; `checker.png` is also
+included for inspection. Rendered PNGs use Blender's Standard display transform.
+
+The application manifest records parameters, seed, runtime/color/camera settings, geometry counts
+and output hashes. It is a recipe artifact format, not a public library protocol. Build-time
+`BLR_SOURCE_REVISION` (full Git SHA) and `BLR_SOURCE_DIRTY` (`true` or `false`) together can supply
+reviewed source provenance; otherwise those
+fields are explicitly unknown, with crate version and compiled recipe hash still recorded. A seed
+does not promise byte-identical files or pixels across renderers, runtimes or platforms.
+
+Validate GLB structure with the pinned [asset validation tool](scripts/asset_tools/README.md).
+The native `workflows` regression additionally checks fresh-process scene reopening and GLB import,
+geometry/UV/material semantics, decoded preview content, and incomplete-output failures.
+
+The [Geometry Nodes](crates/blr/examples/geometry_nodes.rs) and
+[camera turntable](crates/blr/examples/camera_turntable.rs) recipes use the same bounded options:
+
+```bash
+cargo run --locked -p blr --example geometry_nodes -- --output /absolute/path/to/new-nodes --segments 8 --height 2
+cargo run --locked -p blr --example camera_turntable -- --output /absolute/path/to/new-turntable --resolution 256
+```
+
+The node recipe exports half/full-height grid extrusions under `low/` and `high/`, with evaluated
+geometry statistics. Here `--segments` means grid cells per axis and `--radius` means half-width.
+The turntable saves eight keyed camera/light poses and eight CPU-rendered PNGs. Native regressions
+check both node variants, evaluated-mesh cleanup, every camera matrix and reopened render pixels.
+
+### Task documentation and local gallery
+
+Build task pages and both public Rustdoc references into a new or empty directory:
+
+```bash
+bash scripts/build_docs.sh /absolute/path/to/new-site
+```
+
+The site includes [installation](docs/site/getting-started.html),
+[workflows](docs/site/workflows.html), [conventions](docs/site/conventions.html) and
+[recovery](docs/site/recovery.html). Complete Rust sources are copied from the runnable examples.
+Optional gallery builds consume completed recipe manifests, validate GLBs/hashes/source identity,
+and provide Blender thumbnails, selected downloads and a self-hosted interactive viewer. Follow the
+[asset tooling procedure](scripts/asset_tools/README.md) for generation and headless checks. The
+default build contains task pages without claiming gallery downloads exist.
+
 ### Features
 
 - **`glam`** *(optional)* — adds [`glam`](https://docs.rs/glam) conversions to the math layer. [`nalgebra`](https://docs.rs/nalgebra) is the always-on default backend.
@@ -164,6 +258,21 @@ fn main() -> BlResult<()> {
 ```
 
 ## Docker
+
+An optional [wheel recipe](.docker/Dockerfile.wheel) uses the official Blender 5.2.0 wheel with
+shared CPython 3.13.15 on Linux/amd64 (Debian 12). The Python image, Debian snapshot, Rust
+toolchain and [wheel dependency hashes](scripts/bpy_wheel_requirements.txt) are pinned. It builds
+the examples and runs the same host and isolated native gates as the source recipe:
+
+```bash
+.docker/build.bash wheel --file .docker/Dockerfile.wheel --target test
+env BLR_TRUSTED_LOCAL=true BLR_CONTAINER_INTERACTIVE=false .docker/run.bash --trusted-local-confirm I_UNDERSTAND wheel cargo run --locked -p blr --example doctor
+```
+
+This qualification is specific to that environment; it does not establish support for other Python
+versions, operating systems or wheel releases. The default source-built environment below remains
+the reference. Neither image is published. Use the existing trusted-local bind options below to
+retain generated assets outside a disposable container.
 
 The [Dockerfile](Dockerfile) builds the pinned Blender runtime and runs host and isolated live
 tests. Build and run a trusted local checkout:

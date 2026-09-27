@@ -34,6 +34,9 @@ target/
 **/*.pyc
 **/*$py.class
 
+## Asset validation tooling (installed from its lockfile outside native images)
+scripts/asset_tools/node_modules/
+
 ## Shared Objects
 **/*.so
 

@@ -28,6 +28,7 @@ fn main() {
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR should be set by Cargo"));
 
     stage_readme(&readme_source(&manifest_dir), &out_dir.join("README.md"));
+    emit_build_identity();
 
     println!("cargo:rerun-if-env-changed=BLR_SYS_PYLIB_DIR");
     println!("cargo:rerun-if-env-changed=BLR_SYS_EMBED_NOPIE");
@@ -51,8 +52,8 @@ fn main() {
     // (`cargo test --lib`, which the Docker `--all-targets` step builds) AND its
     // integration tests link non-PIE — `-tests` alone would leave the lib harness PIE,
     // and it would fail against the non-PIC static `libpython3.13.a`. Safe because `blr`
-    // is rlib-only (no bins/examples/benches/cdylib), so this touches only `blr`'s own
-    // test executables and never propagates to dependents.
+    // has no cdylib, so this touches only `blr`'s own executables (including examples)
+    // and never propagates to dependents.
     println!("cargo:rustc-link-arg=-no-pie");
     println!("cargo:rustc-link-arg=-Wl,--export-dynamic");
     // Transitive system deps of a statically-linked CPython (python's sysconfig
@@ -61,6 +62,27 @@ fn main() {
     for lib in ["pthread", "dl", "util", "m"] {
         println!("cargo:rustc-link-lib=dylib={lib}");
     }
+}
+
+// Private compile-time metadata for application diagnostics. No timestamps or Git access:
+// the same code also runs from an extracted package without repository metadata.
+fn emit_build_identity() {
+    for (cargo_name, report_name) in [
+        ("TARGET", "BLR_BUILD_TARGET"),
+        ("PROFILE", "BLR_BUILD_PROFILE"),
+    ] {
+        let value = env::var(cargo_name).expect("Cargo should supply build identity");
+        println!("cargo:rustc-env={report_name}={value}");
+    }
+    println!("cargo:rerun-if-env-changed=RUSTC");
+    let rustc = env::var_os("RUSTC").expect("Cargo should supply RUSTC");
+    let output = std::process::Command::new(rustc)
+        .arg("--version")
+        .output()
+        .expect("Rust compiler identity should be readable");
+    assert!(output.status.success(), "rustc --version failed");
+    let version = String::from_utf8(output.stdout).expect("Rust compiler identity should be UTF-8");
+    println!("cargo:rustc-env=BLR_BUILD_RUSTC={}", version.trim());
 }
 
 fn readme_source(manifest_dir: &Path) -> PathBuf {

@@ -1,0 +1,79 @@
+# syntax=docker/dockerfile:1@sha256:ecfaec9ed6d810b56388c508f4121597bfbba70d41a6dfeee4d8cad5f295fc32
+# check=skip=FromPlatformFlagConstDisallowed
+# The lock contains only the qualified CPython 3.13 Linux/amd64 wheels.
+# hadolint ignore=DL3029
+FROM --platform=linux/amd64 python:3.13.15-slim-bookworm@sha256:2325bb286ec344af3e5898cc224b5844e2707ac6e26b1632516fd3edc84a5e26 AS runtime
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+
+# Keep Debian signature verification enabled. The fixed snapshot also fixes resolution of
+# transitive packages; the Python base already contains the CA certificates for HTTPS.
+RUN sed -i \
+      's|http://deb.debian.org/debian-security|https://snapshot.debian.org/archive/debian-security/20260927T000000Z|; s|http://deb.debian.org/debian|https://snapshot.debian.org/archive/debian/20260927T000000Z|' \
+      /etc/apt/sources.list.d/debian.sources \
+    && apt-get update -o Acquire::AllowInsecureRepositories=false \
+      -o Acquire::AllowDowngradeToInsecureRepositories=false \
+    && apt-get install --no-install-recommends -y \
+      build-essential=12.9 ca-certificates=20250419~deb12u1 \
+      git=1:2.39.5-0+deb12u3 jq=1.6-2.1+deb12u2 \
+      libx11-6=2:1.8.4-2+deb12u2 libxxf86vm1=1:1.1.4-1+b2 \
+      libxcursor1=1:1.2.1-1 libxi6=2:1.8-1+b1 \
+      libxrandr2=2:1.5.2-2+b1 libxinerama1=2:1.1.4-3 \
+      libxkbcommon0=1.5.0-1 libwayland-client0=1.21.0-1 \
+      libdecor-0-0=0.1.1-2 libdbus-1-3=1.14.10-1~deb12u1 \
+      libgl1=1.6.0-1 libegl1=1.6.0-1 libsm6=2:1.2.3-1 libice6=2:1.0.10-1 \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY scripts/bpy_wheel_requirements.txt /opt/bpy_wheel_requirements.txt
+RUN python -m venv /opt/blr-python \
+    && /opt/blr-python/bin/python -m pip install --no-cache-dir --only-binary=:all: \
+      --require-hashes --requirement /opt/bpy_wheel_requirements.txt
+
+ENV CARGO_HOME=/opt/cargo RUSTUP_HOME=/opt/rustup PATH="/opt/cargo/bin:${PATH}"
+# Same checksum-verified installer and MSRV as the source-built reference image. Python's
+# standard library downloads the fixed artifact; no unverified installer is executed.
+RUN python -c 'import hashlib, pathlib, subprocess, sys, tempfile, urllib.request; \
+    directory = tempfile.TemporaryDirectory(prefix="blr-rustup-"); \
+    path = pathlib.Path(directory.name) / "rustup-init"; \
+    urllib.request.urlretrieve("https://static.rust-lang.org/rustup/archive/1.29.1/x86_64-unknown-linux-gnu/rustup-init", path); \
+    actual = hashlib.sha256(path.read_bytes()).hexdigest(); \
+    expected = "dda7234360b7f578ca8b0ddcb80145646fa61a67c1720a5abc7051b35c9fcb71"; \
+    actual == expected or sys.exit("rustup installer checksum mismatch"); \
+    path.chmod(0o755); \
+    subprocess.run([str(path), "--no-modify-path", "-y", "--default-toolchain", "1.92.0", "--profile", "default"], check=True); \
+    directory.cleanup()'
+RUN rustc --version | grep -F 'rustc 1.92.0 '
+
+# This interpreter provides shared libpython. The source image's static-link overrides must
+# not be carried over. Explicit PYTHONPATH makes the venv's bpy/resources visible to embedding.
+ENV PYO3_PYTHON=/opt/blr-python/bin/python \
+    PYTHONPATH=/opt/blr-python/lib/python3.13/site-packages \
+    LD_LIBRARY_PATH=/usr/local/lib \
+    CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
+ARG BLR_UID=1000
+ARG BLR_GID=1000
+RUN set -eux; \
+    for value in "${BLR_UID}" "${BLR_GID}"; do \
+      case "$value" in ""|0*|*[!0-9]*) exit 1 ;; esac; \
+    done; \
+    groupadd --gid "${BLR_GID}" blr; \
+    useradd --uid "${BLR_UID}" --gid "${BLR_GID}" --create-home --shell /bin/bash blr; \
+    install -d -m 1775 -o root -g "${BLR_GID}" /workspace; \
+    chown -R "${BLR_UID}:${BLR_GID}" /opt/cargo /opt/rustup
+WORKDIR /workspace
+# hadolint ignore=DL3066
+USER blr
+CMD ["bash"]
+
+FROM runtime AS test
+USER 0
+COPY --chown=${BLR_UID}:${BLR_GID} Cargo.toml Cargo.lock README.md /workspace/
+COPY --chown=${BLR_UID}:${BLR_GID} crates /workspace/crates
+COPY --chown=${BLR_UID}:${BLR_GID} scripts/run_live_tests.sh scripts/collect_live_tests.sh scripts/live_quarantine.lib.sh scripts/live_quarantine.txt scripts/live_test_baseline.txt scripts/live_runner_fixture_test.sh /workspace/scripts/
+COPY --chown=${BLR_UID}:${BLR_GID} scripts/quarantine/mantaflow_fluid_crash.py /workspace/scripts/quarantine/
+RUN printf '%s\n' 'blr repository metadata excluded marker v1' > /workspace/.blr-repository-meta-excluded \
+    && chown root:root /workspace/.blr-repository-meta-excluded \
+    && chmod 0444 /workspace/.blr-repository-meta-excluded
+# hadolint ignore=DL3066
+USER blr
+RUN cargo test --locked --workspace --all-targets --all-features
+RUN bash scripts/run_live_tests.sh
