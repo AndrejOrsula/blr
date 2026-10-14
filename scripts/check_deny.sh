@@ -26,6 +26,10 @@
 #   scripts/check_deny.sh
 #       Positive gate: assert the pin, run
 #       `cargo deny check advisories bans licenses sources`, require a clean pass.
+#   scripts/check_deny.sh --manifest-path web/bridge/Cargo.toml
+#       Run the same strict gate against a standalone manifest, with the repository
+#       deny.toml selected explicitly. Relative manifest paths are rooted at the
+#       repository root and resolved paths must remain inside the checkout.
 #   scripts/check_deny.sh --expect-parse-failure
 #       Negative self-test, three demonstrations (temp dirs only; the real deny.toml and
 #       the real advisory-db cache are never written):
@@ -94,14 +98,54 @@ oracle() {
 }
 
 MODE="positive"
-if [[ $# -gt 0 ]]; then
+MANIFEST_INPUT=""
+MANIFEST_SEEN=0
+MODE_SEEN=0
+while [[ $# -gt 0 ]]; do
   case "$1" in
-    --expect-parse-failure) MODE="negative" ;;
+    --expect-parse-failure)
+      if [[ ${MODE_SEEN} -ne 0 ]]; then
+        echo "ERROR: duplicate --expect-parse-failure" >&2
+        exit 2
+      fi
+      MODE="negative"
+      MODE_SEEN=1
+      shift
+      ;;
+    --manifest-path)
+      if [[ ${MANIFEST_SEEN} -ne 0 ]]; then
+        echo "ERROR: duplicate --manifest-path" >&2
+        exit 2
+      fi
+      if [[ $# -lt 2 || -z "$2" || "$2" == --* ]]; then
+        echo "ERROR: --manifest-path requires a Cargo.toml path" >&2
+        exit 2
+      fi
+      MANIFEST_INPUT="$2"
+      MANIFEST_SEEN=1
+      shift 2
+      ;;
     *)
-      echo "ERROR: unknown argument: $1 (usage: $0 [--expect-parse-failure])" >&2
+      echo "ERROR: unknown argument: $1 (usage: $0 [--manifest-path Cargo.toml] [--expect-parse-failure])" >&2
       exit 2
       ;;
   esac
+done
+
+MANIFEST_PATH=""
+if [[ ${MANIFEST_SEEN} -eq 1 ]]; then
+  if [[ "$(basename -- "${MANIFEST_INPUT}")" != Cargo.toml ]]; then
+    echo "ERROR: --manifest-path must name Cargo.toml" >&2
+    exit 2
+  fi
+  if ! MANIFEST_PATH="$(realpath -e -- "${MANIFEST_INPUT}" 2>/dev/null)"; then
+    echo "ERROR: --manifest-path does not exist: ${MANIFEST_INPUT}" >&2
+    exit 2
+  fi
+  if [[ ! -f "${MANIFEST_PATH}" || "${MANIFEST_PATH}" != "${REPO_ROOT}"/* ]]; then
+    echo "ERROR: --manifest-path must resolve to a file inside ${REPO_ROOT}" >&2
+    exit 2
+  fi
 fi
 
 # --- Pin assertion -----------------------------------------------------------------
@@ -287,7 +331,11 @@ trap 'rm -f "${out}"' EXIT
 rc=0
 # The direct invocation below is the pinned equivalent of:
 #   cargo deny check advisories bans licenses sources
-"${DENY_BIN}" --color never check advisories bans licenses sources >"${out}" 2>&1 || rc=$?
+deny_args=(--color never)
+if [[ ${MANIFEST_SEEN} -eq 1 ]]; then
+  deny_args+=(--manifest-path "${MANIFEST_PATH}" --config "${REPO_ROOT}/deny.toml")
+fi
+"${DENY_BIN}" "${deny_args[@]}" check advisories bans licenses sources >"${out}" 2>&1 || rc=$?
 cat "${out}"
 
 if ! reason="$(oracle "${rc}" "${out}" advisories bans licenses sources)"; then

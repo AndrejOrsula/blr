@@ -2,7 +2,7 @@
 //! tree via the type-safe `add_group`, and confirm the instance exposes the sub-group interface.
 //!
 //! `#[ignore]`d because it needs a live embedded `bpy`; run with
-//! `cargo test -p blr --features python -- --ignored` inside the bpy container.
+//! `bash scripts/run_live_tests.sh --only node_group` in the bpy container.
 
 #[cfg(test)]
 mod tests {

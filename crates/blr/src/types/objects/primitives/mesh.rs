@@ -74,7 +74,7 @@ fn validate_distance_with_max(
     }
 }
 
-fn validate_transform(
+pub(crate) fn validate_transform(
     operation: &str,
     location: [f64; 3],
     rotation: [f64; 3],

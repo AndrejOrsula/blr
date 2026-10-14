@@ -1,0 +1,9 @@
+#[allow(dead_code)]
+#[path = "../examples/object_edit.rs"]
+mod object_edit;
+
+#[test]
+#[ignore = "requires live Blender 5.2; run in the native test image"]
+fn live_object_edit_example_end_to_end() {
+    object_edit::run().expect("object_edit example completes its checked edit workflow");
+}

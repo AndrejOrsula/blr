@@ -115,6 +115,22 @@ PROBE
 chmod +x -- "${CARGO_TARGET_DIR}/release/examples/perf_probe"
 EOF
 chmod +x -- "${FAKE_BIN}/cargo"
+cat >"${FAKE_BIN}/rmdir" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+target=${!#}
+case "${target}" in
+  *.blr-perf-lock)
+    printf '%s\n' "${target}" >>"${FAKE_RMDIR_LOG}"
+    case "${FAKE_RMDIR_MODE:-real}" in
+      noop) exit 0 ;;
+      fail) exit 73 ;;
+    esac
+    ;;
+esac
+exec /usr/bin/rmdir "$@"
+EOF
+chmod +x -- "${FAKE_BIN}/rmdir"
 
 expect_status() {
   local label=$1
@@ -126,10 +142,13 @@ expect_status() {
   local stdout_file="${FIXTURE_ROOT}/${label}.stdout"
   local stderr_file="${FIXTURE_ROOT}/${label}.stderr"
   local cargo_log="${FIXTURE_ROOT}/${label}.cargo.log"
+  local rmdir_log="${FIXTURE_ROOT}/${label}.rmdir.log"
   local status
 
+  : >"${rmdir_log}"
   if FAKE_CARGO_MODE="${mode}" FAKE_PROBE_MODE="${probe_mode}" PERF_TARGET_DIR="${target}" \
-    FAKE_CARGO_LOG="${cargo_log}" PATH="${FAKE_BIN}:${PATH}" \
+    FAKE_CARGO_LOG="${cargo_log}" FAKE_RMDIR_LOG="${rmdir_log}" \
+    FAKE_RMDIR_MODE="${FAKE_RMDIR_MODE:-real}" PATH="${FAKE_BIN}:${PATH}" \
     bash "${DRIVER}" perf06 "${output}" >"${stdout_file}" 2>"${stderr_file}"; then
     status=0
   else
@@ -172,6 +191,59 @@ metadata_has "${success_output}" 'dirty=0'
 [[ "$(wc -l <"${success_output}/samples.jsonl")" == 292 ]]
 grep -Fxq -- "artifact: ${success_output}" "${FIXTURE_ROOT}/success.stdout"
 [[ ! -s "${success_output}/stderr.log" ]]
+[[ -s "${FIXTURE_ROOT}/success.rmdir.log" ]]
+while IFS= read -r lock_path; do
+  [[ -n "${lock_path}" && ! -e "${lock_path}" && ! -L "${lock_path}" ]] || {
+    echo "normal run left owned lock behind: ${lock_path}" >&2
+    exit 1
+  }
+done <"${FIXTURE_ROOT}/success.rmdir.log"
+
+assert_cleanup_case() {
+  local label=$1 expected_status=$2 mode=$3 output=$4 expected_diagnostic=$5
+  local lock_path
+  FAKE_RMDIR_MODE="${mode}" expect_status "${label}" "${expected_status}" \
+    success success "${output}"
+  grep -Fq -- "${expected_diagnostic}" "${FIXTURE_ROOT}/${label}.stderr" || {
+    echo "${label}: missing cleanup failure diagnostic" >&2
+    cat -- "${FIXTURE_ROOT}/${label}.stderr" >&2
+    exit 1
+  }
+  [[ -s "${FIXTURE_ROOT}/${label}.rmdir.log" ]] || {
+    echo "${label}: cleanup injection did not reach owned locks" >&2
+    exit 1
+  }
+  while IFS= read -r lock_path; do
+    [[ -n "${lock_path}" && -d "${lock_path}" ]] || {
+      echo "${label}: expected exact owned lock to remain: ${lock_path}" >&2
+      exit 1
+    }
+    /usr/bin/rmdir -- "${lock_path}"
+    [[ ! -e "${lock_path}" && ! -L "${lock_path}" ]] || {
+      echo "${label}: fixture left owned lock behind: ${lock_path}" >&2
+      exit 1
+    }
+  done <"${FIXTURE_ROOT}/${label}.rmdir.log"
+}
+
+assert_cleanup_case cleanup-rmdir-failure 73 fail \
+  "${FIXTURE_ROOT}/cleanup-rmdir-failure" 'failed to remove owned lock directory'
+assert_cleanup_case cleanup-rmdir-noop 1 noop \
+  "${FIXTURE_ROOT}/cleanup-rmdir-noop" 'owned lock directory remains after cleanup'
+
+primary_cleanup_output="${FIXTURE_ROOT}/primary-cleanup-failure"
+FAKE_RMDIR_MODE=fail expect_status primary-cleanup-failure 37 build-fail success \
+  "${primary_cleanup_output}"
+metadata_has "${primary_cleanup_output}" 'build_exit=37'
+grep -Fq -- 'failed to remove owned lock directory' "${FIXTURE_ROOT}/primary-cleanup-failure.stderr"
+while IFS= read -r lock_path; do
+  [[ -n "${lock_path}" && -d "${lock_path}" ]] || {
+    echo "primary failure cleanup fixture lost expected owned lock: ${lock_path}" >&2
+    exit 1
+  }
+  /usr/bin/rmdir -- "${lock_path}"
+  [[ ! -e "${lock_path}" && ! -L "${lock_path}" ]]
+done <"${FIXTURE_ROOT}/primary-cleanup-failure.rmdir.log"
 
 invalid_output="${FIXTURE_ROOT}/invalid"
 expect_status invalid 1 success invalid "${invalid_output}"
@@ -284,12 +356,13 @@ competing_output="${FIXTURE_ROOT}/competing"
 competing_stdout="${FIXTURE_ROOT}/competing-first.stdout"
 competing_stderr="${FIXTURE_ROOT}/competing-first.stderr"
 competing_log="${FIXTURE_ROOT}/competing-first.cargo.log"
+competing_rmdir_log="${FIXTURE_ROOT}/competing-first.rmdir.log"
 competing_ready="${FIXTURE_ROOT}/competing.ready"
 competing_release="${FIXTURE_ROOT}/competing.release"
 COMPETING_RELEASE_FILE="${competing_release}"
 if FAKE_CARGO_MODE=success FAKE_PROBE_MODE=controlled PERF_TARGET_DIR='' \
   FAKE_PROBE_READY_FILE="${competing_ready}" FAKE_PROBE_RELEASE_FILE="${competing_release}" \
-  FAKE_CARGO_LOG="${competing_log}" \
+  FAKE_CARGO_LOG="${competing_log}" FAKE_RMDIR_LOG="${competing_rmdir_log}" \
   PATH="${FAKE_BIN}:${PATH}" bash "${DRIVER}" perf07 "${competing_output}" \
   >"${competing_stdout}" 2>"${competing_stderr}" &
 then

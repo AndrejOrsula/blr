@@ -34,7 +34,7 @@ env:
   PYTHON_VERSION: "3.13.15"
 jobs:
   check:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: {CHECKOUT}
         with:
@@ -69,6 +69,10 @@ VALID_REQUIREMENTS = """\
 pre-commit==4.6.0 \\
     --hash=sha256:0000000000000000000000000000000000000000000000000000000000000000
 """
+VALID_PARSER_REQUIREMENTS = """\
+PyYAML==6.0.3 \\
+    --hash=sha256:0000000000000000000000000000000000000000000000000000000000000000
+"""
 
 
 def write_fixture(
@@ -77,6 +81,7 @@ def write_fixture(
     pre_commit: str = VALID_PRE_COMMIT,
     installer: str = VALID_INSTALLER,
     requirements: str = VALID_REQUIREMENTS,
+    parser_requirements: str = VALID_PARSER_REQUIREMENTS,
 ) -> None:
     workflows = root / ".github" / "workflows"
     workflows.mkdir(parents=True)
@@ -96,6 +101,9 @@ def write_fixture(
     (scripts / "pre_commit_requirements.txt").write_text(
         requirements, encoding="utf-8"
     )
+    (scripts / "supply_chain_parser_requirements.txt").write_text(
+        parser_requirements, encoding="utf-8"
+    )
 
 
 def evaluate(root: Path) -> tuple[int, list[str]]:
@@ -105,15 +113,89 @@ def evaluate(root: Path) -> tuple[int, list[str]]:
     return status, policy.errors
 
 
+def runner_policy_errors(runs_on: str) -> list[str]:
+    with tempfile.TemporaryDirectory(prefix="blr-runner-policy-") as temporary:
+        root = Path(temporary)
+        path = root / ".github" / "workflows" / "rust.yml"
+        path.parent.mkdir(parents=True)
+        path.write_text(f"name: fixture\njobs:\n  cargo:\n    runs-on: {runs_on}\n", encoding="utf-8")
+        policy = parser.Policy(root)
+        workflow, _ = policy.load(path)
+        assert workflow is not None
+        policy.workflow_runner_policy(path, workflow)
+        return policy.errors
+
+
+def release_runner_policy_errors(
+    candidate_runner: str, workflow_name: str = "release.yml"
+) -> list[str]:
+    with tempfile.TemporaryDirectory(prefix="blr-release-runner-policy-") as temporary:
+        root = Path(temporary)
+        path = root / ".github" / "workflows" / workflow_name
+        path.parent.mkdir(parents=True)
+        jobs = [
+            f"  {name}:\n    runs-on: {parser.HOSTED_FALLBACK_RUNNER}\n    steps: []"
+            for name in sorted(parser.RELEASE_GUARD_JOBS)
+        ]
+        jobs.extend(
+            f"  {name}:\n    needs: [trusted-ref, source-identity]\n"
+            f"    runs-on: {candidate_runner}\n    steps: []"
+            for name in sorted(parser.RELEASE_CANDIDATE_JOBS)
+        )
+        path.write_text(
+            "name: fixture\non:\n  workflow_dispatch: {}\njobs:\n"
+            + "\n".join(jobs)
+            + "\n",
+            encoding="utf-8",
+        )
+        policy = parser.Policy(root)
+        workflow, _ = policy.load(path)
+        assert workflow is not None
+        policy.workflow_runner_policy(path, workflow)
+        return policy.errors
+
+
+current_runner_selector = parser.HOSTED_FALLBACK_RUNNER
+assert not any(
+    "must use the exact trusted-hosted runner expression" in error
+    for error in runner_policy_errors(current_runner_selector)
+), "runner policy rejected the current safe fallback"
+legacy_colliding_selector = current_runner_selector.replace(
+    "ubuntu-24.04", "ubuntu-latest"
+)
+assert any(
+    "must use the exact trusted-hosted runner expression" in error
+    for error in runner_policy_errors(legacy_colliding_selector)
+), "runner policy accepted the observed ubuntu-latest fallback collision"
+assert not release_runner_policy_errors(
+    "ubuntu-24.04"
+), "release runner policy rejected the fixed hosted candidate route"
+assert any(
+    "release candidate job 'cargo' must use hosted ubuntu-24.04" in error
+    for error in release_runner_policy_errors(parser.HOSTED_FALLBACK_RUNNER)
+), "release runner policy accepted the private persistent route for candidate jobs"
+assert any(
+    "unapproved persistent runner" in error
+    for error in release_runner_policy_errors("ubuntu-24.04", "renamed.yml")
+), "a renamed workflow inherited the release runner exception"
+
+
 def accepted(
     label: str,
     workflow: str | None = None,
     installer: str = VALID_INSTALLER,
     requirements: str = VALID_REQUIREMENTS,
+    parser_requirements: str = VALID_PARSER_REQUIREMENTS,
 ) -> None:
     with tempfile.TemporaryDirectory(prefix="blr-supply-chain-") as temporary:
         root = Path(temporary)
-        write_fixture(root, workflow, installer=installer, requirements=requirements)
+        write_fixture(
+            root,
+            workflow,
+            installer=installer,
+            requirements=requirements,
+            parser_requirements=parser_requirements,
+        )
         status, errors = evaluate(root)
         if status != 0:
             raise AssertionError(f"{label}: valid fixture rejected: {errors}")
@@ -125,10 +207,18 @@ def rejected(
     pre_commit: str = VALID_PRE_COMMIT,
     installer: str = VALID_INSTALLER,
     requirements: str = VALID_REQUIREMENTS,
+    parser_requirements: str = VALID_PARSER_REQUIREMENTS,
 ) -> None:
     with tempfile.TemporaryDirectory(prefix="blr-supply-chain-") as temporary:
         root = Path(temporary)
-        write_fixture(root, workflow, pre_commit, installer, requirements)
+        write_fixture(
+            root,
+            workflow,
+            pre_commit,
+            installer,
+            requirements,
+            parser_requirements,
+        )
         status, errors = evaluate(root)
         if status == 0:
             raise AssertionError(f"{label}: adversarial fixture accepted")
@@ -148,9 +238,46 @@ rejected_missing_file("missing local pre-commit installer", ".git_hooks/install.
 rejected_missing_file(
     "missing local pre-commit requirements", "scripts/pre_commit_requirements.txt"
 )
+rejected_missing_file(
+    "missing supply-chain parser requirements",
+    "scripts/supply_chain_parser_requirements.txt",
+)
 
 
 accepted("ordinary baseline")
+rejected(
+    "parser wheel hash is 63 hexadecimal characters",
+    parser_requirements=VALID_PARSER_REQUIREMENTS.replace("0" * 64, "0" * 63),
+)
+rejected(
+    "parser wheel hash is 65 hexadecimal characters",
+    parser_requirements=VALID_PARSER_REQUIREMENTS.replace("0" * 64, "0" * 65),
+)
+rejected(
+    "parser requirement appears only in a comment",
+    parser_requirements="# PyYAML==6.0.3 --hash=sha256:" + "0" * 64 + "\n",
+)
+rejected(
+    "parser requirement is unhashed",
+    parser_requirements="PyYAML==6.0.3\n",
+)
+rejected(
+    "parser requirement is unpinned",
+    parser_requirements="PyYAML>=6.0.3 --hash=sha256:" + "0" * 64 + "\n",
+)
+rejected(
+    "parser requirement is duplicated",
+    parser_requirements=VALID_PARSER_REQUIREMENTS * 2,
+)
+rejected(
+    "new workflow uses the observed colliding ubuntu-latest label",
+    """\
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps: []
+""",
+)
 accepted(
     "global Cargo lock flag",
     """\
@@ -708,7 +835,7 @@ env:
   TOKEN: ${{ secrets[format('TOKEN')] }}
 jobs:
   drift:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Enforce trusted drift ref
         run: |

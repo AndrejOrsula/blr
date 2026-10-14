@@ -438,21 +438,38 @@ pub(super) fn with_evaluated_mesh<R>(
         Ok(primary) => finish_with_cleanup(primary, cleanup),
         Err(payload) => {
             if let Err(error) = cleanup {
-                tracing::warn!(
-                    resource = "evaluated_mesh",
-                    operation = "close",
-                    error = %error,
-                    "evaluated mesh cleanup failed after callback panic"
-                );
+                log_evaluated_mesh_cleanup_after_callback_panic(&error);
             }
             resume_unwind(payload);
         }
     }
 }
 
+fn log_evaluated_mesh_cleanup_after_callback_panic(error: &BlError) {
+    tracing::warn!(
+        resource = "evaluated_mesh",
+        operation = "close",
+        category = error.tracing_category(),
+        "evaluated mesh cleanup failed after callback panic"
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn evaluated_mesh_callback_cleanup_trace_omits_path() {
+        let secret_path = "/private/users/alice/evaluated.blend";
+        let error = BlError::ValueError(format!("cleanup failed at {secret_path}"));
+        let (_, capture) = crate::utils::test_tracing::with_capture(|| {
+            log_evaluated_mesh_cleanup_after_callback_panic(&error);
+        });
+        let event = capture.events_named("evaluated mesh cleanup failed after callback panic")[0];
+        assert_eq!(event.field("category"), Some("value"));
+        assert!(!format!("{event:?}").contains(secret_path));
+        assert!(error.to_string().contains(secret_path));
+    }
     use crate::runtime::BlenderSession;
     use crate::types::collection::CollectionExt;
     use crate::types::objects::mesh_geometry::MeshGeometryExt;

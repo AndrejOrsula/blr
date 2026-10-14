@@ -6,15 +6,17 @@
 //! ergonomics on top: typed node creation, socket lookup and linking, group-interface building,
 //! and the Blender 5.2 geometry-nodes modifier input plumbing.
 //!
-//! # Conventions and footguns (Blender 5.2, probe-verified)
+//! # Conventions and footguns (Blender 5.2)
 //!
 //! - The NODES modifier feeds the object's geometry into the **first** Geometry INPUT interface
 //!   socket; build interfaces geometry-first or the modifier silently outputs empty geometry.
 //! - Modifier-level input writes do not immediately evaluate the depsgraph; reading newly tagged
 //!   data requires a `view_layer.update()`. Safe evaluated-mesh handles are invalidated when the
 //!   owner is tagged, so reacquire them after that update rather than reading a stale handle.
-//! - Never call `Depsgraph.update()` from background `bpy` — it segfaults the embedded
-//!   interpreter. `blr` never calls it; neither should callers.
+//! - The node example updates the view layer after modifier-input writes before reading evaluated
+//!   geometry. `MeshSnapshotSource::Evaluated` currently calls `Depsgraph.update()` before reading
+//!   an evaluated snapshot. The background behavior of that direct update path has not been
+//!   qualified here for Blender 5.2; this module makes no blanket safety claim about it.
 //!
 //! # Example
 //!

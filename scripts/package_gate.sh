@@ -97,11 +97,41 @@ fi
 WORK_DIR="$(mktemp -d -t blr-package-gate.XXXXXX)"
 
 cleanup() {
-  blr_package_stage_cleanup || true
-  rm -rf "${WORK_DIR}"
-  if ((REMOVE_TARGET)); then
-    rm -rf "${TARGET_DIR}"
+  local original_status=$? cleanup_status=0 status
+  trap - EXIT
+  if blr_package_stage_cleanup; then
+    :
+  else
+    status=$?
+    echo "package gate: ERROR: package-stage cleanup failed (status ${status})" >&2
+    cleanup_status=${status}
   fi
+  if rm -rf -- "${WORK_DIR}"; then
+    :
+  else
+    status=$?
+    echo "package gate: ERROR: failed to remove work directory ${WORK_DIR} (status ${status})" >&2
+    ((cleanup_status != 0)) || cleanup_status=${status}
+  fi
+  if [[ -e "${WORK_DIR}" || -L "${WORK_DIR}" ]]; then
+    echo "package gate: ERROR: work directory remains after cleanup: ${WORK_DIR}" >&2
+    ((cleanup_status != 0)) || cleanup_status=1
+  fi
+  if ((REMOVE_TARGET)); then
+    if rm -rf -- "${TARGET_DIR}"; then
+      :
+    else
+      status=$?
+      echo "package gate: ERROR: failed to remove target directory ${TARGET_DIR} (status ${status})" >&2
+      ((cleanup_status != 0)) || cleanup_status=${status}
+    fi
+    if [[ -e "${TARGET_DIR}" || -L "${TARGET_DIR}" ]]; then
+      echo "package gate: ERROR: target directory remains after cleanup: ${TARGET_DIR}" >&2
+      ((cleanup_status != 0)) || cleanup_status=1
+    fi
+  fi
+  ((original_status == 0)) || exit "${original_status}"
+  ((cleanup_status == 0)) || exit "${cleanup_status}"
 }
 
 trap cleanup EXIT

@@ -15,9 +15,10 @@
 //! checkout is at the wrong revision or dirty, or when a `PYO3_BINDGEN_BIN`
 //! override is not explicitly acknowledged via `PYO3_BINDGEN_BIN_UNPINNED_OK=1`.
 //!
-//! NOTE: because it is opt-in, ordinary `cargo test` and PR CI do NOT verify drift —
-//! only the release-gated CI job that sets `BLR_CHECK_GENERATED` does. A mis-regenerated
-//! `generated/blr.rs` is therefore caught at release time, not on every PR.
+//! NOTE: because it is opt-in, ordinary `cargo test` and PR CI do NOT verify drift.
+//! The separate drift workflow checks trusted pushes to `main` and `dev` (and manual
+//! dispatch); release CI also checks it. A mis-regenerated `generated/blr.rs` is therefore
+//! caught on trusted branch pushes and at release, but not on every PR.
 //!
 //! It deliberately mirrors the two-step pipeline of `examples/generate.rs` instead
 //! of shelling `cargo run -p blr_sys --example generate`: a nested `cargo` against

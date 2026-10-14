@@ -2,7 +2,7 @@
 //!
 //! `#[ignore]`d because they need a live embedded `bpy`, which stays bound to one thread while
 //! libtest gives every `#[test]` a fresh one — so run ONE test per process inside the bpy
-//! container: `cargo test -p blr --features python --test shader -- --ignored <test_name>`.
+//! container: `bash scripts/run_live_tests.sh --only shader`.
 
 #[cfg(test)]
 mod tests {

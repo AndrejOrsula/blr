@@ -4,7 +4,7 @@
 //! Like the other runtime-proof tests these are `#[ignore]`d because they need a live embedded
 //! `bpy`, which stays bound to one thread while libtest gives every `#[test]` a fresh one — so
 //! run ONE test per process inside the bpy container:
-//! `cargo test -p blr --features python --test nodes -- --ignored <test_name>`.
+//! `bash scripts/run_live_tests.sh --only nodes` in the bpy container.
 
 #[cfg(test)]
 mod tests {
@@ -22,7 +22,21 @@ mod tests {
         NodeTreeInterfaceSocket_default_input, NodesModifier_bake_target, Object, SocketItemType,
         error::BlError,
     };
-    use pyo3::{intern, prelude::*, types::PyDict};
+    use pyo3::{
+        conversion::IntoPyObject, exceptions::PyValueError, intern, prelude::*, types::PyDict,
+    };
+
+    struct FailingPyConversion;
+
+    impl<'py> IntoPyObject<'py> for FailingPyConversion {
+        type Target = PyAny;
+        type Output = Bound<'py, PyAny>;
+        type Error = PyErr;
+
+        fn into_pyobject(self, _py: Python<'py>) -> PyResult<Self::Output> {
+            Err(PyValueError::new_err("intentional conversion failure"))
+        }
+    }
 
     /// Max Z over the object's evaluated mesh vertices (forces a `view_layer.update()` first).
     fn evaluated_max_z(py: Python, object: &Object) -> BlResult<f64> {
@@ -278,13 +292,72 @@ mod tests {
             // Shared-family node + duplicate socket names: first-match vs index access.
             let math = tree.add_node::<ShaderNodeMath>(access)?;
             math.set_input(access, "Value", 1.0)?; // first "Value" input
-            math.input_at(access, 1)?
-                .downcast::<NodeSocketFloat>(py)?
-                .set_default_value(py, 2.0)?;
+            math.set_input_at(access, 1, 2.0)?; // second "Value" input
             let first: f64 = math
                 .input_as::<NodeSocketFloat>(access, "Value")?
                 .default_value(py)?;
+            let second: f64 = math
+                .input_at(access, 1)?
+                .downcast::<NodeSocketFloat>(py)?
+                .default_value(py)?;
             assert!((first - 1.0).abs() < 1e-6, "name lookup is first-match");
+            assert!(
+                (second - 2.0).abs() < 1e-6,
+                "indexed setter reaches second input"
+            );
+
+            // Lookup and Rust-to-Python conversion failures are preflight; a dispatched Python
+            // assignment invalidates held evaluated-mesh reservations even when Blender rejects it.
+            let cube =
+                Object::new_mesh_primitive_cube(access, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
+            let depsgraph = blr::bpy::evaluated_depsgraph_get(py)?;
+            let mut held = cube.evaluated_mesh(access, &depsgraph)?;
+            let out_of_range = math.set_input_at(access, usize::MAX, 4.0);
+            assert!(matches!(out_of_range, Err(BlError::ValueError(_))));
+            assert_ne!(held.positions(access)?, [] as [[f32; 3]; 0]);
+            assert!(math.set_input_at(access, 1, FailingPyConversion).is_err());
+            assert_ne!(held.positions(access)?, [] as [[f32; 3]; 0]);
+            assert!(
+                math.set_input(access, "Value", FailingPyConversion)
+                    .is_err()
+            );
+            assert_ne!(held.positions(access)?, [] as [[f32; 3]; 0]);
+
+            let invalid_value = math.set_input_at(access, 1, [1.0_f64, 2.0, 3.0]);
+            assert!(
+                invalid_value.is_err(),
+                "Blender rejects a vector for a float socket"
+            );
+            assert!(matches!(
+                held.positions(access),
+                Err(BlError::ValueError(message)) if message.contains("invalidated")
+            ));
+            assert!(matches!(
+                held.close(access),
+                Err(BlError::ValueError(message)) if message.contains("cleanup is unavailable")
+            ));
+
+            // The old evaluated object's slot remains poisoned after dispatch invalidation and
+            // its safe failed close. Use a different evaluated object to cover a successful write.
+            let success_cube = Object::new_mesh_primitive_cube(
+                access,
+                2.0,
+                true,
+                [3.0, 0.0, 0.0],
+                [0.0; 3],
+                [1.0; 3],
+            )?;
+            let depsgraph = blr::bpy::evaluated_depsgraph_get(py)?;
+            let mut held = success_cube.evaluated_mesh(access, &depsgraph)?;
+            math.set_input_at(access, 1, 3.0)?;
+            assert!(matches!(
+                held.positions(access),
+                Err(BlError::ValueError(message)) if message.contains("invalidated")
+            ));
+            assert!(matches!(
+                held.close(access),
+                Err(BlError::ValueError(message)) if message.contains("cleanup is unavailable")
+            ));
 
             // output_at: positional output access matches the by-name lookup; out-of-range errors.
             assert_eq!(

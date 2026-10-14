@@ -2,7 +2,7 @@
 //! mesh object with geometry, and every `MeshPrimitivesExt` adder grows an existing mesh.
 //!
 //! `#[ignore]`d because they need a live embedded `bpy`; run with
-//! `cargo test -p blr -- --ignored` inside the bpy container.
+//! `bash scripts/run_live_tests.sh --only primitives` in the bpy container.
 
 #[cfg(test)]
 mod tests {

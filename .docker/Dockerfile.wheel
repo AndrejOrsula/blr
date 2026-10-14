@@ -7,10 +7,13 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
 # Keep Debian signature verification enabled. The fixed snapshot also fixes resolution of
 # transitive packages; the Python base already contains the CA certificates for HTTPS.
+# Archived snapshot Release files remain signed but their validity windows expire, so bypass
+# only the freshness check for this update while retaining apt's signature verification.
 RUN sed -i \
       's|http://deb.debian.org/debian-security|https://snapshot.debian.org/archive/debian-security/20260927T000000Z|; s|http://deb.debian.org/debian|https://snapshot.debian.org/archive/debian/20260927T000000Z|' \
       /etc/apt/sources.list.d/debian.sources \
-    && apt-get update -o Acquire::AllowInsecureRepositories=false \
+    && apt-get update -o Acquire::Check-Valid-Until=false \
+      -o Acquire::AllowInsecureRepositories=false \
       -o Acquire::AllowDowngradeToInsecureRepositories=false \
     && apt-get install --no-install-recommends -y \
       build-essential=12.9 ca-certificates=20250419~deb12u1 \

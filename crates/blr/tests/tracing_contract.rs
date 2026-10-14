@@ -13,8 +13,8 @@
 //!   `Path::display()`/`to_string_lossy()` values are rejected everywhere;
 //! - `#[instrument]` stays forbidden (the `tracing` `attributes` feature is off), so this
 //!   file-level inventory stays complete;
-//! - every field key carries a cardinality class ([`FIELD_CLASSES`]): free-text values are
-//!   restricted to the error-diagnostic keys.
+//! - every field key carries a cardinality class ([`FIELD_CLASSES`]); untrusted diagnostic text
+//!   is never emitted as a tracing field.
 //!
 //! Test code must not emit crate tracing: `#[cfg(test)]` modules are excluded from the
 //! inventory but a raw-text cross-check still counts macro tokens, so an event added in a
@@ -95,15 +95,15 @@ const CONTRACT: &[ContractRow] = &[
         Kind::Event,
         "warn",
         "bpy operator failed",
-        &["error"],
-        2,
+        &["status=error", "category"],
+        1,
     ),
     row(
         "bpy/mod.rs",
         Kind::Event,
         "warn",
         "bpy operator returned malformed status",
-        &["error"],
+        &["status=error", "category=outcome"],
         1,
     ),
     row(
@@ -119,7 +119,7 @@ const CONTRACT: &[ContractRow] = &[
         Kind::Event,
         "warn",
         "bpy operator status rejected",
-        &["statuses", "error"],
+        &["statuses", "status=error", "category=outcome"],
         1,
     ),
     row(
@@ -168,8 +168,8 @@ const CONTRACT: &[ContractRow] = &[
         Kind::Event,
         "warn",
         "bmesh operator failed",
-        &["error"],
-        2,
+        &["status=error", "category"],
+        1,
     ),
     row(
         "bmesh/mod.rs",
@@ -196,7 +196,7 @@ const CONTRACT: &[ContractRow] = &[
             "operation=free",
             "bmesh_id",
             "generation",
-            "error",
+            "category=python",
         ],
         1,
     ),
@@ -218,7 +218,7 @@ const CONTRACT: &[ContractRow] = &[
             "operation=free",
             "bmesh_id",
             "generation",
-            "panic",
+            "panic_category",
         ],
         1,
     ),
@@ -244,7 +244,7 @@ const CONTRACT: &[ContractRow] = &[
         Kind::Event,
         "debug",
         "library load failed",
-        &["error"],
+        &["status=error", "category"],
         1,
     ),
     // --- asset import/export (failures owned by the executor seam) ---
@@ -307,7 +307,11 @@ const CONTRACT: &[ContractRow] = &[
         Kind::Event,
         "warn",
         "evaluated mesh cleanup failed during Drop",
-        &["resource=evaluated_mesh", "operation=drop", "error"],
+        &[
+            "resource=evaluated_mesh",
+            "operation=drop",
+            "category=python",
+        ],
         1,
     ),
     row(
@@ -323,7 +327,7 @@ const CONTRACT: &[ContractRow] = &[
         Kind::Event,
         "warn",
         "evaluated mesh cleanup failed after callback panic",
-        &["resource=evaluated_mesh", "operation=close", "error"],
+        &["resource=evaluated_mesh", "operation=close", "category"],
         1,
     ),
     // --- temporary context override lifecycle (failure owner: override cleanup) ---
@@ -389,7 +393,7 @@ const CONTRACT: &[ContractRow] = &[
         Kind::Event,
         "warn",
         "temporary context override cleanup failed during Drop",
-        &["resource=temp_override", "operation=drop", "error"],
+        &["resource=temp_override", "operation=drop", "category"],
         1,
     ),
     row(
@@ -436,7 +440,7 @@ const CONTRACT: &[ContractRow] = &[
         Kind::Event,
         "debug",
         "blender session compatibility rejected",
-        &["error"],
+        &["status=error", "category"],
         1,
     ),
     row(
@@ -469,7 +473,7 @@ const CONTRACT: &[ContractRow] = &[
         Kind::Event,
         "warn",
         "cleanup failed after primary operation failed; preserving both errors",
-        &["primary_error", "cleanup_error"],
+        &["primary_category", "cleanup_category"],
         1,
     ),
     row(
@@ -477,7 +481,7 @@ const CONTRACT: &[ContractRow] = &[
         Kind::Event,
         "warn",
         "cleanup failed; cleanup error returned",
-        &["cleanup_error"],
+        &["cleanup_category"],
         1,
     ),
     // --- project lifecycle (bpy::ops_call owns operator warnings; see project.rs) ---
@@ -494,7 +498,7 @@ const CONTRACT: &[ContractRow] = &[
         Kind::Event,
         "debug",
         "project lifecycle operation failed",
-        &["error"],
+        &["status=error", "category"],
         1,
     ),
     row(
@@ -532,7 +536,7 @@ const CONTRACT: &[ContractRow] = &[
             "completed_steps",
             "irreversible_steps",
             "rollback_action_count",
-            "primary_error",
+            "primary_category",
         ],
         1,
     ),
@@ -541,7 +545,7 @@ const CONTRACT: &[ContractRow] = &[
         Kind::Event,
         "warn",
         "rollback action failed",
-        &["operation", "rollback_action_index", "cleanup_error"],
+        &["operation", "rollback_action_index", "cleanup_category"],
         1,
     ),
     row(
@@ -588,8 +592,6 @@ enum FieldClass {
     BoundedCount,
     /// Path-derived values produced exclusively by `utils::observability::redacted_path`.
     RedactedPath,
-    /// Free-text diagnostics; permitted only for the error-diagnostic keys.
-    ErrorText,
 }
 
 /// Global key -> cardinality-class map. A key means the same thing at every site.
@@ -600,11 +602,11 @@ const FIELD_CLASSES: &[(&str, FieldClass)] = &[
     ("bmesh_operator", FieldClass::BoundedEnum),
     ("bpy_module", FieldClass::BoundedEnum),
     ("bpy_operator", FieldClass::BoundedEnum),
-    ("cleanup_error", FieldClass::ErrorText),
+    ("category", FieldClass::BoundedEnum),
+    ("cleanup_category", FieldClass::BoundedEnum),
     ("completed_steps", FieldClass::BoundedCount),
     ("current_thread", FieldClass::BoundedCount),
     ("data_kind", FieldClass::BoundedEnum),
-    ("error", FieldClass::ErrorText),
     ("failed_rollback_count", FieldClass::BoundedCount),
     ("file_name", FieldClass::RedactedPath),
     ("generation", FieldClass::BoundedCount),
@@ -621,8 +623,8 @@ const FIELD_CLASSES: &[(&str, FieldClass)] = &[
     ("output_verts", FieldClass::BoundedCount),
     ("override_count", FieldClass::BoundedCount),
     ("owner_thread", FieldClass::BoundedCount),
-    ("panic", FieldClass::ErrorText),
-    ("primary_error", FieldClass::ErrorText),
+    ("panic_category", FieldClass::BoundedEnum),
+    ("primary_category", FieldClass::BoundedEnum),
     ("requested_count", FieldClass::BoundedCount),
     ("resource", FieldClass::BoundedEnum),
     ("returns_geometry", FieldClass::BoundedEnum),
@@ -630,10 +632,21 @@ const FIELD_CLASSES: &[(&str, FieldClass)] = &[
     ("rollback_action_index", FieldClass::BoundedCount),
     ("session_state", FieldClass::BoundedEnum),
     ("statuses", FieldClass::BoundedEnum),
+    ("status", FieldClass::BoundedEnum),
 ];
 
-/// Field keys that may carry free text (error diagnostics only).
-const ERROR_TEXT_KEYS: &[&str] = &["cleanup_error", "error", "panic", "primary_error"];
+/// Untrusted diagnostic payloads are never tracing fields; log stable categories instead.
+const FORBIDDEN_DIAGNOSTIC_KEYS: &[&str] = &["cleanup_error", "error", "panic", "primary_error"];
+
+/// Category fields must use a static value or a helper whose name marks its bounded result.
+/// This catches raw error/panic payload expressions without pinning the contract to a list of
+/// every production helper implementation.
+const CATEGORY_FIELD_KEYS: &[&str] = &[
+    "category",
+    "cleanup_category",
+    "panic_category",
+    "primary_category",
+];
 
 /// Field keys that must never appear: raw path keys are replaced by the redacted `file_name`.
 const FORBIDDEN_FIELD_KEYS: &[&str] = &["file_path", "filename", "filepath", "path"];
@@ -947,6 +960,15 @@ impl Inventory<'_> {
                                 .to_owned(),
                         );
                     }
+                    if CATEGORY_FIELD_KEYS.contains(&field.key.as_str())
+                        && !field.value.as_ref().is_some_and(is_bounded_category_value)
+                    {
+                        self.violation(format!(
+                            "field `{}` must use a static string or a category helper; raw \
+                             diagnostic values are forbidden",
+                            field.key,
+                        ));
+                    }
                     match &field.literal {
                         Some(literal) => fields.push(format!("{}={literal}", field.key)),
                         None => fields.push(field.key.clone()),
@@ -1098,6 +1120,20 @@ fn field_key(field: &str) -> &str {
     field.split_once('=').map_or(field, |(key, _)| key)
 }
 
+fn is_bounded_category_value(value: &syn::Expr) -> bool {
+    match value {
+        syn::Expr::Lit(literal) => matches!(literal.lit, syn::Lit::Str(_)),
+        syn::Expr::MethodCall(call) => call.method == "tracing_category" && call.args.is_empty(),
+        syn::Expr::Call(call) => {
+            matches!(call.func.as_ref(), syn::Expr::Path(path)
+            if path.path.segments.last().is_some_and(|segment| {
+                segment.ident.to_string().ends_with("_category")
+            }))
+        }
+        _ => false,
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Assertions
 // ---------------------------------------------------------------------------------------------
@@ -1165,6 +1201,81 @@ fn tracing_surface_matches_contract() {
 }
 
 #[test]
+fn category_fields_reject_raw_values_and_accept_bounded_categories() {
+    fn category_value(source: &str) -> syn::Expr {
+        let body: MacroBody = syn::parse_str(source).expect("fixture macro body must parse");
+        body.items
+            .into_iter()
+            .find_map(|item| match item {
+                BodyItem::Field(field) if CATEGORY_FIELD_KEYS.contains(&field.key.as_str()) => {
+                    field.value
+                }
+                _ => None,
+            })
+            .expect("fixture must contain a category field value")
+    }
+
+    assert!(
+        !is_bounded_category_value(&category_value("category = %error, \"operation failed\"")),
+        "raw error payload under a bounded category key must be rejected"
+    );
+    assert!(is_bounded_category_value(&category_value(
+        "category = error.tracing_category(), \"operation failed\""
+    )));
+    assert!(is_bounded_category_value(&category_value(
+        "panic_category = panic_payload_category(payload), \"cleanup panicked\""
+    )));
+    assert!(is_bounded_category_value(&category_value(
+        "category = \"outcome\", \"operation failed\""
+    )));
+}
+
+#[test]
+fn validation_pair_tracing_category_is_stable_and_redacted() {
+    let source_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let error_source = fs::read_to_string(source_root.join("utils/error.rs"))
+        .expect("error implementation must be readable");
+    let syntax = syn::parse_file(&error_source).expect("error implementation must parse");
+
+    let label = syntax
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            syn::Item::Impl(item) => Some(item),
+            _ => None,
+        })
+        .flat_map(|item| item.items.iter())
+        .filter_map(|item| match item {
+            syn::ImplItem::Fn(method) if method.sig.ident == "tracing_category" => Some(method),
+            _ => None,
+        })
+        .flat_map(|method| method.block.stmts.iter())
+        .find_map(|statement| {
+            let syn::Stmt::Expr(syn::Expr::Match(expression), _) = statement else {
+                return None;
+            };
+            expression.arms.iter().find_map(|arm| {
+                let syn::Pat::Struct(pattern) = &arm.pat else {
+                    return None;
+                };
+                if pattern.path.segments.last()?.ident != "PrimaryAndValidation" {
+                    return None;
+                }
+                let syn::Expr::Lit(expression) = arm.body.as_ref() else {
+                    return None;
+                };
+                let syn::Lit::Str(label) = &expression.lit else {
+                    return None;
+                };
+                Some(label.value())
+            })
+        })
+        .expect("validation-pair category must be a static match arm");
+
+    assert_eq!(label, "primary_and_validation");
+}
+
+#[test]
 fn warn_levels_exist_only_in_registered_failure_owner_seams() {
     // Self-consistency of the table (the previous test proves table == source).
     let owner_files: BTreeSet<&str> = FAILURE_OWNERS.iter().map(|(file, _)| *file).collect();
@@ -1203,7 +1314,7 @@ fn warn_levels_exist_only_in_registered_failure_owner_seams() {
 }
 
 #[test]
-fn every_field_is_classified_and_free_text_is_error_only() {
+fn every_field_is_classified_and_untrusted_diagnostic_text_is_forbidden() {
     let classes: BTreeMap<&str, FieldClass> = FIELD_CLASSES.iter().copied().collect();
     assert_eq!(
         classes.len(),
@@ -1222,10 +1333,11 @@ fn every_field_is_classified_and_free_text_is_error_only() {
                     contract_row.file, contract_row.name
                 )
             });
-            assert_eq!(
-                *class == FieldClass::ErrorText,
-                ERROR_TEXT_KEYS.contains(&key),
-                "free-text classification must match the error-diagnostic key set for `{key}`"
+            assert!(
+                !FORBIDDEN_DIAGNOSTIC_KEYS.contains(&key),
+                "untrusted error text field `{key}` at {} {:?}; use a bounded category",
+                contract_row.file,
+                contract_row.name
             );
             if *class == FieldClass::RedactedPath {
                 assert_eq!(

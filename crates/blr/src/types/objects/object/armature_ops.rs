@@ -6,6 +6,7 @@ use blr_sys::PyObjectBase;
 use blr_sys::bpy::types::{Bone, Object, Object_mode, PoseBone};
 use pyo3::{intern, prelude::*};
 
+use crate::error::BlError;
 use crate::result::Result;
 use crate::runtime::SessionAccess;
 use crate::types::armature::{BoneSpec, build_bones, validate_bone_plan};
@@ -32,10 +33,38 @@ pub(super) fn add_bones(
         return Ok(());
     }
 
-    context::set_mode(object, access, Object_mode::Edit)?;
-    let result = build_bones(object, py, bones);
-    let exited = context::set_mode(object, access, Object_mode::Object);
-    finish_with_cleanup(result, exited)
+    with_edit_mode(
+        || context::set_mode(object, access, Object_mode::Edit),
+        || build_bones(object, py, bones),
+        || context::set_mode(object, access, Object_mode::Object),
+    )
+}
+
+fn with_edit_mode<T>(
+    enter: impl FnOnce() -> Result<()>,
+    body: impl FnOnce() -> Result<T>,
+    exit: impl FnOnce() -> Result<()>,
+) -> Result<T> {
+    match enter() {
+        Ok(()) => finish_with_cleanup(body(), exit()),
+        Err(primary) if mode_entry_may_have_changed(&primary) => {
+            finish_with_cleanup(Err(primary), exit())
+        }
+        Err(primary) => Err(primary),
+    }
+}
+
+fn mode_entry_may_have_changed(error: &BlError) -> bool {
+    match error {
+        BlError::PartialMutation {
+            operation: "object.mode_set",
+            ..
+        } => true,
+        // A failed context restore is paired in `cleanup`. Only a mode-set partial mutation
+        // retained as the primary error proves that Edit entry crossed the operator boundary.
+        BlError::PrimaryAndCleanup { primary, .. } => mode_entry_may_have_changed(primary),
+        _ => false,
+    }
 }
 
 pub(super) fn bones(object: &Object, access: SessionAccess<'_, '_>) -> Result<Vec<Bone>> {
@@ -101,4 +130,97 @@ pub(super) fn pose_bones(object: &Object, access: SessionAccess<'_, '_>) -> Resu
         out.push(pose_bone?.extract::<PoseBone>()?);
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::error::BlError;
+
+    use super::with_edit_mode;
+
+    #[test]
+    fn partial_edit_entry_attempts_object_mode_cleanup() {
+        let mut cleanup_calls = 0;
+        let error = with_edit_mode::<()>(
+            || {
+                Err(BlError::PartialMutation {
+                    operation: "object.mode_set",
+                    completed_steps: 0,
+                    source: Box::new(BlError::ValueError("operator failed".to_owned())),
+                })
+            },
+            || panic!("bone creation must not run when Edit entry fails"),
+            || {
+                cleanup_calls += 1;
+                Ok(())
+            },
+        )
+        .expect_err("partial Edit entry must remain an error");
+
+        assert_eq!(cleanup_calls, 1, "Object mode cleanup must run once");
+        assert!(matches!(
+            error,
+            BlError::PartialMutation {
+                operation: "object.mode_set",
+                completed_steps: 0,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn partial_edit_entry_preserves_cleanup_failure() {
+        let error = with_edit_mode::<()>(
+            || {
+                Err(BlError::PartialMutation {
+                    operation: "object.mode_set",
+                    completed_steps: 0,
+                    source: Box::new(BlError::ValueError("operator failed".to_owned())),
+                })
+            },
+            || panic!("bone creation must not run when Edit entry fails"),
+            || Err(BlError::ValueError("Object cleanup failed".to_owned())),
+        )
+        .expect_err("entry and cleanup failures must remain visible");
+
+        match error {
+            BlError::PrimaryAndCleanup { primary, cleanup } => {
+                assert!(matches!(
+                    *primary,
+                    BlError::PartialMutation {
+                        operation: "object.mode_set",
+                        ..
+                    }
+                ));
+                assert!(matches!(
+                    *cleanup,
+                    BlError::ValueError(message) if message == "Object cleanup failed"
+                ));
+            }
+            other => panic!("expected both errors to be retained, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn pure_edit_entry_failure_does_not_attempt_cleanup() {
+        let mut cleanup_calls = 0;
+        let error = with_edit_mode::<()>(
+            || Err(BlError::ValueError("preflight failed".to_owned())),
+            || panic!("bone creation must not run after preflight failure"),
+            || {
+                cleanup_calls += 1;
+                Ok(())
+            },
+        )
+        .expect_err("preflight failure must be preserved");
+
+        assert_eq!(
+            cleanup_calls, 0,
+            "preflight failure must not trigger cleanup"
+        );
+        assert!(matches!(
+            error,
+            BlError::ValueError(message) if message == "preflight failed"
+        ));
+    }
 }

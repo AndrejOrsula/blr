@@ -1,0 +1,261 @@
+{
+  "schema": "blr-scene-protocol-fixtures-v1",
+  "cases": [
+    {
+      "id": "valid-default-cube",
+      "bridgeAccept": true,
+      "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[{\"kind\":\"cube\",\"name\":\"Cube\"}]}",
+      "helper": {
+        "constructible": true,
+        "expression": "Object::cube(\"Cube\", 1.0)",
+        "addAccept": true
+      }
+    },
+    {
+      "id": "valid-empty-scene",
+      "bridgeAccept": true,
+      "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[]}",
+      "helper": {
+        "constructible": false
+      }
+    },
+    {
+      "id": "valid-cone-zero-radius2",
+      "bridgeAccept": true,
+      "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[{\"kind\":\"cone\",\"name\":\"Cone\",\"radius2\":0}]}",
+      "helper": {
+        "constructible": true,
+        "expression": "Object::cone(\"Cone\", 1.0, 2.0).bottom_radius(0.0)",
+        "addAccept": true
+      }
+    },
+    {
+      "id": "valid-utf8-name-limit",
+      "bridgeAccept": true,
+      "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[{\"kind\":\"cube\",\"name\":\"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé\"}]}",
+      "helper": {
+        "constructible": true,
+        "expression": "Object::cube(\"é\".repeat(64), 1.0)",
+        "addAccept": true
+      }
+    },
+    {
+      "id": "valid-minimum-scale-feature",
+      "bridgeAccept": true,
+      "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[{\"kind\":\"cube\",\"name\":\"Small\",\"size\":0.01,\"scale\":[0.01,1,1]}]}",
+      "helper": {
+        "constructible": true,
+        "expression": "Object::cube(\"Small\", 0.01).scaled([0.01, 1.0, 1.0])",
+        "addAccept": true
+      }
+    },
+    {
+      "id": "valid-count-boundaries",
+      "bridgeAccept": true,
+      "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[{\"kind\":\"uv_sphere\",\"name\":\"Sphere\",\"segments\":3,\"ring_count\":3},{\"kind\":\"torus\",\"name\":\"Torus\",\"major_segments\":64,\"minor_segments\":64}]}",
+      "helper": {
+        "constructible": false
+      }
+    },
+    {
+      "id": "valid-plane-size-boundary",
+      "bridgeAccept": true,
+      "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[{\"kind\":\"plane\",\"name\":\"Plane\",\"size\":1000}]}",
+      "helper": {
+        "constructible": true,
+        "expression": "Object::plane(\"Plane\", 1000.0)",
+        "addAccept": true
+      }
+    },
+    {
+      "id": "valid-cylinder-count-boundary",
+      "bridgeAccept": true,
+      "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[{\"kind\":\"cylinder\",\"name\":\"Cylinder\",\"segments\":128}]}",
+      "helper": {
+        "constructible": true,
+        "expression": "Object::cylinder(\"Cylinder\", 1.0, 2.0).segments(128)",
+        "addAccept": true
+      }
+    },
+    {
+      "id": "valid-64-objects",
+      "bridgeAccept": true,
+      "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[{\"kind\":\"cube\",\"name\":\"cube-0\"},{\"kind\":\"cube\",\"name\":\"cube-1\"},{\"kind\":\"cube\",\"name\":\"cube-2\"},{\"kind\":\"cube\",\"name\":\"cube-3\"},{\"kind\":\"cube\",\"name\":\"cube-4\"},{\"kind\":\"cube\",\"name\":\"cube-5\"},{\"kind\":\"cube\",\"name\":\"cube-6\"},{\"kind\":\"cube\",\"name\":\"cube-7\"},{\"kind\":\"cube\",\"name\":\"cube-8\"},{\"kind\":\"cube\",\"name\":\"cube-9\"},{\"kind\":\"cube\",\"name\":\"cube-10\"},{\"kind\":\"cube\",\"name\":\"cube-11\"},{\"kind\":\"cube\",\"name\":\"cube-12\"},{\"kind\":\"cube\",\"name\":\"cube-13\"},{\"kind\":\"cube\",\"name\":\"cube-14\"},{\"kind\":\"cube\",\"name\":\"cube-15\"},{\"kind\":\"cube\",\"name\":\"cube-16\"},{\"kind\":\"cube\",\"name\":\"cube-17\"},{\"kind\":\"cube\",\"name\":\"cube-18\"},{\"kind\":\"cube\",\"name\":\"cube-19\"},{\"kind\":\"cube\",\"name\":\"cube-20\"},{\"kind\":\"cube\",\"name\":\"cube-21\"},{\"kind\":\"cube\",\"name\":\"cube-22\"},{\"kind\":\"cube\",\"name\":\"cube-23\"},{\"kind\":\"cube\",\"name\":\"cube-24\"},{\"kind\":\"cube\",\"name\":\"cube-25\"},{\"kind\":\"cube\",\"name\":\"cube-26\"},{\"kind\":\"cube\",\"name\":\"cube-27\"},{\"kind\":\"cube\",\"name\":\"cube-28\"},{\"kind\":\"cube\",\"name\":\"cube-29\"},{\"kind\":\"cube\",\"name\":\"cube-30\"},{\"kind\":\"cube\",\"name\":\"cube-31\"},{\"kind\":\"cube\",\"name\":\"cube-32\"},{\"kind\":\"cube\",\"name\":\"cube-33\"},{\"kind\":\"cube\",\"name\":\"cube-34\"},{\"kind\":\"cube\",\"name\":\"cube-35\"},{\"kind\":\"cube\",\"name\":\"cube-36\"},{\"kind\":\"cube\",\"name\":\"cube-37\"},{\"kind\":\"cube\",\"name\":\"cube-38\"},{\"kind\":\"cube\",\"name\":\"cube-39\"},{\"kind\":\"cube\",\"name\":\"cube-40\"},{\"kind\":\"cube\",\"name\":\"cube-41\"},{\"kind\":\"cube\",\"name\":\"cube-42\"},{\"kind\":\"cube\",\"name\":\"cube-43\"},{\"kind\":\"cube\",\"name\":\"cube-44\"},{\"kind\":\"cube\",\"name\":\"cube-45\"},{\"kind\":\"cube\",\"name\":\"cube-46\"},{\"kind\":\"cube\",\"name\":\"cube-47\"},{\"kind\":\"cube\",\"name\":\"cube-48\"},{\"kind\":\"cube\",\"name\":\"cube-49\"},{\"kind\":\"cube\",\"name\":\"cube-50\"},{\"kind\":\"cube\",\"name\":\"cube-51\"},{\"kind\":\"cube\",\"name\":\"cube-52\"},{\"kind\":\"cube\",\"name\":\"cube-53\"},{\"kind\":\"cube\",\"name\":\"cube-54\"},{\"kind\":\"cube\",\"name\":\"cube-55\"},{\"kind\":\"cube\",\"name\":\"cube-56\"},{\"kind\":\"cube\",\"name\":\"cube-57\"},{\"kind\":\"cube\",\"name\":\"cube-58\"},{\"kind\":\"cube\",\"name\":\"cube-59\"},{\"kind\":\"cube\",\"name\":\"cube-60\"},{\"kind\":\"cube\",\"name\":\"cube-61\"},{\"kind\":\"cube\",\"name\":\"cube-62\"},{\"kind\":\"cube\",\"name\":\"cube-63\"}]}",
+      "helper": {
+        "constructible": false
+      }
+    },
+    {
+      "id": "invalid-65-objects",
+      "bridgeAccept": false,
+      "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[{\"kind\":\"cube\",\"name\":\"cube-0\"},{\"kind\":\"cube\",\"name\":\"cube-1\"},{\"kind\":\"cube\",\"name\":\"cube-2\"},{\"kind\":\"cube\",\"name\":\"cube-3\"},{\"kind\":\"cube\",\"name\":\"cube-4\"},{\"kind\":\"cube\",\"name\":\"cube-5\"},{\"kind\":\"cube\",\"name\":\"cube-6\"},{\"kind\":\"cube\",\"name\":\"cube-7\"},{\"kind\":\"cube\",\"name\":\"cube-8\"},{\"kind\":\"cube\",\"name\":\"cube-9\"},{\"kind\":\"cube\",\"name\":\"cube-10\"},{\"kind\":\"cube\",\"name\":\"cube-11\"},{\"kind\":\"cube\",\"name\":\"cube-12\"},{\"kind\":\"cube\",\"name\":\"cube-13\"},{\"kind\":\"cube\",\"name\":\"cube-14\"},{\"kind\":\"cube\",\"name\":\"cube-15\"},{\"kind\":\"cube\",\"name\":\"cube-16\"},{\"kind\":\"cube\",\"name\":\"cube-17\"},{\"kind\":\"cube\",\"name\":\"cube-18\"},{\"kind\":\"cube\",\"name\":\"cube-19\"},{\"kind\":\"cube\",\"name\":\"cube-20\"},{\"kind\":\"cube\",\"name\":\"cube-21\"},{\"kind\":\"cube\",\"name\":\"cube-22\"},{\"kind\":\"cube\",\"name\":\"cube-23\"},{\"kind\":\"cube\",\"name\":\"cube-24\"},{\"kind\":\"cube\",\"name\":\"cube-25\"},{\"kind\":\"cube\",\"name\":\"cube-26\"},{\"kind\":\"cube\",\"name\":\"cube-27\"},{\"kind\":\"cube\",\"name\":\"cube-28\"},{\"kind\":\"cube\",\"name\":\"cube-29\"},{\"kind\":\"cube\",\"name\":\"cube-30\"},{\"kind\":\"cube\",\"name\":\"cube-31\"},{\"kind\":\"cube\",\"name\":\"cube-32\"},{\"kind\":\"cube\",\"name\":\"cube-33\"},{\"kind\":\"cube\",\"name\":\"cube-34\"},{\"kind\":\"cube\",\"name\":\"cube-35\"},{\"kind\":\"cube\",\"name\":\"cube-36\"},{\"kind\":\"cube\",\"name\":\"cube-37\"},{\"kind\":\"cube\",\"name\":\"cube-38\"},{\"kind\":\"cube\",\"name\":\"cube-39\"},{\"kind\":\"cube\",\"name\":\"cube-40\"},{\"kind\":\"cube\",\"name\":\"cube-41\"},{\"kind\":\"cube\",\"name\":\"cube-42\"},{\"kind\":\"cube\",\"name\":\"cube-43\"},{\"kind\":\"cube\",\"name\":\"cube-44\"},{\"kind\":\"cube\",\"name\":\"cube-45\"},{\"kind\":\"cube\",\"name\":\"cube-46\"},{\"kind\":\"cube\",\"name\":\"cube-47\"},{\"kind\":\"cube\",\"name\":\"cube-48\"},{\"kind\":\"cube\",\"name\":\"cube-49\"},{\"kind\":\"cube\",\"name\":\"cube-50\"},{\"kind\":\"cube\",\"name\":\"cube-51\"},{\"kind\":\"cube\",\"name\":\"cube-52\"},{\"kind\":\"cube\",\"name\":\"cube-53\"},{\"kind\":\"cube\",\"name\":\"cube-54\"},{\"kind\":\"cube\",\"name\":\"cube-55\"},{\"kind\":\"cube\",\"name\":\"cube-56\"},{\"kind\":\"cube\",\"name\":\"cube-57\"},{\"kind\":\"cube\",\"name\":\"cube-58\"},{\"kind\":\"cube\",\"name\":\"cube-59\"},{\"kind\":\"cube\",\"name\":\"cube-60\"},{\"kind\":\"cube\",\"name\":\"cube-61\"},{\"kind\":\"cube\",\"name\":\"cube-62\"},{\"kind\":\"cube\",\"name\":\"cube-63\"},{\"kind\":\"cube\",\"name\":\"cube-64\"}]}",
+      "helper": {
+        "constructible": false
+      }
+    },
+    {
+      "id": "valid-geometry-limit-boundary",
+      "bridgeAccept": true,
+      "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[{\"kind\":\"uv_sphere\",\"name\":\"uv_sphere-0\",\"segments\":64,\"ring_count\":64},{\"kind\":\"uv_sphere\",\"name\":\"uv_sphere-1\",\"segments\":64,\"ring_count\":64},{\"kind\":\"uv_sphere\",\"name\":\"uv_sphere-2\",\"segments\":64,\"ring_count\":64},{\"kind\":\"uv_sphere\",\"name\":\"uv_sphere-3\",\"segments\":64,\"ring_count\":64},{\"kind\":\"uv_sphere\",\"name\":\"uv_sphere-4\",\"segments\":64,\"ring_count\":64},{\"kind\":\"uv_sphere\",\"name\":\"uv_sphere-5\",\"segments\":64,\"ring_count\":64},{\"kind\":\"uv_sphere\",\"name\":\"uv_sphere-6\",\"segments\":64,\"ring_count\":64},{\"kind\":\"uv_sphere\",\"name\":\"uv_sphere-7\",\"segments\":64,\"ring_count\":64},{\"kind\":\"uv_sphere\",\"name\":\"uv_sphere-8\",\"segments\":64,\"ring_count\":64},{\"kind\":\"uv_sphere\",\"name\":\"uv_sphere-9\",\"segments\":64,\"ring_count\":64},{\"kind\":\"uv_sphere\",\"name\":\"uv_sphere-10\",\"segments\":64,\"ring_count\":64},{\"kind\":\"uv_sphere\",\"name\":\"uv_sphere-11\",\"segments\":64,\"ring_count\":64},{\"kind\":\"uv_sphere\",\"name\":\"uv_sphere-12\",\"segments\":64,\"ring_count\":64},{\"kind\":\"uv_sphere\",\"name\":\"uv_sphere-13\",\"segments\":64,\"ring_count\":64},{\"kind\":\"uv_sphere\",\"name\":\"uv_sphere-14\",\"segments\":64,\"ring_count\":64},{\"kind\":\"uv_sphere\",\"name\":\"uv_sphere-15\",\"segments\":64,\"ring_count\":64},{\"kind\":\"uv_sphere\",\"name\":\"uv_sphere-16\",\"segments\":64,\"ring_count\":64},{\"kind\":\"uv_sphere\",\"name\":\"uv_sphere-17\",\"segments\":64,\"ring_count\":64},{\"kind\":\"uv_sphere\",\"name\":\"uv_sphere-18\",\"segments\":64,\"ring_count\":64},{\"kind\":\"uv_sphere\",\"name\":\"uv_sphere-19\",\"segments\":64,\"ring_count\":64},{\"kind\":\"uv_sphere\",\"name\":\"uv_sphere-20\",\"segments\":64,\"ring_count\":64},{\"kind\":\"uv_sphere\",\"name\":\"uv_sphere-21\",\"segments\":64,\"ring_count\":64},{\"kind\":\"uv_sphere\",\"name\":\"uv_sphere-22\",\"segments\":64,\"ring_count\":64},{\"kind\":\"uv_sphere\",\"name\":\"uv_sphere-23\",\"segments\":64,\"ring_count\":64}]}",
+      "helper": {
+        "constructible": false
+      }
+    },
+    {
+      "id": "invalid-geometry-limit",
+      "bridgeAccept": false,
+      "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[{\"kind\":\"uv_sphere\",\"name\":\"uv_sphere-0\",\"segments\":64,\"ring_count\":64},{\"kind\":\"uv_sphere\",\"name\":\"uv_sphere-1\",\"segments\":64,\"ring_count\":64},{\"kind\":\"uv_sphere\",\"name\":\"uv_sphere-2\",\"segments\":64,\"ring_count\":64},{\"kind\":\"uv_sphere\",\"name\":\"uv_sphere-3\",\"segments\":64,\"ring_count\":64},{\"kind\":\"uv_sphere\",\"name\":\"uv_sphere-4\",\"segments\":64,\"ring_count\":64},{\"kind\":\"uv_sphere\",\"name\":\"uv_sphere-5\",\"segments\":64,\"ring_count\":64},{\"kind\":\"uv_sphere\",\"name\":\"uv_sphere-6\",\"segments\":64,\"ring_count\":64},{\"kind\":\"uv_sphere\",\"name\":\"uv_sphere-7\",\"segments\":64,\"ring_count\":64},{\"kind\":\"uv_sphere\",\"name\":\"uv_sphere-8\",\"segments\":64,\"ring_count\":64},{\"kind\":\"uv_sphere\",\"name\":\"uv_sphere-9\",\"segments\":64,\"ring_count\":64},{\"kind\":\"uv_sphere\",\"name\":\"uv_sphere-10\",\"segments\":64,\"ring_count\":64},{\"kind\":\"uv_sphere\",\"name\":\"uv_sphere-11\",\"segments\":64,\"ring_count\":64},{\"kind\":\"uv_sphere\",\"name\":\"uv_sphere-12\",\"segments\":64,\"ring_count\":64},{\"kind\":\"uv_sphere\",\"name\":\"uv_sphere-13\",\"segments\":64,\"ring_count\":64},{\"kind\":\"uv_sphere\",\"name\":\"uv_sphere-14\",\"segments\":64,\"ring_count\":64},{\"kind\":\"uv_sphere\",\"name\":\"uv_sphere-15\",\"segments\":64,\"ring_count\":64},{\"kind\":\"uv_sphere\",\"name\":\"uv_sphere-16\",\"segments\":64,\"ring_count\":64},{\"kind\":\"uv_sphere\",\"name\":\"uv_sphere-17\",\"segments\":64,\"ring_count\":64},{\"kind\":\"uv_sphere\",\"name\":\"uv_sphere-18\",\"segments\":64,\"ring_count\":64},{\"kind\":\"uv_sphere\",\"name\":\"uv_sphere-19\",\"segments\":64,\"ring_count\":64},{\"kind\":\"uv_sphere\",\"name\":\"uv_sphere-20\",\"segments\":64,\"ring_count\":64},{\"kind\":\"uv_sphere\",\"name\":\"uv_sphere-21\",\"segments\":64,\"ring_count\":64},{\"kind\":\"uv_sphere\",\"name\":\"uv_sphere-22\",\"segments\":64,\"ring_count\":64},{\"kind\":\"uv_sphere\",\"name\":\"uv_sphere-23\",\"segments\":64,\"ring_count\":64},{\"kind\":\"uv_sphere\",\"name\":\"uv_sphere-24\",\"segments\":64,\"ring_count\":64}]}",
+      "helper": {
+        "constructible": false
+      }
+    },
+    {
+      "id": "invalid-duplicate-root-key",
+      "bridgeAccept": false,
+      "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"\\u0073chema\":\"blr-scene-commands-v1\",\"objects\":[]}",
+      "helper": {
+        "constructible": false
+      }
+    },
+    {
+      "id": "invalid-duplicate-object-key",
+      "bridgeAccept": false,
+      "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[{\"kind\":\"cube\",\"name\":\"A\",\"na\\u006de\":\"B\"}]}",
+      "helper": {
+        "constructible": false
+      }
+    },
+    {
+      "id": "invalid-null-location",
+      "bridgeAccept": false,
+      "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[{\"kind\":\"cube\",\"name\":\"A\",\"location\":null}]}",
+      "helper": {
+        "constructible": false
+      }
+    },
+    {
+      "id": "invalid-null-scale",
+      "bridgeAccept": false,
+      "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[{\"kind\":\"cube\",\"name\":\"A\",\"scale\":null}]}",
+      "helper": {
+        "constructible": false
+      }
+    },
+    {
+      "id": "invalid-null-color",
+      "bridgeAccept": false,
+      "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[{\"kind\":\"cube\",\"name\":\"A\",\"color\":null}]}",
+      "helper": {
+        "constructible": false
+      }
+    },
+    {
+      "id": "valid-null-optional-size",
+      "bridgeAccept": true,
+      "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[{\"kind\":\"cube\",\"name\":\"A\",\"size\":null}]}",
+      "helper": {
+        "constructible": false
+      }
+    },
+    {
+      "id": "valid-null-optional-count",
+      "bridgeAccept": true,
+      "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[{\"kind\":\"uv_sphere\",\"name\":\"A\",\"segments\":null}]}",
+      "helper": {
+        "constructible": false
+      }
+    },
+    {
+      "id": "invalid-unknown-object-field",
+      "bridgeAccept": false,
+      "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[{\"kind\":\"cube\",\"name\":\"A\",\"radius\":1}]}",
+      "helper": {
+        "constructible": false
+      }
+    },
+    {
+      "id": "invalid-unknown-root-field",
+      "bridgeAccept": false,
+      "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[],\"extra\":true}",
+      "helper": {
+        "constructible": false
+      }
+    },
+    {
+      "id": "invalid-nonfinite-number",
+      "bridgeAccept": false,
+      "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[{\"kind\":\"cube\",\"name\":\"A\",\"size\":1e400}]}",
+      "helper": {
+        "constructible": false
+      }
+    },
+    {
+      "id": "invalid-zero-positive-size",
+      "bridgeAccept": false,
+      "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[{\"kind\":\"cube\",\"name\":\"Zero\",\"size\":0}]}",
+      "helper": {
+        "constructible": true,
+        "expression": "Object::cube(\"Zero\", 0.0)",
+        "addAccept": false
+      }
+    },
+    {
+      "id": "invalid-low-count",
+      "bridgeAccept": false,
+      "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[{\"kind\":\"uv_sphere\",\"name\":\"Low\",\"segments\":2}]}",
+      "helper": {
+        "constructible": true,
+        "expression": "Object::sphere(\"Low\", 1.0).segments(2)",
+        "addAccept": false
+      }
+    },
+    {
+      "id": "invalid-float-count",
+      "bridgeAccept": false,
+      "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[{\"kind\":\"uv_sphere\",\"name\":\"FloatCount\",\"segments\":3.0}]}",
+      "helper": {
+        "constructible": false
+      }
+    },
+    {
+      "id": "invalid-effective-feature",
+      "bridgeAccept": false,
+      "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[{\"kind\":\"cube\",\"name\":\"Tiny\",\"size\":0.000099}]}",
+      "helper": {
+        "constructible": true,
+        "expression": "Object::cube(\"Tiny\", 0.000099)",
+        "addAccept": false
+      }
+    },
+    {
+      "id": "invalid-world-bound",
+      "bridgeAccept": false,
+      "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[{\"kind\":\"cube\",\"name\":\"Far\",\"location\":[1000000,0,0]}]}",
+      "helper": {
+        "constructible": true,
+        "expression": "Object::cube(\"Far\", 1.0).at([1000000.0, 0.0, 0.0])",
+        "addAccept": false
+      }
+    },
+    {
+      "id": "invalid-unpaired-surrogate",
+      "bridgeAccept": false,
+      "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[{\"kind\":\"cube\",\"name\":\"\\ud800\"}]}",
+      "helper": {
+        "constructible": false
+      }
+    },
+    {
+      "id": "invalid-command-byte-limit",
+      "bridgeAccept": false,
+      "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[]} ",
+      "repeat": {
+        "token": " ",
+        "count": 262144
+      },
+      "helper": {
+        "constructible": false
+      }
+    }
+  ]
+}

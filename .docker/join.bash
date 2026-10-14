@@ -156,7 +156,13 @@ else
     ## Verify that the container is active. Keep only the exact, case-sensitive
     ## base name and its numeric suffix forms; daemon output is untrusted data
     ## and never enters a regular-expression filter or an unvalidated exec target.
-    RUNNING_CONTAINERS=$("${WITH_SUDO[@]}" docker container list --format "{{.Names}}" || :)
+    if RUNNING_CONTAINERS=$("${WITH_SUDO[@]}" docker container list --format "{{.Names}}"); then
+        :
+    else
+        DOCKER_LIST_STATUS=$?
+        echo "ERROR: Docker container list failed (exit ${DOCKER_LIST_STATUS}); cannot determine active containers." >&2
+        exit "$DOCKER_LIST_STATUS"
+    fi
     MATCHING_CONTAINERS=()
     while IFS= read -r candidate; do
         [[ -n "${candidate}" ]] || continue

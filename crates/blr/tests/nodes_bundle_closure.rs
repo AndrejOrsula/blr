@@ -3,7 +3,7 @@
 //! evaluated-geometry proof.
 //!
 //! `#[ignore]`d because they need a live embedded `bpy`; run with
-//! `cargo test -p blr -- --ignored` inside the bpy container.
+//! `bash scripts/run_live_tests.sh --only nodes_bundle_closure` in the bpy container.
 
 #[cfg(test)]
 mod tests {

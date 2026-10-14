@@ -26,7 +26,8 @@ recorded in the canonical [`generated/provenance.json`](generated/provenance.jso
 [`generated/README.md`](generated/README.md) for the provenance rules and how to regenerate.
 The committed artifact is verified against the pinned schema and the pinned generator revision
 by an opt-in, fail-closed drift check (`BLR_CHECK_GENERATED`). Because that check is opt-in, a
-normal host test alone does not prove freshness.
+normal host test alone does not prove freshness. Schema re-dumps are documented in the
+[RNA schema tools guide](tools/README.md).
 
 ## Package boundary
 

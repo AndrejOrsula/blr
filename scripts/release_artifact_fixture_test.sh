@@ -8,6 +8,24 @@ SOURCE_SHA='0123456789abcdef0123456789abcdef01234567'
 TAG='v0.2.0'
 TEMP_DIR="$(mktemp -d -t blr-release-artifact-fixture.XXXXXX)"
 trap 'rm -rf -- "${TEMP_DIR}"' EXIT
+FAKE_BIN="${TEMP_DIR}/bin"
+mkdir -p "${FAKE_BIN}"
+cat >"${FAKE_BIN}/rm" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+target="${@: -1}"
+case "${target}" in
+  *blr-release-artifact.*|*blr-release-artifact-create.*)
+    printf '%s\n' "${target}" >>"${FAKE_RM_LOG}"
+    case "${FAKE_RM_MODE}" in
+      noop) exit 0 ;;
+      fail) exit 73 ;;
+    esac
+    ;;
+esac
+exec /bin/rm "$@"
+EOF
+chmod +x "${FAKE_BIN}/rm"
 
 expect_failure() {
   local label="$1"
@@ -20,19 +38,99 @@ expect_failure() {
 
 PACKAGE_DIR="${TEMP_DIR}/package"
 ARTIFACT_DIR="${TEMP_DIR}/artifact"
-mkdir -p "${PACKAGE_DIR}"
-printf '%s\n' 'blr_sys archive fixture' >"${PACKAGE_DIR}/blr_sys-0.1.0.crate"
-printf '%s\n' 'blr archive fixture' >"${PACKAGE_DIR}/blr-0.2.0.crate"
+mkdir -p "${PACKAGE_DIR}/blr_sys-0.1.0" "${PACKAGE_DIR}/blr-0.2.0"
+printf '%s\n' 'blr_sys archive fixture' >"${PACKAGE_DIR}/blr_sys-0.1.0/Cargo.toml"
+printf '%s\n' 'blr archive fixture' >"${PACKAGE_DIR}/blr-0.2.0/Cargo.toml"
+tar -czf "${PACKAGE_DIR}/blr_sys-0.1.0.crate" -C "${PACKAGE_DIR}" blr_sys-0.1.0
+tar -czf "${PACKAGE_DIR}/blr-0.2.0.crate" -C "${PACKAGE_DIR}" blr-0.2.0
+rm -rf -- "${PACKAGE_DIR}/blr_sys-0.1.0" "${PACKAGE_DIR}/blr-0.2.0"
+: >"${TEMP_DIR}/normal.rm-log"
 
-bash "${ARTIFACT_SCRIPT}" create \
+env PATH="${FAKE_BIN}:${PATH}" FAKE_RM_MODE=pass \
+  FAKE_RM_LOG="${TEMP_DIR}/normal.rm-log" bash "${ARTIFACT_SCRIPT}" create \
   --input-dir "${PACKAGE_DIR}" \
   --output-dir "${ARTIFACT_DIR}" \
   --source-sha "${SOURCE_SHA}" \
   --tag "${TAG}"
-bash "${ARTIFACT_SCRIPT}" verify \
+env PATH="${FAKE_BIN}:${PATH}" FAKE_RM_MODE=pass \
+  FAKE_RM_LOG="${TEMP_DIR}/normal.rm-log" bash "${ARTIFACT_SCRIPT}" verify \
   --artifact-dir "${ARTIFACT_DIR}" \
   --source-sha "${SOURCE_SHA}" \
   --tag "${TAG}"
+while IFS= read -r owned_path; do
+  [[ -n "${owned_path}" && ! -e "${owned_path}" && ! -L "${owned_path}" ]] || {
+    echo "normal artifact operation left owned temporary behind: ${owned_path}" >&2
+    exit 1
+  }
+done <"${TEMP_DIR}/normal.rm-log"
+[[ -s "${TEMP_DIR}/normal.rm-log" ]] || {
+  echo 'normal artifact operations did not exercise temporary cleanup' >&2
+  exit 1
+}
+grep -Fxq "source_sha=${SOURCE_SHA}" "${ARTIFACT_DIR}/release-metadata.txt"
+grep -Fxq "tag=${TAG}" "${ARTIFACT_DIR}/release-metadata.txt"
+grep -Fxq 'artifact_count=2' "${ARTIFACT_DIR}/release-metadata.txt"
+SYS_EXTRACT="${TEMP_DIR}/extract-sys"
+BLR_EXTRACT="${TEMP_DIR}/extract-blr"
+mkdir -p "${SYS_EXTRACT}" "${BLR_EXTRACT}"
+tar -xzf "${ARTIFACT_DIR}/blr_sys-0.1.0.crate" -C "${SYS_EXTRACT}"
+tar -xzf "${ARTIFACT_DIR}/blr-0.2.0.crate" -C "${BLR_EXTRACT}"
+grep -Fxq 'blr_sys archive fixture' "${SYS_EXTRACT}/blr_sys-0.1.0/Cargo.toml"
+grep -Fxq 'blr archive fixture' "${BLR_EXTRACT}/blr-0.2.0/Cargo.toml"
+
+run_cleanup_case() {
+  local label="$1" expected_status="$2" mode="$3" input="$4" output="$5"
+  local actual_status
+  : >"${TEMP_DIR}/${label}.rm-log"
+  if env PATH="${FAKE_BIN}:${PATH}" FAKE_RM_MODE="${mode}" \
+    FAKE_RM_LOG="${TEMP_DIR}/${label}.rm-log" \
+    bash "${ARTIFACT_SCRIPT}" create \
+      --input-dir "${input}" --output-dir "${output}" \
+      --source-sha "${SOURCE_SHA}" --tag "${TAG}" \
+      >"${TEMP_DIR}/${label}.output" 2>&1; then
+    actual_status=0
+  else
+    actual_status=$?
+  fi
+  [[ "${actual_status}" == "${expected_status}" ]] || {
+    echo "${label}: expected status ${expected_status}, got ${actual_status}" >&2
+    cat "${TEMP_DIR}/${label}.output" >&2
+    exit 1
+  }
+  grep -Fq 'work directory remains after cleanup' "${TEMP_DIR}/${label}.output" || {
+    echo "${label}: missing actual-absence diagnostic" >&2
+    cat "${TEMP_DIR}/${label}.output" >&2
+    exit 1
+  }
+  local leftover
+  leftover="$(tail -n 1 "${TEMP_DIR}/${label}.rm-log")"
+  [[ -n "${leftover}" && -d "${leftover}" ]] || {
+    echo "${label}: expected exact owned temporary to remain for cleanup assertion" >&2
+    exit 1
+  }
+  /bin/rm -rf -- "${leftover}"
+  [[ ! -e "${leftover}" && ! -L "${leftover}" ]] || {
+    echo "${label}: fixture residue remains after exact-path cleanup" >&2
+    exit 1
+  }
+}
+
+run_cleanup_case noop-removal 1 noop "${PACKAGE_DIR}" "${TEMP_DIR}/noop-output"
+run_cleanup_case failed-removal 73 fail "${PACKAGE_DIR}" "${TEMP_DIR}/failed-output"
+EMPTY_PACKAGE_DIR="${TEMP_DIR}/empty-package"
+mkdir -p "${EMPTY_PACKAGE_DIR}"
+run_cleanup_case primary-and-cleanup-failure 1 fail \
+  "${EMPTY_PACKAGE_DIR}" "${TEMP_DIR}/primary-failure-output"
+grep -Fq 'expected exactly two Cargo archives' "${TEMP_DIR}/primary-and-cleanup-failure.output" || {
+  echo 'cleanup failure replaced the primary artifact error' >&2
+  cat "${TEMP_DIR}/primary-and-cleanup-failure.output" >&2
+  exit 1
+}
+grep -Fq 'failed to remove work directory' "${TEMP_DIR}/primary-and-cleanup-failure.output" || {
+  echo 'primary failure suppressed cleanup failure diagnostic' >&2
+  cat "${TEMP_DIR}/primary-and-cleanup-failure.output" >&2
+  exit 1
+}
 
 MUTATED_DIR="${TEMP_DIR}/mutated"
 cp -a "${ARTIFACT_DIR}" "${MUTATED_DIR}"
@@ -85,4 +183,4 @@ ln -s "${ARTIFACT_DIR}/blr-0.2.0.crate" "${SYMLINK_DIR}/blr-0.2.0.crate"
 expect_failure 'symlink archive' bash "${ARTIFACT_SCRIPT}" verify \
   --artifact-dir "${SYMLINK_DIR}" --source-sha "${SOURCE_SHA}" --tag "${TAG}"
 
-echo 'release artifact fixture: PASS — mutation, identity, missing, extra, and symlink cases rejected'
+echo 'release artifact fixture: PASS — artifact metadata/extraction, cleanup absence, and adversarial verification cases passed'

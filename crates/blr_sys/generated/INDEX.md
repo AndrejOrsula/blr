@@ -1,7 +1,7 @@
 # Generated binding index
 
 <!-- AUTO-GENERATED from `blr.rs` by `tests/generated_index.rs`; do not edit.
-     Refresh: BLR_REGEN_INDEX=1 cargo test -p blr_sys --test generated_index -->
+     Refresh: BLR_REGEN_INDEX=1 cargo test --locked -p blr_sys --test generated_index -->
 
 Line anchors into [`blr.rs`](blr.rs) for every generated public item (216 structs, 427 enums, 217 traits). Drift-checked against the committed artifact by `tests/generated_index.rs`.
 

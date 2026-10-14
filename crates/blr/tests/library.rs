@@ -3,7 +3,7 @@
 //! `append_*`/`link_*` methods.
 //!
 //! Like the other runtime-proof tests this is `#[ignore]`d because it needs a live embedded
-//! `bpy`; run it with `cargo test -p blr --features python -- --ignored` inside the bpy container.
+//! `bpy`; run `bash scripts/run_live_tests.sh --only library` in the bpy container.
 
 #[cfg(test)]
 mod tests {

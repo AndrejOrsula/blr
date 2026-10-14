@@ -990,11 +990,13 @@ where
 /// Runs `bpy.context.view_layer.update()` so the modifier's `bakes` collection is populated/synced
 /// before a bake (never `Depsgraph.update()` — it segfaults background bpy).
 fn sync_bakes(py: Python) -> Result<()> {
-    py.import(intern!(py, "bpy"))?
+    let view_layer = py
+        .import(intern!(py, "bpy"))?
         .getattr(intern!(py, "context"))?
-        .getattr(intern!(py, "view_layer"))?
-        .call_method0(intern!(py, "update"))?;
-    Ok(())
+        .getattr(intern!(py, "view_layer"))?;
+    let update = view_layer.getattr(intern!(py, "update"))?;
+    let result = update.call0().map(|_| ()).map_err(Into::into);
+    crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)
 }
 
 /// Builds the operator context override (`object`/`active_object`/`selected_objects`) for the
@@ -1540,6 +1542,90 @@ class Modifier:
             Ok(())
         })
         .expect("fake Python modifier must run");
+    }
+
+    #[test]
+    fn bake_sync_invalidates_reservations_only_after_update_dispatch() {
+        let _python = crate::utils::test_tracing::python_test_lock();
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            fn reserve_error(epoch: u64, owner: i64, object: usize) -> BlError {
+                match crate::types::objects::mesh_geometry::EvaluatedMeshReservation::reserve(
+                    epoch, owner, object,
+                ) {
+                    Err(error) => error,
+                    Ok(reservation) => {
+                        drop(reservation);
+                        panic!("reservation for ({epoch}, {owner}, {object}) unexpectedly succeeded")
+                    }
+                }
+            }
+
+            let fake_bpy = pyo3::types::PyModule::from_code(
+                py,
+                c"class ViewLayer:\n    def __init__(self):\n        self.calls = 0\n        self.fail = False\n    def update(self):\n        self.calls += 1\n        if self.fail:\n            raise RuntimeError('view-layer update failed')\n\nclass Context:\n    pass\n\nclass MissingUpdate:\n    pass\n\ncontext = Context()\ncontext.view_layer = ViewLayer()\nmissing_update = MissingUpdate()\n",
+                c"bake_sync_test.py",
+                c"bake_sync_test",
+            )?;
+            let modules = py.import(intern!(py, "sys"))?.getattr(intern!(py, "modules"))?;
+            let previous_bpy = modules.call_method1(intern!(py, "get"), ("bpy",))?;
+            modules.set_item("bpy", &fake_bpy)?;
+
+            let result = (|| -> Result<()> {
+                let context = fake_bpy.getattr(intern!(py, "context"))?;
+                let view_layer = context.getattr(intern!(py, "view_layer"))?;
+
+                let success_key = (0xba6e_0001, 0xba6e_0001_usize);
+                let successful_reservation = crate::types::objects::mesh_geometry::
+                    EvaluatedMeshReservation::reserve(0xba6e_0001, success_key.0, success_key.1)?;
+                sync_bakes(py)?;
+                let error = reserve_error(0xba6e_0001, success_key.0, success_key.1);
+                assert!(matches!(error, BlError::ValueError(message) if message.contains("uncertain")));
+                drop(successful_reservation);
+
+                view_layer.setattr(intern!(py, "fail"), true)?;
+                let failure_key = (0xba6e_0002, 0xba6e_0002_usize);
+                let failed_reservation = crate::types::objects::mesh_geometry::
+                    EvaluatedMeshReservation::reserve(0xba6e_0002, failure_key.0, failure_key.1)?;
+                let error = sync_bakes(py).expect_err("the fake update must fail");
+                assert!(matches!(error, BlError::PyError(error) if error.to_string().contains("view-layer update failed")));
+                let error = reserve_error(0xba6e_0002, failure_key.0, failure_key.1);
+                assert!(matches!(error, BlError::ValueError(message) if message.contains("uncertain")));
+                drop(failed_reservation);
+
+                context.delattr(intern!(py, "view_layer"))?;
+                let lookup_key = (0xba6e_0003, 0xba6e_0003_usize);
+                let lookup_reservation = crate::types::objects::mesh_geometry::
+                    EvaluatedMeshReservation::reserve(0xba6e_0003, lookup_key.0, lookup_key.1)?;
+                assert!(sync_bakes(py).is_err(), "view-layer lookup must fail");
+                let error = reserve_error(0xba6e_0003, lookup_key.0, lookup_key.1);
+                assert!(matches!(error, BlError::ValueError(message) if message.contains("outstanding")));
+                drop(lookup_reservation);
+
+                context.setattr(
+                    intern!(py, "view_layer"),
+                    fake_bpy.getattr(intern!(py, "missing_update"))?,
+                )?;
+                let method_key = (0xba6e_0004, 0xba6e_0004_usize);
+                let method_reservation = crate::types::objects::mesh_geometry::
+                    EvaluatedMeshReservation::reserve(0xba6e_0004, method_key.0, method_key.1)?;
+                assert!(sync_bakes(py).is_err(), "update method lookup must fail");
+                let error = reserve_error(0xba6e_0004, method_key.0, method_key.1);
+                assert!(matches!(error, BlError::ValueError(message) if message.contains("outstanding")));
+                drop(method_reservation);
+
+                assert_eq!(view_layer.getattr(intern!(py, "calls"))?.extract::<usize>()?, 2);
+                Ok(())
+            })();
+
+            if previous_bpy.is_none() {
+                modules.del_item("bpy")?;
+            } else {
+                modules.set_item("bpy", previous_bpy)?;
+            }
+            result
+        })
+        .expect("fake Python view layer must run");
     }
 
     #[test]

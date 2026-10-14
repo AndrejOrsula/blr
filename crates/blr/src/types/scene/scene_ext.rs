@@ -3,6 +3,7 @@
 //! These helpers drive `scene.render` (a [`RenderSettings`](blr_sys::bpy::types::RenderSettings))
 //! and the `bpy.ops.render.render` operator so callers can configure output and produce image
 //! files in a few typed calls, e.g. for capturing renders as observations.
+use crate::observation::{RenderObservation, RenderObservationOptions};
 use crate::types::TempOverride;
 use crate::types::nodes::{CompositorNodeTree, bl_idname};
 use crate::utils::pyx::{finish_with_cleanup, rna_pointer};
@@ -373,6 +374,12 @@ pub use blr_sys::bpy::types::ImageFormatSettings_file_format;
 /// Bring this trait into scope to drive the render pipeline, e.g. `use blr::types::SceneExt;`
 /// then `scene.render_to_file(access, Path::new("/tmp/frame.png"))`.
 pub trait SceneExt: Sized {
+    /// Renders selected passes once and copies them into owned Rust buffers.
+    fn render_observation(
+        &self,
+        access: SessionAccess<'_, '_>,
+        options: &RenderObservationOptions,
+    ) -> Result<RenderObservation>;
     /// Sets the output path and renders the current frame to it (`render(write_still=True)`).
     fn render_to_file(&self, access: SessionAccess<'_, '_>, filepath: &Path) -> Result<()>;
     /// Renders the current frame to the already-configured output path (`render(write_still=True)`).
@@ -442,6 +449,14 @@ pub trait SceneExt: Sized {
 }
 
 impl SceneExt for Scene {
+    fn render_observation(
+        &self,
+        access: SessionAccess<'_, '_>,
+        options: &RenderObservationOptions,
+    ) -> Result<RenderObservation> {
+        crate::observation::capture_scene(self, access, options)
+    }
+
     fn render_to_file(&self, access: SessionAccess<'_, '_>, filepath: &Path) -> Result<()> {
         // Validate the path before entering the mutation plan. This is a pure caller error and
         // must remain an ordinary value error rather than being mislabeled as a partial render.

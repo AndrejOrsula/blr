@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # MEM-01 measurement harness (Docker-only, investigation-only — produces numbers and a
-# rule-based classification, changes nothing).
+# rule-based classification without changing maintained source).
 #
 # Blender's guarded allocator reports "Not freed memory blocks: N, total unfreed
 # memory X MB" on process exit. This harness measures that residue across a fixed case
@@ -23,14 +23,19 @@
 #   floor's observed spread (median > floor max, for count or bytes) AND the growth
 #   probe is positive (100x > 1x); otherwise `Blender shutdown residue`.
 #
-# The blr workloads are a tiny generated probe crate (path-dependency on crates/blr)
-# built OUTSIDE the repository tree, so the measurement never mutates the checkout.
+# The blr workloads use a tiny probe crate generated outside the repository tree
+# (path-dependency on crates/blr). Build artifacts use CARGO_TARGET_DIR when set,
+# otherwise the repository's target directory. Maintained source is not modified.
 #
 # Usage (inside the repository's Docker bpy image only):
 #   bash scripts/measure_unfreed.sh [--runs N] [--out DIR]
+# `DIR` must be a new path outside the repository; its parent must already exist.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=./scripts/measure_unfreed_output.lib.sh
+source "${SCRIPT_DIR}/measure_unfreed_output.lib.sh"
 
 RUNS=5
 OUT=""
@@ -56,10 +61,7 @@ if [[ ! -d /opt/bpy || ! -x "${PYO3_PYTHON:-/nonexistent}" ]]; then
   exit 1
 fi
 
-if [[ -z "${OUT}" ]]; then
-  OUT="$(mktemp -d /tmp/blr_mem01.XXXXXX)"
-fi
-mkdir -p "${OUT}"
+OUT="$(blr_mem01_prepare_output "${REPO_ROOT}" "${OUT}")"
 echo "MEM-01: raw logs under ${OUT}"
 
 # ---- Generated probe crate (outside the repository tree) ---------------------------
@@ -195,36 +197,29 @@ EOF
 # Reuse the workspace target dir so blr/blr_sys artifacts from the container's compile
 # step are shared instead of rebuilt.
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-${REPO_ROOT}/target}"
+"${PYO3_PYTHON}" "${SCRIPT_DIR}/measure_unfreed_lock.py" prepare \
+  "${REPO_ROOT}/Cargo.lock" "${PROBE_DIR}/Cargo.toml"
+echo "MEM-01 root lock SHA-256: $(sha256sum "${REPO_ROOT}/Cargo.lock" | awk '{print $1}')"
+echo "MEM-01 probe lock SHA-256: $(sha256sum "${PROBE_DIR}/Cargo.lock" | awk '{print $1}')"
 echo "MEM-01: building probe (target dir: ${CARGO_TARGET_DIR})"
-cargo build --manifest-path "${PROBE_DIR}/Cargo.toml"
+"${PYO3_PYTHON}" "${SCRIPT_DIR}/measure_unfreed_lock.py" build "${PROBE_DIR}/Cargo.toml"
 PROBE_BIN="${CARGO_TARGET_DIR}/debug/blr_mem_probe"
 [[ -x "${PROBE_BIN}" ]] || { echo "ERROR: probe binary missing at ${PROBE_BIN}" >&2; exit 1; }
 
 # ---- Measurement helpers -----------------------------------------------------------
 
 # Run one workload subprocess; log all output; print "count bytes" parsed from the
-# guarded-allocator report ("Not freed memory blocks: N, total unfreed memory X MB").
-# No report at all parses as "0 0" (nothing unfreed is reported only when present).
+# complete guarded-allocator report. A missing report means zero; a malformed or
+# repeated report fails with parser status 2.
 run_once() {
   local log="$1"; shift
   local rc=0
   "$@" >"${log}" 2>&1 || rc=$?
   if [[ ${rc} -ne 0 ]]; then
     echo "ERROR: workload failed (exit ${rc}): $* — see ${log}" >&2
-    exit 1
+    return "${rc}"
   fi
-  awk '
-    /Not freed memory blocks:/ {
-      for (i = 1; i <= NF; i++) {
-        if ($i == "blocks:") count = $(i + 1) + 0
-        if ($(i) == "memory" && $(i + 1) ~ /^[0-9.]+$/) mb = $(i + 1) + 0
-      }
-      found = 1
-    }
-    END {
-      if (found) printf "%d %d\n", count, mb * 1048576
-      else print "0 0"
-    }' "${log}"
+  awk -f "${SCRIPT_DIR}/measure_unfreed_parse.awk" "${log}"
 }
 
 # Median of newline-separated integers on stdin (even N: mean of the two middles).
@@ -257,7 +252,11 @@ for case in "${CASES[@]}"; do
   bytes=()
   workload "${case}" 1
   for i in $(seq 1 "${RUNS}"); do
-    read -r c b < <(run_once "${OUT}/${case}_run${i}.log" "${WORKLOAD[@]}")
+    if metrics=$(run_once "${OUT}/${case}_run${i}.log" "${WORKLOAD[@]}"); then
+      read -r c b <<<"${metrics}"
+    else
+      exit "$?"
+    fi
     counts+=("${c}")
     bytes+=("${b}")
     echo "  run ${i}: count=${c} bytes=${b}"
@@ -275,7 +274,11 @@ for case in session bmesh evaluated; do
   echo "MEM-01: growth ${case} (1x/10x/100x in one process)"
   for reps in 1 10 100; do
     workload "${case}" "${reps}"
-    read -r c b < <(run_once "${OUT}/${case}_growth${reps}.log" "${WORKLOAD[@]}")
+    if metrics=$(run_once "${OUT}/${case}_growth${reps}.log" "${WORKLOAD[@]}"); then
+      read -r c b <<<"${metrics}"
+    else
+      exit "$?"
+    fi
     case "${reps}" in
       1) G1_CNT[${case}]="${c}"; G1_BYT[${case}]="${b}" ;;
       10) G10_CNT[${case}]="${c}"; G10_BYT[${case}]="${b}" ;;

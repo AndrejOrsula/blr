@@ -137,8 +137,19 @@ RUNNER_POLICY_WORKFLOWS = {
     "docker.yml",
     "drift.yml",
     "pre-commit.yml",
-    "release.yml",
     "rust.yml",
+}
+RELEASE_GUARD_JOBS = {"trusted-ref", "source-identity"}
+RELEASE_CANDIDATE_JOBS = {
+    "cargo",
+    "coverage-line",
+    "coverage-branch",
+    "deny",
+    "drift",
+    "package",
+    "live",
+    "artifact",
+    "publish",
 }
 TRUSTED_RUNNER_CONDITION = (
     "${{ github.repository == 'AndrejOrsula/blr' && "
@@ -152,7 +163,7 @@ HOSTED_FALLBACK_RUNNER = (
     "(github.event_name == 'push' || github.event_name == 'workflow_dispatch') && "
     "(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && "
     'fromJSON(\'["self-hosted","Linux","X64","ubuntu-latest"]\') '
-    "|| fromJSON('[\"ubuntu-latest\"]') }}"
+    "|| fromJSON('[\"ubuntu-24.04\"]') }}"
 )
 
 
@@ -1475,14 +1486,18 @@ class Policy:
     def workflow_runner_policy(self, path: Path, workflow: Node) -> None:
         """Keep untrusted workflows on hosted runners and trusted jobs isolated.
 
-        Every repository workflow uses one exact repository/event/ref expression; only the
-        private main/dev push or dispatch path can select the labelled runner.
+        The canonical release workflow keeps only its two input-guard jobs on the
+        trusted runner. Every other protected workflow uses one exact
+        repository/event/ref expression.
         """
 
         jobs = self.mapping_value(workflow, "jobs")
         if not isinstance(jobs, MappingNode):
             return
         workflow_name = path.name
+        if workflow_name == "release.yml":
+            self.release_runner_policy(path, workflow, jobs)
+            return
         for key, value in jobs.value:
             job_name = self.scalar(key) or "<unknown>"
             runner = self.mapping_value(value, "runs-on")
@@ -1501,6 +1516,12 @@ class Policy:
                         path,
                         line,
                         f"job {job_name!r} introduces an unapproved persistent runner",
+                    )
+                elif "ubuntu-latest" in value_text:
+                    self.error(
+                        path,
+                        line,
+                        f"job {job_name!r} uses the colliding ubuntu-latest runner label",
                     )
 
         if workflow_name != "rust.yml":
@@ -1540,6 +1561,89 @@ class Policy:
             self.error(
                 path, None, "rust.yml must keep its repository-pinned cache step"
             )
+
+    def release_runner_policy(
+        self, path: Path, workflow: Node, jobs: MappingNode
+    ) -> None:
+        """Isolate candidate jobs on hosted runners behind exact private guards."""
+
+        triggers, _ = self.workflow_triggers(workflow)
+        if triggers != {"workflow_dispatch"}:
+            self.error(
+                path,
+                None,
+                "release runner split requires the guarded workflow_dispatch event",
+            )
+
+        job_nodes: dict[str, MappingNode] = {}
+        for key, value in jobs.value:
+            name = self.scalar(key)
+            if name is None or not isinstance(value, MappingNode):
+                self.error(
+                    path,
+                    key.start_mark.line + 1,
+                    "release job names and definitions must be scalar/mapping pairs",
+                )
+                continue
+            job_nodes[name] = value
+        expected_jobs = RELEASE_GUARD_JOBS | RELEASE_CANDIDATE_JOBS
+        if set(job_nodes) != expected_jobs:
+            self.error(
+                path,
+                jobs.start_mark.line + 1,
+                "release workflow must keep the exact guarded and candidate job set",
+            )
+
+        for name in sorted(RELEASE_GUARD_JOBS):
+            job = job_nodes.get(name)
+            if job is None:
+                continue
+            if (
+                self.scalar(self.mapping_value(job, "runs-on"))
+                != HOSTED_FALLBACK_RUNNER
+            ):
+                self.error(
+                    path,
+                    job.start_mark.line + 1,
+                    f"release guard job {name!r} must use the exact trusted-hosted runner expression",
+                )
+
+        def dependencies(job: MappingNode) -> set[str]:
+            needs = self.mapping_value(job, "needs")
+            if isinstance(needs, ScalarNode):
+                return {needs.value}
+            if isinstance(needs, SequenceNode):
+                return {
+                    item.value for item in needs.value if isinstance(item, ScalarNode)
+                }
+            return set()
+
+        def ancestors(name: str, visited: set[str] | None = None) -> set[str]:
+            visited = set() if visited is None else visited
+            if name in visited:
+                return set()
+            visited.add(name)
+            result = dependencies(job_nodes[name]) if name in job_nodes else set()
+            for dependency in tuple(result):
+                result.update(ancestors(dependency, visited))
+            return result
+
+        for name in sorted(RELEASE_CANDIDATE_JOBS):
+            job = job_nodes.get(name)
+            if job is None:
+                continue
+            if self.scalar(self.mapping_value(job, "runs-on")) != "ubuntu-24.04":
+                self.error(
+                    path,
+                    job.start_mark.line + 1,
+                    f"release candidate job {name!r} must use hosted ubuntu-24.04",
+                )
+            if not RELEASE_GUARD_JOBS <= ancestors(name):
+                self.error(
+                    path,
+                    job.start_mark.line + 1,
+                    f"release candidate job {name!r} must be downstream of both release guards",
+                )
 
     def workflow_trust_policy(self, path: Path, node: Node) -> None:
         """Enforce event/secret boundaries from the parsed workflow tree.
@@ -1976,13 +2080,17 @@ class Policy:
             output.append(char)
         return "".join(output)
 
-    def check_precommit_requirements(self, path: Path) -> None:
-        """Require exact, wheel-hashed package records for the local runner."""
+    def check_hashed_requirements(
+        self, path: Path, required_package: str, inventory_name: str
+    ) -> None:
+        """Require exact, wheel-hashed records in a consumed requirements inventory."""
 
         try:
             text = path.read_text(encoding="utf-8")
         except OSError as error:
-            self.error(path, None, f"cannot read pre-commit requirements: {error}")
+            self.error(
+                path, None, f"cannot read {inventory_name} requirements: {error}"
+            )
             return
 
         records: list[tuple[int, str]] = []
@@ -2006,18 +2114,18 @@ class Policy:
             self.error(
                 path,
                 start_line,
-                "pre-commit requirement record has an unterminated continuation",
+                f"{inventory_name} requirement record has an unterminated continuation",
             )
 
         seen: set[str] = set()
-        pre_commit_records = 0
+        required_records = 0
         for line_number, record in records:
             fields = record.split()
             if len(fields) < 2 or "==" not in fields[0]:
                 self.error(
                     path,
                     line_number,
-                    "every pre-commit requirement must pin a package version and wheel hash",
+                    f"every {inventory_name} requirement must pin a package version and wheel hash",
                 )
                 continue
             name, version = fields[0].split("==", 1)
@@ -2027,7 +2135,7 @@ class Policy:
                 self.error(
                     path,
                     line_number,
-                    f"invalid exact pre-commit requirement {fields[0]!r}",
+                    f"invalid exact {inventory_name} requirement {fields[0]!r}",
                 )
                 continue
             normalized_name = name.lower().replace("_", "-").replace(".", "-")
@@ -2040,15 +2148,30 @@ class Policy:
                     line_number,
                     f"requirement {name!r} must use only lowercase SHA-256 wheel hashes",
                 )
-            if name.lower() == "pre-commit":
-                pre_commit_records += 1
+            normalized_required = (
+                required_package.lower().replace("_", "-").replace(".", "-")
+            )
+            if normalized_name == normalized_required:
+                required_records += 1
 
-        if pre_commit_records != 1:
+        if required_records != 1:
             self.error(
                 path,
                 None,
-                "pre-commit requirements must contain exactly one pre-commit==... record",
+                f"{inventory_name} requirements must contain exactly one {required_package}==... record",
             )
+
+    def check_precommit_requirements(self, path: Path) -> None:
+        """Require exact, wheel-hashed package records for the local runner."""
+
+        self.check_hashed_requirements(path, "pre-commit", "pre-commit")
+
+    def check_parser_requirements(self) -> None:
+        path = self.root / "scripts" / "supply_chain_parser_requirements.txt"
+        if not path.is_file():
+            self.error(path, None, "pinned parser requirements are missing")
+            return
+        self.check_hashed_requirements(path, "PyYAML", "supply-chain parser")
 
     def check_git_hook_installer(self) -> None:
         installer = self.root / ".git_hooks" / "install.bash"
@@ -2199,6 +2322,7 @@ class Policy:
         self.check_workflows()
         self.check_precommit()
         self.check_git_hook_installer()
+        self.check_parser_requirements()
         self.check_scripts()
         for error in self.errors:
             print(f"ERROR: {error}", file=sys.stderr)

@@ -876,12 +876,7 @@ fn record_drop_cleanup(cleanup: Option<Result<()>>) {
             operation = "drop",
             "temporary context override exited during Drop"
         ),
-        Some(Err(error)) => tracing::warn!(
-        resource = "temp_override",
-        operation = "drop",
-        error = %error,
-            "temporary context override cleanup failed during Drop"
-            ),
+        Some(Err(error)) => log_override_cleanup_failure(&error),
         None => tracing::warn!(
             resource = "temp_override",
             operation = "drop",
@@ -890,9 +885,31 @@ fn record_drop_cleanup(cleanup: Option<Result<()>>) {
     }
 }
 
+fn log_override_cleanup_failure(error: &BlError) {
+    tracing::warn!(
+        resource = "temp_override",
+        operation = "drop",
+        category = error.tracing_category(),
+        "temporary context override cleanup failed during Drop"
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn override_cleanup_trace_omits_path_and_keeps_returned_error() {
+        let secret_path = "/private/users/alice/context.blend";
+        let error = BlError::ValueError(format!("context cleanup failed at {secret_path}"));
+        let (_, capture) =
+            crate::utils::test_tracing::with_capture(|| log_override_cleanup_failure(&error));
+        let event =
+            capture.events_named("temporary context override cleanup failed during Drop")[0];
+        assert_eq!(event.field("category"), Some("value"));
+        assert!(!format!("{event:?}").contains(secret_path));
+        assert!(error.to_string().contains(secret_path));
+    }
     use crate::{BlError, runtime::BlenderSession};
     use pyo3::{
         exceptions::PyRuntimeError,
@@ -901,7 +918,7 @@ mod tests {
     };
     use std::{
         ffi::CString,
-        process::Command,
+        process::{Command, Output},
         sync::{
             Arc,
             atomic::{AtomicUsize, Ordering},
@@ -944,13 +961,41 @@ mod tests {
     }
 
     fn run_child(test_name: &str, variable: &str) {
-        let status = Command::new(std::env::current_exe().expect("test binary path"))
-            .arg(test_name)
-            .arg("--nocapture")
+        let output = Command::new(std::env::current_exe().expect("test binary path"))
+            .args(["--exact", test_name])
             .env(variable, "1")
-            .status()
+            .output()
             .expect("child test process should start");
-        assert!(status.success(), "child test process failed: {status}");
+        assert_child_test_passed(&output, test_name);
+    }
+
+    fn assert_child_test_passed(output: &Output, test_name: &str) {
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let details = format!("stdout:\n{stdout}\nstderr:\n{stderr}");
+        assert!(
+            output.status.success(),
+            "child test process failed: {details}"
+        );
+        assert!(
+            stdout
+                .lines()
+                .any(|line| line.trim() == format!("test {test_name} ... ok")),
+            "child did not report the exact intended test as passed: {details}"
+        );
+        let summaries = stdout
+            .lines()
+            .filter(|line| line.starts_with("test result:"))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            summaries.len(),
+            1,
+            "child test summary missing or ambiguous: {details}"
+        );
+        assert!(
+            summaries[0].starts_with("test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured;"),
+            "child did not execute exactly one passing test: {details}"
+        );
     }
 
     fn install_fake_bpy(py: Python<'_>) -> Result<()> {
@@ -1032,7 +1077,7 @@ sys.modules['bpy'] = fake_bpy
         const CHILD: &str = "BLR_TEMP_OVERRIDE_ENTER_FAILURE_CHILD";
         if std::env::var_os(CHILD).is_none() {
             run_child(
-                "enter_failure_attempts_exit_and_preserves_both_errors",
+                "types::temp_override::tests::enter_failure_attempts_exit_and_preserves_both_errors",
                 CHILD,
             );
             return;
@@ -1073,7 +1118,10 @@ sys.modules['bpy'] = fake_bpy
     fn new_tracing_panic_drops_registered_manager() {
         const CHILD: &str = "BLR_TEMP_OVERRIDE_NEW_TRACING_PANIC_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child("new_tracing_panic_drops_registered_manager", CHILD);
+            run_child(
+                "types::temp_override::tests::new_tracing_panic_drops_registered_manager",
+                CHILD,
+            );
             return;
         }
 
@@ -1105,7 +1153,10 @@ sys.modules['bpy'] = fake_bpy
     fn close_tracing_panic_drains_deferred_managers() {
         const CHILD: &str = "BLR_TEMP_OVERRIDE_CLOSE_TRACING_PANIC_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child("close_tracing_panic_drains_deferred_managers", CHILD);
+            run_child(
+                "types::temp_override::tests::close_tracing_panic_drains_deferred_managers",
+                CHILD,
+            );
             return;
         }
 
@@ -1147,7 +1198,10 @@ sys.modules['bpy'] = fake_bpy
     fn deferred_drop_failure_reports_deferred_error() {
         const CHILD: &str = "BLR_TEMP_OVERRIDE_DEFERRED_DROP_FAILURE_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child("deferred_drop_failure_reports_deferred_error", CHILD);
+            run_child(
+                "types::temp_override::tests::deferred_drop_failure_reports_deferred_error",
+                CHILD,
+            );
             return;
         }
 
@@ -1175,11 +1229,11 @@ sys.modules['bpy'] = fake_bpy
             let cleanup_events =
                 log.events_named("temporary context override cleanup failed during Drop");
             assert_eq!(cleanup_events.len(), 1);
-            assert!(
-                cleanup_events[0]
-                    .field("error")
-                    .is_some_and(|error| error.contains("injected exit failure"))
+            assert_eq!(
+                cleanup_events[0].field_keys(),
+                ["resource", "operation", "category"]
             );
+            assert_eq!(cleanup_events[0].field("category"), Some("python"));
             Ok(())
         })
         .expect("deferred-drop failure child must complete");
@@ -1189,7 +1243,10 @@ sys.modules['bpy'] = fake_bpy
     fn nested_overrides_require_lifo_close() {
         const CHILD: &str = "BLR_TEMP_OVERRIDE_LIFO_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child("nested_overrides_require_lifo_close", CHILD);
+            run_child(
+                "types::temp_override::tests::nested_overrides_require_lifo_close",
+                CHILD,
+            );
             return;
         }
 
@@ -1236,7 +1293,10 @@ sys.modules['bpy'] = fake_bpy
     fn out_of_order_drop_defers_until_inner_close() {
         const CHILD: &str = "BLR_TEMP_OVERRIDE_DEFERRED_DROP_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child("out_of_order_drop_defers_until_inner_close", CHILD);
+            run_child(
+                "types::temp_override::tests::out_of_order_drop_defers_until_inner_close",
+                CHILD,
+            );
             return;
         }
 
@@ -1272,7 +1332,10 @@ sys.modules['bpy'] = fake_bpy
     fn reentrant_enter_fails_closed_without_stale_exit() {
         const CHILD: &str = "BLR_TEMP_OVERRIDE_REENTRANT_ENTER_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child("reentrant_enter_fails_closed_without_stale_exit", CHILD);
+            run_child(
+                "types::temp_override::tests::reentrant_enter_fails_closed_without_stale_exit",
+                CHILD,
+            );
             return;
         }
 
@@ -1305,7 +1368,10 @@ sys.modules['bpy'] = fake_bpy
     fn external_load_with_live_override_stays_terminal() {
         const CHILD: &str = "BLR_TEMP_OVERRIDE_EXTERNAL_LOAD_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child("external_load_with_live_override_stays_terminal", CHILD);
+            run_child(
+                "types::temp_override::tests::external_load_with_live_override_stays_terminal",
+                CHILD,
+            );
             return;
         }
 
@@ -1354,7 +1420,10 @@ sys.modules['bpy'] = fake_bpy
     fn project_transition_rejects_live_override() {
         const CHILD: &str = "BLR_TEMP_OVERRIDE_PROJECT_TRANSITION_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child("project_transition_rejects_live_override", CHILD);
+            run_child(
+                "types::temp_override::tests::project_transition_rejects_live_override",
+                CHILD,
+            );
             return;
         }
 
@@ -1383,7 +1452,10 @@ sys.modules['bpy'] = fake_bpy
     fn reentrant_exit_fails_closed_after_one_exit() {
         const CHILD: &str = "BLR_TEMP_OVERRIDE_REENTRANT_EXIT_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child("reentrant_exit_fails_closed_after_one_exit", CHILD);
+            run_child(
+                "types::temp_override::tests::reentrant_exit_fails_closed_after_one_exit",
+                CHILD,
+            );
             return;
         }
 
@@ -1419,7 +1491,10 @@ sys.modules['bpy'] = fake_bpy
     fn exit_failure_poison_precedes_manager_destructor() {
         const CHILD: &str = "BLR_TEMP_OVERRIDE_EXIT_DESTRUCTOR_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child("exit_failure_poison_precedes_manager_destructor", CHILD);
+            run_child(
+                "types::temp_override::tests::exit_failure_poison_precedes_manager_destructor",
+                CHILD,
+            );
             return;
         }
 
@@ -1474,7 +1549,7 @@ sys.modules['bpy'] = fake_bpy
         const CHILD: &str = "BLR_TEMP_OVERRIDE_INVALIDATION_DESTRUCTOR_CHILD";
         if std::env::var_os(CHILD).is_none() {
             run_child(
-                "invalidation_releases_managers_after_registry_borrow",
+                "types::temp_override::tests::invalidation_releases_managers_after_registry_borrow",
                 CHILD,
             );
             return;
@@ -1513,7 +1588,10 @@ sys.modules['bpy'] = fake_bpy
     fn exit_failure_invalidates_runtime_and_is_not_retried() {
         const CHILD: &str = "BLR_TEMP_OVERRIDE_EXIT_FAILURE_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child("exit_failure_invalidates_runtime_and_is_not_retried", CHILD);
+            run_child(
+                "types::temp_override::tests::exit_failure_invalidates_runtime_and_is_not_retried",
+                CHILD,
+            );
             return;
         }
 

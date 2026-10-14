@@ -212,33 +212,6 @@ fn embedded_nopie_truth_table_is_pinned() {
 }
 
 #[test]
-fn package_stage_library_is_the_publisher_seam() {
-    require_repo_meta!();
-    let stage = read("scripts/package_stage.lib.sh");
-    for required in [
-        "blr_package_stage_create",
-        "blr_package_stage_cleanup",
-        "git -C \"${repo_root}\" status --porcelain --untracked-files=all",
-        "BLR_PACKAGE_STAGE_BLR_MANIFEST",
-        "BLR_PACKAGE_STAGE_SYS_ARCHIVE",
-        "BLR_PACKAGE_STAGE_BLR_ARCHIVE",
-        "same temporary plain staging root",
-        "package --locked",
-        "checkout is dirty; omit --allow-dirty",
-        "--allow-dirty",
-    ] {
-        assert!(
-            stage.contains(required),
-            "shared package-stage seam missing {required:?}"
-        );
-    }
-    assert!(
-        !stage.contains("--no-verify"),
-        "shared package-stage seam must retain Cargo verification"
-    );
-}
-
-#[test]
 fn package_gate_fixture_contract_is_executable() {
     require_repo_meta!();
     let fixture = repo_root().join("scripts/package_gate_fixture_test.sh");

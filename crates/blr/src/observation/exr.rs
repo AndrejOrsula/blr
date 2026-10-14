@@ -1,0 +1,578 @@
+//! Bounded decoding for the single-layer OpenEXR pass files emitted by Blender.
+
+use std::{
+    fs::File,
+    io::{Read, Seek, SeekFrom},
+    path::Path,
+};
+
+use exr::{
+    block::reader::Reader,
+    image::{AnyChannels, FlatImage, FlatSamples},
+    math::Vec2,
+    meta::{BlockDescription, MetaData, attribute::SampleType},
+    prelude::{ReadChannels, ReadLayers},
+};
+
+use crate::{BlError, result::Result};
+
+const MAX_HEADER_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_FILE_OVERHEAD: u64 = 16 * 1024 * 1024;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Pass {
+    Color,
+    Depth,
+    Normal,
+    ObjectIndex,
+}
+
+impl Pass {
+    pub(super) const fn component_count(self) -> usize {
+        match self {
+            Self::Color => 4,
+            Self::Normal => 3,
+            Self::Depth | Self::ObjectIndex => 1,
+        }
+    }
+
+    const fn layer_name(self) -> &'static str {
+        match self {
+            Self::Color => "Image",
+            Self::Depth => "Depth",
+            Self::Normal => "Normal",
+            Self::ObjectIndex => "Object Index",
+        }
+    }
+
+    const fn channel_names(self) -> &'static [&'static str] {
+        match self {
+            Self::Color => &["Image.A", "Image.B", "Image.G", "Image.R"],
+            Self::Depth => &["Depth.V"],
+            Self::Normal => &["Normal.X", "Normal.Y", "Normal.Z"],
+            Self::ObjectIndex => &["Object Index.V"],
+        }
+    }
+
+    pub(super) const fn name(self) -> &'static str {
+        match self {
+            Self::Color => "color",
+            Self::Depth => "depth",
+            Self::Normal => "normal",
+            Self::ObjectIndex => "object index",
+        }
+    }
+
+    pub(super) const fn channels(self) -> usize {
+        self.component_count()
+    }
+
+    pub(super) const fn file_stem(self) -> &'static str {
+        match self {
+            Self::Color => "Image",
+            Self::Depth => "Depth",
+            Self::Normal => "Normal",
+            Self::ObjectIndex => "Object_Index",
+        }
+    }
+}
+
+/// Read one Blender File Output EXR into top-origin, row-major component data.
+pub(super) fn read_pass(
+    path: &Path,
+    pass: Pass,
+    width: u32,
+    height: u32,
+    max_pixels: usize,
+) -> Result<Vec<f32>> {
+    let invalid =
+        |message: String| BlError::ValueError(format!("invalid {} EXR: {message}", pass.name()));
+    let width_usize =
+        usize::try_from(width).map_err(|_| invalid("width does not fit memory size".into()))?;
+    let height_usize =
+        usize::try_from(height).map_err(|_| invalid("height does not fit memory size".into()))?;
+    if width_usize == 0 || height_usize == 0 {
+        return Err(invalid("dimensions must be nonzero".into()));
+    }
+    let pixels = width_usize
+        .checked_mul(height_usize)
+        .ok_or_else(|| invalid("pixel count overflow".into()))?;
+    if pixels > max_pixels {
+        return Err(invalid(format!(
+            "{pixels} pixels exceeds the limit of {max_pixels}"
+        )));
+    }
+    let output_len = pixels
+        .checked_mul(pass.component_count())
+        .ok_or_else(|| invalid("output sample count overflow".into()))?;
+    let output_bytes = output_len
+        .checked_mul(std::mem::size_of::<f32>())
+        .ok_or_else(|| invalid("output byte count overflow".into()))?;
+    let max_file_bytes = u64::try_from(output_bytes)
+        .ok()
+        .and_then(|size| size.checked_mul(4))
+        .and_then(|size| size.checked_add(MAX_FILE_OVERHEAD))
+        .ok_or_else(|| invalid("file size limit overflow".into()))?;
+
+    let mut file = File::open(path)?;
+    let file_len = file.metadata()?.len();
+    if file_len > max_file_bytes {
+        return Err(invalid(format!(
+            "file size {file_len} exceeds the limit of {max_file_bytes} bytes"
+        )));
+    }
+
+    // Bound header-driven allocations before the decoder parses any metadata. Seeking back and
+    // decoding through this same opened file avoids a path replacement race between validation
+    // and sample reading.
+    let metadata = MetaData::read_from_buffered(file.by_ref().take(MAX_HEADER_BYTES), true)
+        .map_err(|error| invalid(format!("could not read bounded metadata: {error}")))?;
+    validate_metadata(&metadata, pass, width_usize, height_usize).map_err(invalid)?;
+    file.seek(SeekFrom::Start(0))?;
+
+    let reader = Reader::read_from_buffered(file, true)
+        .map_err(|error| invalid(format!("could not initialize decoder: {error}")))?;
+    // Reader reparses metadata from the same file descriptor. Verify it again before decoding.
+    validate_metadata(reader.meta_data(), pass, width_usize, height_usize).map_err(invalid)?;
+
+    let image: FlatImage = exr::image::read::read()
+        .no_deep_data()
+        .largest_resolution_level()
+        .all_channels()
+        .all_layers()
+        .all_attributes()
+        .pedantic()
+        .non_parallel()
+        .from_chunks(reader)
+        .map_err(|error| invalid(format!("could not decode samples: {error}")))?;
+
+    // Metadata validation requires exactly one layer, so decoding cannot select a different one.
+    let [layer] = image.layer_data.as_slice() else {
+        return Err(invalid("decoder returned an unexpected layer count".into()));
+    };
+    if layer.size != Vec2(width_usize, height_usize) {
+        return Err(invalid(format!(
+            "decoded dimensions {:?} differ from {width}x{height}",
+            layer.size
+        )));
+    }
+    validate_decoded_channels(&layer.channel_data, pass, pixels).map_err(invalid)?;
+
+    let mut output = Vec::new();
+    output.try_reserve_exact(output_len).map_err(|error| {
+        invalid(format!(
+            "cannot allocate {output_len} output samples: {error}"
+        ))
+    })?;
+
+    match pass {
+        Pass::Color => {
+            let channels = channel_arrays(&layer.channel_data, pass).map_err(invalid)?;
+            for ((red, green), (blue, alpha)) in channels["Image.R"]
+                .iter()
+                .zip(channels["Image.G"])
+                .zip(channels["Image.B"].iter().zip(channels["Image.A"]))
+            {
+                output.extend([*red, *green, *blue, *alpha]);
+            }
+        }
+        Pass::Normal => {
+            let channels = channel_arrays(&layer.channel_data, pass).map_err(invalid)?;
+            for ((x, y), z) in channels["Normal.X"]
+                .iter()
+                .zip(channels["Normal.Y"])
+                .zip(channels["Normal.Z"])
+            {
+                output.extend([*x, *y, *z]);
+            }
+        }
+        Pass::Depth => output.extend_from_slice(
+            channel_arrays(&layer.channel_data, pass).map_err(invalid)?["Depth.V"],
+        ),
+        Pass::ObjectIndex => output.extend_from_slice(
+            channel_arrays(&layer.channel_data, pass).map_err(invalid)?["Object Index.V"],
+        ),
+    }
+    debug_assert_eq!(output.len(), output_len);
+    Ok(output)
+}
+
+fn validate_metadata(
+    metadata: &MetaData,
+    pass: Pass,
+    width: usize,
+    height: usize,
+) -> std::result::Result<(), String> {
+    if metadata.headers.len() != 1 {
+        return Err(format!(
+            "expected one flat layer, found {}",
+            metadata.headers.len()
+        ));
+    }
+    let header = &metadata.headers[0];
+    if header.deep {
+        return Err("deep data is unsupported".into());
+    }
+    if header.blocks != BlockDescription::ScanLines {
+        return Err("tiled or multiresolution data is unsupported".into());
+    }
+    if header.layer_size != Vec2(width, height) {
+        return Err(format!(
+            "data window dimensions {:?} differ from {width}x{height}",
+            header.layer_size
+        ));
+    }
+    if header.own_attributes.layer_position != Vec2(0, 0) {
+        return Err(format!(
+            "data window origin {:?} is not (0, 0)",
+            header.own_attributes.layer_position
+        ));
+    }
+    let display = header.shared_attributes.display_window;
+    if display.position != Vec2(0, 0) || display.size != Vec2(width, height) {
+        return Err(format!(
+            "display window {display:?} differs from origin (0, 0), size {width}x{height}"
+        ));
+    }
+    if header
+        .own_attributes
+        .layer_name
+        .as_ref()
+        .is_none_or(|name| name != pass.layer_name())
+    {
+        return Err(format!("expected layer {:?}", pass.layer_name()));
+    }
+    if header.channels.list.len() != pass.channel_names().len() {
+        return Err(format!(
+            "expected channels {:?}, found {}",
+            pass.channel_names(),
+            header.channels.list.len()
+        ));
+    }
+    for channel in &header.channels.list {
+        if !pass
+            .channel_names()
+            .iter()
+            .any(|expected| channel.name == **expected)
+        {
+            return Err(format!("unexpected channel {:?}", channel.name));
+        }
+        if channel.sample_type != SampleType::F32 {
+            return Err(format!(
+                "channel {:?} is {:?}, expected FLOAT",
+                channel.name, channel.sample_type
+            ));
+        }
+        if channel.sampling != Vec2(1, 1) {
+            return Err(format!(
+                "channel {:?} has non-unit sampling {:?}",
+                channel.name, channel.sampling
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn validate_decoded_channels(
+    channels: &AnyChannels<FlatSamples>,
+    pass: Pass,
+    pixels: usize,
+) -> std::result::Result<(), String> {
+    if channels.list.len() != pass.channel_names().len() {
+        return Err(format!(
+            "decoded {} channels, expected {}",
+            channels.list.len(),
+            pass.channel_names().len()
+        ));
+    }
+    for channel in &channels.list {
+        if !pass
+            .channel_names()
+            .iter()
+            .any(|expected| channel.name == **expected)
+        {
+            return Err(format!("decoded unexpected channel {:?}", channel.name));
+        }
+        if channel.sampling != Vec2(1, 1) {
+            return Err(format!(
+                "decoded channel {:?} has non-unit sampling",
+                channel.name
+            ));
+        }
+        let FlatSamples::F32(samples) = &channel.sample_data else {
+            return Err(format!("decoded channel {:?} is not FLOAT", channel.name));
+        };
+        if samples.len() != pixels {
+            return Err(format!(
+                "decoded channel {:?} has {} samples, expected {pixels}",
+                channel.name,
+                samples.len()
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn channel_arrays(
+    channels: &AnyChannels<FlatSamples>,
+    pass: Pass,
+) -> std::result::Result<std::collections::BTreeMap<String, &[f32]>, String> {
+    let mut arrays = std::collections::BTreeMap::new();
+    for channel in &channels.list {
+        let FlatSamples::F32(samples) = &channel.sample_data else {
+            return Err(format!("decoded channel {:?} is not FLOAT", channel.name));
+        };
+        arrays.insert(channel.name.to_string(), samples.as_slice());
+    }
+    for expected in pass.channel_names() {
+        if !arrays.contains_key(*expected) {
+            return Err(format!("decoded channel {expected:?} is missing"));
+        }
+    }
+    Ok(arrays)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{fs, path::Path};
+
+    use exr::{
+        image::{AnyChannel, AnyChannels, Encoding, FlatSamples, Image, Layer},
+        math::Vec2,
+        prelude::{ImageAttributes, LayerAttributes, SmallVec, WritableImage, f16},
+    };
+
+    use super::{Pass, read_pass};
+
+    fn write_fixture(
+        path: &Path,
+        layer_name: &str,
+        width: usize,
+        height: usize,
+        channels: Vec<(&str, FlatSamples)>,
+    ) {
+        let channels = channels
+            .into_iter()
+            .map(|(name, data)| AnyChannel::new(name, data))
+            .collect::<SmallVec<[_; 4]>>();
+        let layer = Layer::new(
+            Vec2(width, height),
+            LayerAttributes::named(layer_name),
+            Encoding::UNCOMPRESSED,
+            AnyChannels::sort(channels),
+        );
+        Image::from_layer(layer).write().to_file(path).unwrap();
+    }
+
+    fn float_channel(name: &'static str, values: &[f32]) -> (&'static str, FlatSamples) {
+        (name, FlatSamples::F32(values.to_vec()))
+    }
+
+    fn fixture_path(directory: &Path, name: &str) -> std::path::PathBuf {
+        directory.join(name)
+    }
+
+    #[test]
+    fn decodes_channels_in_top_origin_row_major_order() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = fixture_path(directory.path(), "normal.exr");
+        write_fixture(
+            &path,
+            "Normal",
+            2,
+            2,
+            vec![
+                float_channel("Normal.X", &[10.0, 11.0, 20.0, 21.0]),
+                float_channel("Normal.Y", &[30.0, 31.0, 40.0, 41.0]),
+                float_channel("Normal.Z", &[50.0, 51.0, 60.0, 61.0]),
+            ],
+        );
+
+        let values = read_pass(&path, Pass::Normal, 2, 2, 4).unwrap();
+        assert_eq!(
+            values,
+            [
+                10.0, 30.0, 50.0, 11.0, 31.0, 51.0, 20.0, 40.0, 60.0, 21.0, 41.0, 61.0
+            ]
+        );
+    }
+
+    #[test]
+    fn rejects_wrong_layer_channels_storage_dimensions_and_extra_layer() {
+        let directory = tempfile::tempdir().unwrap();
+        let f32s = || vec![float_channel("Depth.V", &[1.0, 2.0, 3.0, 4.0])];
+
+        let wrong_layer = fixture_path(directory.path(), "wrong-layer.exr");
+        write_fixture(&wrong_layer, "Other", 2, 2, f32s());
+        assert!(read_pass(&wrong_layer, Pass::Depth, 2, 2, 4).is_err());
+
+        let wrong_channel = fixture_path(directory.path(), "wrong-channel.exr");
+        write_fixture(
+            &wrong_channel,
+            "Depth",
+            2,
+            2,
+            vec![float_channel("Depth.Other", &[1.0, 2.0, 3.0, 4.0])],
+        );
+        assert!(read_pass(&wrong_channel, Pass::Depth, 2, 2, 4).is_err());
+
+        let wrong_storage = fixture_path(directory.path(), "wrong-storage.exr");
+        write_fixture(
+            &wrong_storage,
+            "Depth",
+            2,
+            2,
+            vec![("Depth.V", FlatSamples::F16(vec![f16::from_f32(0.0); 4]))],
+        );
+        assert!(read_pass(&wrong_storage, Pass::Depth, 2, 2, 4).is_err());
+
+        let wrong_dimensions = fixture_path(directory.path(), "wrong-dimensions.exr");
+        write_fixture(&wrong_dimensions, "Depth", 1, 4, f32s());
+        assert!(read_pass(&wrong_dimensions, Pass::Depth, 2, 2, 4).is_err());
+
+        let extra_channel = fixture_path(directory.path(), "extra-channel.exr");
+        write_fixture(
+            &extra_channel,
+            "Depth",
+            2,
+            2,
+            vec![
+                float_channel("Depth.V", &[1.0, 2.0, 3.0, 4.0]),
+                float_channel("Depth.X", &[1.0, 2.0, 3.0, 4.0]),
+            ],
+        );
+        assert!(read_pass(&extra_channel, Pass::Depth, 2, 2, 4).is_err());
+
+        let extra_layer = fixture_path(directory.path(), "extra-layer.exr");
+        let size = Vec2(2, 2);
+        let layer = || {
+            Layer::new(
+                size,
+                LayerAttributes::named("Depth"),
+                Encoding::UNCOMPRESSED,
+                AnyChannels::sort(SmallVec::from_vec(
+                    f32s()
+                        .into_iter()
+                        .map(|(name, data)| AnyChannel::new(name, data))
+                        .collect(),
+                )),
+            )
+        };
+        let image = Image::empty(ImageAttributes::new(
+            exr::meta::attribute::IntegerBounds::from_dimensions(size),
+        ))
+        .with_layer(layer())
+        .with_layer({
+            let mut duplicate = layer();
+            duplicate.attributes = LayerAttributes::named("Second");
+            duplicate
+        });
+        image.write().to_file(&extra_layer).unwrap();
+        assert!(read_pass(&extra_layer, Pass::Depth, 2, 2, 4).is_err());
+    }
+
+    #[test]
+    fn rejects_deep_marker_truncation_and_pixel_limit_before_decode() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = fixture_path(directory.path(), "depth.exr");
+        write_fixture(
+            &path,
+            "Depth",
+            2,
+            2,
+            vec![float_channel("Depth.V", &[1.0, 2.0, 3.0, 4.0])],
+        );
+
+        let mut deep = fs::read(&path).unwrap();
+        // OpenEXR version flag 0x800 declares a non-image (deep) file.
+        deep[7] |= 0x08;
+        fs::write(&path, deep).unwrap();
+        assert!(read_pass(&path, Pass::Depth, 2, 2, 4).is_err());
+
+        fs::write(&path, b"truncated EXR").unwrap();
+        assert!(read_pass(&path, Pass::Depth, 2, 2, 4).is_err());
+
+        assert!(read_pass(&path, Pass::Depth, 2, 2, 3).is_err());
+        assert!(read_pass(&path, Pass::Depth, 0, 2, 4).is_err());
+    }
+
+    #[test]
+    fn reads_retained_blender_exrs_against_native_samples_when_configured() {
+        let Ok(directory) = std::env::var("BLR_E08_EXR_FIXTURES") else {
+            return;
+        };
+        let directory = Path::new(&directory);
+        let color = read_pass(&directory.join("Image.exr"), Pass::Color, 64, 48, 4096).unwrap();
+        let depth = read_pass(&directory.join("Depth.exr"), Pass::Depth, 64, 48, 4096).unwrap();
+        let normal = read_pass(&directory.join("Normal.exr"), Pass::Normal, 64, 48, 4096).unwrap();
+        let object = read_pass(
+            &directory.join("Object_Index.exr"),
+            Pass::ObjectIndex,
+            64,
+            48,
+            4096,
+        )
+        .unwrap();
+
+        let center = 24 * 64 + 32;
+        let background = 2 * 64 + 2;
+        assert!((color[center * 4] - 0.296_614_7).abs() < 1e-6);
+        assert_eq!(
+            &color[center * 4..center * 4 + 4],
+            &[0.296_614_7, 0.296_614_7, 0.296_614_7, 1.0]
+        );
+        assert_eq!(
+            &color[background * 4..background * 4 + 4],
+            &[0.0, 0.0, 0.0, 0.0]
+        );
+        // Independent EXR scanline inspection found this asymmetric translucent marker at
+        // (38, 12); the corresponding lower-row sample is transparent. This fixes row origin.
+        let top_marker = (12 * 64 + 38) * 4;
+        let lower_mirror = (35 * 64 + 38) * 4;
+        assert_eq!(
+            &color[top_marker..top_marker + 4],
+            &[0.064_743_795, 0.064_743_795, 0.064_743_795, 0.25]
+        );
+        assert_eq!(
+            &color[lower_mirror..lower_mirror + 4],
+            &[0.0, 0.0, 0.0, 0.0]
+        );
+        assert_eq!(depth[center], 5.0);
+        assert!(depth[background] > 1.0e9);
+        assert_eq!(&normal[center * 3..center * 3 + 3], &[0.0, -1.0, 0.0]);
+        assert_eq!(
+            &normal[background * 3..background * 3 + 3],
+            &[0.0, 0.0, 0.0]
+        );
+        assert_eq!(object[center], 7.0);
+        assert_eq!(object[background], 0.0);
+    }
+
+    #[test]
+    fn places_camera_up_and_down_markers_at_projected_top_origin_rows() {
+        let Ok(path) = std::env::var("BLR_E08_EXR_MARKER") else {
+            return;
+        };
+        let image = read_pass(Path::new(&path), Pass::Color, 64, 64, 4096).unwrap();
+        // The native Blender marker scene projected camera-up to (32, 5) and camera-down
+        // to (32, 58) with world_to_camera_view and floor((1-v) * height).
+        let camera_up = (5 * 64 + 32) * 4;
+        let camera_down = (58 * 64 + 32) * 4;
+        assert!(
+            image[camera_up] > 4.0,
+            "camera-up marker missing at projected top-origin pixel"
+        );
+        assert!(
+            image[camera_up + 2] < 0.2,
+            "camera-up marker has wrong color at projected pixel"
+        );
+        assert!(
+            image[camera_down + 2] > 4.0,
+            "camera-down marker missing at projected top-origin pixel"
+        );
+        assert!(
+            image[camera_down] < 0.2,
+            "camera-down marker has wrong color at projected pixel"
+        );
+    }
+}

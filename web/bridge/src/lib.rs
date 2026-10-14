@@ -1,0 +1,3502 @@
+use blr::{
+    BlError, BlResult,
+    prelude::{BlenderSession, Object, ObjectExt, ObjectPrimitivesExt, PyTypeMarker},
+    raw::blr_sys::PyObjectBase,
+    raw::pyo3::{
+        create_exception,
+        exceptions::PyRuntimeError,
+        ffi,
+        prelude::*,
+        types::{PyDict, PyList, PyModule},
+        wrap_pyfunction,
+    },
+    types::{MeshCoordinateSpace, MeshSnapshot, MeshSnapshotOptions, MeshSnapshotSource},
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{HashMap, HashSet},
+    panic::{AssertUnwindSafe, catch_unwind},
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
+};
+
+const MODULE_NAME: &std::ffi::CStr = c"_blr_browser_probe";
+const MIN_CUBE_SIZE: f64 = 0.1;
+const MAX_CUBE_SIZE: f64 = 4.0;
+const GEOMETRY_TOLERANCE: f32 = 1.0e-5;
+const MAX_PYTHON_SOURCE: usize = 256 * 1024;
+const MAX_PYTHON_OUTPUT: usize = 64 * 1024;
+const MAX_PYTHON_CREATED_IDS: usize = 4096;
+
+create_exception!(_blr_browser_probe, GuiRuntimeUncertainError, PyRuntimeError);
+
+static MODULE_REGISTERED: AtomicBool = AtomicBool::new(false);
+static RUNTIME_CLEANUP_UNCERTAIN: AtomicBool = AtomicBool::new(false);
+static NEXT_GUI_LEASE_TOKEN: AtomicU64 = AtomicU64::new(1);
+static GUI_LEASE_EPOCH: AtomicU64 = AtomicU64::new(1);
+static GUI_OPERATION_ACTIVE: AtomicBool = AtomicBool::new(false);
+static GUI_LEASE: Mutex<Option<GuiLease>> = Mutex::new(None);
+static MODULE_OWNER_THREAD: Mutex<Option<std::thread::ThreadId>> = Mutex::new(None);
+
+/// Registers this built-in module before Blender initializes its existing Python interpreter.
+///
+/// The upstream startup shim must call this function before `Py_Initialize`. It returns zero on
+/// success and -1 on failure. It does not initialize Python or create another interpreter.
+///
+/// # Safety
+///
+/// Call exactly once, serially, before Python initialization. CPython inittab registration is a
+/// process-startup operation and is not safe to race with another registration or interpreter
+/// initialization.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn blr_browser_probe_register() -> i32 {
+    catch_unwind(AssertUnwindSafe(register_module)).unwrap_or(-1)
+}
+
+fn register_module() -> i32 {
+    if unsafe { ffi::Py_IsInitialized() } != 0 {
+        return -1;
+    }
+    let Ok(mut owner_thread) = MODULE_OWNER_THREAD.lock() else {
+        return -1;
+    };
+    if MODULE_REGISTERED.swap(true, Ordering::AcqRel) {
+        return -1;
+    }
+
+    let result =
+        unsafe { ffi::PyImport_AppendInittab(MODULE_NAME.as_ptr(), Some(init_probe_module)) };
+    if result != 0 {
+        MODULE_REGISTERED.store(false, Ordering::Release);
+    } else {
+        *owner_thread = Some(std::thread::current().id());
+    }
+    result
+}
+
+unsafe extern "C" {
+    #[link_name = "PyInit__blr_browser_probe"]
+    fn init_probe_module() -> *mut ffi::PyObject;
+}
+
+/// Runs the bounded cube recipe inside Blender's already initialized Python runtime.
+///
+/// The call must run on the same thread which owns Blender's Python interpreter. The recipe
+/// accepts sizes from 0.1 through 4.0 Blender units, creates one cube, validates an owned mesh
+/// snapshot, removes that exact object through the safe `blr` API, and removes its unused mesh
+/// data by verified `session_uid`. It returns `(size, vertices, edges, triangles)` only after
+/// both cleanup postconditions succeed.
+#[pyfunction]
+fn run_cube_probe(py: Python<'_>, size: f64) -> PyResult<(f64, usize, usize, usize)> {
+    match catch_unwind(AssertUnwindSafe(|| run_cube_probe_inner(py, size))) {
+        Ok(result) => result.map_err(Into::into),
+        Err(payload) => Err(PyRuntimeError::new_err(format!(
+            "cube probe panicked: {}",
+            panic_message(payload.as_ref()),
+        ))),
+    }
+}
+
+fn run_cube_probe_inner(py: Python<'_>, size: f64) -> BlResult<(f64, usize, usize, usize)> {
+    if RUNTIME_CLEANUP_UNCERTAIN.load(Ordering::Acquire) {
+        return Err(BlError::DependencyError(
+            "a previous cube cleanup was uncertain; restart the Blender process before another probe"
+                .to_owned(),
+        ));
+    }
+    let session = BlenderSession::from_attached(py)?;
+    run_cube_recipe(&session, size)
+}
+
+/// Executes the validated cube recipe from an initialized session.
+pub fn run_cube_recipe(
+    session: &BlenderSession,
+    size: f64,
+) -> BlResult<(f64, usize, usize, usize)> {
+    if RUNTIME_CLEANUP_UNCERTAIN.load(Ordering::Acquire) {
+        return Err(BlError::DependencyError(
+            "a previous cube cleanup was uncertain; restart the Blender process before another probe"
+                .to_owned(),
+        ));
+    }
+    if !size.is_finite() || !(MIN_CUBE_SIZE..=MAX_CUBE_SIZE).contains(&size) {
+        return Err(BlError::ValueError(format!(
+            "cube size must be finite and within {MIN_CUBE_SIZE}..={MAX_CUBE_SIZE}; got {size:?}"
+        )));
+    }
+
+    session.with_python(|access| {
+        let py = access.raw_python();
+        let bpy_data = py.import("bpy")?.getattr("data")?;
+        let objects = bpy_data.getattr("objects")?;
+        let meshes = bpy_data.getattr("meshes")?;
+        let objects_before = id_session_uids(&objects)?;
+        let meshes_before = id_session_uids(&meshes)?;
+        let cube = match catch_unwind(AssertUnwindSafe(|| {
+            Object::new_mesh_primitive_cube(access, size, true, [0.0; 3], [0.0; 3], [1.0; 3])
+        })) {
+            Ok(Ok(cube)) => cube,
+            Ok(Err(error)) => {
+                if matches!(error, BlError::PartialMutation { .. }) {
+                    RUNTIME_CLEANUP_UNCERTAIN.store(true, Ordering::Release);
+                }
+                return Err(error);
+            }
+            Err(payload) => {
+                RUNTIME_CLEANUP_UNCERTAIN.store(true, Ordering::Release);
+                return Err(BlError::DependencyError(format!(
+                    "cube creation panicked; scene state may be uncertain: {}",
+                    panic_message(payload.as_ref())
+                )));
+            }
+        };
+
+        let identities = catch_unwind(AssertUnwindSafe(|| {
+            let object_uid = cube.bind(py).getattr("session_uid")?.extract::<i64>()?;
+            let mesh = cube.bind(py).getattr("data")?;
+            if mesh.is_none() {
+                return Err(BlError::ValueError(
+                    "created cube has no mesh data".to_owned(),
+                ));
+            }
+            let mesh_uid = mesh.getattr("session_uid")?.extract::<i64>()?;
+            Ok::<_, BlError>((object_uid, mesh_uid))
+        }))
+        .unwrap_or_else(|payload| {
+            Err(BlError::DependencyError(format!(
+                "cube identity capture panicked: {}",
+                panic_message(payload.as_ref())
+            )))
+        });
+
+        let observation = match &identities {
+            Err(error) => Err(BlError::DependencyError(format!(
+                "cube identity capture failed: {error}"
+            ))),
+            Ok((object_uid, mesh_uid)) => catch_unwind(AssertUnwindSafe(|| {
+                if objects_before.contains(object_uid) {
+                    return Err(BlError::ValueError(
+                        "created cube object identity existed before the recipe".to_owned(),
+                    ));
+                }
+                if meshes_before.contains(mesh_uid) {
+                    return Err(BlError::ValueError(
+                        "created cube reused pre-existing mesh data".to_owned(),
+                    ));
+                }
+                let snapshot = cube.mesh_snapshot(
+                    access,
+                    MeshSnapshotSource::Original,
+                    MeshCoordinateSpace::Local,
+                    &MeshSnapshotOptions::default(),
+                )?;
+                validate_cube(
+                    &snapshot.positions,
+                    snapshot.edges.len(),
+                    snapshot.triangles.len(),
+                    size,
+                )
+            }))
+            .unwrap_or_else(|payload| {
+                Err(BlError::DependencyError(format!(
+                    "cube observation panicked: {}",
+                    panic_message(payload.as_ref())
+                )))
+            }),
+        };
+
+        let cleanup = catch_unwind(AssertUnwindSafe(|| {
+            cleanup_cube(
+                cube,
+                access,
+                identities.as_ref().ok().copied(),
+                &objects,
+                &meshes,
+                &objects_before,
+                &meshes_before,
+            )
+        }))
+        .unwrap_or_else(|payload| {
+            Err(BlError::DependencyError(format!(
+                "cube object or mesh cleanup panicked; deletion state may be uncertain: {}",
+                panic_message(payload.as_ref())
+            )))
+        });
+        if cleanup.is_err() {
+            RUNTIME_CLEANUP_UNCERTAIN.store(true, Ordering::Release);
+        }
+
+        match (observation, cleanup) {
+            (Ok((vertices, edges, triangles)), Ok(())) => Ok((size, vertices, edges, triangles)),
+            (Err(primary), Err(cleanup)) => Err(BlError::PrimaryAndCleanup {
+                primary: Box::new(primary),
+                cleanup: Box::new(cleanup),
+            }),
+            (Err(error), Ok(())) | (Ok(_), Err(error)) => Err(error),
+        }
+    })
+}
+
+fn id_session_uids(collection: &Bound<'_, PyAny>) -> BlResult<HashSet<i64>> {
+    let mut uids = HashSet::new();
+    for item in collection.try_iter()? {
+        let uid = item?.getattr("session_uid")?.extract::<i64>()?;
+        if !uids.insert(uid) {
+            return Err(BlError::ValueError(format!(
+                "duplicate Blender ID session_uid {uid} in collection"
+            )));
+        }
+    }
+    Ok(uids)
+}
+
+type IdInventories = HashMap<String, HashSet<i64>>;
+
+fn id_inventories(data: &Bound<'_, PyAny>) -> BlResult<IdInventories> {
+    let properties = data.getattr("bl_rna")?.getattr("properties")?;
+    let mut inventories = HashMap::new();
+    for property in properties.try_iter()? {
+        let property = property?;
+        if property.getattr("type")?.extract::<String>()? != "COLLECTION" {
+            continue;
+        }
+        let name = property.getattr("identifier")?.extract::<String>()?;
+        let collection = data.getattr(&name)?;
+        let mut ids = HashSet::new();
+        for item in collection.try_iter()? {
+            let item = item?;
+            if let Ok(uid) = item
+                .getattr("session_uid")
+                .and_then(|value| value.extract::<i64>())
+                && !ids.insert(uid)
+            {
+                return Err(BlError::ValueError(format!(
+                    "duplicate Blender ID session_uid {uid} in bpy.data.{name}"
+                )));
+            }
+        }
+        inventories.insert(name, ids);
+    }
+    Ok(inventories)
+}
+
+fn newly_created_ids(before: &IdInventories, after: &IdInventories) -> Vec<GuiOwnedId> {
+    let mut created = Vec::new();
+    for (collection, current) in after {
+        let prior = before.get(collection);
+        created.extend(
+            current
+                .iter()
+                .filter(|session_uid| prior.is_none_or(|prior| !prior.contains(session_uid)))
+                .map(|session_uid| GuiOwnedId {
+                    collection: collection.clone(),
+                    session_uid: *session_uid,
+                }),
+        );
+    }
+    created
+}
+
+fn remove_created_ids(
+    data: &Bound<'_, PyAny>,
+    before: &IdInventories,
+    expected_epoch: u64,
+) -> BlResult<()> {
+    ensure_gui_epoch(expected_epoch)?;
+    let after = id_inventories(data)?;
+    let created = newly_created_ids(before, &after);
+    if created.is_empty() {
+        return Ok(());
+    }
+    let retained = remove_unused_ids(data, &created, Some(expected_epoch))?;
+    ensure_gui_epoch(expected_epoch)?;
+    if retained.is_empty() {
+        Ok(())
+    } else {
+        Err(BlError::ValueError(format!(
+            "Python cleanup retained Blender IDs still referenced by other data: {}",
+            format_owned_ids(&retained)
+        )))
+    }
+}
+
+fn remove_leased_ids(
+    data: &Bound<'_, PyAny>,
+    owned: &[GuiOwnedId],
+    expected_epoch: u64,
+) -> BlResult<()> {
+    remove_unused_ids(data, owned, Some(expected_epoch))?;
+    Ok(())
+}
+
+fn remove_unused_ids(
+    data: &Bound<'_, PyAny>,
+    owned: &[GuiOwnedId],
+    expected_epoch: Option<u64>,
+) -> BlResult<Vec<GuiOwnedId>> {
+    let objects = data.getattr("objects")?;
+    let mut ordered = owned.to_vec();
+    ordered.sort_by_key(|id| usize::from(id.collection != "objects"));
+    let mut pending = ordered;
+    loop {
+        let mut retained = Vec::new();
+        let mut removed_any = false;
+        for owned_id in pending {
+            if let Some(epoch) = expected_epoch {
+                ensure_gui_epoch(epoch)?;
+            }
+            let collection = data.getattr(&owned_id.collection)?;
+            let Some(id) = find_id_by_session_uid(&collection, owned_id.session_uid)? else {
+                continue;
+            };
+            if owned_id.collection == "objects" {
+                let kwargs = PyDict::new(data.py());
+                kwargs.set_item("do_unlink", true)?;
+                collection.call_method("remove", (&id,), Some(&kwargs))?;
+                if let Some(epoch) = expected_epoch {
+                    ensure_gui_epoch(epoch)?;
+                }
+                if find_id_by_session_uid(&objects, owned_id.session_uid)?.is_some() {
+                    return Err(BlError::ValueError(format!(
+                        "owned bpy.data.objects ID {} remains after unlink",
+                        owned_id.session_uid
+                    )));
+                }
+                removed_any = true;
+                continue;
+            }
+            let users = id.getattr("users")?.extract::<usize>()?;
+            if users == 0 {
+                let singleton = PyList::empty(data.py());
+                singleton.append(id)?;
+                data.call_method1("batch_remove", (singleton,))?;
+                if let Some(epoch) = expected_epoch {
+                    ensure_gui_epoch(epoch)?;
+                }
+                if find_id_by_session_uid(&collection, owned_id.session_uid)?.is_some() {
+                    return Err(BlError::ValueError(format!(
+                        "owned bpy.data.{} ID {} remains after removal",
+                        owned_id.collection, owned_id.session_uid
+                    )));
+                }
+                removed_any = true;
+            } else {
+                retained.push(owned_id);
+            }
+        }
+        if retained.is_empty() || !removed_any {
+            return Ok(retained);
+        }
+        pending = retained;
+    }
+}
+
+fn format_owned_ids(owned: &[GuiOwnedId]) -> String {
+    owned
+        .iter()
+        .map(|id| format!("bpy.data.{}#{}", id.collection, id.session_uid))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn ensure_gui_epoch(expected_epoch: u64) -> BlResult<()> {
+    if GUI_LEASE_EPOCH.load(Ordering::Acquire) == expected_epoch {
+        Ok(())
+    } else {
+        Err(BlError::DependencyError(
+            "Blender document changed during GUI scene operation".into(),
+        ))
+    }
+}
+
+fn find_id_by_session_uid<'py>(
+    collection: &Bound<'py, PyAny>,
+    requested_uid: i64,
+) -> BlResult<Option<Bound<'py, PyAny>>> {
+    let mut found = None;
+    for item in collection.try_iter()? {
+        let item = item?;
+        let uid = item.getattr("session_uid")?.extract::<i64>()?;
+        if uid == requested_uid {
+            if found.is_some() {
+                return Err(BlError::ValueError(format!(
+                    "Blender ID session_uid {requested_uid} appeared more than once"
+                )));
+            }
+            found = Some(item);
+        }
+    }
+    Ok(found)
+}
+
+fn combine_cleanup_errors(
+    object_error: Option<BlError>,
+    mesh_error: Option<BlError>,
+) -> BlResult<()> {
+    match (object_error, mesh_error) {
+        (None, None) => Ok(()),
+        (Some(error), None) | (None, Some(error)) => Err(error),
+        (Some(object), Some(mesh)) => Err(BlError::PrimaryAndCleanup {
+            primary: Box::new(object),
+            cleanup: Box::new(mesh),
+        }),
+    }
+}
+
+fn cleanup_cube<'py>(
+    cube: Object,
+    access: blr::prelude::SessionAccess<'_, 'py>,
+    identities: Option<(i64, i64)>,
+    objects: &Bound<'py, PyAny>,
+    meshes: &Bound<'py, PyAny>,
+    objects_before: &HashSet<i64>,
+    meshes_before: &HashSet<i64>,
+) -> BlResult<()> {
+    let Some((object_uid, mesh_uid)) = identities else {
+        let object_delete = cube.delete(access);
+        let identity_error = BlError::DependencyError(
+            "created cube mesh identity was unavailable; mesh removal could not be proven"
+                .to_owned(),
+        );
+        return match object_delete {
+            Ok(()) => Err(identity_error),
+            Err(object) => Err(BlError::PrimaryAndCleanup {
+                primary: Box::new(object),
+                cleanup: Box::new(identity_error),
+            }),
+        };
+    };
+
+    if objects_before.contains(&object_uid) {
+        return Err(BlError::ValueError(
+            "refusing to delete a cube object that existed before the recipe".to_owned(),
+        ));
+    }
+
+    let object_delete = cube.delete(access);
+    let mut object_error = object_delete.err();
+    match id_session_uids(objects) {
+        Ok(uids) if !uids.contains(&object_uid) => {}
+        Ok(_) => {
+            let postcondition = BlError::ValueError(
+                "created cube remains in bpy.data.objects after delete".to_owned(),
+            );
+            object_error = Some(match object_error {
+                Some(error) => BlError::PrimaryAndCleanup {
+                    primary: Box::new(error),
+                    cleanup: Box::new(postcondition),
+                },
+                None => postcondition,
+            });
+            return combine_cleanup_errors(object_error, None);
+        }
+        Err(error) => {
+            object_error = Some(match object_error {
+                Some(object) => BlError::PrimaryAndCleanup {
+                    primary: Box::new(object),
+                    cleanup: Box::new(error),
+                },
+                None => error,
+            });
+            return combine_cleanup_errors(object_error, None);
+        }
+    }
+
+    let mesh_error = if meshes_before.contains(&mesh_uid) {
+        Some(BlError::ValueError(
+            "refusing to remove mesh data that existed before the recipe".to_owned(),
+        ))
+    } else {
+        match find_id_by_session_uid(meshes, mesh_uid) {
+            Err(error) => Some(error),
+            Ok(None) => None,
+            Ok(Some(mesh)) => {
+                match mesh
+                    .getattr("users")
+                    .and_then(|users| users.extract::<usize>())
+                {
+                    Err(error) => Some(error.into()),
+                    Ok(users) if users != 0 => Some(BlError::ValueError(format!(
+                        "refusing to remove created mesh with {users} user(s)"
+                    ))),
+                    Ok(_) => {
+                        let removal = meshes.call_method1("remove", (&mesh,)).map(|_| ());
+                        match id_session_uids(meshes) {
+                            Ok(uids) if !uids.contains(&mesh_uid) => removal.err().map(Into::into),
+                            Ok(_) => {
+                                let postcondition = BlError::ValueError(
+                                    "created mesh remains in bpy.data.meshes after remove"
+                                        .to_owned(),
+                                );
+                                Some(match removal {
+                                    Err(error) => BlError::PrimaryAndCleanup {
+                                        primary: Box::new(error.into()),
+                                        cleanup: Box::new(postcondition),
+                                    },
+                                    Ok(()) => postcondition,
+                                })
+                            }
+                            Err(error) => Some(match removal {
+                                Err(remove) => BlError::PrimaryAndCleanup {
+                                    primary: Box::new(remove.into()),
+                                    cleanup: Box::new(error),
+                                },
+                                Ok(()) => error,
+                            }),
+                        }
+                    }
+                }
+            }
+        }
+    };
+
+    combine_cleanup_errors(object_error, mesh_error)
+}
+
+fn validate_cube(
+    positions: &[[f32; 3]],
+    edge_count: usize,
+    triangle_count: usize,
+    size: f64,
+) -> BlResult<(usize, usize, usize)> {
+    if positions.len() != 8 || edge_count != 12 || triangle_count != 12 {
+        return Err(BlError::ValueError(format!(
+            "cube geometry mismatch: expected 8 vertices, 12 edges and 12 triangles; got {}, {edge_count}, {triangle_count}",
+            positions.len()
+        )));
+    }
+
+    let half_size = (size / 2.0) as f32;
+    let expected = [-half_size, half_size];
+    for x in expected {
+        for y in expected {
+            for z in expected {
+                let found = positions
+                    .iter()
+                    .filter(|point| {
+                        [x, y, z]
+                            .iter()
+                            .zip(point.iter())
+                            .all(|(expected, actual)| {
+                                actual.is_finite()
+                                    && (*actual - *expected).abs() <= GEOMETRY_TOLERANCE
+                            })
+                    })
+                    .count();
+                if found != 1 {
+                    return Err(BlError::ValueError(format!(
+                        "cube vertex {x:?}, {y:?}, {z:?} appeared {found} times for requested size {size}"
+                    )));
+                }
+            }
+        }
+    }
+
+    Ok((positions.len(), edge_count, triangle_count))
+}
+
+const MAX_SCENE_TEXT: usize = 256 * 1024;
+const MAX_SCENE_OBJECTS: usize = 64;
+const MAX_SCENE_VERTICES: usize = 100_000;
+const MAX_SCENE_TRIANGLES: usize = 200_000;
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SceneCommand {
+    schema: String,
+    objects: Vec<SceneObjectCommand>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SceneObjectCommand {
+    kind: PrimitiveKind,
+    name: String,
+    #[serde(default = "zero3")]
+    location: [f64; 3],
+    #[serde(default = "zero3")]
+    rotation: [f64; 3],
+    #[serde(default = "one3")]
+    scale: [f64; 3],
+    #[serde(default = "white")]
+    color: [f32; 4],
+    size: Option<f64>,
+    radius: Option<f64>,
+    radius1: Option<f64>,
+    radius2: Option<f64>,
+    depth: Option<f64>,
+    segments: Option<u32>,
+    ring_count: Option<u32>,
+    major_segments: Option<u32>,
+    minor_segments: Option<u32>,
+    major_radius: Option<f64>,
+    minor_radius: Option<f64>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum PrimitiveKind {
+    Cube,
+    #[serde(rename = "uv_sphere")]
+    UvSphere,
+    Cylinder,
+    Cone,
+    Torus,
+    Plane,
+}
+
+#[derive(Serialize)]
+struct SceneOutput {
+    schema: &'static str,
+    objects: Vec<SceneObjectOutput>,
+}
+
+#[derive(Serialize)]
+struct SceneObjectOutput {
+    name: String,
+    positions: Vec<[f32; 3]>,
+    triangles: Vec<[u32; 3]>,
+    color: [f32; 4],
+}
+
+struct OwnedSceneObject {
+    object: Object,
+    object_uid: Option<i64>,
+    mesh_uid: Option<i64>,
+}
+
+#[derive(Clone)]
+struct GuiObjectIdentity {
+    object_uid: i64,
+    mesh_uid: Option<i64>,
+    name: String,
+}
+
+#[derive(Clone)]
+struct GuiLease {
+    token: u64,
+    objects: Vec<GuiObjectIdentity>,
+    owned_ids: Vec<GuiOwnedId>,
+}
+
+struct GuiOperationGuard;
+
+impl GuiOperationGuard {
+    fn acquire() -> PyResult<Self> {
+        GUI_OPERATION_ACTIVE
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .map(|_| Self)
+            .map_err(|_| PyRuntimeError::new_err("a GUI scene operation is already in progress"))
+    }
+}
+
+impl Drop for GuiOperationGuard {
+    fn drop(&mut self) {
+        GUI_OPERATION_ACTIVE.store(false, Ordering::Release);
+    }
+}
+
+#[derive(Clone)]
+struct GuiOwnedId {
+    collection: String,
+    session_uid: i64,
+}
+
+#[derive(Serialize)]
+struct GuiSceneOutput {
+    schema: &'static str,
+    lease_token: String,
+    scene: SceneOutput,
+    missing: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct GuiResetOutput {
+    schema: &'static str,
+    lease_token: String,
+    removed: usize,
+    missing: usize,
+}
+
+#[derive(Serialize)]
+struct PythonSceneEnvelope {
+    schema: &'static str,
+    ok: bool,
+    scene: Option<SceneOutput>,
+    lease_token: Option<String>,
+    missing: Vec<String>,
+    stdout: String,
+    stderr: String,
+    traceback: Option<String>,
+}
+
+#[pyclass]
+struct BoundedOutput {
+    state: Mutex<BoundedOutputState>,
+}
+
+#[derive(Default)]
+struct BoundedOutputState {
+    text: String,
+    truncated: bool,
+}
+
+#[pymethods]
+impl BoundedOutput {
+    fn write(&self, text: &str) -> PyResult<usize> {
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| PyRuntimeError::new_err("captured output state is poisoned"))?;
+        let remaining = MAX_PYTHON_OUTPUT
+            .saturating_sub("\n[output truncated]".len())
+            .saturating_sub(state.text.len());
+        let mut end = text.len().min(remaining);
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        state.text.push_str(&text[..end]);
+        if end != text.len() {
+            state.truncated = true;
+        }
+        Ok(text.chars().count())
+    }
+
+    fn flush(&self) {}
+}
+
+#[derive(Clone, Default)]
+struct PythonExecution {
+    stdout: String,
+    stderr: String,
+    traceback: Option<String>,
+}
+
+fn python_execution_from_json(json: &str) -> PythonExecution {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(json) else {
+        return PythonExecution {
+            stdout: String::new(),
+            stderr: String::new(),
+            traceback: None,
+        };
+    };
+    PythonExecution {
+        stdout: value["stdout"].as_str().unwrap_or_default().to_owned(),
+        stderr: value["stderr"].as_str().unwrap_or_default().to_owned(),
+        traceback: value["traceback"].as_str().map(str::to_owned),
+    }
+}
+
+/// Temporary context state used only when a GUI operation has to leave Edit Mode to read mesh data.
+struct GuiContextSnapshot {
+    view_layer_objects: Py<PyAny>,
+    selected: Vec<Py<PyAny>>,
+    active: Option<Py<PyAny>>,
+    active_mode: Option<String>,
+}
+
+impl GuiContextSnapshot {
+    fn capture(py: Python<'_>) -> PyResult<Self> {
+        let context = py.import("bpy")?.getattr("context")?;
+        let view_layer_objects = context.getattr("view_layer")?.getattr("objects")?;
+        let active = view_layer_objects.getattr("active")?;
+        let active_mode = if active.is_none() {
+            None
+        } else {
+            Some(active.getattr("mode")?.extract::<String>()?)
+        };
+        let selected = context
+            .getattr("selected_objects")?
+            .try_iter()?
+            .map(|object| object.map(Bound::unbind))
+            .collect::<PyResult<Vec<_>>>()?;
+        Ok(Self {
+            view_layer_objects: view_layer_objects.unbind(),
+            selected,
+            active: (!active.is_none()).then(|| active.unbind()),
+            active_mode,
+        })
+    }
+
+    fn leave_edit_mode(&self, py: Python<'_>, expected_epoch: u64) -> BlResult<()> {
+        ensure_gui_epoch(expected_epoch)?;
+        if self.active_mode.as_deref() == Some("EDIT") {
+            set_object_mode(py, "OBJECT")?;
+            ensure_gui_epoch(expected_epoch)?;
+        }
+        Ok(())
+    }
+
+    fn restore(&self, py: Python<'_>, expected_epoch: u64) -> BlResult<()> {
+        ensure_gui_epoch(expected_epoch)?;
+        let view_layer_objects = self.view_layer_objects.bind(py);
+        let context = py.import("bpy")?.getattr("context")?;
+        let mut first_error = None;
+        match context.getattr("selected_objects") {
+            Ok(selected) => match selected.try_iter() {
+                Ok(objects) => {
+                    for object in objects {
+                        match object.and_then(|object| {
+                            object.call_method1("select_set", (false,)).map(|_| ())
+                        }) {
+                            Ok(()) => {}
+                            Err(error) => record_cleanup_error(&mut first_error, error.into()),
+                        }
+                        ensure_gui_epoch(expected_epoch)?;
+                    }
+                }
+                Err(error) => record_cleanup_error(&mut first_error, error.into()),
+            },
+            Err(error) => record_cleanup_error(&mut first_error, error.into()),
+        }
+        for object in &self.selected {
+            if let Err(error) = object.bind(py).call_method1("select_set", (true,)) {
+                record_cleanup_error(&mut first_error, error.into());
+            }
+            ensure_gui_epoch(expected_epoch)?;
+        }
+        let active = self.active.as_ref().map(|object| object.bind(py));
+        if let Err(error) = view_layer_objects.setattr("active", active) {
+            record_cleanup_error(&mut first_error, error.into());
+        }
+        ensure_gui_epoch(expected_epoch)?;
+        if self.active_mode.as_deref() == Some("EDIT") {
+            let result = context
+                .getattr("view_layer")
+                .and_then(|layer| layer.getattr("objects"))
+                .and_then(|objects| objects.getattr("active"))
+                .and_then(|active| {
+                    active
+                        .getattr("mode")
+                        .and_then(|mode| mode.extract::<String>())
+                        .and_then(|mode| {
+                            if mode == "EDIT" {
+                                Ok(())
+                            } else {
+                                let kwargs = PyDict::new(py);
+                                kwargs.set_item("mode", "EDIT")?;
+                                py.import("bpy")?
+                                    .getattr("ops")?
+                                    .getattr("object")?
+                                    .getattr("mode_set")?
+                                    .call((), Some(&kwargs))
+                                    .map(|_| ())
+                            }
+                        })
+                });
+            if let Err(error) = result {
+                record_cleanup_error(&mut first_error, error.into());
+            }
+            ensure_gui_epoch(expected_epoch)?;
+        }
+        match first_error {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
+    }
+}
+
+fn set_object_mode(py: Python<'_>, mode: &str) -> BlResult<()> {
+    let kwargs = PyDict::new(py);
+    kwargs.set_item("mode", mode)?;
+    py.import("bpy")?
+        .getattr("ops")?
+        .getattr("object")?
+        .getattr("mode_set")?
+        .call((), Some(&kwargs))?;
+    Ok(())
+}
+
+struct SceneContextSnapshot {
+    view_layer_objects: Py<PyAny>,
+    selected: Vec<Py<PyAny>>,
+    active: Option<Py<PyAny>>,
+}
+
+impl SceneContextSnapshot {
+    fn capture(py: Python<'_>) -> PyResult<Self> {
+        let context = py.import("bpy")?.getattr("context")?;
+        let view_layer_objects = context.getattr("view_layer")?.getattr("objects")?;
+        let active = view_layer_objects.getattr("active")?;
+        let selected = context
+            .getattr("selected_objects")?
+            .try_iter()?
+            .map(|object| object.map(Bound::unbind))
+            .collect::<PyResult<Vec<_>>>()?;
+        Ok(Self {
+            view_layer_objects: view_layer_objects.unbind(),
+            selected,
+            active: (!active.is_none()).then(|| active.unbind()),
+        })
+    }
+
+    fn restore(&self, py: Python<'_>) -> BlResult<()> {
+        let view_layer_objects = self.view_layer_objects.bind(py);
+        let context = py.import("bpy")?.getattr("context")?;
+        let mut first_error = None;
+        match context.getattr("selected_objects") {
+            Ok(selected) => match selected.try_iter() {
+                Ok(objects) => {
+                    for object in objects {
+                        match object.and_then(|object| {
+                            object.call_method1("select_set", (false,)).map(|_| ())
+                        }) {
+                            Ok(()) => {}
+                            Err(error) => record_cleanup_error(&mut first_error, error.into()),
+                        }
+                    }
+                }
+                Err(error) => record_cleanup_error(&mut first_error, error.into()),
+            },
+            Err(error) => record_cleanup_error(&mut first_error, error.into()),
+        }
+        for object in &self.selected {
+            if let Err(error) = object.bind(py).call_method1("select_set", (true,)) {
+                record_cleanup_error(&mut first_error, error.into());
+            }
+        }
+        let active = self.active.as_ref().map(|object| object.bind(py));
+        if let Err(error) = view_layer_objects.setattr("active", active) {
+            record_cleanup_error(&mut first_error, error.into());
+        }
+        match first_error {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
+    }
+}
+
+fn zero3() -> [f64; 3] {
+    [0.0; 3]
+}
+fn one3() -> [f64; 3] {
+    [1.0; 3]
+}
+fn white() -> [f32; 4] {
+    [1.0, 1.0, 1.0, 1.0]
+}
+
+/// Execute a bounded JSON scene recipe. The returned JSON contains owned world-space mesh data.
+#[pyfunction]
+fn run_scene(py: Python<'_>, json_text: &str) -> PyResult<String> {
+    if json_text.len() > MAX_SCENE_TEXT {
+        return Err(PyRuntimeError::new_err(
+            "scene command text exceeds 262144 bytes",
+        ));
+    }
+    let command: SceneCommand = serde_json::from_str(json_text)
+        .map_err(|error| PyRuntimeError::new_err(format!("invalid scene command: {error}")))?;
+    validate_scene(&command).map_err(|error| PyRuntimeError::new_err(error.to_string()))?;
+    match catch_unwind(AssertUnwindSafe(|| run_scene_inner(py, &command))) {
+        Ok(result) => result.map_err(Into::into),
+        Err(payload) => {
+            RUNTIME_CLEANUP_UNCERTAIN.store(true, Ordering::Release);
+            Err(PyRuntimeError::new_err(format!(
+                "scene bridge panicked; Blender worker state may be uncertain: {}",
+                panic_message(payload.as_ref())
+            )))
+        }
+    }
+}
+
+/// Creates the persistent scene lease used by the interactive Blender UI.
+#[pyfunction]
+fn create_gui_scene(py: Python<'_>, json_text: &str) -> PyResult<String> {
+    if RUNTIME_CLEANUP_UNCERTAIN.load(Ordering::Acquire) {
+        return Err(gui_runtime_uncertain(
+            "previous scene cleanup was uncertain; restart Blender",
+        ));
+    }
+    if json_text.len() > MAX_SCENE_TEXT {
+        return Err(PyRuntimeError::new_err(
+            "scene command text exceeds 262144 bytes",
+        ));
+    }
+    let command: SceneCommand = serde_json::from_str(json_text)
+        .map_err(|error| PyRuntimeError::new_err(format!("invalid scene command: {error}")))?;
+    validate_scene(&command).map_err(|error| PyRuntimeError::new_err(error.to_string()))?;
+    let _operation = GuiOperationGuard::acquire()?;
+    let epoch = GUI_LEASE_EPOCH.load(Ordering::Acquire);
+    let previous = GUI_LEASE
+        .lock()
+        .map_err(|_| gui_runtime_uncertain("GUI scene lease state is poisoned"))?
+        .clone();
+    if previous.is_some() {
+        ensure_gui_reset_mode(py).map_err(|error| PyRuntimeError::new_err(error.to_string()))?;
+    }
+    let token = next_gui_lease_token()
+        .ok_or_else(|| PyRuntimeError::new_err("GUI scene lease token space is exhausted"))?;
+    match catch_unwind(AssertUnwindSafe(|| {
+        create_gui_scene_inner(py, &command, token, epoch)
+    })) {
+        Ok(Ok((json, lease))) => {
+            if GUI_LEASE_EPOCH.load(Ordering::Acquire) != epoch {
+                RUNTIME_CLEANUP_UNCERTAIN.store(true, Ordering::Release);
+                return Err(gui_runtime_uncertain(
+                    "Blender document changed during Rust scene staging; staged cleanup was skipped",
+                ));
+            }
+            if let Some(previous) = previous.as_ref()
+                && let Err(error) = reset_gui_scene_inner(py, previous, epoch)
+            {
+                if GUI_LEASE_EPOCH.load(Ordering::Acquire) != epoch {
+                    RUNTIME_CLEANUP_UNCERTAIN.store(true, Ordering::Release);
+                    return Err(gui_runtime_uncertain(format!(
+                        "Blender document changed while retiring the old scene; staged cleanup was skipped: {error}"
+                    )));
+                }
+                RUNTIME_CLEANUP_UNCERTAIN.store(true, Ordering::Release);
+                if let Err(rollback) = reset_gui_scene_inner(py, &lease, epoch) {
+                    return Err(gui_runtime_uncertain(format!(
+                        "replacement cleanup failed: {error}; staged scene cleanup also failed: {rollback}"
+                    )));
+                }
+                return Err(gui_runtime_uncertain(format!(
+                    "replacement cleanup failed after staging: {error}"
+                )));
+            }
+            let mut active = GUI_LEASE
+                .lock()
+                .map_err(|_| gui_runtime_uncertain("GUI scene lease state is poisoned"))?;
+            if GUI_LEASE_EPOCH.load(Ordering::Acquire) != epoch
+                || active.as_ref().map(|current| current.token)
+                    != previous.as_ref().map(|old| old.token)
+            {
+                RUNTIME_CLEANUP_UNCERTAIN.store(true, Ordering::Release);
+                return Err(gui_runtime_uncertain(
+                    "GUI scene epoch or lease changed before replacement commit",
+                ));
+            }
+            *active = Some(lease);
+            Ok(json)
+        }
+        Ok(Err(error)) if GUI_LEASE_EPOCH.load(Ordering::Acquire) != epoch => {
+            RUNTIME_CLEANUP_UNCERTAIN.store(true, Ordering::Release);
+            Err(gui_runtime_uncertain(format!(
+                "Blender document changed during Rust scene staging; cleanup skipped to protect the new document: {error}"
+            )))
+        }
+        Ok(Err(error)) if RUNTIME_CLEANUP_UNCERTAIN.load(Ordering::Acquire) => {
+            Err(gui_runtime_uncertain(error.to_string()))
+        }
+        Ok(Err(error)) => Err(error.into()),
+        Err(payload) => {
+            RUNTIME_CLEANUP_UNCERTAIN.store(true, Ordering::Release);
+            Err(gui_runtime_uncertain(format!(
+                "GUI scene creation panicked; Blender state may be uncertain: {}",
+                panic_message(payload.as_ref())
+            )))
+        }
+    }
+}
+
+/// Execute real Python against Blender and atomically replace the persistent GUI scene lease.
+#[pyfunction]
+fn run_python_gui_scene(py: Python<'_>, source: &str) -> PyResult<String> {
+    if RUNTIME_CLEANUP_UNCERTAIN.load(Ordering::Acquire) {
+        return Err(gui_runtime_uncertain(
+            "previous scene cleanup was uncertain; restart Blender",
+        ));
+    }
+    let _operation = GuiOperationGuard::acquire()?;
+    let epoch = GUI_LEASE_EPOCH.load(Ordering::Acquire);
+    let previous = GUI_LEASE
+        .lock()
+        .map_err(|_| gui_runtime_uncertain("GUI scene lease state is poisoned"))?
+        .clone();
+    if source.len() > MAX_PYTHON_SOURCE {
+        let token = previous
+            .as_ref()
+            .map(|lease| format!("gui-{}", lease.token));
+        return python_failure_json(
+            PythonExecution {
+                stdout: String::new(),
+                stderr: String::new(),
+                traceback: None,
+            },
+            "Python source exceeds 262144 UTF-8 bytes".to_owned(),
+            token,
+        )
+        .map_err(|error| PyRuntimeError::new_err(error.to_string()));
+    }
+    if previous.is_some() {
+        ensure_gui_reset_mode(py).map_err(|error| PyRuntimeError::new_err(error.to_string()))?;
+    }
+    let token = next_gui_lease_token()
+        .ok_or_else(|| PyRuntimeError::new_err("GUI scene lease token space is exhausted"))?;
+    let previous_token = previous
+        .as_ref()
+        .map(|lease| format!("gui-{}", lease.token));
+    match catch_unwind(AssertUnwindSafe(|| {
+        run_python_gui_scene_inner(py, source, token, previous_token, epoch)
+    })) {
+        Ok(Ok((json, _lease))) if GUI_LEASE_EPOCH.load(Ordering::Acquire) != epoch => {
+            let execution = python_execution_from_json(&json);
+            python_failure_json(
+                execution,
+                "Blender document changed while Python was running".to_owned(),
+                None,
+            )
+            .map_err(|error| PyRuntimeError::new_err(error.to_string()))
+        }
+        Ok(Ok((json, Some(lease)))) => {
+            if let Some(previous) = previous.as_ref()
+                && let Err(error) = reset_gui_scene_inner(py, previous, epoch)
+            {
+                if GUI_LEASE_EPOCH.load(Ordering::Acquire) != epoch {
+                    return python_failure_json(
+                        python_execution_from_json(&json),
+                        format!("Blender document changed while retiring the old scene: {error}"),
+                        None,
+                    )
+                    .map_err(|encode_error| PyRuntimeError::new_err(encode_error.to_string()));
+                }
+                RUNTIME_CLEANUP_UNCERTAIN.store(true, Ordering::Release);
+                if let Err(rollback) = reset_gui_scene_inner(py, &lease, epoch) {
+                    return Err(gui_runtime_uncertain(format!(
+                        "replacement cleanup failed: {error}; staged Python scene cleanup also failed: {rollback}"
+                    )));
+                }
+                return Err(gui_runtime_uncertain(format!(
+                    "replacement cleanup failed after Python execution: {error}"
+                )));
+            }
+            let mut active = GUI_LEASE
+                .lock()
+                .map_err(|_| gui_runtime_uncertain("GUI scene lease state is poisoned"))?;
+            if GUI_LEASE_EPOCH.load(Ordering::Acquire) != epoch
+                || active.as_ref().map(|current| current.token)
+                    != previous.as_ref().map(|old| old.token)
+            {
+                return python_failure_json(
+                    python_execution_from_json(&json),
+                    "Blender document or scene lease changed before replacement commit".to_owned(),
+                    None,
+                )
+                .map_err(|error| PyRuntimeError::new_err(error.to_string()));
+            }
+            *active = Some(lease);
+            Ok(json)
+        }
+        Ok(Ok((json, None))) => Ok(json),
+        Ok(Err(error))
+            if GUI_LEASE_EPOCH.load(Ordering::Acquire) != epoch
+                && !RUNTIME_CLEANUP_UNCERTAIN.load(Ordering::Acquire) =>
+        {
+            python_failure_json(
+                PythonExecution {
+                    stdout: String::new(),
+                    stderr: String::new(),
+                    traceback: None,
+                },
+                format!("Blender document changed while Python was running: {error}"),
+                None,
+            )
+            .map_err(|error| PyRuntimeError::new_err(error.to_string()))
+        }
+        Ok(Err(error)) if RUNTIME_CLEANUP_UNCERTAIN.load(Ordering::Acquire) => {
+            Err(gui_runtime_uncertain(error.to_string()))
+        }
+        Ok(Err(error)) => Err(error.into()),
+        Err(payload) => {
+            RUNTIME_CLEANUP_UNCERTAIN.store(true, Ordering::Release);
+            Err(gui_runtime_uncertain(format!(
+                "Python scene bridge panicked; Blender state may be uncertain: {}",
+                panic_message(payload.as_ref())
+            )))
+        }
+    }
+}
+
+/// Run real Python against Blender, returning a bounded transient scene snapshot.
+#[pyfunction]
+fn run_python_scene(py: Python<'_>, source: &str) -> PyResult<String> {
+    if RUNTIME_CLEANUP_UNCERTAIN.load(Ordering::Acquire) {
+        return Err(gui_runtime_uncertain(
+            "previous scene cleanup was uncertain; restart Blender",
+        ));
+    }
+    if source.len() > MAX_PYTHON_SOURCE {
+        return python_failure_json(
+            PythonExecution {
+                stdout: String::new(),
+                stderr: String::new(),
+                traceback: None,
+            },
+            "Python source exceeds 262144 UTF-8 bytes".to_owned(),
+            None,
+        )
+        .map_err(|error| PyRuntimeError::new_err(error.to_string()));
+    }
+    match catch_unwind(AssertUnwindSafe(|| run_python_scene_inner(py, source))) {
+        Ok(result) => result.map_err(Into::into),
+        Err(payload) => {
+            RUNTIME_CLEANUP_UNCERTAIN.store(true, Ordering::Release);
+            Err(gui_runtime_uncertain(format!(
+                "Python scene bridge panicked; Blender state may be uncertain: {}",
+                panic_message(payload.as_ref())
+            )))
+        }
+    }
+}
+
+/// Reads the active GUI lease after Blender UI edits without changing selection.
+#[pyfunction]
+fn snapshot_gui_scene(py: Python<'_>, lease_token: &str) -> PyResult<String> {
+    if RUNTIME_CLEANUP_UNCERTAIN.load(Ordering::Acquire) {
+        return Err(gui_runtime_uncertain(
+            "previous scene cleanup was uncertain; restart Blender",
+        ));
+    }
+    let _operation = GuiOperationGuard::acquire()?;
+    let epoch = GUI_LEASE_EPOCH.load(Ordering::Acquire);
+    let requested = parse_gui_lease_token(lease_token)
+        .map_err(|error| PyRuntimeError::new_err(error.to_string()))?;
+    let lease = {
+        let active = GUI_LEASE
+            .lock()
+            .map_err(|_| gui_runtime_uncertain("GUI scene lease state is poisoned"))?;
+        active
+            .as_ref()
+            .filter(|lease| lease.token == requested)
+            .cloned()
+            .ok_or_else(|| PyRuntimeError::new_err("GUI scene lease token is stale or inactive"))?
+    };
+    match catch_unwind(AssertUnwindSafe(|| {
+        snapshot_gui_scene_inner(py, &lease, epoch)
+    })) {
+        Ok(Ok(result)) if GUI_LEASE_EPOCH.load(Ordering::Acquire) == epoch => Ok(result),
+        Ok(Ok(_)) => Err(PyRuntimeError::new_err(
+            "Blender document changed while the GUI scene was being snapshotted",
+        )),
+        Ok(Err(error)) if GUI_LEASE_EPOCH.load(Ordering::Acquire) != epoch => {
+            Err(PyRuntimeError::new_err(format!(
+                "Blender document changed while the GUI scene was being snapshotted: {error}"
+            )))
+        }
+        Ok(Err(error)) if RUNTIME_CLEANUP_UNCERTAIN.load(Ordering::Acquire) => {
+            Err(gui_runtime_uncertain(error.to_string()))
+        }
+        Ok(Err(error)) => Err(error.into()),
+        Err(payload) => {
+            RUNTIME_CLEANUP_UNCERTAIN.store(true, Ordering::Release);
+            Err(gui_runtime_uncertain(format!(
+                "GUI scene snapshot panicked; Blender state may be uncertain: {}",
+                panic_message(payload.as_ref())
+            )))
+        }
+    }
+}
+
+/// Removes only identities owned by the active GUI lease.
+#[pyfunction]
+fn reset_gui_scene(py: Python<'_>, lease_token: &str) -> PyResult<String> {
+    if RUNTIME_CLEANUP_UNCERTAIN.load(Ordering::Acquire) {
+        return Err(gui_runtime_uncertain(
+            "previous scene cleanup was uncertain; restart Blender",
+        ));
+    }
+    let _operation = GuiOperationGuard::acquire()?;
+    let epoch = GUI_LEASE_EPOCH.load(Ordering::Acquire);
+    let requested = parse_gui_lease_token(lease_token)
+        .map_err(|error| PyRuntimeError::new_err(error.to_string()))?;
+    {
+        let active = GUI_LEASE
+            .lock()
+            .map_err(|_| gui_runtime_uncertain("GUI scene lease state is poisoned"))?;
+        if active.as_ref().is_none_or(|lease| lease.token != requested) {
+            return Err(PyRuntimeError::new_err(
+                "GUI scene lease token is stale or inactive",
+            ));
+        }
+    }
+    ensure_gui_reset_mode(py).map_err(|error| PyRuntimeError::new_err(error.to_string()))?;
+    let lease = {
+        let mut active = GUI_LEASE
+            .lock()
+            .map_err(|_| gui_runtime_uncertain("GUI scene lease state is poisoned"))?;
+        if active
+            .as_ref()
+            .is_none_or(|current| current.token != requested)
+        {
+            return Err(PyRuntimeError::new_err(
+                "GUI scene lease token is stale or inactive",
+            ));
+        }
+        active.take().expect("validated active GUI lease")
+    };
+    match catch_unwind(AssertUnwindSafe(|| {
+        reset_gui_scene_inner(py, &lease, epoch)
+    })) {
+        Ok(Ok(json)) if GUI_LEASE_EPOCH.load(Ordering::Acquire) == epoch => Ok(json),
+        Ok(Ok(_)) => Err(gui_runtime_uncertain(
+            "Blender document changed while the GUI scene was being reset",
+        )),
+        Ok(Err(error)) if GUI_LEASE_EPOCH.load(Ordering::Acquire) != epoch => {
+            Err(gui_runtime_uncertain(format!(
+                "Blender document changed during GUI scene reset; stale cleanup stopped: {error}"
+            )))
+        }
+        Ok(Err(error)) => {
+            RUNTIME_CLEANUP_UNCERTAIN.store(true, Ordering::Release);
+            Err(gui_runtime_uncertain(error.to_string()))
+        }
+        Err(payload) => {
+            RUNTIME_CLEANUP_UNCERTAIN.store(true, Ordering::Release);
+            Err(gui_runtime_uncertain(format!(
+                "GUI scene cleanup panicked; Blender state may be uncertain: {}",
+                panic_message(payload.as_ref())
+            )))
+        }
+    }
+}
+
+/// Invalidates lease identities before a Blender document replacement.
+#[pyfunction]
+fn invalidate_gui_scene() -> PyResult<()> {
+    ensure_module_owner_thread()?;
+    let mut active = GUI_LEASE
+        .lock()
+        .map_err(|_| gui_runtime_uncertain("GUI scene lease state is poisoned"))?;
+    advance_gui_lease_epoch()?;
+    *active = None;
+    Ok(())
+}
+
+fn advance_gui_lease_epoch() -> PyResult<()> {
+    let mut current = GUI_LEASE_EPOCH.load(Ordering::Acquire);
+    loop {
+        let next = current
+            .checked_add(1)
+            .ok_or_else(|| gui_runtime_uncertain("GUI scene epoch space is exhausted"))?;
+        match GUI_LEASE_EPOCH.compare_exchange_weak(
+            current,
+            next,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        ) {
+            Ok(_) => return Ok(()),
+            Err(observed) => current = observed,
+        }
+    }
+}
+
+fn ensure_module_owner_thread() -> PyResult<()> {
+    let owner_thread = MODULE_OWNER_THREAD
+        .lock()
+        .map_err(|_| PyRuntimeError::new_err("built-in owner-thread state is poisoned"))?;
+    if owner_thread.as_ref() != Some(&std::thread::current().id()) {
+        return Err(PyRuntimeError::new_err(
+            "GUI lease invalidation must run on Blender's Python owner thread",
+        ));
+    }
+    Ok(())
+}
+
+fn gui_runtime_uncertain(message: impl std::fmt::Display) -> PyErr {
+    GuiRuntimeUncertainError::new_err(message.to_string())
+}
+
+fn parse_gui_lease_token(token: &str) -> BlResult<u64> {
+    let suffix = token
+        .strip_prefix("gui-")
+        .ok_or_else(|| BlError::ValueError("invalid GUI scene lease token".to_owned()))?;
+    let parsed = suffix
+        .parse::<u64>()
+        .map_err(|_| BlError::ValueError("invalid GUI scene lease token".to_owned()))?;
+    if parsed == 0 || format!("gui-{parsed}") != token {
+        return Err(BlError::ValueError(
+            "invalid GUI scene lease token".to_owned(),
+        ));
+    }
+    Ok(parsed)
+}
+
+fn next_gui_lease_token() -> Option<u64> {
+    let mut current = NEXT_GUI_LEASE_TOKEN.load(Ordering::Acquire);
+    loop {
+        let next = current.checked_add(1)?;
+        match NEXT_GUI_LEASE_TOKEN.compare_exchange_weak(
+            current,
+            next,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        ) {
+            Ok(_) => return Some(current),
+            Err(observed) => current = observed,
+        }
+    }
+}
+
+fn ensure_gui_reset_mode(py: Python<'_>) -> BlResult<()> {
+    let session = BlenderSession::from_attached(py)?;
+    session.with_python(|access| {
+        let active = access
+            .raw_python()
+            .import("bpy")?
+            .getattr("context")?
+            .getattr("view_layer")?
+            .getattr("objects")?
+            .getattr("active")?;
+        if !active.is_none() && active.getattr("mode")?.extract::<String>()? == "EDIT" {
+            return Err(BlError::ValueError(
+                "exit Edit Mode before resetting the GUI scene lease".into(),
+            ));
+        }
+        Ok(())
+    })
+}
+
+fn validate_scene(command: &SceneCommand) -> BlResult<()> {
+    if command.schema != "blr-scene-commands-v1" {
+        return Err(BlError::ValueError(
+            "unsupported scene command schema".into(),
+        ));
+    }
+    if command.objects.len() > MAX_SCENE_OBJECTS {
+        return Err(BlError::ValueError("scene exceeds 64 objects".into()));
+    }
+    let mut names = HashSet::new();
+    let (mut vertices, mut triangles) = (0usize, 0usize);
+    for item in &command.objects {
+        reject_unused_parameters(item)?;
+        if item.name.is_empty() || item.name.len() > 128 || item.name.contains('\0') {
+            return Err(BlError::ValueError(
+                "object names must contain 1..=128 UTF-8 bytes".into(),
+            ));
+        }
+        if !names.insert(item.name.as_str()) {
+            return Err(BlError::ValueError(format!(
+                "duplicate object name {:?}",
+                item.name
+            )));
+        }
+        for values in [item.location, item.rotation, item.scale] {
+            if values.iter().any(|v| !v.is_finite() || v.abs() > 1000.0) {
+                return Err(BlError::ValueError(
+                    "transforms must be finite and within +/-1000".into(),
+                ));
+            }
+        }
+        if item.scale.contains(&0.0) {
+            return Err(BlError::ValueError(
+                "scale components must be nonzero".into(),
+            ));
+        }
+        if item
+            .color
+            .iter()
+            .any(|v| !v.is_finite() || !(0.0..=1.0).contains(v))
+        {
+            return Err(BlError::ValueError(
+                "linear RGBA components must be finite and within 0..=1".into(),
+            ));
+        }
+        let count =
+            |value: Option<u32>, default: u32, min: u32, max: u32, label: &str| -> BlResult<u32> {
+                let value = value.unwrap_or(default);
+                if (min..=max).contains(&value) {
+                    Ok(value)
+                } else {
+                    Err(BlError::ValueError(format!(
+                        "{label} must be within {min}..={max}"
+                    )))
+                }
+            };
+        let positive = |value: Option<f64>, default: f64, label: &str| -> BlResult<f64> {
+            let value = value.unwrap_or(default);
+            if value.is_finite() && value != 0.0 && (0.0..=1000.0).contains(&value) {
+                Ok(value)
+            } else {
+                Err(BlError::ValueError(format!(
+                    "{label} must be finite and within (0, 1000]"
+                )))
+            }
+        };
+        let (v, t) = match item.kind {
+            PrimitiveKind::Cube => {
+                positive(item.size, 1.0, "size")?;
+                (8, 12)
+            }
+            PrimitiveKind::Plane => {
+                positive(item.size, 2.0, "size")?;
+                (4, 2)
+            }
+            PrimitiveKind::UvSphere => {
+                let s = count(item.segments, 16, 3, 64, "segments")? as usize;
+                let r = count(item.ring_count, 8, 3, 64, "ring_count")? as usize;
+                positive(item.radius, 1.0, "radius")?;
+                // Conservative upper bounds across Blender 5.2's pole/ring conventions.
+                (s * r + 2, 2 * s * r)
+            }
+            PrimitiveKind::Cylinder => {
+                let n = count(item.segments, 32, 3, 128, "segments")? as usize;
+                positive(item.radius, 1.0, "radius")?;
+                positive(item.depth, 2.0, "depth")?;
+                (2 * n, 4 * n - 4)
+            }
+            PrimitiveKind::Cone => {
+                let n = count(item.segments, 32, 3, 128, "segments")? as usize;
+                positive(item.radius1, 1.0, "radius1")?;
+                positive(item.depth, 2.0, "depth")?;
+                let r2 = item.radius2.unwrap_or(0.0);
+                if !r2.is_finite() || !(0.0..=1000.0).contains(&r2) {
+                    return Err(BlError::ValueError(
+                        "radius2 must be finite and within 0..=1000".into(),
+                    ));
+                }
+                if r2 == 0.0 {
+                    (n + 1, 2 * n - 2)
+                } else {
+                    (2 * n, 4 * n - 4)
+                }
+            }
+            PrimitiveKind::Torus => {
+                let m = count(item.major_segments, 32, 3, 64, "major_segments")? as usize;
+                let n = count(item.minor_segments, 12, 3, 64, "minor_segments")? as usize;
+                positive(item.major_radius, 1.0, "major_radius")?;
+                positive(item.minor_radius, 0.25, "minor_radius")?;
+                if item.minor_radius.unwrap_or(0.25) >= item.major_radius.unwrap_or(1.0) {
+                    return Err(BlError::ValueError(
+                        "minor_radius must be less than major_radius".into(),
+                    ));
+                }
+                (m * n, 2 * m * n)
+            }
+        };
+        let primitive_radius = match item.kind {
+            PrimitiveKind::Cube => item.size.unwrap_or(1.0) * 3.0_f64.sqrt() / 2.0,
+            PrimitiveKind::Plane => item.size.unwrap_or(2.0) / 2.0_f64.sqrt(),
+            PrimitiveKind::UvSphere => item.radius.unwrap_or(1.0),
+            PrimitiveKind::Cylinder => item
+                .radius
+                .unwrap_or(1.0)
+                .hypot(item.depth.unwrap_or(2.0) / 2.0),
+            PrimitiveKind::Cone => item
+                .radius1
+                .unwrap_or(1.0)
+                .max(item.radius2.unwrap_or(0.0))
+                .hypot(item.depth.unwrap_or(2.0) / 2.0),
+            PrimitiveKind::Torus => {
+                item.major_radius.unwrap_or(1.0) + item.minor_radius.unwrap_or(0.25)
+            }
+        };
+        let minimum_feature = match item.kind {
+            PrimitiveKind::Cube => item.size.unwrap_or(1.0),
+            PrimitiveKind::Plane => item.size.unwrap_or(2.0),
+            PrimitiveKind::UvSphere => item.radius.unwrap_or(1.0),
+            PrimitiveKind::Cylinder => item.radius.unwrap_or(1.0).min(item.depth.unwrap_or(2.0)),
+            PrimitiveKind::Cone => item.radius1.unwrap_or(1.0).min(item.depth.unwrap_or(2.0)),
+            PrimitiveKind::Torus => item.minor_radius.unwrap_or(0.25),
+        };
+        let min_scale = item
+            .scale
+            .iter()
+            .map(|value| value.abs())
+            .fold(f64::INFINITY, f64::min);
+        if minimum_feature * min_scale < 1.0e-4 {
+            return Err(BlError::ValueError(
+                "effective minimum primitive feature must be at least 0.0001 world units".into(),
+            ));
+        }
+        let max_scale = item
+            .scale
+            .iter()
+            .map(|value| value.abs())
+            .fold(0.0, f64::max);
+        let max_location = item
+            .location
+            .iter()
+            .map(|value| value.abs())
+            .fold(0.0, f64::max);
+        // A sphere around the primitive bounds every transformed vertex independent of rotation.
+        // Scale is component-wise and this protocol has no shear or parent transforms.
+        if max_location + primitive_radius * max_scale > 1_000_000.0 {
+            return Err(BlError::ValueError(
+                "transformed primitive may exceed world coordinate bounds".into(),
+            ));
+        }
+        vertices += v;
+        triangles += t;
+        if vertices > MAX_SCENE_VERTICES || triangles > MAX_SCENE_TRIANGLES {
+            return Err(BlError::ValueError("scene exceeds geometry limits".into()));
+        }
+    }
+    Ok(())
+}
+
+fn reject_unused_parameters(item: &SceneObjectCommand) -> BlResult<()> {
+    let fields = [
+        ("size", item.size.is_some()),
+        ("radius", item.radius.is_some()),
+        ("radius1", item.radius1.is_some()),
+        ("radius2", item.radius2.is_some()),
+        ("depth", item.depth.is_some()),
+        ("segments", item.segments.is_some()),
+        ("ring_count", item.ring_count.is_some()),
+        ("major_segments", item.major_segments.is_some()),
+        ("minor_segments", item.minor_segments.is_some()),
+        ("major_radius", item.major_radius.is_some()),
+        ("minor_radius", item.minor_radius.is_some()),
+    ];
+    for (name, provided) in fields {
+        let allowed = match item.kind {
+            PrimitiveKind::Cube | PrimitiveKind::Plane => name == "size",
+            PrimitiveKind::UvSphere => matches!(name, "segments" | "ring_count" | "radius"),
+            PrimitiveKind::Cylinder => matches!(name, "segments" | "radius" | "depth"),
+            PrimitiveKind::Cone => matches!(name, "segments" | "radius1" | "radius2" | "depth"),
+            PrimitiveKind::Torus => matches!(
+                name,
+                "major_segments" | "minor_segments" | "major_radius" | "minor_radius"
+            ),
+        };
+        if provided && !allowed {
+            return Err(BlError::ValueError(format!(
+                "parameter '{name}' does not apply to {:?}",
+                item.kind
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn run_scene_inner(py: Python<'_>, command: &SceneCommand) -> BlResult<String> {
+    if RUNTIME_CLEANUP_UNCERTAIN.load(Ordering::Acquire) {
+        return Err(BlError::DependencyError(
+            "previous scene cleanup was uncertain; restart Blender".into(),
+        ));
+    }
+    let session = BlenderSession::from_attached(py)?;
+    run_scene_recipe(&session, command)
+}
+
+fn create_gui_scene_inner(
+    py: Python<'_>,
+    command: &SceneCommand,
+    token: u64,
+    epoch: u64,
+) -> BlResult<(String, GuiLease)> {
+    let session = BlenderSession::from_attached(py)?;
+    let (scene, objects) = create_gui_scene_recipe(&session, command, epoch)?;
+    let output = GuiSceneOutput {
+        schema: "blr-gui-scene-v1",
+        lease_token: format!("gui-{token}"),
+        scene,
+        missing: Vec::new(),
+    };
+    let json = serde_json::to_string(&output).map_err(|error| {
+        BlError::ValueError(format!("GUI scene output encoding failed: {error}"))
+    })?;
+    Ok((
+        json,
+        GuiLease {
+            token,
+            objects,
+            owned_ids: Vec::new(),
+        },
+    ))
+}
+
+fn run_python_gui_scene_inner(
+    py: Python<'_>,
+    source: &str,
+    token: u64,
+    previous_token: Option<String>,
+    epoch: u64,
+) -> BlResult<(String, Option<GuiLease>)> {
+    let session = BlenderSession::from_attached(py)?;
+    let mut execution_for_epoch_failure = None;
+    let result = session.with_python(|access| {
+        let py = access.raw_python();
+        let data = py.import("bpy")?.getattr("data")?;
+        let objects = data.getattr("objects")?;
+        let ids_before = id_inventories(&data)?;
+        let context_before = GuiContextSnapshot::capture(py)?;
+        let execution = match execute_python(py, source) {
+            Ok(execution) => execution,
+            Err(error) if GUI_LEASE_EPOCH.load(Ordering::Acquire) != epoch => {
+                RUNTIME_CLEANUP_UNCERTAIN.store(true, Ordering::Release);
+                return Err(error.into());
+            }
+            Err(error) => {
+                return Err(recover_after_python_bridge_error(
+                    error.into(),
+                    &data,
+                    &ids_before,
+                    &context_before,
+                    py,
+                    epoch,
+                ));
+            }
+        };
+        execution_for_epoch_failure = Some(execution.clone());
+        if GUI_LEASE_EPOCH.load(Ordering::Acquire) != epoch {
+            return Ok((
+                python_failure_json(
+                    execution,
+                    "Blender document changed while Python was running".to_owned(),
+                    None,
+                )?,
+                None,
+            ));
+        }
+        if let Some(traceback) = execution.traceback.clone() {
+            let cleanup = cleanup_python_created(&data, &ids_before, epoch);
+            if GUI_LEASE_EPOCH.load(Ordering::Acquire) != epoch {
+                return Ok((
+                    python_failure_json(
+                        execution,
+                        "Blender document changed during Python failure cleanup".to_owned(),
+                        None,
+                    )?,
+                    None,
+                ));
+            }
+            let restore = context_before.restore(py, epoch);
+            if GUI_LEASE_EPOCH.load(Ordering::Acquire) != epoch {
+                return Ok((
+                    python_failure_json(
+                        execution,
+                        "Blender document changed while restoring Python scene context".to_owned(),
+                        None,
+                    )?,
+                    None,
+                ));
+            }
+            let json = python_failure_json(execution, traceback, previous_token)?;
+            match (cleanup, restore) {
+                (Ok(()), Ok(())) => Ok((json, None)),
+                (Err(cleanup), Ok(())) | (Ok(()), Err(cleanup)) => {
+                    RUNTIME_CLEANUP_UNCERTAIN.store(true, Ordering::Release);
+                    Err(BlError::PrimaryAndCleanup {
+                        primary: Box::new(BlError::ValueError("Python execution failed".into())),
+                        cleanup: Box::new(cleanup),
+                    })
+                }
+                (Err(cleanup), Err(restore)) => {
+                    RUNTIME_CLEANUP_UNCERTAIN.store(true, Ordering::Release);
+                    Err(BlError::PrimaryAndCleanup {
+                        primary: Box::new(BlError::ValueError("Python execution failed".into())),
+                        cleanup: Box::new(BlError::PrimaryAndCleanup {
+                            primary: Box::new(cleanup),
+                            cleanup: Box::new(restore),
+                        }),
+                    })
+                }
+            }
+        } else {
+            let leave_mode = context_before.leave_edit_mode(py, epoch);
+            if GUI_LEASE_EPOCH.load(Ordering::Acquire) != epoch {
+                return Ok((
+                    python_failure_json(
+                        execution,
+                        "Blender document changed while leaving Edit Mode".to_owned(),
+                        None,
+                    )?,
+                    None,
+                ));
+            }
+            let capture = leave_mode
+                .and_then(|()| capture_python_meshes(py, access, &data, &objects, &ids_before));
+            if GUI_LEASE_EPOCH.load(Ordering::Acquire) != epoch {
+                return Ok((
+                    python_failure_json(
+                        execution,
+                        "Blender document changed while capturing Python scene".to_owned(),
+                        None,
+                    )?,
+                    None,
+                ));
+            }
+            let (scene, identities, owned_ids) = match capture {
+                Ok(captured) => captured,
+                Err(error) => {
+                    let cleanup = cleanup_python_created(&data, &ids_before, epoch);
+                    if GUI_LEASE_EPOCH.load(Ordering::Acquire) != epoch {
+                        return Ok((
+                            python_failure_json(
+                                execution,
+                                "Blender document changed during Python capture cleanup".to_owned(),
+                                None,
+                            )?,
+                            None,
+                        ));
+                    }
+                    let restore = context_before.restore(py, epoch);
+                    if GUI_LEASE_EPOCH.load(Ordering::Acquire) != epoch {
+                        return Ok((
+                            python_failure_json(
+                                execution,
+                                "Blender document changed while restoring Python scene context"
+                                    .to_owned(),
+                                None,
+                            )?,
+                            None,
+                        ));
+                    }
+                    return match (cleanup, restore) {
+                        (Ok(()), Ok(())) => Ok((
+                            python_failure_json(execution, error.to_string(), previous_token)?,
+                            None,
+                        )),
+                        (Err(cleanup), Ok(())) | (Ok(()), Err(cleanup)) => {
+                            RUNTIME_CLEANUP_UNCERTAIN.store(true, Ordering::Release);
+                            Err(BlError::PrimaryAndCleanup {
+                                primary: Box::new(error),
+                                cleanup: Box::new(cleanup),
+                            })
+                        }
+                        (Err(cleanup), Err(restore)) => {
+                            RUNTIME_CLEANUP_UNCERTAIN.store(true, Ordering::Release);
+                            Err(BlError::PrimaryAndCleanup {
+                                primary: Box::new(error),
+                                cleanup: Box::new(BlError::PrimaryAndCleanup {
+                                    primary: Box::new(cleanup),
+                                    cleanup: Box::new(restore),
+                                }),
+                            })
+                        }
+                    };
+                }
+            };
+            if let Err(error) = select_gui_objects(py, &objects, &identities, epoch) {
+                let cleanup = cleanup_python_created(&data, &ids_before, epoch);
+                if GUI_LEASE_EPOCH.load(Ordering::Acquire) != epoch {
+                    return Ok((
+                        python_failure_json(
+                            execution,
+                            "Blender document changed during Python selection cleanup".to_owned(),
+                            None,
+                        )?,
+                        None,
+                    ));
+                }
+                let restore = context_before.restore(py, epoch);
+                if GUI_LEASE_EPOCH.load(Ordering::Acquire) != epoch {
+                    return Ok((
+                        python_failure_json(
+                            execution,
+                            "Blender document changed while restoring Python scene context"
+                                .to_owned(),
+                            None,
+                        )?,
+                        None,
+                    ));
+                }
+                return match (cleanup, restore) {
+                    (Ok(()), Ok(())) => Ok((
+                        python_failure_json(execution, error.to_string(), previous_token)?,
+                        None,
+                    )),
+                    (Err(cleanup), Ok(())) | (Ok(()), Err(cleanup)) => {
+                        RUNTIME_CLEANUP_UNCERTAIN.store(true, Ordering::Release);
+                        Err(BlError::PrimaryAndCleanup {
+                            primary: Box::new(error),
+                            cleanup: Box::new(cleanup),
+                        })
+                    }
+                    (Err(cleanup), Err(restore)) => {
+                        RUNTIME_CLEANUP_UNCERTAIN.store(true, Ordering::Release);
+                        Err(BlError::PrimaryAndCleanup {
+                            primary: Box::new(error),
+                            cleanup: Box::new(BlError::PrimaryAndCleanup {
+                                primary: Box::new(cleanup),
+                                cleanup: Box::new(restore),
+                            }),
+                        })
+                    }
+                };
+            }
+            if GUI_LEASE_EPOCH.load(Ordering::Acquire) != epoch {
+                return Ok((
+                    python_failure_json(
+                        execution,
+                        "Blender document changed while selecting Python scene".to_owned(),
+                        None,
+                    )?,
+                    None,
+                ));
+            }
+            let json = serde_json::to_string(&PythonSceneEnvelope {
+                schema: "blr-python-scene-v1",
+                ok: true,
+                scene: Some(scene),
+                lease_token: Some(format!("gui-{token}")),
+                missing: Vec::new(),
+                stdout: execution.stdout,
+                stderr: execution.stderr,
+                traceback: None,
+            })
+            .map_err(|error| {
+                BlError::ValueError(format!("Python GUI output encoding failed: {error}"))
+            })?;
+            Ok((
+                json,
+                Some(GuiLease {
+                    token,
+                    objects: identities,
+                    owned_ids,
+                }),
+            ))
+        }
+    });
+    if GUI_LEASE_EPOCH.load(Ordering::Acquire) != epoch
+        && !RUNTIME_CLEANUP_UNCERTAIN.load(Ordering::Acquire)
+        && let Err(error) = result
+    {
+        return Ok((
+            python_failure_json(
+                execution_for_epoch_failure.unwrap_or_default(),
+                format!("Blender document changed while Python was running: {error}"),
+                None,
+            )?,
+            None,
+        ));
+    }
+    result
+}
+
+fn run_python_scene_inner(py: Python<'_>, source: &str) -> BlResult<String> {
+    let epoch = GUI_LEASE_EPOCH.load(Ordering::Acquire);
+    let session = BlenderSession::from_attached(py)?;
+    session.with_python(|access| {
+        let py = access.raw_python();
+        let data = py.import("bpy")?.getattr("data")?;
+        let objects = data.getattr("objects")?;
+        let ids_before = id_inventories(&data)?;
+        let context_before = GuiContextSnapshot::capture(py)?;
+        let execution = match execute_python(py, source) {
+            Ok(execution) => execution,
+            Err(error) if GUI_LEASE_EPOCH.load(Ordering::Acquire) != epoch => {
+                return python_failure_json(
+                    PythonExecution::default(),
+                    format!("Blender document changed during Python execution: {error}"),
+                    None,
+                )
+                .map_err(|encode_error| BlError::ValueError(encode_error.to_string()));
+            }
+            Err(error) => {
+                return Err(recover_after_python_bridge_error(
+                    error.into(),
+                    &data,
+                    &ids_before,
+                    &context_before,
+                    py,
+                    epoch,
+                ));
+            }
+        };
+        if GUI_LEASE_EPOCH.load(Ordering::Acquire) != epoch {
+            return python_failure_json(
+                execution,
+                "Blender document changed while Python was running".to_owned(),
+                None,
+            )
+            .map_err(|encode_error| BlError::ValueError(encode_error.to_string()));
+        }
+        if let Some(traceback) = execution.traceback.clone() {
+            let cleanup = cleanup_python_created(&data, &ids_before, epoch);
+            if GUI_LEASE_EPOCH.load(Ordering::Acquire) != epoch {
+                return python_failure_json(
+                    execution,
+                    "Blender document changed during Python failure cleanup".to_owned(),
+                    None,
+                )
+                .map_err(|encode_error| BlError::ValueError(encode_error.to_string()));
+            }
+            let restore = context_before.restore(py, epoch);
+            if GUI_LEASE_EPOCH.load(Ordering::Acquire) != epoch {
+                return python_failure_json(
+                    execution,
+                    "Blender document changed while restoring Python scene context".to_owned(),
+                    None,
+                )
+                .map_err(|encode_error| BlError::ValueError(encode_error.to_string()));
+            }
+            if cleanup.is_err() || restore.is_err() {
+                RUNTIME_CLEANUP_UNCERTAIN.store(true, Ordering::Release);
+            }
+            match (cleanup, restore) {
+                (Err(cleanup), Err(restore)) => {
+                    return Err(BlError::PrimaryAndCleanup {
+                        primary: Box::new(BlError::ValueError("Python execution failed".into())),
+                        cleanup: Box::new(BlError::PrimaryAndCleanup {
+                            primary: Box::new(cleanup),
+                            cleanup: Box::new(restore),
+                        }),
+                    });
+                }
+                (Err(cleanup), Ok(())) | (Ok(()), Err(cleanup)) => {
+                    return Err(BlError::PrimaryAndCleanup {
+                        primary: Box::new(BlError::ValueError("Python execution failed".into())),
+                        cleanup: Box::new(cleanup),
+                    });
+                }
+                (Ok(()), Ok(())) => {}
+            }
+            return python_failure_json(execution, traceback, None)
+                .map_err(|error| BlError::ValueError(error.to_string()));
+        }
+        let leave_mode = context_before.leave_edit_mode(py, epoch);
+        if GUI_LEASE_EPOCH.load(Ordering::Acquire) != epoch {
+            return python_failure_json(
+                execution,
+                "Blender document changed while leaving Edit Mode".to_owned(),
+                None,
+            )
+            .map_err(|encode_error| BlError::ValueError(encode_error.to_string()));
+        }
+        let capture = leave_mode
+            .and_then(|()| capture_python_meshes(py, access, &data, &objects, &ids_before));
+        if GUI_LEASE_EPOCH.load(Ordering::Acquire) != epoch {
+            return python_failure_json(
+                execution,
+                "Blender document changed while capturing Python scene".to_owned(),
+                None,
+            )
+            .map_err(|encode_error| BlError::ValueError(encode_error.to_string()));
+        }
+        let scene = match capture {
+            Ok((scene, _, _)) => scene,
+            Err(error) => {
+                let cleanup = cleanup_python_created(&data, &ids_before, epoch);
+                if GUI_LEASE_EPOCH.load(Ordering::Acquire) != epoch {
+                    return python_failure_json(
+                        execution,
+                        "Blender document changed during Python capture cleanup".to_owned(),
+                        None,
+                    )
+                    .map_err(|encode_error| BlError::ValueError(encode_error.to_string()));
+                }
+                let restore = context_before.restore(py, epoch);
+                if GUI_LEASE_EPOCH.load(Ordering::Acquire) != epoch {
+                    return python_failure_json(
+                        execution,
+                        "Blender document changed while restoring Python scene context".to_owned(),
+                        None,
+                    )
+                    .map_err(|encode_error| BlError::ValueError(encode_error.to_string()));
+                }
+                return match (cleanup, restore) {
+                    (Ok(()), Ok(())) => python_failure_json(execution, error.to_string(), None)
+                        .map_err(|encode_error| BlError::ValueError(encode_error.to_string())),
+                    (Err(cleanup), Ok(())) | (Ok(()), Err(cleanup)) => {
+                        RUNTIME_CLEANUP_UNCERTAIN.store(true, Ordering::Release);
+                        Err(BlError::PrimaryAndCleanup {
+                            primary: Box::new(error),
+                            cleanup: Box::new(cleanup),
+                        })
+                    }
+                    (Err(cleanup), Err(restore)) => {
+                        RUNTIME_CLEANUP_UNCERTAIN.store(true, Ordering::Release);
+                        Err(BlError::PrimaryAndCleanup {
+                            primary: Box::new(error),
+                            cleanup: Box::new(BlError::PrimaryAndCleanup {
+                                primary: Box::new(cleanup),
+                                cleanup: Box::new(restore),
+                            }),
+                        })
+                    }
+                };
+            }
+        };
+        if let Err(cleanup) = cleanup_python_created(&data, &ids_before, epoch) {
+            if GUI_LEASE_EPOCH.load(Ordering::Acquire) != epoch {
+                return python_failure_json(
+                    execution,
+                    "Blender document changed during Python snapshot cleanup".to_owned(),
+                    None,
+                )
+                .map_err(|encode_error| BlError::ValueError(encode_error.to_string()));
+            }
+            RUNTIME_CLEANUP_UNCERTAIN.store(true, Ordering::Release);
+            return Err(cleanup);
+        }
+        if let Err(restore) = context_before.restore(py, epoch) {
+            if GUI_LEASE_EPOCH.load(Ordering::Acquire) != epoch {
+                return python_failure_json(
+                    execution,
+                    "Blender document changed while restoring Python scene context".to_owned(),
+                    None,
+                )
+                .map_err(|encode_error| BlError::ValueError(encode_error.to_string()));
+            }
+            RUNTIME_CLEANUP_UNCERTAIN.store(true, Ordering::Release);
+            return Err(restore);
+        }
+        serde_json::to_string(&PythonSceneEnvelope {
+            schema: "blr-python-scene-v1",
+            ok: true,
+            scene: Some(scene),
+            lease_token: None,
+            missing: Vec::new(),
+            stdout: execution.stdout,
+            stderr: execution.stderr,
+            traceback: None,
+        })
+        .map_err(|error| BlError::ValueError(format!("Python output encoding failed: {error}")))
+    })
+}
+
+fn execute_python(py: Python<'_>, source: &str) -> PyResult<PythonExecution> {
+    let stdout = Py::new(
+        py,
+        BoundedOutput {
+            state: Mutex::new(BoundedOutputState::default()),
+        },
+    )?;
+    let stderr = Py::new(
+        py,
+        BoundedOutput {
+            state: Mutex::new(BoundedOutputState::default()),
+        },
+    )?;
+    let sys = py.import("sys")?;
+    let original_stdout = sys.getattr("stdout")?;
+    let original_stderr = sys.getattr("stderr")?;
+    let format_exception = py.import("traceback")?.getattr("format_exception")?;
+    sys.setattr("stdout", stdout.bind(py))?;
+    if let Err(error) = sys.setattr("stderr", stderr.bind(py)) {
+        let restore = sys.setattr("stdout", original_stdout);
+        return match restore {
+            Ok(()) => Err(error),
+            Err(restore) => Err(PyRuntimeError::new_err(format!(
+                "setting captured stderr failed: {error}; restoring stdout also failed: {restore}"
+            ))),
+        };
+    }
+    let execution = (|| -> PyResult<()> {
+        let namespace = PyDict::new(py);
+        namespace.set_item("__name__", "__main__")?;
+        namespace.set_item("bpy", py.import("bpy")?)?;
+        let builtins = py.import("builtins")?;
+        let code = builtins
+            .getattr("compile")?
+            .call1((source, "playground.py", "exec"))?;
+        builtins.getattr("exec")?.call1((code, &namespace))?;
+        Ok(())
+    })();
+    let traceback = match execution {
+        Ok(()) => None,
+        Err(error) => {
+            let formatted = format_exception
+                .call1((error.get_type(py), error.value(py), error.traceback(py)))
+                .and_then(|parts| parts.extract::<Vec<String>>());
+            Some(match formatted {
+                Ok(parts) => parts.concat(),
+                Err(_) => "Python execution failed; traceback formatting failed".to_owned(),
+            })
+        }
+    };
+    let restore_stderr = sys.setattr("stderr", original_stderr);
+    let restore_stdout = sys.setattr("stdout", original_stdout);
+    match (restore_stderr, restore_stdout) {
+        (Ok(()), Ok(())) => {}
+        (Err(stderr), Ok(())) => {
+            return Err(PyRuntimeError::new_err(format!(
+                "restoring Python stderr failed: {stderr}"
+            )));
+        }
+        (Ok(()), Err(stdout)) => {
+            return Err(PyRuntimeError::new_err(format!(
+                "restoring Python stdout failed: {stdout}"
+            )));
+        }
+        (Err(stderr), Err(stdout)) => {
+            return Err(PyRuntimeError::new_err(format!(
+                "restoring Python streams failed: stderr: {stderr}; stdout: {stdout}"
+            )));
+        }
+    }
+    Ok(PythonExecution {
+        stdout: bounded_output_text(stdout.bind(py))?,
+        stderr: bounded_output_text(stderr.bind(py))?,
+        traceback: traceback.map(|text| truncate_utf8(text, MAX_PYTHON_OUTPUT)),
+    })
+}
+
+fn bounded_output_text(output: &Bound<'_, BoundedOutput>) -> PyResult<String> {
+    let borrowed = output.borrow();
+    let state = borrowed
+        .state
+        .lock()
+        .map_err(|_| PyRuntimeError::new_err("captured output state is poisoned"))?;
+    if state.truncated {
+        Ok(format!("{}\n[output truncated]", state.text))
+    } else {
+        Ok(state.text.clone())
+    }
+}
+
+fn truncate_utf8(mut text: String, limit: usize) -> String {
+    if text.len() <= limit {
+        return text;
+    }
+    let marker = "\n[traceback truncated]";
+    let mut end = limit.saturating_sub(marker.len()).min(text.len());
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text.truncate(end);
+    text.push_str(marker);
+    text
+}
+
+fn python_failure_json(
+    execution: PythonExecution,
+    traceback: String,
+    lease_token: Option<String>,
+) -> BlResult<String> {
+    serde_json::to_string(&PythonSceneEnvelope {
+        schema: "blr-python-scene-v1",
+        ok: false,
+        scene: None,
+        lease_token,
+        missing: Vec::new(),
+        stdout: execution.stdout,
+        stderr: execution.stderr,
+        traceback: Some(truncate_utf8(traceback, MAX_PYTHON_OUTPUT)),
+    })
+    .map_err(|error| BlError::ValueError(format!("Python error output encoding failed: {error}")))
+}
+
+fn capture_python_meshes(
+    _py: Python<'_>,
+    access: blr::prelude::SessionAccess<'_, '_>,
+    data: &Bound<'_, PyAny>,
+    objects: &Bound<'_, PyAny>,
+    ids_before: &IdInventories,
+) -> BlResult<(SceneOutput, Vec<GuiObjectIdentity>, Vec<GuiOwnedId>)> {
+    let current_ids = id_inventories(data)?;
+    let owned_ids = newly_created_ids(ids_before, &current_ids);
+    if owned_ids.len() > MAX_PYTHON_CREATED_IDS {
+        return Err(BlError::ValueError(format!(
+            "Python created more than {MAX_PYTHON_CREATED_IDS} Blender IDs"
+        )));
+    }
+    let objects_before = ids_before
+        .get("objects")
+        .ok_or_else(|| BlError::ValueError("bpy.data.objects inventory is unavailable".into()))?;
+    let mut new_objects = Vec::new();
+    for object in objects.try_iter()? {
+        let object = object?;
+        let uid = object.getattr("session_uid")?.extract::<i64>()?;
+        if !objects_before.contains(&uid) {
+            new_objects.push((uid, object));
+        }
+    }
+    new_objects.sort_unstable_by_key(|(uid, _)| *uid);
+    if new_objects.len() > MAX_SCENE_OBJECTS {
+        return Err(BlError::ValueError(
+            "Python created more than 64 objects".into(),
+        ));
+    }
+    let mut output = Vec::new();
+    let mut identities = Vec::new();
+    let (mut vertices, mut triangles) = (0usize, 0usize);
+    let mut names = HashSet::new();
+    for (object_uid, bound) in new_objects {
+        let kind = bound.getattr("type")?.extract::<String>()?;
+        if kind != "MESH" {
+            return Err(BlError::ValueError(format!(
+                "Python-created object {:?} is not a mesh",
+                bound.getattr("name")?.extract::<String>()?
+            )));
+        }
+        let name = bound.getattr("name")?.extract::<String>()?;
+        if name.is_empty() || name.len() > 128 || !names.insert(name.clone()) {
+            return Err(BlError::ValueError(
+                "Python-created mesh names must be unique and 1..=128 UTF-8 bytes".into(),
+            ));
+        }
+        let color = bound.getattr("color")?.extract::<[f32; 4]>()?;
+        if color
+            .iter()
+            .any(|value| !value.is_finite() || !(0.0..=1.0).contains(value))
+        {
+            return Err(BlError::ValueError(format!(
+                "Python-created mesh {name:?} has invalid object.color"
+            )));
+        }
+        let mesh = bound.getattr("data")?;
+        let mesh_uid_value = mesh.getattr("session_uid")?.extract::<i64>()?;
+        let mesh_uid = ids_before
+            .get("meshes")
+            .is_some_and(|uids| !uids.contains(&mesh_uid_value))
+            .then_some(mesh_uid_value);
+        let object = Object::__from_obj(bound.unbind());
+        let snapshot = snapshot_object(&object, access)?;
+        output.push(scene_output_object(
+            name.clone(),
+            color,
+            snapshot,
+            &mut vertices,
+            &mut triangles,
+        )?);
+        identities.push(GuiObjectIdentity {
+            object_uid,
+            mesh_uid,
+            name,
+        });
+    }
+    Ok((
+        SceneOutput {
+            schema: "blr-scene-v1",
+            objects: output,
+        },
+        identities,
+        owned_ids,
+    ))
+}
+
+fn cleanup_python_created(
+    data: &Bound<'_, PyAny>,
+    before: &IdInventories,
+    expected_epoch: u64,
+) -> BlResult<()> {
+    remove_created_ids(data, before, expected_epoch)
+}
+
+fn recover_after_python_bridge_error(
+    primary: BlError,
+    data: &Bound<'_, PyAny>,
+    ids_before: &IdInventories,
+    context_before: &GuiContextSnapshot,
+    py: Python<'_>,
+    epoch: u64,
+) -> BlError {
+    RUNTIME_CLEANUP_UNCERTAIN.store(true, Ordering::Release);
+    let cleanup = cleanup_python_created(data, ids_before, epoch);
+    if let Err(error) = ensure_gui_epoch(epoch) {
+        return error;
+    }
+    let restore = context_before.restore(py, epoch);
+    match (cleanup, restore) {
+        (Ok(()), Ok(())) => primary,
+        (Err(cleanup), Ok(())) | (Ok(()), Err(cleanup)) => {
+            RUNTIME_CLEANUP_UNCERTAIN.store(true, Ordering::Release);
+            BlError::PrimaryAndCleanup {
+                primary: Box::new(primary),
+                cleanup: Box::new(cleanup),
+            }
+        }
+        (Err(cleanup), Err(restore)) => {
+            RUNTIME_CLEANUP_UNCERTAIN.store(true, Ordering::Release);
+            BlError::PrimaryAndCleanup {
+                primary: Box::new(primary),
+                cleanup: Box::new(BlError::PrimaryAndCleanup {
+                    primary: Box::new(cleanup),
+                    cleanup: Box::new(restore),
+                }),
+            }
+        }
+    }
+}
+
+fn create_gui_scene_recipe(
+    session: &BlenderSession,
+    command: &SceneCommand,
+    epoch: u64,
+) -> BlResult<(SceneOutput, Vec<GuiObjectIdentity>)> {
+    validate_scene(command)?;
+    session.with_python(|access| {
+        ensure_gui_epoch(epoch)?;
+        let py = access.raw_python();
+        let data = py.import("bpy")?.getattr("data")?;
+        let objects = data.getattr("objects")?;
+        let meshes = data.getattr("meshes")?;
+        let materials = data.getattr("materials")?;
+        let context_before = GuiContextSnapshot::capture(py)?;
+        let objects_before = id_session_uids(&objects)?;
+        let meshes_before = id_session_uids(&meshes)?;
+        let materials_before = id_session_uids(&materials)?;
+        ensure_gui_epoch(epoch)?;
+        let mut owned = Vec::new();
+        let mut identities = Vec::new();
+        let mut output = Vec::with_capacity(command.objects.len());
+        let (mut actual_vertices, mut actual_triangles) = (0usize, 0usize);
+        let mut primary = context_before.leave_edit_mode(py, epoch).err();
+        ensure_gui_epoch(epoch)?;
+        if primary.is_none() {
+            for item in &command.objects {
+                let object = match catch_unwind(AssertUnwindSafe(|| create_primitive(access, item)))
+                {
+                    Ok(Ok(object)) => object,
+                    Ok(Err(error)) => {
+                        primary = Some(error);
+                        break;
+                    }
+                    Err(payload) => {
+                        RUNTIME_CLEANUP_UNCERTAIN.store(true, Ordering::Release);
+                        primary = Some(BlError::DependencyError(format!(
+                            "GUI primitive creation panicked: {}",
+                            panic_message(payload.as_ref())
+                        )));
+                        break;
+                    }
+                };
+                ensure_gui_epoch(epoch)?;
+                let object_uid = match object
+                    .bind(py)
+                    .getattr("session_uid")
+                    .and_then(|value| value.extract::<i64>())
+                {
+                    Ok(uid) if !objects_before.contains(&uid) => uid,
+                    Ok(_) => {
+                        primary = Some(BlError::ValueError(
+                            "GUI primitive reused a baseline object identity".into(),
+                        ));
+                        owned.push(OwnedSceneObject {
+                            object,
+                            object_uid: None,
+                            mesh_uid: None,
+                        });
+                        break;
+                    }
+                    Err(error) => {
+                        primary = Some(error.into());
+                        owned.push(OwnedSceneObject {
+                            object,
+                            object_uid: None,
+                            mesh_uid: None,
+                        });
+                        break;
+                    }
+                };
+                let mesh_uid = match object
+                    .bind(py)
+                    .getattr("data")
+                    .and_then(|mesh| mesh.getattr("session_uid"))
+                    .and_then(|uid| uid.extract::<i64>())
+                {
+                    Ok(uid) if !meshes_before.contains(&uid) => uid,
+                    Ok(_) => {
+                        primary = Some(BlError::ValueError(
+                            "GUI primitive reused baseline mesh data".into(),
+                        ));
+                        owned.push(OwnedSceneObject {
+                            object,
+                            object_uid: Some(object_uid),
+                            mesh_uid: None,
+                        });
+                        break;
+                    }
+                    Err(error) => {
+                        primary = Some(error.into());
+                        owned.push(OwnedSceneObject {
+                            object,
+                            object_uid: Some(object_uid),
+                            mesh_uid: None,
+                        });
+                        break;
+                    }
+                };
+                owned.push(OwnedSceneObject {
+                    object,
+                    object_uid: Some(object_uid),
+                    mesh_uid: Some(mesh_uid),
+                });
+                let object = &owned.last().expect("just inserted GUI primitive").object;
+                if let Err(error) = object.bind(py).setattr("name", &item.name) {
+                    primary = Some(error.into());
+                    break;
+                }
+                ensure_gui_epoch(epoch)?;
+                if let Err(error) = object.bind(py).setattr("color", item.color) {
+                    primary = Some(error.into());
+                    break;
+                }
+                ensure_gui_epoch(epoch)?;
+                let actual_name = match object
+                    .bind(py)
+                    .getattr("name")
+                    .and_then(|value| value.extract::<String>())
+                {
+                    Ok(name) => name,
+                    Err(error) => {
+                        primary = Some(error.into());
+                        break;
+                    }
+                };
+                let resized = catch_unwind(AssertUnwindSafe(|| object.resize(access, item.scale)));
+                ensure_gui_epoch(epoch)?;
+                match resized {
+                    Ok(Ok(())) => {}
+                    Ok(Err(error)) => {
+                        primary = Some(error);
+                        break;
+                    }
+                    Err(payload) => {
+                        primary = Some(BlError::DependencyError(format!(
+                            "GUI primitive transform panicked: {}",
+                            panic_message(payload.as_ref())
+                        )));
+                        break;
+                    }
+                }
+                let snapshot =
+                    match catch_unwind(AssertUnwindSafe(|| snapshot_object(object, access))) {
+                        Ok(Ok(snapshot)) => snapshot,
+                        Ok(Err(error)) => {
+                            primary = Some(error);
+                            break;
+                        }
+                        Err(payload) => {
+                            primary = Some(BlError::DependencyError(format!(
+                                "GUI primitive snapshot panicked: {}",
+                                panic_message(payload.as_ref())
+                            )));
+                            break;
+                        }
+                    };
+                ensure_gui_epoch(epoch)?;
+                match scene_output_object(
+                    actual_name.clone(),
+                    item.color,
+                    snapshot,
+                    &mut actual_vertices,
+                    &mut actual_triangles,
+                ) {
+                    Ok(rendered) => output.push(rendered),
+                    Err(error) => {
+                        primary = Some(error);
+                        break;
+                    }
+                }
+                identities.push(GuiObjectIdentity {
+                    object_uid,
+                    mesh_uid: Some(mesh_uid),
+                    name: actual_name,
+                });
+            }
+        }
+        if primary.is_none()
+            && let Err(error) = select_gui_objects(py, &objects, &identities, epoch)
+        {
+            primary = Some(error);
+        }
+        ensure_gui_epoch(epoch)?;
+        if let Some(primary) = primary {
+            let cleanup = catch_unwind(AssertUnwindSafe(|| {
+                cleanup_scene(
+                    owned,
+                    access,
+                    &objects,
+                    &meshes,
+                    &objects_before,
+                    &meshes_before,
+                    &materials,
+                    &materials_before,
+                    epoch,
+                )
+            }))
+            .unwrap_or_else(|payload| {
+                Err(BlError::DependencyError(format!(
+                    "GUI creation rollback panicked; scene state may be uncertain: {}",
+                    panic_message(payload.as_ref())
+                )))
+            });
+            ensure_gui_epoch(epoch)?;
+            let restore = catch_unwind(AssertUnwindSafe(|| context_before.restore(py, epoch)))
+                .unwrap_or_else(|payload| {
+                    Err(BlError::DependencyError(format!(
+                        "GUI creation context restore panicked: {}",
+                        panic_message(payload.as_ref())
+                    )))
+                });
+            ensure_gui_epoch(epoch)?;
+            if cleanup.is_err() || restore.is_err() {
+                RUNTIME_CLEANUP_UNCERTAIN.store(true, Ordering::Release);
+            }
+            return match (cleanup, restore) {
+                (Ok(()), Ok(())) => Err(primary),
+                (Err(cleanup), Ok(())) | (Ok(()), Err(cleanup)) => {
+                    Err(BlError::PrimaryAndCleanup {
+                        primary: Box::new(primary),
+                        cleanup: Box::new(cleanup),
+                    })
+                }
+                (Err(cleanup), Err(restore)) => Err(BlError::PrimaryAndCleanup {
+                    primary: Box::new(primary),
+                    cleanup: Box::new(BlError::PrimaryAndCleanup {
+                        primary: Box::new(cleanup),
+                        cleanup: Box::new(restore),
+                    }),
+                }),
+            };
+        }
+        Ok((
+            SceneOutput {
+                schema: "blr-scene-v1",
+                objects: output,
+            },
+            identities,
+        ))
+    })
+}
+
+fn select_gui_objects(
+    py: Python<'_>,
+    objects: &Bound<'_, PyAny>,
+    identities: &[GuiObjectIdentity],
+    epoch: u64,
+) -> BlResult<()> {
+    ensure_gui_epoch(epoch)?;
+    if identities.is_empty() {
+        return Ok(());
+    }
+    let context = py.import("bpy")?.getattr("context")?;
+    for selected in context.getattr("selected_objects")?.try_iter()? {
+        selected?.call_method1("select_set", (false,))?;
+        ensure_gui_epoch(epoch)?;
+    }
+    let mut active = None;
+    for identity in identities {
+        let object = find_id_by_session_uid(objects, identity.object_uid)?.ok_or_else(|| {
+            BlError::DependencyError("created GUI object disappeared before selection".into())
+        })?;
+        ensure_gui_epoch(epoch)?;
+        object.call_method1("select_set", (true,))?;
+        ensure_gui_epoch(epoch)?;
+        active = Some(object);
+    }
+    context
+        .getattr("view_layer")?
+        .getattr("objects")?
+        .setattr("active", active)?;
+    ensure_gui_epoch(epoch)?;
+    Ok(())
+}
+
+fn snapshot_gui_scene_inner(py: Python<'_>, lease: &GuiLease, epoch: u64) -> BlResult<String> {
+    let session = BlenderSession::from_attached(py)?;
+    let (objects, missing) = session.with_python(|access| {
+        ensure_gui_epoch(epoch)?;
+        let py = access.raw_python();
+        let data_objects = py.import("bpy")?.getattr("data")?.getattr("objects")?;
+        let context_before = GuiContextSnapshot::capture(py)?;
+        let mut output = Vec::with_capacity(lease.objects.len());
+        let mut missing = Vec::new();
+        let (mut vertices, mut triangles) = (0usize, 0usize);
+        let mut primary = context_before.leave_edit_mode(py, epoch).err();
+        ensure_gui_epoch(epoch)?;
+        for identity in lease.objects.iter().take(if primary.is_some() {
+            0
+        } else {
+            lease.objects.len()
+        }) {
+            match find_id_by_session_uid(&data_objects, identity.object_uid) {
+                Ok(None) => missing.push(identity.name.clone()),
+                Ok(Some(bound)) => {
+                    let name = bound
+                        .getattr("name")
+                        .and_then(|value| value.extract::<String>())?;
+                    let color = bound
+                        .getattr("color")
+                        .and_then(|value| value.extract::<[f32; 4]>())?;
+                    let object = Object::__from_obj(bound.unbind());
+                    let snapshot = snapshot_object(&object, access);
+                    ensure_gui_epoch(epoch)?;
+                    match snapshot.and_then(|snapshot| {
+                        scene_output_object(name, color, snapshot, &mut vertices, &mut triangles)
+                    }) {
+                        Ok(item) => output.push(item),
+                        Err(error) => {
+                            primary = Some(error);
+                            break;
+                        }
+                    }
+                }
+                Err(error) => {
+                    primary = Some(error);
+                    break;
+                }
+            }
+        }
+        ensure_gui_epoch(epoch)?;
+        let restore = catch_unwind(AssertUnwindSafe(|| context_before.restore(py, epoch)))
+            .unwrap_or_else(|payload| {
+                Err(BlError::DependencyError(format!(
+                    "GUI snapshot context restore panicked: {}",
+                    panic_message(payload.as_ref())
+                )))
+            });
+        if restore.is_err() && GUI_LEASE_EPOCH.load(Ordering::Acquire) == epoch {
+            RUNTIME_CLEANUP_UNCERTAIN.store(true, Ordering::Release);
+        }
+        ensure_gui_epoch(epoch)?;
+        match (primary, restore) {
+            (Some(primary), Err(restore)) => Err(BlError::PrimaryAndCleanup {
+                primary: Box::new(primary),
+                cleanup: Box::new(restore),
+            }),
+            (Some(error), Ok(())) => Err(error),
+            (None, Err(error)) => Err(error),
+            (None, Ok(())) => Ok((output, missing)),
+        }
+    })?;
+    serde_json::to_string(&GuiSceneOutput {
+        schema: "blr-gui-scene-v1",
+        lease_token: format!("gui-{}", lease.token),
+        scene: SceneOutput {
+            schema: "blr-scene-v1",
+            objects,
+        },
+        missing,
+    })
+    .map_err(|error| BlError::ValueError(format!("GUI snapshot output encoding failed: {error}")))
+}
+
+fn snapshot_object(
+    object: &Object,
+    access: blr::prelude::SessionAccess<'_, '_>,
+) -> BlResult<MeshSnapshot> {
+    object.mesh_snapshot(
+        access,
+        MeshSnapshotSource::Original,
+        MeshCoordinateSpace::World,
+        &MeshSnapshotOptions::default(),
+    )
+}
+
+fn scene_output_object(
+    name: String,
+    color: [f32; 4],
+    snapshot: MeshSnapshot,
+    total_vertices: &mut usize,
+    total_triangles: &mut usize,
+) -> BlResult<SceneObjectOutput> {
+    if snapshot
+        .positions
+        .iter()
+        .flatten()
+        .any(|value| !value.is_finite() || value.abs() > 1_000_000.0)
+    {
+        return Err(BlError::ValueError(
+            "snapshot contains world coordinates outside +/-1000000".into(),
+        ));
+    }
+    if snapshot.positions.len() > MAX_SCENE_VERTICES
+        || snapshot.triangles.len() > MAX_SCENE_TRIANGLES
+        || snapshot
+            .triangles
+            .iter()
+            .flatten()
+            .any(|index| *index as usize >= snapshot.positions.len())
+    {
+        return Err(BlError::ValueError(
+            "snapshot geometry exceeds protocol bounds or has invalid indices".into(),
+        ));
+    }
+    for triangle in &snapshot.triangles {
+        let a = snapshot.positions[triangle[0] as usize];
+        let b = snapshot.positions[triangle[1] as usize];
+        let c = snapshot.positions[triangle[2] as usize];
+        let ab = [
+            f64::from(b[0]) - f64::from(a[0]),
+            f64::from(b[1]) - f64::from(a[1]),
+            f64::from(b[2]) - f64::from(a[2]),
+        ];
+        let ac = [
+            f64::from(c[0]) - f64::from(a[0]),
+            f64::from(c[1]) - f64::from(a[1]),
+            f64::from(c[2]) - f64::from(a[2]),
+        ];
+        let cross = [
+            ab[1] * ac[2] - ab[2] * ac[1],
+            ab[2] * ac[0] - ab[0] * ac[2],
+            ab[0] * ac[1] - ab[1] * ac[0],
+        ];
+        let area_squared = cross.iter().map(|value| value * value).sum::<f64>();
+        if !area_squared.is_finite() || area_squared == 0.0 {
+            return Err(BlError::ValueError(
+                "snapshot contains a degenerate triangle".into(),
+            ));
+        }
+    }
+    *total_vertices = total_vertices.saturating_add(snapshot.positions.len());
+    *total_triangles = total_triangles.saturating_add(snapshot.triangles.len());
+    if *total_vertices > MAX_SCENE_VERTICES || *total_triangles > MAX_SCENE_TRIANGLES {
+        return Err(BlError::ValueError(
+            "scene snapshot exceeds total geometry limits".into(),
+        ));
+    }
+    let mut triangles = snapshot.triangles;
+    if snapshot.mirrored {
+        for triangle in &mut triangles {
+            triangle.swap(1, 2);
+        }
+    }
+    Ok(SceneObjectOutput {
+        name,
+        positions: snapshot.positions,
+        triangles,
+        color,
+    })
+}
+
+fn reset_gui_scene_inner(py: Python<'_>, lease: &GuiLease, epoch: u64) -> BlResult<String> {
+    let session = BlenderSession::from_attached(py)?;
+    let (removed, missing) = session.with_python(|access| {
+        ensure_gui_epoch(epoch)?;
+        let py = access.raw_python();
+        let data = py.import("bpy")?.getattr("data")?;
+        let objects = data.getattr("objects")?;
+        let meshes = data.getattr("meshes")?;
+        let mut removed = 0usize;
+        let mut missing = 0usize;
+        let mut first_error = None;
+        for identity in &lease.objects {
+            ensure_gui_epoch(epoch)?;
+            match find_id_by_session_uid(&objects, identity.object_uid) {
+                Ok(None) => missing += 1,
+                Ok(Some(bound)) => {
+                    let object = Object::__from_obj(bound.unbind());
+                    let deletion = object.delete(access);
+                    ensure_gui_epoch(epoch)?;
+                    match deletion {
+                        Ok(()) => match find_id_by_session_uid(&objects, identity.object_uid) {
+                            Ok(None) => removed += 1,
+                            Ok(Some(_)) => record_cleanup_error(
+                                &mut first_error,
+                                BlError::ValueError("leased object remains after delete".into()),
+                            ),
+                            Err(error) => record_cleanup_error(&mut first_error, error),
+                        },
+                        Err(error) => record_cleanup_error(&mut first_error, error),
+                    }
+                }
+                Err(error) => record_cleanup_error(&mut first_error, error),
+            }
+            let Some(mesh_uid) = identity.mesh_uid else {
+                continue;
+            };
+            match find_id_by_session_uid(&meshes, mesh_uid) {
+                Ok(Some(mesh)) => match mesh
+                    .getattr("users")
+                    .and_then(|value| value.extract::<usize>())
+                {
+                    Ok(0) => {
+                        let remove = meshes.call_method1("remove", (&mesh,)).map(|_| ());
+                        ensure_gui_epoch(epoch)?;
+                        let check = find_id_by_session_uid(&meshes, mesh_uid);
+                        match (remove, check) {
+                            (Ok(()), Ok(None)) => {}
+                            (Err(error), _) => record_cleanup_error(&mut first_error, error.into()),
+                            (_, Err(error)) => record_cleanup_error(&mut first_error, error),
+                            (_, Ok(Some(_))) => record_cleanup_error(
+                                &mut first_error,
+                                BlError::ValueError("leased mesh remains after remove".into()),
+                            ),
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(error) => record_cleanup_error(&mut first_error, error.into()),
+                },
+                Ok(None) => {}
+                Err(error) => record_cleanup_error(&mut first_error, error),
+            }
+        }
+        ensure_gui_epoch(epoch)?;
+        if let Err(error) = remove_leased_ids(&data, &lease.owned_ids, epoch) {
+            record_cleanup_error(&mut first_error, error);
+        }
+        ensure_gui_epoch(epoch)?;
+        match first_error {
+            Some(error) => Err(error),
+            None => Ok((removed, missing)),
+        }
+    })?;
+    serde_json::to_string(&GuiResetOutput {
+        schema: "blr-gui-reset-v1",
+        lease_token: format!("gui-{}", lease.token),
+        removed,
+        missing,
+    })
+    .map_err(|error| BlError::ValueError(format!("GUI reset output encoding failed: {error}")))
+}
+
+/// Runs a previously validated recipe on the session owner thread.
+fn run_scene_recipe(session: &BlenderSession, command: &SceneCommand) -> BlResult<String> {
+    validate_scene(command)?;
+    let epoch = GUI_LEASE_EPOCH.load(Ordering::Acquire);
+    session.with_python(|access| {
+        ensure_gui_epoch(epoch)?;
+        let py = access.raw_python();
+        let data = py.import("bpy")?.getattr("data")?;
+        let objects = data.getattr("objects")?;
+        let meshes = data.getattr("meshes")?;
+        let materials = data.getattr("materials")?;
+        let context_before = SceneContextSnapshot::capture(py)?;
+        let objects_before = id_session_uids(&objects)?;
+        let meshes_before = id_session_uids(&meshes)?;
+        let materials_before = id_session_uids(&materials)?;
+        let mut owned = Vec::new();
+        let mut output = Vec::with_capacity(command.objects.len());
+        let (mut actual_vertices, mut actual_triangles) = (0usize, 0usize);
+        let mut primary = None;
+        for item in &command.objects {
+            let created = catch_unwind(AssertUnwindSafe(|| create_primitive(access, item)));
+            if let Err(error) = ensure_gui_epoch(epoch) {
+                RUNTIME_CLEANUP_UNCERTAIN.store(true, Ordering::Release);
+                return Err(error);
+            }
+            let object = match created {
+                Ok(Ok(object)) => object,
+                Ok(Err(error)) => {
+                    if matches!(error, BlError::PartialMutation { .. }) {
+                        RUNTIME_CLEANUP_UNCERTAIN.store(true, Ordering::Release);
+                    }
+                    primary = Some(error);
+                    break;
+                }
+                Err(payload) => {
+                    RUNTIME_CLEANUP_UNCERTAIN.store(true, Ordering::Release);
+                    primary = Some(BlError::DependencyError(format!(
+                        "primitive creation panicked: {}",
+                        panic_message(payload.as_ref())
+                    )));
+                    break;
+                }
+            };
+            let object_uid = match object
+                .bind(py)
+                .getattr("session_uid")
+                .and_then(|value| value.extract::<i64>())
+            {
+                Ok(uid) => Some(uid),
+                Err(error) => {
+                    primary = Some(error.into());
+                    owned.push(OwnedSceneObject {
+                        object,
+                        object_uid: None,
+                        mesh_uid: None,
+                    });
+                    break;
+                }
+            };
+            if object_uid.is_some_and(|uid| objects_before.contains(&uid)) {
+                primary = Some(BlError::ValueError(
+                    "new primitive reused a baseline object ID".into(),
+                ));
+                owned.push(OwnedSceneObject {
+                    object,
+                    object_uid,
+                    mesh_uid: None,
+                });
+                break;
+            }
+            let mesh_uid = match object
+                .bind(py)
+                .getattr("data")
+                .and_then(|mesh| mesh.getattr("session_uid"))
+                .and_then(|uid| uid.extract::<i64>())
+            {
+                Ok(uid) => Some(uid),
+                Err(error) => {
+                    primary = Some(error.into());
+                    owned.push(OwnedSceneObject {
+                        object,
+                        object_uid,
+                        mesh_uid: None,
+                    });
+                    break;
+                }
+            };
+            if mesh_uid.is_some_and(|uid| meshes_before.contains(&uid)) {
+                primary = Some(BlError::ValueError(
+                    "new primitive reused baseline mesh data".into(),
+                ));
+                owned.push(OwnedSceneObject {
+                    object,
+                    object_uid,
+                    mesh_uid,
+                });
+                break;
+            }
+            let (object_uid, mesh_uid) = (object_uid.unwrap(), mesh_uid.unwrap());
+            let resized = catch_unwind(AssertUnwindSafe(|| object.resize(access, item.scale)));
+            match resized {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => {
+                    primary = Some(error);
+                    owned.push(OwnedSceneObject {
+                        object,
+                        object_uid: Some(object_uid),
+                        mesh_uid: Some(mesh_uid),
+                    });
+                    break;
+                }
+                Err(payload) => {
+                    primary = Some(BlError::DependencyError(format!(
+                        "primitive transform panicked: {}",
+                        panic_message(payload.as_ref())
+                    )));
+                    owned.push(OwnedSceneObject {
+                        object,
+                        object_uid: Some(object_uid),
+                        mesh_uid: Some(mesh_uid),
+                    });
+                    break;
+                }
+            }
+            let snapshot = match catch_unwind(AssertUnwindSafe(|| {
+                object.mesh_snapshot(
+                    access,
+                    MeshSnapshotSource::Original,
+                    MeshCoordinateSpace::World,
+                    &MeshSnapshotOptions::default(),
+                )
+            })) {
+                Ok(Ok(snapshot)) => snapshot,
+                Ok(Err(error)) => {
+                    primary = Some(error);
+                    owned.push(OwnedSceneObject {
+                        object,
+                        object_uid: Some(object_uid),
+                        mesh_uid: Some(mesh_uid),
+                    });
+                    break;
+                }
+                Err(payload) => {
+                    primary = Some(BlError::DependencyError(format!(
+                        "mesh snapshot panicked: {}",
+                        panic_message(payload.as_ref())
+                    )));
+                    owned.push(OwnedSceneObject {
+                        object,
+                        object_uid: Some(object_uid),
+                        mesh_uid: Some(mesh_uid),
+                    });
+                    break;
+                }
+            };
+            if snapshot
+                .positions
+                .iter()
+                .flatten()
+                .any(|v| !v.is_finite() || v.abs() > 1_000_000.0)
+            {
+                primary = Some(BlError::ValueError(
+                    "snapshot contains world coordinates outside +/-1000000".into(),
+                ));
+                owned.push(OwnedSceneObject {
+                    object,
+                    object_uid: Some(object_uid),
+                    mesh_uid: Some(mesh_uid),
+                });
+                break;
+            }
+            if snapshot.positions.len() > MAX_SCENE_VERTICES
+                || snapshot.triangles.len() > MAX_SCENE_TRIANGLES
+                || snapshot
+                    .triangles
+                    .iter()
+                    .flatten()
+                    .any(|index| *index as usize >= snapshot.positions.len())
+            {
+                primary = Some(BlError::ValueError(
+                    "snapshot geometry exceeds protocol bounds or has invalid indices".into(),
+                ));
+                owned.push(OwnedSceneObject {
+                    object,
+                    object_uid: Some(object_uid),
+                    mesh_uid: Some(mesh_uid),
+                });
+                break;
+            }
+            if snapshot.triangles.iter().any(|triangle| {
+                let a = snapshot.positions[triangle[0] as usize];
+                let b = snapshot.positions[triangle[1] as usize];
+                let c = snapshot.positions[triangle[2] as usize];
+                let ab = [
+                    f64::from(b[0]) - f64::from(a[0]),
+                    f64::from(b[1]) - f64::from(a[1]),
+                    f64::from(b[2]) - f64::from(a[2]),
+                ];
+                let ac = [
+                    f64::from(c[0]) - f64::from(a[0]),
+                    f64::from(c[1]) - f64::from(a[1]),
+                    f64::from(c[2]) - f64::from(a[2]),
+                ];
+                let cross = [
+                    ab[1] * ac[2] - ab[2] * ac[1],
+                    ab[2] * ac[0] - ab[0] * ac[2],
+                    ab[0] * ac[1] - ab[1] * ac[0],
+                ];
+                let area_squared = cross.iter().map(|value| value * value).sum::<f64>();
+                !area_squared.is_finite() || area_squared == 0.0
+            }) {
+                primary = Some(BlError::ValueError(
+                    "snapshot contains a degenerate triangle".into(),
+                ));
+                owned.push(OwnedSceneObject {
+                    object,
+                    object_uid: Some(object_uid),
+                    mesh_uid: Some(mesh_uid),
+                });
+                break;
+            }
+            actual_vertices += snapshot.positions.len();
+            actual_triangles += snapshot.triangles.len();
+            if actual_vertices > MAX_SCENE_VERTICES || actual_triangles > MAX_SCENE_TRIANGLES {
+                primary = Some(BlError::ValueError(
+                    "scene snapshot exceeds total geometry limits".into(),
+                ));
+                owned.push(OwnedSceneObject {
+                    object,
+                    object_uid: Some(object_uid),
+                    mesh_uid: Some(mesh_uid),
+                });
+                break;
+            }
+            let mut triangles = snapshot.triangles;
+            if snapshot.mirrored {
+                for triangle in &mut triangles {
+                    triangle.swap(1, 2);
+                }
+            }
+            output.push(SceneObjectOutput {
+                name: item.name.clone(),
+                positions: snapshot.positions,
+                triangles,
+                color: item.color,
+            });
+            owned.push(OwnedSceneObject {
+                object,
+                object_uid: Some(object_uid),
+                mesh_uid: Some(mesh_uid),
+            });
+        }
+        let cleanup = catch_unwind(AssertUnwindSafe(|| {
+            cleanup_scene(
+                owned,
+                access,
+                &objects,
+                &meshes,
+                &objects_before,
+                &meshes_before,
+                &materials,
+                &materials_before,
+                epoch,
+            )
+        }))
+        .unwrap_or_else(|payload| {
+            Err(BlError::DependencyError(format!(
+                "scene cleanup panicked; deletion state may be uncertain: {}",
+                panic_message(payload.as_ref())
+            )))
+        });
+        if let Err(error) = ensure_gui_epoch(epoch) {
+            RUNTIME_CLEANUP_UNCERTAIN.store(true, Ordering::Release);
+            return Err(error);
+        }
+        let context_restore = catch_unwind(AssertUnwindSafe(|| context_before.restore(py)))
+            .unwrap_or_else(|payload| {
+                Err(BlError::DependencyError(format!(
+                    "scene context restoration panicked; Blender context may be uncertain: {}",
+                    panic_message(payload.as_ref())
+                )))
+            });
+        if let Err(error) = ensure_gui_epoch(epoch) {
+            RUNTIME_CLEANUP_UNCERTAIN.store(true, Ordering::Release);
+            return Err(error);
+        }
+        let cleanup = match (cleanup, context_restore) {
+            (Ok(()), Ok(())) => Ok(()),
+            (Err(error), Ok(())) | (Ok(()), Err(error)) => Err(error),
+            (Err(cleanup), Err(restore)) => Err(BlError::PrimaryAndCleanup {
+                primary: Box::new(cleanup),
+                cleanup: Box::new(restore),
+            }),
+        };
+        if cleanup.is_err() {
+            RUNTIME_CLEANUP_UNCERTAIN.store(true, Ordering::Release);
+        }
+        match (primary, cleanup) {
+            (Some(primary), Err(cleanup)) => Err(BlError::PrimaryAndCleanup {
+                primary: Box::new(primary),
+                cleanup: Box::new(cleanup),
+            }),
+            (Some(primary), Ok(())) => Err(primary),
+            (None, Err(cleanup)) => Err(cleanup),
+            (None, Ok(())) => serde_json::to_string(&SceneOutput {
+                schema: "blr-scene-v1",
+                objects: output,
+            })
+            .map_err(|e| BlError::ValueError(format!("scene output encoding failed: {e}"))),
+        }
+    })
+}
+
+fn create_primitive(
+    access: blr::prelude::SessionAccess<'_, '_>,
+    item: &SceneObjectCommand,
+) -> BlResult<Object> {
+    let (location, rotation, scale) = (item.location, item.rotation, [1.0; 3]);
+    Ok(match item.kind {
+        PrimitiveKind::Cube => Object::new_mesh_primitive_cube(
+            access,
+            item.size.unwrap_or(1.0),
+            true,
+            location,
+            rotation,
+            scale,
+        )?,
+        PrimitiveKind::Plane => Object::new_mesh_primitive_plane(
+            access,
+            item.size.unwrap_or(2.0),
+            true,
+            location,
+            rotation,
+            scale,
+        )?,
+        PrimitiveKind::UvSphere => Object::new_mesh_primitive_uv_sphere(
+            access,
+            item.segments.unwrap_or(16),
+            item.ring_count.unwrap_or(8),
+            item.radius.unwrap_or(1.0),
+            true,
+            location,
+            rotation,
+            scale,
+        )?,
+        PrimitiveKind::Cylinder => Object::new_mesh_primitive_cylinder(
+            access,
+            item.segments.unwrap_or(32),
+            item.radius.unwrap_or(1.0),
+            item.depth.unwrap_or(2.0),
+            "NGON",
+            true,
+            location,
+            rotation,
+            scale,
+        )?,
+        PrimitiveKind::Cone => Object::new_mesh_primitive_cone(
+            access,
+            item.segments.unwrap_or(32),
+            item.radius1.unwrap_or(1.0),
+            item.radius2.unwrap_or(0.0),
+            item.depth.unwrap_or(2.0),
+            "NGON",
+            true,
+            location,
+            rotation,
+            scale,
+        )?,
+        PrimitiveKind::Torus => Object::new_mesh_primitive_torus(
+            access,
+            location,
+            rotation,
+            item.major_segments.unwrap_or(32),
+            item.minor_segments.unwrap_or(12),
+            "MAJOR_MINOR",
+            item.major_radius.unwrap_or(1.0),
+            item.minor_radius.unwrap_or(0.25),
+            1.0,
+            0.25,
+            true,
+        )?,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn cleanup_scene<'py>(
+    mut owned: Vec<OwnedSceneObject>,
+    access: blr::prelude::SessionAccess<'_, 'py>,
+    objects: &Bound<'py, PyAny>,
+    meshes: &Bound<'py, PyAny>,
+    objects_before: &HashSet<i64>,
+    meshes_before: &HashSet<i64>,
+    materials: &Bound<'py, PyAny>,
+    materials_before: &HashSet<i64>,
+    expected_epoch: u64,
+) -> BlResult<()> {
+    let mut first_error = None;
+    while let Some(item) = owned.pop() {
+        ensure_gui_epoch(expected_epoch)?;
+        if item
+            .object_uid
+            .is_some_and(|uid| objects_before.contains(&uid))
+        {
+            record_cleanup_error(
+                &mut first_error,
+                BlError::DependencyError("refusing to delete a baseline object identity".into()),
+            );
+            continue;
+        }
+        if item.object_uid.is_none() {
+            record_cleanup_error(
+                &mut first_error,
+                BlError::DependencyError(
+                    "object session_uid unavailable; attempting delete through exact constructor handle".into(),
+                ),
+            );
+        }
+        let deletion = item.object.delete(access);
+        ensure_gui_epoch(expected_epoch)?;
+        if let Err(error) = deletion {
+            record_cleanup_error(&mut first_error, error);
+        }
+        let Some(mesh_uid) = item.mesh_uid else {
+            record_cleanup_error(
+                &mut first_error,
+                BlError::DependencyError(
+                    "created mesh session_uid unavailable; refusing removal without exact identity"
+                        .into(),
+                ),
+            );
+            continue;
+        };
+        match find_id_by_session_uid(meshes, mesh_uid) {
+            Ok(Some(mesh)) if !meshes_before.contains(&mesh_uid) => {
+                match mesh
+                    .getattr("users")
+                    .and_then(|users| users.extract::<usize>())
+                {
+                    Ok(0) => {
+                        let removal = meshes.call_method1("remove", (&mesh,));
+                        ensure_gui_epoch(expected_epoch)?;
+                        if let Err(error) = removal {
+                            record_cleanup_error(&mut first_error, error.into());
+                        }
+                    }
+                    Ok(users) => {
+                        record_cleanup_error(
+                            &mut first_error,
+                            BlError::ValueError(format!("owned mesh still has {users} users")),
+                        );
+                    }
+                    Err(error) => {
+                        record_cleanup_error(&mut first_error, error.into());
+                    }
+                }
+            }
+            Ok(Some(_)) => {}
+            Ok(None) => {}
+            Err(error) => {
+                record_cleanup_error(&mut first_error, error);
+            }
+        }
+    }
+    ensure_gui_epoch(expected_epoch)?;
+    for (label, collection, expected) in [
+        ("objects", objects, objects_before),
+        ("meshes", meshes, meshes_before),
+        ("materials", materials, materials_before),
+    ] {
+        match id_session_uids(collection) {
+            Ok(actual) if &actual == expected => {}
+            Ok(_) => {
+                record_cleanup_error(
+                    &mut first_error,
+                    BlError::ValueError(format!(
+                        "baseline {label} inventory changed after cleanup"
+                    )),
+                );
+            }
+            Err(error) => {
+                record_cleanup_error(&mut first_error, error);
+            }
+        }
+    }
+    match first_error {
+        Some(error) => Err(error),
+        None => Ok(()),
+    }
+}
+
+fn record_cleanup_error(first: &mut Option<BlError>, next: BlError) {
+    *first = Some(match first.take() {
+        Some(previous) => BlError::PrimaryAndCleanup {
+            primary: Box::new(previous),
+            cleanup: Box::new(next),
+        },
+        None => next,
+    });
+}
+
+fn panic_message(payload: &(dyn std::any::Any + Send)) -> &str {
+    payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("non-string panic payload")
+}
+
+#[pymodule]
+fn _blr_browser_probe(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add(
+        "GuiRuntimeUncertainError",
+        module.py().get_type::<GuiRuntimeUncertainError>(),
+    )?;
+    module.add_function(wrap_pyfunction!(run_cube_probe, module)?)?;
+    module.add_function(wrap_pyfunction!(run_scene, module)?)?;
+    module.add_function(wrap_pyfunction!(create_gui_scene, module)?)?;
+    module.add_function(wrap_pyfunction!(run_python_gui_scene, module)?)?;
+    module.add_function(wrap_pyfunction!(run_python_scene, module)?)?;
+    module.add_function(wrap_pyfunction!(snapshot_gui_scene, module)?)?;
+    module.add_function(wrap_pyfunction!(reset_gui_scene, module)?)?;
+    module.add_function(wrap_pyfunction!(invalidate_gui_scene, module)?)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MAX_SCENE_TEXT, SceneCommand, validate_scene};
+    use serde::Deserialize;
+
+    #[derive(Deserialize)]
+    struct Fixtures {
+        schema: String,
+        cases: Vec<FixtureCase>,
+    }
+
+    #[derive(Deserialize)]
+    struct FixtureCase {
+        id: String,
+        #[serde(rename = "bridgeAccept")]
+        bridge_accept: bool,
+        #[serde(rename = "commandText")]
+        command_text: String,
+        repeat: Option<Repeat>,
+    }
+
+    #[derive(Deserialize)]
+    struct Repeat {
+        token: String,
+        count: usize,
+    }
+
+    #[test]
+    fn shared_protocol_fixtures_match_bridge_acceptance() {
+        let fixtures: Fixtures = serde_json::from_str(include_str!("../../protocol/fixtures.json"))
+            .expect("shared protocol fixtures must be valid JSON");
+        assert_eq!(fixtures.schema, "blr-scene-protocol-fixtures-v1");
+        assert!(
+            !fixtures.cases.is_empty(),
+            "shared fixtures must not be empty"
+        );
+
+        for fixture in fixtures.cases {
+            let command_text = match fixture.repeat {
+                Some(repeat) => fixture
+                    .command_text
+                    .replace(&repeat.token, &repeat.token.repeat(repeat.count)),
+                None => fixture.command_text,
+            };
+            let accepted = command_text.len() <= MAX_SCENE_TEXT
+                && serde_json::from_str::<SceneCommand>(&command_text)
+                    .map_err(|_| ())
+                    .and_then(|command| validate_scene(&command).map_err(|_| ()))
+                    .is_ok();
+            assert_eq!(
+                accepted, fixture.bridge_accept,
+                "fixture {} bridge acceptance mismatch",
+                fixture.id
+            );
+        }
+    }
+}

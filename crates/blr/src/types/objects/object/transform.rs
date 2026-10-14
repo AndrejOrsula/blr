@@ -5,16 +5,34 @@ use blr_sys::bpy::types::{Object, Object_rotation_mode, ObjectMethods};
 use nalgebra::UnitQuaternion;
 use pyo3::{intern, prelude::*};
 
-use crate::{math, result::Result, runtime::SessionAccess};
+use crate::utils::transaction::RollbackRunner;
+use crate::{BlError, math, result::Result, runtime::SessionAccess};
+
+fn require_finite(values: &[f64], operation: &str) -> Result<()> {
+    if values.iter().all(|value| value.is_finite()) {
+        Ok(())
+    } else {
+        Err(BlError::ValueError(format!(
+            "{operation} requires finite values"
+        )))
+    }
+}
+
+fn checked_result(values: [f64; 3], operation: &str) -> Result<[f64; 3]> {
+    require_finite(&values, operation)?;
+    Ok(values)
+}
 
 pub(super) fn translate(
     object: &Object,
     access: SessionAccess<'_, '_>,
     translation: [f64; 3],
 ) -> Result<()> {
+    require_finite(&translation, "Object::translate")?;
     let py = access.raw_python();
     let location = math::vec3_from(object.location(py)?) + math::vec3_from(translation);
-    let result = object.set_location(py, &math::vec3_to(&location));
+    let location = checked_result(math::vec3_to(&location), "Object::translate")?;
+    let result = object.set_location(py, &location);
     crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
     Ok(())
 }
@@ -24,25 +42,94 @@ pub(super) fn rotate_euler(
     access: SessionAccess<'_, '_>,
     rotation: [f64; 3],
 ) -> Result<()> {
+    require_finite(&rotation, "Object::rotate_euler")?;
     let py = access.raw_python();
-    if matches!(
-        object.rotation_mode(py)?,
-        Object_rotation_mode::Quaternion | Object_rotation_mode::AxisAngle
-    ) {
-        let result = object.set_rotation_mode(py, &Object_rotation_mode::Xyz);
-        crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+    let mode = object.rotation_mode(py)?;
+    let mut current = current_rotation_xyz(object, py, mode)?;
+    require_finite(&current, "Object::rotate_euler")?;
+    current[0] += rotation[0];
+    current[1] += rotation[1];
+    current[2] += rotation[2];
+    let current = checked_result(current, "Object::rotate_euler")?;
+
+    let mut runner = RollbackRunner::new("Object::rotate_euler");
+    if mode != Object_rotation_mode::Xyz {
+        runner.non_restorable_step(|| {
+            crate::types::objects::mesh_geometry::invalidate_after_dispatch(
+                object.set_rotation_mode(py, &Object_rotation_mode::Xyz),
+            )
+            .map_err(Into::into)
+        })?;
     }
-    let current = object.rotation_euler(py)?;
-    let result = object.set_rotation_euler(
-        py,
-        &[
-            current[0] + rotation[0],
-            current[1] + rotation[1],
-            current[2] + rotation[2],
-        ],
-    );
-    crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+    runner.non_restorable_step(|| {
+        crate::types::objects::mesh_geometry::invalidate_after_dispatch(
+            object.set_rotation_euler(py, &current),
+        )
+        .map_err(Into::into)
+    })?;
     Ok(())
+}
+
+fn current_rotation_xyz(
+    object: &Object,
+    py: Python<'_>,
+    mode: Object_rotation_mode,
+) -> PyResult<[f64; 3]> {
+    if mode == Object_rotation_mode::Xyz {
+        return object.rotation_euler(py);
+    }
+
+    let mathutils = py.import("mathutils")?;
+    let quaternion = mathutils
+        .getattr(intern!(py, "Quaternion"))?
+        .call1((current_rotation_quaternion(object, py, mode)?,))?;
+    quaternion
+        .call_method1(intern!(py, "to_euler"), ("XYZ",))?
+        .extract()
+}
+
+fn current_rotation_quaternion(
+    object: &Object,
+    py: Python<'_>,
+    mode: Object_rotation_mode,
+) -> PyResult<[f64; 4]> {
+    if mode == Object_rotation_mode::Quaternion {
+        return object.rotation_quaternion(py);
+    }
+
+    let mathutils = py.import("mathutils")?;
+    let quaternion = match mode {
+        Object_rotation_mode::AxisAngle => {
+            let [angle, x, y, z] = object.rotation_axis_angle(py)?;
+            mathutils
+                .getattr(intern!(py, "Quaternion"))?
+                .call1(([x, y, z], angle))?
+        }
+        Object_rotation_mode::Xyz
+        | Object_rotation_mode::Xzy
+        | Object_rotation_mode::Yxz
+        | Object_rotation_mode::Yzx
+        | Object_rotation_mode::Zxy
+        | Object_rotation_mode::Zyx => {
+            let order = match mode {
+                Object_rotation_mode::Xyz => "XYZ",
+                Object_rotation_mode::Xzy => "XZY",
+                Object_rotation_mode::Yxz => "YXZ",
+                Object_rotation_mode::Yzx => "YZX",
+                Object_rotation_mode::Zxy => "ZXY",
+                Object_rotation_mode::Zyx => "ZYX",
+                Object_rotation_mode::Quaternion | Object_rotation_mode::AxisAngle => {
+                    unreachable!()
+                }
+            };
+            mathutils
+                .getattr(intern!(py, "Euler"))?
+                .call1((object.rotation_euler(py)?, order))?
+                .call_method0(intern!(py, "to_quaternion"))?
+        }
+        Object_rotation_mode::Quaternion => unreachable!(),
+    };
+    quaternion.extract()
 }
 
 pub(super) fn rotate_quaternion(
@@ -50,19 +137,37 @@ pub(super) fn rotate_quaternion(
     access: SessionAccess<'_, '_>,
     rotation: UnitQuaternion<f64>,
 ) -> Result<()> {
+    let components = rotation.quaternion();
+    let components = [components.w, components.i, components.j, components.k];
+    require_finite(&components, "Object::rotate_quaternion")?;
     let py = access.raw_python();
-    let result = object.set_rotation_mode(py, &Object_rotation_mode::Quaternion);
-    crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
-    let current = math::quat_from_wxyz(object.rotation_quaternion(py)?);
-    let result = object.set_rotation_quaternion(py, &math::quat_to_wxyz(&(current * rotation)));
-    crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+    let mode = object.rotation_mode(py)?;
+    let current = math::quat_from_wxyz(current_rotation_quaternion(object, py, mode)?);
+    let composed = math::quat_to_wxyz(&(current * rotation));
+    require_finite(&composed, "Object::rotate_quaternion")?;
+
+    let mut runner = RollbackRunner::new("Object::rotate_quaternion");
+    runner.non_restorable_step(|| {
+        crate::types::objects::mesh_geometry::invalidate_after_dispatch(
+            object.set_rotation_mode(py, &Object_rotation_mode::Quaternion),
+        )
+        .map_err(Into::into)
+    })?;
+    runner.non_restorable_step(|| {
+        crate::types::objects::mesh_geometry::invalidate_after_dispatch(
+            object.set_rotation_quaternion(py, &composed),
+        )
+        .map_err(Into::into)
+    })?;
     Ok(())
 }
 
 pub(super) fn resize(object: &Object, access: SessionAccess<'_, '_>, size: [f64; 3]) -> Result<()> {
+    require_finite(&size, "Object::resize")?;
     let py = access.raw_python();
     let scale = math::vec3_from(object.scale(py)?).component_mul(&math::vec3_from(size));
-    let result = object.set_scale(py, &math::vec3_to(&scale));
+    let scale = checked_result(math::vec3_to(&scale), "Object::resize")?;
+    let result = object.set_scale(py, &scale);
     crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
     Ok(())
 }
@@ -84,11 +189,20 @@ pub(super) fn parent_to(
     } else {
         None
     };
-    let result = child.setattr(intern!(py, "parent"), parent.bind(py));
-    crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+    let mut runner = RollbackRunner::new("Object::parent_to");
+    runner.non_restorable_step(|| {
+        crate::types::objects::mesh_geometry::invalidate_after_dispatch(
+            child.setattr(intern!(py, "parent"), parent.bind(py)),
+        )
+        .map_err(Into::into)
+    })?;
     if let Some(world_before) = world_before {
-        let result = child.setattr(intern!(py, "matrix_world"), world_before);
-        crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+        runner.non_restorable_step(|| {
+            crate::types::objects::mesh_geometry::invalidate_after_dispatch(
+                child.setattr(intern!(py, "matrix_world"), world_before),
+            )
+            .map_err(Into::into)
+        })?;
     }
     Ok(())
 }

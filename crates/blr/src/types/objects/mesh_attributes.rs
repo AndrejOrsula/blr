@@ -56,10 +56,52 @@ use pyo3::{intern, prelude::*, types::PyDict};
 use crate::runtime::SessionAccess;
 use crate::utils::transaction::RollbackRunner;
 use crate::utils::{
-    pyx::{flatten, foreach_get_f32, rna_pointer},
+    pyx::{array_to_i32_vec, flatten, foreach_get_f32, new_zeroed_i32_array, rna_pointer},
     transaction,
 };
 use crate::{error::BlError, result::Result};
+
+/// Owned Blender attribute metadata. `len` counts domain elements, not scalar components.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MeshAttributeInfo {
+    /// Exact Blender attribute name.
+    pub name: String,
+    /// Exact native storage type, including types unsupported by typed reads.
+    pub data_type: Attribute_data_type,
+    /// Exact native element domain.
+    pub domain: Attribute_domain,
+    /// Number of elements in the domain.
+    pub len: usize,
+    /// Blender's native internal-attribute marker.
+    pub is_internal: bool,
+}
+
+/// Owned values for the typed attribute families supported by [`MeshAttributeExt::read_attribute`].
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub enum MeshAttributeData {
+    /// One 32-bit floating-point value per element.
+    Float(Vec<f32>),
+    /// One signed 32-bit integer per element.
+    Int(Vec<i32>),
+    /// One boolean value per element.
+    Bool(Vec<bool>),
+    /// Three 32-bit floating-point components per element.
+    Vector(Vec<[f32; 3]>),
+    /// Scene-linear RGBA values per element; byte storage is returned after native quantization.
+    Color(Vec<[f32; 4]>),
+    /// Two 32-bit floating-point components per element.
+    Float2(Vec<[f32; 2]>),
+}
+
+/// Owned attribute metadata and values copied from Blender.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MeshAttributeSnapshot {
+    /// Owned metadata for the copied attribute.
+    pub info: MeshAttributeInfo,
+    /// Owned values copied from Blender.
+    pub data: MeshAttributeData,
+}
 
 /// Blender stores attribute and UV floating-point components as 32-bit values. Accept the exact
 /// stored value and the small tolerance used by the schema-facing float tests, while rejecting
@@ -100,6 +142,187 @@ fn domain_size(mesh: &Mesh, py: Python, domain: Attribute_domain) -> Result<usiz
             domain.as_py_name()
         ))
     })
+}
+
+fn mesh_read_mode_preflight(mesh: &Mesh, py: Python<'_>) -> Result<()> {
+    let is_editmode: bool = mesh
+        .bind(py)
+        .getattr(intern!(py, "is_editmode"))?
+        .extract()?;
+    if is_editmode {
+        return Err(BlError::ValueError(
+            "mesh attribute reads are unavailable in Edit Mode".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+fn owned_attribute_info(attribute: &Bound<'_, PyAny>, py: Python<'_>) -> Result<MeshAttributeInfo> {
+    let name: String = attribute.getattr(intern!(py, "name"))?.extract()?;
+    let data_type_name: String = attribute.getattr(intern!(py, "data_type"))?.extract()?;
+    let domain_name: String = attribute.getattr(intern!(py, "domain"))?.extract()?;
+    let data_type = Attribute_data_type::from_py_name(&data_type_name)?;
+    let domain = Attribute_domain::from_py_name(&domain_name)?;
+    let data = attribute.getattr(intern!(py, "data"))?;
+    let raw_len: i64 = data.call_method0(intern!(py, "__len__"))?.extract()?;
+    let len = usize::try_from(raw_len).map_err(|_| {
+        BlError::ValueError(format!(
+            "attribute {name:?} data length does not fit in usize: {raw_len}"
+        ))
+    })?;
+    let is_internal: bool = attribute.getattr(intern!(py, "is_internal"))?.extract()?;
+    Ok(MeshAttributeInfo {
+        name,
+        data_type,
+        domain,
+        len,
+        is_internal,
+    })
+}
+
+fn checked_component_len(info: &MeshAttributeInfo, components: usize) -> Result<usize> {
+    info.len.checked_mul(components).ok_or_else(|| {
+        BlError::ValueError(format!(
+            "attribute {:?} component count overflows usize",
+            info.name
+        ))
+    })
+}
+
+fn reserve_attribute_rows<const N: usize>(info: &MeshAttributeInfo) -> Result<Vec<[f32; N]>> {
+    let mut rows = Vec::new();
+    rows.try_reserve_exact(info.len).map_err(|_| {
+        BlError::ValueError(format!(
+            "unable to allocate {} decoded row(s) for attribute {:?}",
+            info.len, info.name
+        ))
+    })?;
+    Ok(rows)
+}
+
+fn checked_attribute_domain(mesh: &Mesh, py: Python<'_>, info: &MeshAttributeInfo) -> Result<()> {
+    if !matches!(
+        info.domain,
+        Attribute_domain::Point
+            | Attribute_domain::Edge
+            | Attribute_domain::Face
+            | Attribute_domain::Corner
+    ) {
+        return Err(BlError::ValueError(format!(
+            "attribute {:?} domain {} is unsupported for typed mesh reads",
+            info.name,
+            info.domain.as_py_name()
+        )));
+    }
+    let expected = domain_size(mesh, py, info.domain)?;
+    if info.len != expected {
+        return Err(BlError::ValueError(format!(
+            "attribute {:?} has {} data item(s), expected {expected} for {} domain",
+            info.name,
+            info.len,
+            info.domain.as_py_name()
+        )));
+    }
+    Ok(())
+}
+
+fn float_rows<const N: usize>(info: &MeshAttributeInfo, flat: Vec<f32>) -> Result<Vec<[f32; N]>> {
+    let expected = checked_component_len(info, N)?;
+    validate_readback_len(&info.name, expected, flat.len())?;
+    let mut rows = reserve_attribute_rows(info)?;
+    for chunk in flat.chunks_exact(N) {
+        let row: [f32; N] = chunk.try_into().map_err(|_| {
+            BlError::ValueError(format!("attribute {:?} row width mismatch", info.name))
+        })?;
+        rows.push(row);
+    }
+    validate_readback_len(&info.name, info.len, rows.len())?;
+    Ok(rows)
+}
+
+fn read_attribute_data(
+    mesh: &Mesh,
+    py: Python<'_>,
+    attribute: &Bound<'_, PyAny>,
+    info: &MeshAttributeInfo,
+) -> Result<MeshAttributeData> {
+    checked_attribute_domain(mesh, py, info)?;
+    let data = attribute.getattr(intern!(py, "data"))?;
+    let (field, components) = match info.data_type {
+        Attribute_data_type::Float => ("value", 1),
+        Attribute_data_type::Int => ("value", 1),
+        Attribute_data_type::Boolean => ("value", 1),
+        Attribute_data_type::FloatVector => ("vector", 3),
+        Attribute_data_type::FloatColor | Attribute_data_type::ByteColor => ("color", 4),
+        Attribute_data_type::Float2 => ("vector", 2),
+        _ => {
+            return Err(BlError::ValueError(format!(
+                "attribute {:?} storage type {} is unsupported for typed mesh reads",
+                info.name,
+                info.data_type.as_py_name()
+            )));
+        }
+    };
+    let expected = checked_component_len(info, components)?;
+    match info.data_type {
+        Attribute_data_type::Float => {
+            let values = foreach_get_f32(&data, py, Some(field), expected)?;
+            validate_readback_len(&info.name, expected, values.len())?;
+            Ok(MeshAttributeData::Float(values))
+        }
+        Attribute_data_type::Int => {
+            let values = foreach_get_i32(&data, py, field, info.len)?;
+            Ok(MeshAttributeData::Int(values))
+        }
+        Attribute_data_type::Boolean => {
+            let values = foreach_get_bool(&data, py, field, info.len)?;
+            validate_readback_len(&info.name, info.len, values.len())?;
+            Ok(MeshAttributeData::Bool(values))
+        }
+        Attribute_data_type::FloatVector => Ok(MeshAttributeData::Vector(float_rows::<3>(
+            info,
+            foreach_get_f32(&data, py, Some(field), expected)?,
+        )?)),
+        Attribute_data_type::FloatColor | Attribute_data_type::ByteColor => {
+            Ok(MeshAttributeData::Color(float_rows::<4>(
+                info,
+                foreach_get_f32(&data, py, Some(field), expected)?,
+            )?))
+        }
+        Attribute_data_type::Float2 => Ok(MeshAttributeData::Float2(float_rows::<2>(
+            info,
+            foreach_get_f32(&data, py, Some(field), expected)?,
+        )?)),
+        _ => unreachable!("unsupported storage rejected above"),
+    }
+}
+
+fn uv_layer_data<'py>(
+    mesh: &Mesh,
+    py: Python<'py>,
+    name: &str,
+) -> Result<Option<(MeshAttributeInfo, Bound<'py, PyAny>)>> {
+    let uv_layers = mesh.bind(py).getattr(intern!(py, "uv_layers"))?;
+    let layer = uv_layers.call_method1(intern!(py, "get"), (name,))?;
+    if layer.is_none() {
+        return Ok(None);
+    }
+    let attributes = mesh.bind(py).getattr(intern!(py, "attributes"))?;
+    let attribute = attributes.call_method1(intern!(py, "get"), (name,))?;
+    if attribute.is_none() {
+        return Err(BlError::ValueError(format!(
+            "UV layer {name:?} is missing its mesh attribute metadata"
+        )));
+    }
+    let info = owned_attribute_info(&attribute, py)?;
+    if info.data_type != Attribute_data_type::Float2 || info.domain != Attribute_domain::Corner {
+        return Err(BlError::ValueError(format!(
+            "UV layer {name:?} has unexpected storage/domain {}/{}",
+            info.data_type.as_py_name(),
+            info.domain.as_py_name()
+        )));
+    }
+    Ok(Some((info, layer.getattr(intern!(py, "data"))?)))
 }
 
 /// Validates that `rows` (one value per domain element) equals `domain_size(domain)` before any
@@ -205,11 +428,11 @@ fn foreach_get_i32<'py>(
     elem: &str,
     len: usize,
 ) -> Result<Vec<i32>> {
-    let buffer = py
-        .import(intern!(py, "array"))?
-        .call_method1(intern!(py, "array"), ("i", vec![0_i32; len]))?;
+    let buffer = new_zeroed_i32_array(py, len)?;
     data.call_method1(intern!(py, "foreach_get"), (elem, &buffer))?;
-    Ok(buffer.extract()?)
+    let values = array_to_i32_vec(&buffer)?;
+    validate_readback_len(elem, len, values.len())?;
+    Ok(values)
 }
 
 /// Reads a boolean component buffer through Blender's typed `foreach_get` API.
@@ -824,6 +1047,27 @@ fn restore_color_state(
 /// tolerance. A write or readback failure is reported as a structural mutation error when the
 /// attribute may already have changed.
 pub trait MeshAttributeExt: Sized {
+    /// Copies metadata for every named mesh attribute, including storage types that this crate
+    /// cannot read as typed Rust values.
+    fn attribute_info(&self, access: SessionAccess<'_, '_>) -> Result<Vec<MeshAttributeInfo>>;
+
+    /// Reads one named attribute into owned Rust values. Missing names return `None`; unsupported
+    /// storage or domains return [`BlError::ValueError`]. Values follow Blender's native domain
+    /// order. Color components are scene-linear RGBA; byte colors retain quantized values.
+    fn read_attribute(
+        &self,
+        access: SessionAccess<'_, '_>,
+        name: &str,
+    ) -> Result<Option<MeshAttributeSnapshot>>;
+
+    /// Reads a UV layer by verified UV-layer membership and returns one owned `[u, v]` pair per
+    /// mesh loop. Names alone do not make an attribute a UV map.
+    fn read_uv_map(
+        &self,
+        access: SessionAccess<'_, '_>,
+        name: &str,
+    ) -> Result<Option<Vec<[f32; 2]>>>;
+
     /// Adds an empty named attribute (default values) of `data_type` on `domain`
     /// (`mesh.attributes.new(name, type, domain)`), returning it.
     fn add_attribute(
@@ -891,8 +1135,12 @@ pub trait MeshAttributeExt: Sized {
     ) -> Result<Attribute>;
 
     /// Upserts a `FLOAT_COLOR` color attribute on `domain` (`POINT` or `CORNER`) via
-    /// `mesh.color_attributes`, sets it as the active color, and writes `values` (RGBA, 4 floats
-    /// per element). Active-color identity and collection index are read back after the write.
+    /// `mesh.color_attributes`, sets it as the active color, and writes `values` as
+    /// `[red, green, blue, alpha]` for each element in Blender's domain order. RGB components are
+    /// scene-linear color values, matching Blender's `color` attribute; this method does not
+    /// convert from sRGB. `POINT` values follow mesh vertex order; `CORNER` values follow mesh loop
+    /// order.
+    /// Active-color identity and collection index are read back after the write.
     ///
     /// A length that does not match the domain's element count returns [`BlError::ValueError`]
     /// and leaves the mesh unchanged (no attribute is created and the active color is not moved).
@@ -918,6 +1166,48 @@ pub trait MeshAttributeExt: Sized {
 }
 
 impl MeshAttributeExt for Mesh {
+    fn attribute_info(&self, access: SessionAccess<'_, '_>) -> Result<Vec<MeshAttributeInfo>> {
+        let py = access.raw_python();
+        mesh_read_mode_preflight(self, py)?;
+        let attributes = self.bind(py).getattr(intern!(py, "attributes"))?;
+        attributes
+            .try_iter()?
+            .map(|attribute| owned_attribute_info(&attribute?, py))
+            .collect()
+    }
+
+    fn read_attribute(
+        &self,
+        access: SessionAccess<'_, '_>,
+        name: &str,
+    ) -> Result<Option<MeshAttributeSnapshot>> {
+        let py = access.raw_python();
+        mesh_read_mode_preflight(self, py)?;
+        let attributes = self.bind(py).getattr(intern!(py, "attributes"))?;
+        let attribute = attributes.call_method1(intern!(py, "get"), (name,))?;
+        if attribute.is_none() {
+            return Ok(None);
+        }
+        let info = owned_attribute_info(&attribute, py)?;
+        let data = read_attribute_data(self, py, &attribute, &info)?;
+        Ok(Some(MeshAttributeSnapshot { info, data }))
+    }
+
+    fn read_uv_map(
+        &self,
+        access: SessionAccess<'_, '_>,
+        name: &str,
+    ) -> Result<Option<Vec<[f32; 2]>>> {
+        let py = access.raw_python();
+        mesh_read_mode_preflight(self, py)?;
+        let Some((info, data)) = uv_layer_data(self, py, name)? else {
+            return Ok(None);
+        };
+        checked_attribute_domain(self, py, &info)?;
+        let values = foreach_get_f32(&data, py, Some("uv"), checked_component_len(&info, 2)?)?;
+        Ok(Some(float_rows::<2>(&info, values)?))
+    }
+
     fn add_attribute(
         &self,
         access: SessionAccess<'_, '_>,
@@ -1908,5 +2198,60 @@ mod tests {
         assert!(validate_i32_readback("value", &[1], &[2]).is_err());
         assert!(validate_bool_readback("value", &[true, false], &[true, false]).is_ok());
         assert!(validate_bool_readback("value", &[true], &[false]).is_err());
+    }
+
+    #[test]
+    fn owned_attribute_read_preflight_checks_component_overflow_and_flat_width() {
+        let mut info = MeshAttributeInfo {
+            name: "wide".to_owned(),
+            data_type: Attribute_data_type::FloatVector,
+            domain: Attribute_domain::Point,
+            len: usize::MAX,
+            is_internal: false,
+        };
+        assert!(checked_component_len(&info, 3).is_err());
+
+        info.len = 1;
+        assert!(float_rows::<3>(&info, vec![1.0, 2.0]).is_err());
+        assert_eq!(
+            float_rows::<3>(&info, vec![1.0, 2.0, 3.0]).expect("valid row"),
+            [[1.0, 2.0, 3.0]]
+        );
+    }
+
+    #[test]
+    fn attribute_row_reservation_failure_is_a_value_error_without_allocating() {
+        let info = MeshAttributeInfo {
+            name: "oversized".to_owned(),
+            data_type: Attribute_data_type::Float,
+            domain: Attribute_domain::Point,
+            len: usize::MAX,
+            is_internal: false,
+        };
+
+        let error = reserve_attribute_rows::<1>(&info)
+            .expect_err("an unrepresentable row capacity must fail fallibly");
+        assert!(matches!(error, BlError::ValueError(message)
+            if message.contains("unable to allocate") && message.contains("oversized")));
+    }
+
+    #[test]
+    fn integer_read_rejects_unrepresentable_buffer_before_foreach_dispatch() -> Result<()> {
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            let module = pyo3::types::PyModule::from_code(
+                py,
+                c"class Data:\n    def __init__(self): self.calls = 0\n    def foreach_get(self, _elem, _out): self.calls += 1\n",
+                c"integer_attribute_buffer_test.py",
+                c"integer_attribute_buffer_test",
+            )?;
+            let data = module.getattr(intern!(py, "Data"))?.call0()?;
+            let error = foreach_get_i32(data.as_any(), py, "value", usize::MAX)
+                .expect_err("an overflowing byte count must fail before allocation");
+            assert!(matches!(error, BlError::ValueError(message) if message.contains("overflows")));
+            let calls: usize = data.getattr(intern!(py, "calls"))?.extract()?;
+            assert_eq!(calls, 0, "overflow must fail before Python dispatch");
+            Ok(())
+        })
     }
 }

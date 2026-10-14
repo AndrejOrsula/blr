@@ -108,9 +108,15 @@ pub trait MaterialExt: Sized {
     /// Returns this material's node tree typed as a [`ShaderNodeTree`] (materials are always
     /// shader-node-based), for driving it through the node core.
     fn shader_node_tree(&self, access: SessionAccess<'_, '_>) -> Result<ShaderNodeTree>;
-    /// Sets the Principled BSDF "Base Color" input (linear RGBA). Render-correct PBR path.
+    /// Sets the Principled BSDF "Base Color" socket default (linear RGBA).
+    ///
+    /// If the input is linked, the link continues to drive the shader and takes precedence over
+    /// this fallback default. The new default is used if the link is later removed.
     fn set_base_color(&self, access: SessionAccess<'_, '_>, rgba: [f64; 4]) -> Result<()>;
-    /// Sets the Principled BSDF "Base Color", "Metallic" and "Roughness" inputs in one call.
+    /// Sets the Principled BSDF "Base Color", "Metallic" and "Roughness" socket defaults.
+    ///
+    /// Linked inputs continue to be driven by their links, which take precedence over these
+    /// fallback defaults. The new defaults are used if the links are later removed.
     ///
     /// If a setter fails after mutation may have begun, restoration of the prior values is
     /// attempted through the exact RNA sockets and the result reports
@@ -125,7 +131,8 @@ pub trait MaterialExt: Sized {
         roughness: f64,
     ) -> Result<()>;
     /// Loads an image from `image_path`, adds a texture node, and links its color to the Principled
-    /// BSDF "Base Color" input (a textured base color). Requires a node-based material.
+    /// BSDF "Base Color" input (a textured base color). The link takes precedence over the socket
+    /// default set by [`Self::set_base_color`] or [`Self::set_pbr`]. Requires a node-based material.
     ///
     /// Each call passes Blender 5.2's `check_existing=false`. A datablock is owned by this call
     /// only when its exact returned RNA identity, or a unique before/after pointer delta, proves

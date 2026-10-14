@@ -5,9 +5,9 @@ use std::{error::Error, fmt};
 
 /// Internal phase of the production operator adapter.
 ///
-/// This is deliberately private to the hand layer. The public executor seam remains the small
-/// `execute` method and its two existing error variants; the phase only tells the facade whether
-/// an adapter error was proven to happen before invocation or may follow an invocation attempt.
+/// The phase is encoded in adapter errors returned through the public executor seam. It tells the
+/// facade whether a custom adapter certifies failure before invocation or may have attempted
+/// invocation; it does not classify the surrounding operation's other effects.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum OperatorExecutionPhase {
     /// Lookup, keyword conversion, or other preflight validation completed before invocation.
@@ -49,19 +49,37 @@ impl Error for PhasedAdapterError {
 
 /// Failure returned by an operator executor.
 ///
-/// Adapter failures stay boxed so a runtime can preserve its native error type at the facade
-/// boundary. Outcome failures remain in the wire-neutral domain model.
+/// Adapter failures cross the seam as boxed errors. At the `BlError` facade, `BlError` and
+/// `pyo3::PyErr` adapter errors retain their concrete types; other adapter errors are rendered
+/// into `BlError::DependencyError`, preserving their diagnostic text but not their concrete type.
+/// Outcome failures remain in the wire-neutral domain model.
 #[derive(Debug)]
 pub enum OperatorExecutionError {
     /// An adapter or runtime failure that is not part of the domain outcome model.
+    ///
+    /// The concrete type is available here. Facades preserve `BlError` and `pyo3::PyErr`; other
+    /// errors become diagnostic text in `BlError::DependencyError` when converted to `BlError`.
     Adapter(Box<dyn Error + 'static>),
     /// A parsed operator outcome rejected by the executor or its caller's policy.
     Outcome(OperatorOutcomeError),
 }
 
 impl OperatorExecutionError {
-    /// Wraps an adapter error proven to have happened before operator invocation.
-    pub(crate) fn preflight_adapter<E>(source: E) -> Self
+    /// Stable tracing category that never renders adapter-controlled diagnostic text.
+    pub(crate) fn tracing_category(&self) -> &'static str {
+        match self {
+            Self::Adapter(_) => "adapter",
+            Self::Outcome(_) => "outcome",
+        }
+    }
+
+    /// Wraps an adapter error that this adapter can prove occurred before operator invocation.
+    ///
+    /// The adapter is responsible for this guarantee. Misclassifying an invoked operator as
+    /// preflight can cause the facade to return an ordinary error where it would otherwise report
+    /// a partial mutation. This only describes this executor call; it does not prove that retrying
+    /// a larger operation is safe.
+    pub fn preflight_adapter<E>(source: E) -> Self
     where
         E: Error + 'static,
     {
@@ -72,7 +90,9 @@ impl OperatorExecutionError {
     }
 
     /// Wraps an adapter error returned after operator invocation was attempted.
-    pub(crate) fn dispatched_adapter<E>(source: E) -> Self
+    ///
+    /// Use this when the operator may have changed Blender state before reporting the error.
+    pub fn dispatched_adapter<E>(source: E) -> Self
     where
         E: Error + 'static,
     {

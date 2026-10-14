@@ -771,6 +771,10 @@ def execute(args, root=None, runner=subprocess.run):
     if tooling["context_show"] != "default":
         raise ValueError("Docker context show did not select default")
 
+    builder_name = f"blr-perf08-{uuid.uuid4().hex}"
+    if any(row.get("Name") == builder_name for row in tooling["buildx_inventory"]):
+        raise ValueError(f"generated builder name already exists: {builder_name}")
+
     output = claim_output(args.output, root)
     logs = output / "logs"
     logs.mkdir(mode=0o700)
@@ -804,9 +808,9 @@ def execute(args, root=None, runner=subprocess.run):
         "validation": "pending",
         "cleanup": None,
     }
-    builder_name = f"blr-perf08-{uuid.uuid4().hex}"
     metadata["builder_name"] = builder_name
-    builder_attempted = False
+    builder_create_attempted = False
+    builder_owned = False
     status = 1
     cleanup_report = None
 
@@ -865,7 +869,7 @@ def execute(args, root=None, runner=subprocess.run):
             "default-load=true",
         ]
         create_stage = _stage(metadata, "builder-create", create_command)
-        builder_attempted = True
+        builder_create_attempted = True
         docker_env["BUILDX_BUILDER"] = builder_name
         save()
         result = run_logged(
@@ -887,6 +891,47 @@ def execute(args, root=None, runner=subprocess.run):
                 f": {detail}" if detail else ""
             )
             return status
+
+        created_name = _read_log(logs / "builder-create.stdout.log").strip()
+        if created_name != builder_name:
+            raise UnavailableEvidence(
+                "builder-create did not return the exact generated builder name"
+            )
+        verify_command = ["docker", "buildx", "ls", "--format", "json"]
+        verify_stage = _stage(metadata, "builder-create-verify", verify_command)
+        save()
+        result = run_logged(
+            runner,
+            verify_command,
+            root,
+            logs / "builder-create-verify.stdout.log",
+            logs / "builder-create-verify.stderr.log",
+            env=docker_env,
+        )
+        verify_stage["exit"] = _result_exit(result)
+        metadata["builder_create_verify_exit"] = verify_stage["exit"]
+        save()
+        if verify_stage["exit"]:
+            detail = _read_log(logs / "builder-create-verify.stderr.log").strip()
+            raise UnavailableEvidence(
+                f"post-create builder inventory exited {verify_stage['exit']}"
+                + (f": {detail}" if detail else "")
+            )
+        observed_rows = _builder_inventory(
+            _read_log(logs / "builder-create-verify.stdout.log")
+        )
+        observed_matches = [
+            row for row in observed_rows if row.get("Name") == builder_name
+        ]
+        if len(observed_matches) != 1:
+            raise UnavailableEvidence(
+                "post-create inventory does not identify exactly one generated builder"
+            )
+        if observed_matches[0].get("Driver") != BUILDER_DRIVER:
+            raise UnavailableEvidence(
+                "post-create inventory identifies the wrong builder driver"
+            )
+        builder_owned = True
 
         build_stage = _stage(metadata, "timed-build", TIMED_BUILD_ARGV)
         metadata["build_env"] = {
@@ -1122,27 +1167,37 @@ def execute(args, root=None, runner=subprocess.run):
         metadata["error"] = str(error)
         status = 1
     finally:
-        if builder_attempted:
-            try:
-                metadata["disk_before_builder_cleanup"] = disk_snapshot(output.parent)
-            except OSError as error:
-                metadata["disk_before_builder_cleanup_error"] = str(error)
-                metadata["validation"] = "unavailable"
-                metadata["unavailable_reason"] = (
-                    "pre-cleanup disk evidence is unavailable"
-                )
-                status = 3
-            try:
-                cleanup_report = cleanup_builder(
-                    builder_name, root, runner, output, env=docker_env
-                )
-            except (OSError, ValueError, KeyboardInterrupt) as error:
+        if builder_create_attempted:
+            if not builder_owned:
                 cleanup_report = {
                     "name": builder_name,
                     "verified": False,
                     "commands": [],
-                    "error": str(error),
+                    "error": "builder ownership is unverified; cleanup not attempted",
                 }
+            else:
+                try:
+                    metadata["disk_before_builder_cleanup"] = disk_snapshot(
+                        output.parent
+                    )
+                except OSError as error:
+                    metadata["disk_before_builder_cleanup_error"] = str(error)
+                    metadata["validation"] = "unavailable"
+                    metadata["unavailable_reason"] = (
+                        "pre-cleanup disk evidence is unavailable"
+                    )
+                    status = 3
+                try:
+                    cleanup_report = cleanup_builder(
+                        builder_name, root, runner, output, env=docker_env
+                    )
+                except (OSError, ValueError, KeyboardInterrupt) as error:
+                    cleanup_report = {
+                        "name": builder_name,
+                        "verified": False,
+                        "commands": [],
+                        "error": str(error),
+                    }
             metadata["cleanup"] = cleanup_report
             cleanup_exits = [
                 command.get("exit")

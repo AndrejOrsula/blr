@@ -1,0 +1,967 @@
+diff --git a/build_files/cmake/Modules/FindPythonLibsUnix.cmake b/build_files/cmake/Modules/FindPythonLibsUnix.cmake
+index 3c01d256c09..78752ae2840 100644
+--- a/build_files/cmake/Modules/FindPythonLibsUnix.cmake
++++ b/build_files/cmake/Modules/FindPythonLibsUnix.cmake
+@@ -50,7 +50,11 @@ if(APPLE)
+   endif()
+ else()
+   # See: http://docs.python.org/extending/embedding.html#linking-requirements
+-  set(PYTHON_LINKFLAGS "-Xlinker -export-dynamic" CACHE STRING "Linker flags for python")
++  if(EMSCRIPTEN)
++    set(PYTHON_LINKFLAGS "" CACHE STRING "Linker flags for python")  # WASM: -export-dynamic exports all symbols, exceeds V8 limit
++  else()
++    set(PYTHON_LINKFLAGS "-Xlinker -export-dynamic" CACHE STRING "Linker flags for python")
++  endif()
+   mark_as_advanced(PYTHON_LINKFLAGS)
+ endif()
+ 
+diff --git a/build_files/cmake/have_features.cmake b/build_files/cmake/have_features.cmake
+index 02d0377e4c8..2606ec3240b 100644
+--- a/build_files/cmake/have_features.cmake
++++ b/build_files/cmake/have_features.cmake
+@@ -11,7 +11,12 @@ include(CheckSymbolExists)
+ # Used for: `intern/guardedalloc/intern/mallocn_intern.hh`.
+ # Function `malloc_stats` is only available on GLIBC,
+ # so check that before defining `HAVE_MALLOC_STATS`.
+-check_symbol_exists(malloc_stats "malloc.h" HAVE_MALLOC_STATS_H)
++if(CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
++  # Emscripten's malloc.h can declare this glibc-only function without providing it.
++  set(HAVE_MALLOC_STATS_H OFF)
++else()
++  check_symbol_exists(malloc_stats "malloc.h" HAVE_MALLOC_STATS_H)
++endif()
+ 
+ # Used for: `source/creator/creator_signals.c`.
+ # The function `feenableexcept` is not present non-GLIBC systems,
+diff --git a/build_files/cmake/macros.cmake b/build_files/cmake/macros.cmake
+index 860a6f1aa0f..3ea9bd4c466 100644
+--- a/build_files/cmake/macros.cmake
++++ b/build_files/cmake/macros.cmake
+@@ -1173,11 +1173,22 @@ function(glsl_to_c
+   list(APPEND ${list_to_add} ${file_from})
+   set(${list_to_add} ${${list_to_add}} PARENT_SCOPE)
+ 
++  if(EMSCRIPTEN)
++    if(NOT BLENDER_HOST_SHADER_TOOL OR NOT EXISTS "${BLENDER_HOST_SHADER_TOOL}")
++      message(FATAL_ERROR "Set BLENDER_HOST_SHADER_TOOL to the native 5.2 shader_tool executable")
++    endif()
++    set(_shader_tool "${BLENDER_HOST_SHADER_TOOL}")
++    set(_shader_tool_dep "${BLENDER_HOST_SHADER_TOOL}")
++  else()
++    set(_shader_tool "$<TARGET_FILE:shader_tool>")
++    set(_shader_tool_dep shader_tool)
++  endif()
++
+   add_custom_command(
+     OUTPUT  ${_file_tmp} ${_file_meta} ${_file_info} ${_file_dep}
+     DEPFILE ${_file_dep}
+-    COMMAND "$<TARGET_FILE:shader_tool>" ${_file_from} ${_file_tmp} ${_file_meta} ${_file_info} ${_file_dep} ${_inc_list}
+-    DEPENDS ${_file_from} shader_tool)
++    COMMAND "${_shader_tool}" ${_file_from} ${_file_tmp} ${_file_meta} ${_file_info} ${_file_dep} ${_inc_list}
++    DEPENDS ${_file_from} ${_shader_tool_dep})
+ 
+   add_custom_command(
+     OUTPUT  ${_file_to}
+@@ -1699,3 +1710,18 @@ macro(optimize_debug_target executable)
+     endif()
+   endif()
+ endmacro()
++
++# WASM_PATCH_HOST_TOOL: build-time codegen tools (makesdna/makesrna/datatoc) are
++# cross-compiled to wasm but must run on the host. Run them via node with real
++# filesystem access and a node shebang so $<TARGET_FILE:tool> invocations work.
++function(blender_wasm_host_tool target)
++  if(NOT EMSCRIPTEN)
++    return()
++  endif()
++  target_link_options(${target} PRIVATE
++    "-sNODERAWFS=1" "-sENVIRONMENT=node,worker" "-sEXIT_RUNTIME=1" "-sALLOW_MEMORY_GROWTH=1")
++  add_custom_command(TARGET ${target} POST_BUILD
++    COMMAND ${CMAKE_COMMAND} "-DTOOL_JS=$<TARGET_FILE:${target}>"
++            -P "${CMAKE_SOURCE_DIR}/build_files/cmake/wasm_host_tool_shebang.cmake"
++    VERBATIM)
++endfunction()
+diff --git a/build_files/cmake/platform/dependency_targets.cmake b/build_files/cmake/platform/dependency_targets.cmake
+index f711326cc51..358e97bdc4a 100644
+--- a/build_files/cmake/platform/dependency_targets.cmake
++++ b/build_files/cmake/platform/dependency_targets.cmake
+@@ -141,7 +141,10 @@ target_link_libraries(bf_deps_png INTERFACE ${PNG_LIBRARIES})
+ # Configure OpenImageIO
+ 
+ add_library(bf::dependencies::openimageio ALIAS OpenImageIO::OpenImageIO)
+-get_target_property(OPENIMAGEIO_TOOL OpenImageIO::oiiotool LOCATION)
++# WASM_PATCH_OIIOTOOL: oiiotool not built for wasm
++if(TARGET OpenImageIO::oiiotool)
++  get_target_property(OPENIMAGEIO_TOOL OpenImageIO::oiiotool LOCATION)
++endif()
+ 
+ # -----------------------------------------------------------------------------
+ # Configure USD
+diff --git a/build_files/cmake/platform/platform_unix.cmake b/build_files/cmake/platform/platform_unix.cmake
+index 5f559a5f744..6af77f9763b 100644
+--- a/build_files/cmake/platform/platform_unix.cmake
++++ b/build_files/cmake/platform/platform_unix.cmake
+@@ -138,7 +138,10 @@ find_package_wrapper(JPEG REQUIRED)
+ find_package_wrapper(PNG REQUIRED)
+ find_package_wrapper(ZLIB REQUIRED)
+ find_package_wrapper(Zstd REQUIRED)
+-find_package_wrapper(Epoxy REQUIRED)
++# WASM_PATCH_EPOXY: headless WASM build has no GL loader
++if(WITH_OPENGL_BACKEND)
++  find_package_wrapper(Epoxy REQUIRED)
++endif()
+ find_package_wrapper(fmt REQUIRED)
+ if(DEFINED fmt_DIR)
+   # Hide the fmt_DIR from the standard user settings to be consistent with our
+@@ -209,8 +212,13 @@ if(NOT WITH_SYSTEM_FREETYPE)
+     #   ${BROTLI_LIBRARIES}
+     # )
+   else()
+-    # Quiet warning as this variable will be used after `FREETYPE_LIBRARIES`.
+-    set(BROTLI_LIBRARIES "")
++    if(EMSCRIPTEN)
++      # The private Emscripten sysroot provides static FreeType and Brotli as separate archives.
++      find_package_wrapper(Brotli REQUIRED)
++    else()
++      # Quiet warning as this variable will be used after `FREETYPE_LIBRARIES`.
++      set(BROTLI_LIBRARIES "")
++    endif()
+   endif()
+   check_freetype_for_brotli()
+ endif()
+@@ -597,6 +605,8 @@ add_bundled_libraries(hiprt/lib)
+ # OpenSuse needs lutil, ArchLinux not, for now keep, can avoid by using --as-needed
+ if(HAIKU)
+   list(APPEND PLATFORM_LINKLIBS -lnetwork)
++elseif(EMSCRIPTEN)
++  # WASM_PATCH_LINKLIBS: libc/libm implicit, no libutil
+ else()
+   list(APPEND PLATFORM_LINKLIBS -lutil -lc -lm)
+ endif()
+@@ -1035,8 +1045,10 @@ unset(_IS_LINKER_DEFAULT)
+ 
+ # Avoid conflicts with Mesa llvmpipe, Luxrender, and other plug-ins that may
+ # use the same libraries as Blender with a different version or build options.
+-set(PLATFORM_SYMBOLS_MAP ${CMAKE_SOURCE_DIR}/source/creator/symbols_unix.map)
+-set(PLATFORM_LINKFLAGS_SYMBOL_HIDING "-Wl,--version-script='${PLATFORM_SYMBOLS_MAP}'")
++if(NOT EMSCRIPTEN)
++  set(PLATFORM_SYMBOLS_MAP ${CMAKE_SOURCE_DIR}/source/creator/symbols_unix.map)
++  set(PLATFORM_LINKFLAGS_SYMBOL_HIDING "-Wl,--version-script='${PLATFORM_SYMBOLS_MAP}'")
++endif()
+ 
+ # Don't use position independent executable for portable install since file
+ # browsers can't properly detect blender as an executable then. Still enabled
+diff --git a/intern/guardedalloc/intern/mallocn_guarded_impl.cc b/intern/guardedalloc/intern/mallocn_guarded_impl.cc
+index 3370edb2065..8d5700d3878 100644
+--- a/intern/guardedalloc/intern/mallocn_guarded_impl.cc
++++ b/intern/guardedalloc/intern/mallocn_guarded_impl.cc
+@@ -828,8 +828,13 @@ void MEM_guarded_printmemlist_stats()
+ 
+ #ifdef USE_MALLOC_USABLE_SIZE
+     if (membl->alignment == 0) {
++#  if defined(__EMSCRIPTEN__)
++      /* Emscripten reports the full allocation span, which already includes these guard headers. */
++      mem_in_use_slop += malloc_usable_size((void *)membl) - membl->len;
++#  else
+       mem_in_use_slop += (sizeof(MemHead) + sizeof(MemTail) + malloc_usable_size((void *)membl)) -
+                          membl->len;
++#  endif
+     }
+ #endif
+ 
+diff --git a/intern/guardedalloc/intern/mallocn_intern.hh b/intern/guardedalloc/intern/mallocn_intern.hh
+index 5474cf6b069..9b590060a1c 100644
+--- a/intern/guardedalloc/intern/mallocn_intern.hh
++++ b/intern/guardedalloc/intern/mallocn_intern.hh
+@@ -35,6 +35,8 @@
+ #elif defined(__HAIKU__)
+ #  include <malloc.h>
+ size_t malloc_usable_size(void *ptr);
++#elif defined(__EMSCRIPTEN__)
++#  include <malloc.h>
+ #else
+ #  pragma message "We don't know how to use malloc_usable_size on your platform"
+ #  undef USE_MALLOC_USABLE_SIZE
+diff --git a/source/blender/blenkernel/BKE_idtype.hh b/source/blender/blenkernel/BKE_idtype.hh
+index 0f134a4c1e5..df18793115e 100644
+--- a/source/blender/blenkernel/BKE_idtype.hh
++++ b/source/blender/blenkernel/BKE_idtype.hh
+@@ -79,7 +79,7 @@ struct IDCacheKey {
+    * Value uniquely identifying the cache within its ID.
+    * Typically the offset of its member in the data-block struct, but can be anything.
+    */
+-  size_t identifier;
++  uint64_t identifier;
+ };
+ 
+ uint BKE_idtype_cache_key_hash(const void *key_v);
+diff --git a/source/blender/blenkernel/CMakeLists.txt b/source/blender/blenkernel/CMakeLists.txt
+index 48c36ac6cc8..601c487bccb 100644
+--- a/source/blender/blenkernel/CMakeLists.txt
++++ b/source/blender/blenkernel/CMakeLists.txt
+@@ -765,6 +765,7 @@ if(WITH_GTESTS)
+     intern/grease_pencil_test.cc
+     intern/idprop_serialize_test.cc
+     intern/idprop_test.cc
++    intern/idtype_test.cc
+     intern/image_partial_update_test.cc
+     intern/image_test.cc
+     intern/key_test.cc
+diff --git a/source/blender/blenkernel/intern/image.cc b/source/blender/blenkernel/intern/image.cc
+index f7636903c93..0d6ba2c8135 100644
+--- a/source/blender/blenkernel/intern/image.cc
++++ b/source/blender/blenkernel/intern/image.cc
+@@ -239,7 +239,7 @@ static void image_foreach_cache(ID *id,
+   }
+ 
+   /* Ensure we don't collide with the identifiers used above. */
+-  constexpr size_t runtime_base_id = size_t(1) << 32u;
++  constexpr uint64_t runtime_base_id = uint64_t(1) << 32u;
+ 
+   key.identifier = runtime_base_id + offsetof(bke::ImageRuntime, cache);
+   function_callback(id, &key, reinterpret_cast<void **>(&image->runtime->cache), 0, user_data);
+diff --git a/source/blender/blenkernel/intern/undo_system.cc b/source/blender/blenkernel/intern/undo_system.cc
+index a94c13ba1ab..c804e24aa42 100644
+--- a/source/blender/blenkernel/intern/undo_system.cc
++++ b/source/blender/blenkernel/intern/undo_system.cc
+@@ -102,7 +102,7 @@ static const UndoType *BKE_undosys_type_from_context(bContext *C)
+ 
+ #define WITH_NESTED_UNDO_CHECK
+ 
+-#ifdef WITH_NESTED_UNDO_CHECK
++#if defined(WITH_NESTED_UNDO_CHECK) && !defined(NDEBUG)
+ static bool g_undo_callback_running = false;
+ #  define UNDO_NESTED_ASSERT(state) BLI_assert(g_undo_callback_running == state)
+ #  define UNDO_NESTED_CHECK_BEGIN \
+diff --git a/source/blender/blenlib/BLI_resource_scope.hh b/source/blender/blenlib/BLI_resource_scope.hh
+index 4bb472dea20..9be3bb28c75 100644
+--- a/source/blender/blenlib/BLI_resource_scope.hh
++++ b/source/blender/blenlib/BLI_resource_scope.hh
+@@ -141,7 +141,7 @@ class ResourceScope : NonMovable {
+  * from #NonCopyable. That happens because then there would be two #NonCopyable types at the same
+  * address which is not allowed. The proper solution is probably to change how NonCopyable and
+  * NonMovable are used overall. */
+-static_assert(sizeof(ResourceScope) == 16);
++static_assert(sizeof(ResourceScope) == 2 * sizeof(void *));
+ 
+ /* -------------------------------------------------------------------- */
+ /** \name #ResourceScope Inline Methods
+diff --git a/source/blender/blenlib/intern/expr_pylike_eval.cc b/source/blender/blenlib/intern/expr_pylike_eval.cc
+index 7919ff10a1b..ad64f84ce9d 100644
+--- a/source/blender/blenlib/intern/expr_pylike_eval.cc
++++ b/source/blender/blenlib/intern/expr_pylike_eval.cc
+@@ -83,6 +83,22 @@ using UnaryOpFunc = double (*)(double);
+ using BinaryOpFunc = double (*)(double, double);
+ using TernaryOpFunc = double (*)(double, double, double);
+ 
++#if defined(__EMSCRIPTEN__)
++enum {
++  EXPR_PYLIKE_FPE_DIV_BY_ZERO = 1 << 0,
++  EXPR_PYLIKE_FPE_INVALID = 1 << 1,
++};
++
++static int expr_pylike_emulated_math_flags(double result, UnaryOpFunc func, double a);
++static int expr_pylike_emulated_math_flags(double result, BinaryOpFunc func, double a, double b);
++static int expr_pylike_emulated_math_flags(
++    double result, TernaryOpFunc func, double a, double b, double c);
++
++#  define EXPR_PYLIKE_NO_MATH_ERROR(...) (expr_pylike_emulated_math_flags(__VA_ARGS__) == 0)
++#else
++#  define EXPR_PYLIKE_NO_MATH_ERROR(...) (fetestexcept(FE_DIVBYZERO | FE_INVALID) == 0)
++#endif
++
+ struct ExprOp {
+   eOpCode opcode;
+ 
+@@ -174,6 +190,9 @@ eExprPyLike_EvalStatus BLI_expr_pylike_eval(ExprPyLike_Parsed *expr,
+   int sp = 0, pc;
+ 
+   feclearexcept(FE_ALL_EXCEPT);
++#if defined(__EMSCRIPTEN__)
++  int emulated_math_flags = 0;
++#endif
+ 
+   for (pc = 0; pc >= 0 && pc < expr->ops.size(); pc++) {
+     switch (ops[pc].opcode) {
+@@ -188,16 +207,40 @@ eExprPyLike_EvalStatus BLI_expr_pylike_eval(ExprPyLike_Parsed *expr,
+         break;
+       case OPCODE_FUNC1:
+         FAIL_IF(sp < 1);
+-        stack[sp - 1] = ops[pc].arg.func1(stack[sp - 1]);
++        {
++          const double arg = stack[sp - 1];
++          stack[sp - 1] = ops[pc].arg.func1(arg);
++#if defined(__EMSCRIPTEN__)
++          emulated_math_flags |= expr_pylike_emulated_math_flags(
++              stack[sp - 1], ops[pc].arg.func1, arg);
++#endif
++        }
+         break;
+       case OPCODE_FUNC2:
+         FAIL_IF(sp < 2);
+-        stack[sp - 2] = ops[pc].arg.func2(stack[sp - 2], stack[sp - 1]);
++        {
++          const double a = stack[sp - 2];
++          const double b = stack[sp - 1];
++          stack[sp - 2] = ops[pc].arg.func2(a, b);
++#if defined(__EMSCRIPTEN__)
++          emulated_math_flags |= expr_pylike_emulated_math_flags(
++              stack[sp - 2], ops[pc].arg.func2, a, b);
++#endif
++        }
+         sp--;
+         break;
+       case OPCODE_FUNC3:
+         FAIL_IF(sp < 3);
+-        stack[sp - 3] = ops[pc].arg.func3(stack[sp - 3], stack[sp - 2], stack[sp - 1]);
++        {
++          const double a = stack[sp - 3];
++          const double b = stack[sp - 2];
++          const double c = stack[sp - 1];
++          stack[sp - 3] = ops[pc].arg.func3(a, b, c);
++#if defined(__EMSCRIPTEN__)
++          emulated_math_flags |= expr_pylike_emulated_math_flags(
++              stack[sp - 3], ops[pc].arg.func3, a, b, c);
++#endif
++        }
+         sp -= 2;
+         break;
+       case OPCODE_MIN:
+@@ -261,9 +304,15 @@ eExprPyLike_EvalStatus BLI_expr_pylike_eval(ExprPyLike_Parsed *expr,
+   *r_result = stack[0];
+ 
+   /* Detect floating point evaluation errors. */
+-  int flags = fetestexcept(FE_DIVBYZERO | FE_INVALID);
++#if defined(__EMSCRIPTEN__)
++  const int flags = emulated_math_flags;
++  constexpr int invalid_flag = EXPR_PYLIKE_FPE_INVALID;
++#else
++  const int flags = fetestexcept(FE_DIVBYZERO | FE_INVALID);
++  constexpr int invalid_flag = FE_INVALID;
++#endif
+   if (flags) {
+-    return (flags & FE_INVALID) ? EXPR_PYLIKE_MATH_ERROR : EXPR_PYLIKE_DIV_BY_ZERO;
++    return (flags & invalid_flag) ? EXPR_PYLIKE_MATH_ERROR : EXPR_PYLIKE_DIV_BY_ZERO;
+   }
+ 
+   return EXPR_PYLIKE_SUCCESS;
+@@ -339,6 +388,78 @@ static double op_smoothstep(double a, double b, double x)
+   return t * t * (3.0 - 2.0 * t);
+ }
+ 
++#if defined(__EMSCRIPTEN__)
++static int expr_pylike_emulated_math_flags(const double result, UnaryOpFunc /*func*/, const double a)
++{
++  if (std::isnan(result) && !std::isnan(a)) {
++    return EXPR_PYLIKE_FPE_INVALID;
++  }
++  if (std::isinf(result) && std::isfinite(a) && a == 0.0) {
++    return EXPR_PYLIKE_FPE_DIV_BY_ZERO;
++  }
++  return 0;
++}
++
++static int expr_pylike_emulated_math_flags(
++    const double result, BinaryOpFunc func, const double a, const double b)
++{
++  int flags = 0;
++  if (std::isnan(result) && !std::isnan(a) && !std::isnan(b)) {
++    flags |= EXPR_PYLIKE_FPE_INVALID;
++  }
++  if (std::isinf(result) && std::isfinite(a) && std::isfinite(b) && (a == 0.0 || b == 0.0)) {
++    flags |= EXPR_PYLIKE_FPE_DIV_BY_ZERO;
++  }
++  if (func == op_log2) {
++    /* `log(a) / log(b)` can raise before the final result reveals the error, for example when
++     * `b` is zero (even if the quotient is finite) or one (when the denominator is zero). */
++    if (a == 0.0 || b == 0.0 || (b == 1.0 && std::isfinite(a) && a != 1.0)) {
++      flags |= EXPR_PYLIKE_FPE_DIV_BY_ZERO;
++    }
++    if (a < 0.0 || b < 0.0 || (a == 1.0 && b == 1.0) ||
++        (std::isinf(a) && std::isinf(b))) {
++      flags |= EXPR_PYLIKE_FPE_INVALID;
++    }
++  }
++  return flags;
++}
++
++static int expr_pylike_emulated_math_flags(
++    const double result, TernaryOpFunc func, const double a, const double b, const double c)
++{
++  int flags = 0;
++  if (std::isnan(result) && !std::isnan(a) && !std::isnan(b) && !std::isnan(c)) {
++    flags |= EXPR_PYLIKE_FPE_INVALID;
++  }
++  if (func == op_smoothstep) {
++    if (std::isinf(a) && std::isinf(b) && std::signbit(a) == std::signbit(b)) {
++      flags |= EXPR_PYLIKE_FPE_INVALID;
++    }
++    else if (a == b && std::isfinite(a) && std::isfinite(c)) {
++      flags |= (c == a) ? EXPR_PYLIKE_FPE_INVALID : EXPR_PYLIKE_FPE_DIV_BY_ZERO;
++    }
++    else if (std::isinf(a) && std::isinf(c) && std::signbit(a) == std::signbit(c)) {
++      flags |= EXPR_PYLIKE_FPE_INVALID;
++    }
++  }
++  else if (func == op_lerp) {
++    /* Lerp is expanded into two products and a sum. Track invalid intermediate operations even
++     * when an input NaN would mask them in the final result. */
++    const double one_minus_c = 1.0 - c;
++    const double first = a * one_minus_c;
++    const double second = b * c;
++    if ((a == 0.0 && std::isinf(one_minus_c)) ||
++        (std::isinf(a) && one_minus_c == 0.0) || (b == 0.0 && std::isinf(c)) ||
++        (std::isinf(b) && c == 0.0) ||
++        (std::isinf(first) && std::isinf(second) && std::signbit(first) != std::signbit(second)))
++    {
++      flags |= EXPR_PYLIKE_FPE_INVALID;
++    }
++  }
++  return flags;
++}
++#endif
++
+ static double op_not(double a)
+ {
+   return a ? 0.0 : 1.0;
+@@ -553,7 +674,7 @@ static bool parse_add_func(ExprParseState *state,
+        * see D6012 for details. */
+       volatile double result = func(prev_ops[-1].arg.dval);
+ 
+-      if (fetestexcept(FE_DIVBYZERO | FE_INVALID) == 0) {
++      if (EXPR_PYLIKE_NO_MATH_ERROR(result, func, prev_ops[-1].arg.dval)) {
+         prev_ops[-1].arg.dval = result;
+         return true;
+       }
+@@ -570,7 +691,8 @@ static bool parse_add_func(ExprParseState *state,
+        * see D6012 for details. */
+       volatile double result = func(prev_ops[-2].arg.dval, prev_ops[-1].arg.dval);
+ 
+-      if (fetestexcept(FE_DIVBYZERO | FE_INVALID) == 0) {
++      if (EXPR_PYLIKE_NO_MATH_ERROR(
++              result, func, prev_ops[-2].arg.dval, prev_ops[-1].arg.dval)) {
+         prev_ops[-2].arg.dval = result;
+         state->ops.resize(state->ops.size() - 1);
+         state->stack_ptr--;
+@@ -591,7 +713,8 @@ static bool parse_add_func(ExprParseState *state,
+       volatile double result = func(
+           prev_ops[-3].arg.dval, prev_ops[-2].arg.dval, prev_ops[-1].arg.dval);
+ 
+-      if (fetestexcept(FE_DIVBYZERO | FE_INVALID) == 0) {
++      if (EXPR_PYLIKE_NO_MATH_ERROR(
++              result, func, prev_ops[-3].arg.dval, prev_ops[-2].arg.dval, prev_ops[-1].arg.dval)) {
+         prev_ops[-3].arg.dval = result;
+         state->ops.resize(state->ops.size() - 2);
+         state->stack_ptr -= 2;
+diff --git a/source/blender/blenlib/intern/storage.cc b/source/blender/blenlib/intern/storage.cc
+index 13c4e1bb273..bb73021f1ae 100644
+--- a/source/blender/blenlib/intern/storage.cc
++++ b/source/blender/blenlib/intern/storage.cc
+@@ -142,6 +142,9 @@ double BLI_dir_free_space(const char *dir)
+   GetDiskFreeSpace(tmp, &sectorspc, &bytesps, &freec, &clusters);
+ 
+   return double(freec * bytesps * sectorspc);
++#elif defined(__EMSCRIPTEN__)
++  (void)dir;
++  return -1; /* WASM: no real filesystem free-space query. */
+ #else
+ 
+ #  ifdef USE_STATFS_STATVFS
+diff --git a/source/blender/blenlib/tests/BLI_expr_pylike_eval_test.cc b/source/blender/blenlib/tests/BLI_expr_pylike_eval_test.cc
+index b66c05e15b5..833c12e2c52 100644
+--- a/source/blender/blenlib/tests/BLI_expr_pylike_eval_test.cc
++++ b/source/blender/blenlib/tests/BLI_expr_pylike_eval_test.cc
+@@ -4,7 +4,9 @@
+ 
+ #include "testing/testing.h"
+ 
++#include <cmath>
+ #include <cstring>
++#include <limits>
+ 
+ #include "BLI_expr_pylike_eval.h"
+ #include "BLI_math_base.h"
+@@ -334,6 +336,84 @@ TEST_ERROR(DivZero1, "0 / 0", 0.0, EXPR_PYLIKE_MATH_ERROR)
+ TEST_ERROR(DivZero2, "1 / 0", 0.0, EXPR_PYLIKE_DIV_BY_ZERO)
+ TEST_ERROR(DivZero3, "1 / x", 0.0, EXPR_PYLIKE_DIV_BY_ZERO)
+ TEST_ERROR(DivZero4, "1 / x", 1.0, EXPR_PYLIKE_SUCCESS)
++TEST_ERROR(Log2ZeroBase1, "log(2, x)", 0.0, EXPR_PYLIKE_DIV_BY_ZERO)
++TEST_ERROR(Log2UnitBase1, "log(2, x)", 1.0, EXPR_PYLIKE_DIV_BY_ZERO)
++TEST_ERROR(Log2ZeroArgument1, "log(x, 0)", 2.0, EXPR_PYLIKE_DIV_BY_ZERO)
++TEST_ERROR(Log2ZeroArgumentNaN, "log(x, 0)", std::numeric_limits<double>::quiet_NaN(), EXPR_PYLIKE_DIV_BY_ZERO)
++TEST_ERROR(Log2NaNUnitBase, "log(x, 1)", std::numeric_limits<double>::quiet_NaN(), EXPR_PYLIKE_SUCCESS)
++TEST_ERROR(Log2InfinityUnitBase,
++           "log(x, 1)",
++           std::numeric_limits<double>::infinity(),
++           EXPR_PYLIKE_SUCCESS)
++
++TEST(expr_pylike, Error_Log2UnitBaseNotConstantFolded)
++{
++  ExprPyLike_Parsed *expr = BLI_expr_pylike_parse("log(2, 1)", nullptr, 0);
++  EXPECT_TRUE(BLI_expr_pylike_is_valid(expr));
++  EXPECT_FALSE(BLI_expr_pylike_is_constant(expr));
++
++  double result;
++  EXPECT_EQ(BLI_expr_pylike_eval(expr, nullptr, 0, &result), EXPR_PYLIKE_DIV_BY_ZERO);
++  BLI_expr_pylike_free(expr);
++}
++
++TEST(expr_pylike, Log2MaskedDomainErrors)
++{
++  const char *names[2] = {"a", "b"};
++  ExprPyLike_Parsed *expr = BLI_expr_pylike_parse("log(a, b)", names, ARRAY_SIZE(names));
++  EXPECT_TRUE(BLI_expr_pylike_is_valid(expr));
++
++  const double nan = std::numeric_limits<double>::quiet_NaN();
++  const double negative_infinity = -std::numeric_limits<double>::infinity();
++  const double cases[2][2] = {{negative_infinity, nan}, {nan, -2.0}};
++  for (const auto &params : cases) {
++    double result;
++    EXPECT_EQ(BLI_expr_pylike_eval(expr, params, ARRAY_SIZE(params), &result),
++              EXPR_PYLIKE_MATH_ERROR);
++  }
++  BLI_expr_pylike_free(expr);
++}
++
++TEST(expr_pylike, SmoothstepInfiniteInput)
++{
++  const char *names[1] = {"x"};
++  ExprPyLike_Parsed *expr = BLI_expr_pylike_parse("smoothstep(1, 1, x)", names, ARRAY_SIZE(names));
++  EXPECT_TRUE(BLI_expr_pylike_is_valid(expr));
++
++  const double params[1] = {std::numeric_limits<double>::infinity()};
++  double result;
++  EXPECT_EQ(BLI_expr_pylike_eval(expr, params, 1, &result), EXPR_PYLIKE_SUCCESS);
++  EXPECT_EQ(result, 1.0);
++  BLI_expr_pylike_free(expr);
++}
++
++TEST(expr_pylike, LerpMaskedInvalidIntermediate)
++{
++  const char *names[3] = {"a", "b", "x"};
++  ExprPyLike_Parsed *expr = BLI_expr_pylike_parse("lerp(a, b, x)", names, ARRAY_SIZE(names));
++  EXPECT_TRUE(BLI_expr_pylike_is_valid(expr));
++
++  const double params[3] = {std::numeric_limits<double>::quiet_NaN(),
++                            std::numeric_limits<double>::infinity(),
++                            0.0};
++  double result;
++  EXPECT_EQ(BLI_expr_pylike_eval(expr, params, ARRAY_SIZE(params), &result), EXPR_PYLIKE_MATH_ERROR);
++  BLI_expr_pylike_free(expr);
++}
++
++TEST(expr_pylike, SmoothstepInfiniteEndpoints)
++{
++  const char *names[3] = {"a", "b", "x"};
++  ExprPyLike_Parsed *expr = BLI_expr_pylike_parse("smoothstep(a, b, x)", names, ARRAY_SIZE(names));
++  EXPECT_TRUE(BLI_expr_pylike_is_valid(expr));
++
++  const double params[3] = {std::numeric_limits<double>::infinity(),
++                            std::numeric_limits<double>::infinity(),
++                            2.0};
++  double result;
++  EXPECT_EQ(BLI_expr_pylike_eval(expr, params, ARRAY_SIZE(params), &result), EXPR_PYLIKE_MATH_ERROR);
++  BLI_expr_pylike_free(expr);
++}
+ 
+ TEST_ERROR(SqrtDomain1, "sqrt(-1)", 0.0, EXPR_PYLIKE_MATH_ERROR)
+ TEST_ERROR(SqrtDomain2, "sqrt(x)", -1.0, EXPR_PYLIKE_MATH_ERROR)
+diff --git a/source/blender/datatoc/CMakeLists.txt b/source/blender/datatoc/CMakeLists.txt
+index 4e7017ae7d4..0b393fbc20b 100644
+--- a/source/blender/datatoc/CMakeLists.txt
++++ b/source/blender/datatoc/CMakeLists.txt
+@@ -11,4 +11,5 @@ set(SRC
+ 
+ # `SRC_DNA_INC` is defined in the parent directory.
+ add_executable(datatoc ${SRC})
++blender_wasm_host_tool(datatoc)  # WASM: run via node at build time
+ optimize_debug_target(datatoc)
+diff --git a/source/blender/makesdna/intern/CMakeLists.txt b/source/blender/makesdna/intern/CMakeLists.txt
+index 24a06391c68..d8bafd1379b 100644
+--- a/source/blender/makesdna/intern/CMakeLists.txt
++++ b/source/blender/makesdna/intern/CMakeLists.txt
+@@ -89,6 +89,7 @@ endif()
+ add_c_and_cxx_flags_custom_test(makesdna)
+ 
+ add_executable(makesdna ${SRC} ${SRC_DNA_INC})
++blender_wasm_host_tool(makesdna)  # WASM: run via node at build time
+ setup_platform_linker_flags(makesdna)
+ setup_platform_linker_libs(makesdna)
+ blender_target_include_dirs(makesdna ${INC})
+diff --git a/source/blender/makesdna/intern/dna_genfile.cc b/source/blender/makesdna/intern/dna_genfile.cc
+index 218de4bbb71..948ffc7de06 100644
+--- a/source/blender/makesdna/intern/dna_genfile.cc
++++ b/source/blender/makesdna/intern/dna_genfile.cc
+@@ -296,6 +296,50 @@ int DNA_struct_find_index_without_alias(const SDNA *sdna, const char *str)
+   return DNA_struct_find_index_without_alias_ex(sdna, str, &index_last_dummy);
+ }
+ 
++/* --- Mixed-ABI struct member alignment (e.g. wasm32) ---------------------- *
++ * DNA structs are hand-padded so they have no implicit padding -- but that
++ * guarantee only holds on ABIs where the pointer size equals the maximum
++ * scalar alignment (LP64: 8/8, conventional ILP32: 4/4). wasm32 is the
++ * exception: 4-byte pointers, yet int64_t/double still align to 8, so the
++ * compiler inserts padding that the packed SDNA offset arithmetic below would
++ * otherwise miss. These helpers mirror makesdna's `align_native` model so that
++ * runtime member offsets (reconstruct steps, pointer gathering) match the
++ * compiler's actual struct layout. On conventional ABIs they are no-ops
++ * (packed == aligned), so this is safe on all platforms. */
++static int sdna_type_alignment(const SDNA *sdna, int type_index);
++
++static int sdna_member_alignment(const SDNA *sdna, const SDNA_StructMember *member)
++{
++  if (ispointer(sdna->members[member->member_index])) {
++    return sdna->pointer_size;
++  }
++  return sdna_type_alignment(sdna, member->type_index);
++}
++
++static int sdna_type_alignment(const SDNA *sdna, int type_index)
++{
++  const int struct_index = DNA_struct_find_index_without_alias(sdna, sdna->types[type_index]);
++  if (struct_index == -1) {
++    /* Built-in scalar: natural alignment equals its size (all are <= 8). */
++    const int s = sdna->types_size[type_index];
++    return (s > 8) ? 8 : (s > 0 ? s : 1);
++  }
++  const SDNA_Struct *st = sdna->structs[struct_index];
++  int align = 1;
++  for (int i = 0; i < st->members_num; i++) {
++    const int a = sdna_member_alignment(sdna, &st->members[i]);
++    if (a > align) {
++      align = a;
++    }
++  }
++  return align;
++}
++
++static int sdna_align_up(int offset, int align)
++{
++  return (align > 1) ? ((offset + align - 1) / align) * align : offset;
++}
++
+ int DNA_struct_find_with_alias(const SDNA *sdna, const char *str)
+ {
+   uint index_last_dummy = UINT_MAX;
+@@ -1027,6 +1071,7 @@ static int elem_offset_impl(const SDNA *sdna,
+     const SDNA_StructMember *member = &old->members[a];
+     const char *otype = types[member->type_index];
+     const char *oname = names[member->member_index];
++    offset = sdna_align_up(offset, sdna_member_alignment(sdna, member));
+     if (elem_streq(name, oname)) { /* name equal */
+       if (STREQ(type, otype)) {    /* type equal */
+         return offset;
+@@ -1285,6 +1330,7 @@ static const SDNA_StructMember *find_member_with_matching_name(const SDNA *sdna,
+   for (int a = 0; a < struct_info->members_num; a++) {
+     const SDNA_StructMember *member = &struct_info->members[a];
+     const char *member_name = sdna->members[member->member_index];
++    offset = sdna_align_up(offset, sdna_member_alignment(sdna, member));
+     if (elem_streq(name, member_name)) {
+       *r_offset = offset;
+       return member;
+@@ -1497,6 +1543,8 @@ static ReconstructStep *create_reconstruct_steps_for_struct(const SDNA *oldsdna,
+   int new_member_offset = 0;
+   for (int new_member_index = 0; new_member_index < new_struct->members_num; new_member_index++) {
+     const SDNA_StructMember *new_member = &new_struct->members[new_member_index];
++    new_member_offset = sdna_align_up(new_member_offset,
++                                      sdna_member_alignment(newsdna, new_member));
+     init_reconstruct_step_for_member(oldsdna,
+                                      newsdna,
+                                      compare_flags,
+@@ -1986,9 +2034,13 @@ PointersInDNA::PointersInDNA(const SDNA &sdna) : sdna_(sdna)
+ 
+     struct_info.size_in_bytes = 0;
+     for (const int member_i : IndexRange(sdna_struct.members_num)) {
+-      struct_info.size_in_bytes += get_member_size_in_bytes(&sdna_,
+-                                                            &sdna_struct.members[member_i]);
++      const SDNA_StructMember &member = sdna_struct.members[member_i];
++      struct_info.size_in_bytes = sdna_align_up(struct_info.size_in_bytes,
++                                                sdna_member_alignment(&sdna_, &member));
++      struct_info.size_in_bytes += get_member_size_in_bytes(&sdna_, &member);
+     }
++    struct_info.size_in_bytes = sdna_align_up(
++        struct_info.size_in_bytes, sdna_type_alignment(&sdna_, sdna_struct.type_index));
+ 
+     this->gather_pointer_members_recursive(sdna_struct, 0, structs_[struct_i]);
+   }
+@@ -2005,6 +2057,8 @@ void PointersInDNA::gather_pointer_members_recursive(const SDNA_Struct &sdna_str
+     const eStructMemberCategory member_category = get_struct_member_category(&sdna_, &member);
+     const int array_elem_num = sdna_.members_array_num[member.member_index];
+ 
++    offset = sdna_align_up(offset, sdna_member_alignment(&sdna_, &member));
++
+     if (member_category == STRUCT_MEMBER_CATEGORY_POINTER) {
+       for (int elem_i = 0; elem_i < array_elem_num; elem_i++) {
+         const char *member_name = sdna_.members[member.member_index];
+diff --git a/source/blender/makesdna/intern/makesdna.cc b/source/blender/makesdna/intern/makesdna.cc
+index 700576fc202..13b279bb448 100644
+--- a/source/blender/makesdna/intern/makesdna.cc
++++ b/source/blender/makesdna/intern/makesdna.cc
+@@ -100,6 +100,10 @@ struct TypeInfo {
+   /* Alignment requirements for 32 and 64 bit platforms. */
+   short align_32;
+   short align_64;
++  /* Native alignment for the platform makesdna itself runs on. Tracked so that
++   * size_native/offsets account for ABIs (e.g. wasm32: 4-byte pointers but
++   * 8-byte-aligned int64/double) that the 32/64 hand-padding doesn't cover. */
++  short align_native;
+   /* Struct or built-in type? */
+   bool is_struct;
+ };
+@@ -127,6 +131,7 @@ struct TypeTable {
+                          .size_64 = size,
+                          .align_32 = size,
+                          .align_64 = size,
++                         .align_native = size,
+                          .is_struct = false});
+   }
+ 
+@@ -139,6 +144,7 @@ struct TypeTable {
+                      .size_64 = 0,
+                      .align_32 = 0,
+                      .align_64 = 0,
++                     .align_native = 0,
+                      .is_struct = true});
+   }
+ 
+@@ -229,6 +235,23 @@ static int member_size_native(const TypeInfo &member_type, const dna::ParsedMemb
+   return member_type.size_native * array_num;
+ }
+ 
++/** Native alignment a member requires on the platform makesdna runs on. */
++static int member_align_native(const TypeInfo &member_type,
++                               const dna::ParsedMember &parsed_member)
++{
++  const char *cp = parsed_member.member_name.c_str();
++  /* Pointers align to the native pointer size (4 on wasm32, 8 on LP64). */
++  int a = (cp[0] == '*' || cp[1] == '*') ? int(sizeof(void *)) : int(member_type.align_native);
++  a = std::max(a, parsed_member.alignment); /* C++ alignas() override. */
++  return a > 0 ? a : 1;
++}
++
++/** Round `offset` up to a multiple of alignment `a`. */
++static int align_up_native(int offset, int a)
++{
++  return (a > 1) ? ((offset + a - 1) / a) * a : offset;
++}
++
+ static bool check_member_alignment(const TypeInfo &struct_info,
+                                    const TypeInfo &member_type,
+                                    const int len,
+@@ -302,6 +325,7 @@ static int compute_type_size_and_alignment(TypeTable &table,
+         /* Sizes of the largest field in a struct. */
+         int max_align_32 = 0;
+         int max_align_64 = 0;
++        int max_align_native = 0;
+ 
+         /* check all members in struct */
+         for (const dna::ParsedMember &parsed_member : parsed_struct.members) {
+@@ -351,6 +375,10 @@ static int compute_type_size_and_alignment(TypeTable &table,
+               dna_error = true;
+             }
+ 
++            size_native = align_up_native(
++                size_native, member_align_native(member_type, parsed_member));
++            max_align_native = std::max(
++                max_align_native, member_align_native(member_type, parsed_member));
+             size_native += member_size_native(member_type, parsed_member);
+             size_32 += 4 * array_num;
+             size_64 += 8 * array_num;
+@@ -410,6 +438,10 @@ static int compute_type_size_and_alignment(TypeTable &table,
+               dna_error = true;
+             }
+ 
++            size_native = align_up_native(
++                size_native, member_align_native(member_type, parsed_member));
++            max_align_native = std::max(
++                max_align_native, member_align_native(member_type, parsed_member));
+             size_native += member_size_native(member_type, parsed_member);
+             size_32 += array_num * member_type.size_32;
+             size_64 += array_num * member_type.size_64;
+@@ -435,11 +467,16 @@ static int compute_type_size_and_alignment(TypeTable &table,
+           BLI_assert(size_32 <= SHRT_MAX);
+           BLI_assert(size_64 <= SHRT_MAX);
+ 
++          /* Pad the struct tail to its own alignment, matching the C compiler
++           * (no-op when the struct is already naturally/hand-padded). */
++          size_native = align_up_native(size_native, max_align_native);
++
+           struct_info.size_native = short(size_native);
+           struct_info.size_32 = short(size_32);
+           struct_info.size_64 = short(size_64);
+           struct_info.align_32 = short(max_align_32);
+           struct_info.align_64 = short(max_align_64);
++          struct_info.align_native = short(max_align_native);
+ 
+           /* Sanity check 1: alignment should never be 0. */
+           BLI_assert(max_align_32);
+@@ -782,6 +819,8 @@ static void write_sdna_verify(FILE *file,
+     for (const dna::ParsedMember &parsed_member : parsed_struct.members) {
+       const TypeInfo &member_type = table.lookup(parsed_member.type_name);
+       const StringRef alias_id = DNA_member_id_string_ref(parsed_member.alias_member_name);
++      /* Match the native ABI alignment used when computing sizes/offsets. */
++      offset = align_up_native(offset, member_align_native(member_type, parsed_member));
+       fprintf(file,
+               "BLI_STATIC_ASSERT(offsetof(struct %s, %.*s) == %d, \"DNA member offset "
+               "verify\");\n",
+diff --git a/source/blender/makesrna/intern/CMakeLists.txt b/source/blender/makesrna/intern/CMakeLists.txt
+index da7857df8f4..234190dd082 100644
+--- a/source/blender/makesrna/intern/CMakeLists.txt
++++ b/source/blender/makesrna/intern/CMakeLists.txt
+@@ -401,6 +401,7 @@ endif()
+ add_c_and_cxx_flags_custom_test(makesrna)
+ 
+ add_executable(makesrna ${SRC} ${SRC_RNA_INC} ${SRC_DNA_INC})
++blender_wasm_host_tool(makesrna)  # WASM: run via node at build time
+ setup_platform_linker_flags(makesrna)
+ setup_platform_linker_libs(makesrna)
+ blender_target_include_dirs(makesrna ${INC})
+diff --git a/source/blender/python/intern/bpy_interface.cc b/source/blender/python/intern/bpy_interface.cc
+index f0cb9f88e79..b5ffa04ad5e 100644
+--- a/source/blender/python/intern/bpy_interface.cc
++++ b/source/blender/python/intern/bpy_interface.cc
+@@ -13,6 +13,8 @@
+ #include <Python.h>
+ #include <frameobject.h>
+ #include <optional>
++#include <cstdio>
++#include <cstdlib>
+ 
+ #ifdef WITH_PYTHON_MODULE
+ #  include "pylifecycle.h" /* For `Py_Version`. */
+@@ -62,6 +64,10 @@
+ 
+ #include "../generic/py_capi_utils.hh"
+ 
++#if defined(__EMSCRIPTEN__)
++extern "C" int blr_browser_probe_register(void);
++#endif
++
+ /* `inittab` initialization functions. */
+ #include "../bmesh/bmesh_py_api.hh"
+ #include "../generic/bl_math_py_api.hh"
+@@ -374,6 +380,16 @@ static void pystatus_exit_on_error(const PyStatus &status)
+ void BPY_python_start(bContext *C, int argc, const char **argv)
+ {
+ #ifndef WITH_PYTHON_MODULE
++#  if defined(__EMSCRIPTEN__)
++  /* Register the Rust-backed built-in module before CPython initializes. */
++  const int browser_probe_status = blr_browser_probe_register();
++  if (browser_probe_status != 0) {
++    std::fprintf(stderr,
++                 "Failed to register the browser probe module (%d)\n",
++                 browser_probe_status);
++    std::abort();
++  }
++#  endif
+   BLI_assert_msg(Py_IsInitialized() == 0, "Python has already been initialized");
+ 
+   /* It's necessary to disable isolation so `user-site-packages` can be used.
+diff --git a/source/blender/python/intern/bpy_props.cc b/source/blender/python/intern/bpy_props.cc
+index 6f39b235356..91955708b54 100644
+--- a/source/blender/python/intern/bpy_props.cc
++++ b/source/blender/python/intern/bpy_props.cc
+@@ -416,7 +416,6 @@ static PyObject *pymeth_StringProperty = nullptr;
+ static PyObject *pymeth_EnumProperty = nullptr;
+ static PyObject *pymeth_PointerProperty = nullptr;
+ static PyObject *pymeth_CollectionProperty = nullptr;
+-static PyObject *pymeth_RemoveProperty = nullptr;
+ 
+ static PyObject *pyrna_struct_as_instance(PointerRNA *ptr)
+ {
+@@ -5907,7 +5906,6 @@ PyObject *BPY_rna_props()
+   ASSIGN_STATIC(EnumProperty);
+   ASSIGN_STATIC(PointerProperty);
+   ASSIGN_STATIC(CollectionProperty);
+-  ASSIGN_STATIC(RemoveProperty);
+ 
+   if (PyType_Ready(&bpy_prop_deferred_Type) < 0) {
+     return nullptr;
+diff --git a/source/creator/CMakeLists.txt b/source/creator/CMakeLists.txt
+index d563215d864..d4de516ce5d 100644
+--- a/source/creator/CMakeLists.txt
++++ b/source/creator/CMakeLists.txt
+@@ -1947,6 +1947,40 @@ endif()
+ 
+ add_dependencies(blender makesdna)
+ target_link_libraries(blender PRIVATE ${LIB})
++
++if(EMSCRIPTEN)
++  set(BLR_BROWSER_PROBE_ARCHIVE "" CACHE FILEPATH "Static blr browser probe archive")
++  if(NOT EXISTS "${BLR_BROWSER_PROBE_ARCHIVE}")
++    message(FATAL_ERROR "Set BLR_BROWSER_PROBE_ARCHIVE to the built blr browser probe archive")
++  endif()
++  set(BLR_BROWSER_RUNTIME_ASSETS_DIR "" CACHE PATH "Staged browser runtime assets")
++  if(NOT IS_DIRECTORY "${BLR_BROWSER_RUNTIME_ASSETS_DIR}")
++    message(FATAL_ERROR "Set BLR_BROWSER_RUNTIME_ASSETS_DIR to the staged browser runtime assets")
++  endif()
++  # Keep the callback archive between Blender objects and the static CPython archive so its
++  # CPython references resolve under strict undefined-symbol checking.
++  target_link_libraries(blender PRIVATE "${BLR_BROWSER_PROBE_ARCHIVE}")
++  set_property(TARGET blender APPEND PROPERTY LINK_DEPENDS "${BLR_BROWSER_PROBE_ARCHIVE}")
++  target_link_options(blender PRIVATE
++    "-pthread"
++    "-fexceptions"
++    "-sERROR_ON_UNDEFINED_SYMBOLS=1"
++    "-sWARN_ON_UNDEFINED_SYMBOLS=1"
++    "-sEXIT_RUNTIME=1"
++    "-sPROXY_TO_PTHREAD"
++    "-sPTHREAD_POOL_SIZE=2"
++    "-sSTACK_SIZE=16777216"
++    "-sDEFAULT_PTHREAD_STACK_SIZE=4194304"
++    "-sINITIAL_MEMORY=268435456"
++    "-sALLOW_MEMORY_GROWTH=1"
++    "-sEXPORTED_RUNTIME_METHODS=ENV"
++    "-sUSE_BZIP2"
++    "-sUSE_SQLITE3"
++    "--embed-file"
++    "${BLR_BROWSER_RUNTIME_ASSETS_DIR}@/assets"
++  )
++endif()
++
+ unset(LIB)
+ 
+ setup_platform_linker_flags(blender)
+diff --git a/build_files/cmake/wasm_host_tool_shebang.cmake b/build_files/cmake/wasm_host_tool_shebang.cmake
+new file mode 100644
+index 00000000000..935871444ab
+--- /dev/null
++++ b/build_files/cmake/wasm_host_tool_shebang.cmake
+@@ -0,0 +1,8 @@
++# Make an emscripten tool's .js node-executable (prepend shebang + chmod +x).
++file(READ "${TOOL_JS}" _content)
++string(SUBSTRING "${_content}" 0 2 _head)
++if(NOT _head STREQUAL "#!")
++  file(WRITE "${TOOL_JS}" "#!/usr/bin/env node\n${_content}")
++endif()
++file(CHMOD "${TOOL_JS}" PERMISSIONS
++  OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
+diff --git a/source/blender/blenkernel/intern/idtype_test.cc b/source/blender/blenkernel/intern/idtype_test.cc
+new file mode 100644
+index 00000000000..4705a58af5b
+--- /dev/null
++++ b/source/blender/blenkernel/intern/idtype_test.cc
+@@ -0,0 +1,23 @@
++/* SPDX-FileCopyrightText: 2026 Blender Authors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later */
++
++#include "BKE_idtype.hh"
++
++#include "testing/testing.h"
++
++namespace blender::bke::tests {
++
++TEST(idtype, cache_key_identifier_keeps_high_bits)
++{
++  const IDCacheKey low_key = {1, 0};
++  const IDCacheKey matching_low_key = {1, 0};
++  const IDCacheKey high_key = {1, uint64_t(1) << 32};
++
++  /* Hashing intentionally uses the low 32 bits; equality must still distinguish the full key. */
++  EXPECT_EQ(BKE_idtype_cache_key_hash(&low_key), BKE_idtype_cache_key_hash(&high_key));
++  EXPECT_FALSE(BKE_idtype_cache_key_cmp(&low_key, &matching_low_key));
++  EXPECT_TRUE(BKE_idtype_cache_key_cmp(&low_key, &high_key));
++}
++
++}  // namespace blender::bke::tests

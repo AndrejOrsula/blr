@@ -160,8 +160,10 @@ pub trait CollectionExt: Sized {
     /// appears in that view layer's tree — a collection linked under several parents has one
     /// independent exclusion per position, and all are set. Errors with [`BlError::ValueError`] if
     /// the collection is not in that view layer's tree at all (link it into the scene first).
-    /// Once a setter is dispatched, all outstanding evaluated-mesh reservations are invalidated
-    /// because the view-layer resync does not promise evaluated-pointer stability.
+    /// After each setter attempt, deferred mode snapshots are discarded because excluding a
+    /// collection can remove saved objects from the active view layer. Evaluated-mesh reservations
+    /// are also invalidated because the view-layer resync does not promise evaluated-pointer
+    /// stability.
     fn set_excluded(
         &self,
         access: SessionAccess<'_, '_>,
@@ -380,14 +382,16 @@ impl CollectionExt for Collection {
         // completed-node count structurally.
         transaction::run("collection.set_excluded", |runner| {
             for node in &nodes {
-                runner.irreversible_step(|| {
+                let setter_result = runner.irreversible_step(|| {
                     let result = node
                         .bind(py)
                         .setattr(intern!(py, "exclude"), excluded)
                         .map_err(Into::into);
                     crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
                     result
-                })?;
+                });
+                crate::types::objects::object::clear_mode_contexts_only();
+                setter_result?;
             }
             Ok(())
         })

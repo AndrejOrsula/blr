@@ -1,0 +1,56 @@
+# Browser acceptance
+
+This suite checks the assembled private web artifact's headless GLB workflow in a pinned Chromium
+container. It uses the installed Playwright module as an explicit read-only input, runs the static
+server and browser in one isolated container, and writes reports, downloads, logs, cleanup proof,
+and screenshots to an external evidence directory. The capability probe and editor GUI require the
+separate browser acceptance path; the headless run does not qualify them.
+
+Build the site artifact with `web/build/assemble.mjs` first. Before Docker starts, the runner checks the exact artifact file inventory against `artifact-manifest.json`, rejecting unsafe or duplicate paths, symlinks, missing files, extra files, size mismatches, and SHA-256 mismatches. The manifest itself is excluded from its file list and its digest is passed to the container. The server checks every response body against that frozen inventory and records the expected and served digests; acceptance fails if any body differs or any request is incomplete. The artifact must contain `examples.json` and the pinned compiler and Blender runtime files. The matching `web/guest` source root supplies exact manifest source bytes for comparison and is mounted read-only. Older pinned artifacts can use the direct `blr::Scene` API while newer examples share `blr_demo.rs`; the browser acceptance checks both forms against the exact artifact manifest.
+
+Before creating the evidence directory, the runner resolves existing path components (including symlink parents) and rejects evidence paths that overlap the artifact tree in either direction. This keeps evidence writes from changing the immutable inventory being accepted.
+
+Run from the repository root, replacing the example input paths with canonical absolute paths:
+
+```sh
+node web/tests/browser/run.mjs \
+  --artifact /absolute/path/to/assembled-site \
+  --source "$PWD/web/guest" \
+  --node-modules /absolute/path/to/installed/playwright/node_modules \
+  --evidence /absolute/path/to/external/browser-evidence
+```
+
+Run the static-server containment regression separately with `node web/tests/browser/artifact-path.test.mjs`. It verifies traversal rejection and rejects symlinks that resolve outside the mounted artifact.
+
+The runner explicitly selects the page's **GLB preview** mode after startup and after each reload,
+then confirms no Blender GUI iframe starts. It runs each of the four maintained Rust examples,
+checks edited-source output and retries after transient failures and cancellation. That exercises
+the fixed internal Python bridge that applies Rust scene commands in headless Blender. It is not a
+user-authored Python execution or parity suite, and it does not qualify capability-based initial
+mode selection, startup fallback, generated-scene replacement, the persistent Blender GUI, WebGPU
+rendering, user-Python cancellation, or physical GPU behavior.
+
+The runner uses `mcr.microsoft.com/playwright@sha256:bc6ab0d6d44ff4826e4cb8c1e6d801e185bfc42bb0753f8e2a30efc70db054c7`, headless Chromium, software/browser rendering, a headerless localhost server, desktop viewport 1365×900, and mobile viewport 390×844. It requires Docker and the pinned image to be available locally. It installs nothing and makes no network requests from the acceptance container.
+
+`acceptance-report.json` captures request/response and console oracles, explicit headless GLB mode selection, example runs, guest isolation proof, Blender identity and object results, GLB hashes and geometry, cancellation/retry behavior, and screenshots. It records compiler JavaScript modules loaded during page setup separately from compiler and Blender binaries, which must wait for Run. Each intentional injected HTTP 503 carries a unique one-use response token through the service worker; the token binds the exact outer Playwright `Request`, frame, document, and active app or runtime run. Response headers do not mark a request complete before `requestfinished` or `requestfailed`. An aborted startup examples-manifest or helper request is classified only when the exact manifest and helper Requests both have unique same-document fetches, exact artifact byte counts at EOF, no retry/error/cancel, and successful `Ready` after the reads; the helper URL must carry the manifest’s exact digest. An aborted compiler-manifest, compiler, or sysroot request can also be classified only when one exact page fetch in the same frame, document, and run returned HTTP 200 from the service worker, read the full artifact-pinned byte count to EOF without an error, cancellation, or aborted signal, and the same run completed with the pinned compiler. Decoder-Wasm aborts are classified as a complete group only when exactly two outer Requests in one frame/document/run/capture have terminal states, returned HTTP 200 from the service worker, and correspond by complete counts to exactly two decoder Workers, dedicated CDP targets, and target requests; the only outer failures may be ERR_ABORTED. Both assets must be exactly rustc and sysroot, and each target must report exact artifact-pinned decoder bytes/hash plus its Worker’s completed verification, ready, decode, and result messages. Each inner target request must finish normally or report exact canceled ERR_ABORTED; other or missing terminal states fail. The report records each outer Request’s terminal state and the whole group, makes no invented per-Request-to-Worker assignment, and classifies only failed Requests; an outer Request that finished normally stays ordinary. Runtime manifest, Blender loader, and compressed-Wasm aborts require an exact runtime iframe request and fetch/EOF identity. The manifest body must match its artifact SHA-256; loader and compressed-Wasm bodies must match the manifest pins; decompressed Wasm must pass its manifest hash; and the same runtime frame and run must exit successfully with a validated scene result. The report retains each raw `ERR_ABORTED`; unmatched requests remain failures. Other intentional aborts must bind the exact request to a recorded run cancellation, detached runtime frame, replaced document, or consumed injected-failure token; URL shape alone is insufficient. Requests created during cancellation are eligible only inside a bounded intent tied to the exact owning app run, runtime run, and already-resolved frame. Rust fixtures prove their declared production stage: compiler syntax failure, guest Worker failure, guest Wasm-policy rejection before Worker creation, Rust scene-output parsing, or downstream browser bridge validation. Successful Rust/guest fixtures require the pinned compiler. Bridge validation also proves no Blender runtime assets were requested, and every failure fixture rejects a successful scene result. Any other page error, console error, external request, failing HTTP response, failed request, or cleanup failure fails the run. Inspect `desktop-ready.png`, `desktop-success.png`, and `mobile-success.png` alongside the report.
+
+The maintained browser flow also checks the runnable-first layout before Run and writes four
+additional screenshots: `layout-desktop-light.png`, `layout-desktop-dark.png`,
+`layout-mobile-light.png`, and `layout-mobile-dark.png`. The report records viewport overflow,
+initial editor/preview visibility, labeled example/language/Run controls, removal of static gallery
+links, portfolio links, keyboard focus and About disclosure behavior, demo-kit hash/system theme
+events, and the locally loaded Inter font. After a real scene preview settles, it checks the
+computed preview host backgrounds against the light and dark kit tokens; this does not claim GPU
+rendering. The helper restores the page hash, emulated color scheme, viewport, and focused element
+before the existing runtime request correlation phases continue. The existing strict artifact
+inventory and raw Request failure oracle remain authoritative.
+
+Each run gets a unique child directory. Docker execution is bounded to 20 minutes; each ownership inspection and cleanup command is bounded to 30 seconds. After Docker exits or times out, the runner polls its private cidfile for up to 10 seconds to allow a late container ID write. The browser child is bounded to 18 minutes. Timed-out child process groups receive `SIGTERM`, then `SIGKILL` after a two-second grace period, with a further bounded wait. The runner removes only the exact valid container ID returned through its private Docker cidfile, then verifies that ID is absent. A successful inspection must match that ID and this run's label; if inspection itself fails or times out, cleanup still attempts only the exact cidfile ID. A positive ownership mismatch prevents removal. If no valid ID appears, creation state and absence remain unverified; the runner does not attempt broad cleanup or claim the container is gone. Cleanup failure is retained in `container-cleanup.json` and fails the run. A failed acceptance retains its logs and report for diagnosis.
+
+The focused offline regressions run through `web/check.mjs` discovery and can also run directly:
+
+```sh
+node --test web/tests/browser/artifact-path.test.mjs web/tests/browser/artifact-inventory.test.mjs web/tests/browser/acceptance-oracles.test.mjs web/tests/browser/runner-preflight.test.mjs web/tests/browser/server-integrity.test.mjs web/tests/browser/docker-lifecycle.test.mjs web/tests/browser/child-deadline.test.mjs
+```
+
+These fixtures use temporary artifact trees, a fake Docker command adapter, and bounded local child processes. They do not require Docker or launch a browser.

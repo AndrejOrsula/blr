@@ -34,6 +34,18 @@ fn transform_kwargs<'py>(
     Ok(kwargs)
 }
 
+fn with_object_transform_preflight<T>(
+    operation: &'static str,
+    location: [f64; 3],
+    rotation: [f64; 3],
+    apply: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    crate::types::objects::primitives::mesh::validate_transform(
+        operation, location, rotation, [1.0; 3],
+    )?;
+    apply()
+}
+
 fn data_contains_object(
     objects: &blr_sys::PyCollection<Object>,
     py: Python<'_>,
@@ -56,10 +68,12 @@ pub(super) fn new_camera(
     rotation: [f64; 3],
 ) -> Result<Object> {
     let py = access.raw_python();
-    context::force_object_mode(access)?;
-    let kwargs = transform_kwargs(py, location, rotation)?;
-    kwargs.set_item(intern!(py, "enter_editmode"), false)?;
-    operator_created_object(access, "object", "camera_add", &kwargs)
+    with_object_transform_preflight("camera_add", location, rotation, || {
+        context::force_object_mode(access)?;
+        let kwargs = transform_kwargs(py, location, rotation)?;
+        kwargs.set_item(intern!(py, "enter_editmode"), false)?;
+        operator_created_object(access, "object", "camera_add", &kwargs)
+    })
 }
 
 pub(super) fn new_empty(
@@ -68,11 +82,13 @@ pub(super) fn new_empty(
     rotation: [f64; 3],
 ) -> Result<Object> {
     let py = access.raw_python();
-    context::force_object_mode(access)?;
-    let kwargs = transform_kwargs(py, location, rotation)?;
-    kwargs.set_item(intern!(py, "type"), "PLAIN_AXES")?;
-    kwargs.set_item(intern!(py, "radius"), 1.0_f64)?;
-    operator_created_object(access, "object", "empty_add", &kwargs)
+    with_object_transform_preflight("empty_add", location, rotation, || {
+        context::force_object_mode(access)?;
+        let kwargs = transform_kwargs(py, location, rotation)?;
+        kwargs.set_item(intern!(py, "type"), "PLAIN_AXES")?;
+        kwargs.set_item(intern!(py, "radius"), 1.0_f64)?;
+        operator_created_object(access, "object", "empty_add", &kwargs)
+    })
 }
 
 pub(super) fn new_light(
@@ -82,11 +98,13 @@ pub(super) fn new_light(
     rotation: [f64; 3],
 ) -> Result<Object> {
     let py = access.raw_python();
-    context::force_object_mode(access)?;
-    let kwargs = transform_kwargs(py, location, rotation)?;
-    kwargs.set_item(intern!(py, "type"), r#type.as_py_name())?;
-    kwargs.set_item(intern!(py, "radius"), 1.0_f64)?;
-    operator_created_object(access, "object", "light_add", &kwargs)
+    with_object_transform_preflight("light_add", location, rotation, || {
+        context::force_object_mode(access)?;
+        let kwargs = transform_kwargs(py, location, rotation)?;
+        kwargs.set_item(intern!(py, "type"), r#type.as_py_name())?;
+        kwargs.set_item(intern!(py, "radius"), 1.0_f64)?;
+        operator_created_object(access, "object", "light_add", &kwargs)
+    })
 }
 
 pub(super) fn new_mesh(
@@ -95,12 +113,14 @@ pub(super) fn new_mesh(
     rotation: [f64; 3],
 ) -> Result<Object> {
     let py = access.raw_python();
-    context::force_object_mode(access)?;
-    let kwargs = transform_kwargs(py, location, rotation)?;
-    kwargs.set_item(intern!(py, "type"), Object_type::Mesh.as_py_name())?;
-    kwargs.set_item(intern!(py, "radius"), 1.0_f64)?;
-    kwargs.set_item(intern!(py, "enter_editmode"), false)?;
-    operator_created_object(access, "object", "add", &kwargs)
+    with_object_transform_preflight("add", location, rotation, || {
+        context::force_object_mode(access)?;
+        let kwargs = transform_kwargs(py, location, rotation)?;
+        kwargs.set_item(intern!(py, "type"), Object_type::Mesh.as_py_name())?;
+        kwargs.set_item(intern!(py, "radius"), 1.0_f64)?;
+        kwargs.set_item(intern!(py, "enter_editmode"), false)?;
+        operator_created_object(access, "object", "add", &kwargs)
+    })
 }
 
 pub(super) fn new_pointcloud(
@@ -109,10 +129,12 @@ pub(super) fn new_pointcloud(
     rotation: [f64; 3],
 ) -> Result<Object> {
     let py = access.raw_python();
-    context::force_object_mode(access)?;
-    let kwargs = transform_kwargs(py, location, rotation)?;
-    // pointcloud_add is preference-gated; this operator is always present in Blender 5.2.
-    operator_created_object(access, "object", "pointcloud_random_add", &kwargs)
+    with_object_transform_preflight("pointcloud_random_add", location, rotation, || {
+        context::force_object_mode(access)?;
+        let kwargs = transform_kwargs(py, location, rotation)?;
+        // pointcloud_add is preference-gated; this operator is always present in Blender 5.2.
+        operator_created_object(access, "object", "pointcloud_random_add", &kwargs)
+    })
 }
 
 pub(super) fn new_text(
@@ -121,11 +143,13 @@ pub(super) fn new_text(
     rotation: [f64; 3],
 ) -> Result<Object> {
     let py = access.raw_python();
-    context::force_object_mode(access)?;
-    let kwargs = transform_kwargs(py, location, rotation)?;
-    kwargs.set_item(intern!(py, "radius"), 1.0_f64)?;
-    kwargs.set_item(intern!(py, "enter_editmode"), false)?;
-    operator_created_object(access, "object", "text_add", &kwargs)
+    with_object_transform_preflight("text_add", location, rotation, || {
+        context::force_object_mode(access)?;
+        let kwargs = transform_kwargs(py, location, rotation)?;
+        kwargs.set_item(intern!(py, "radius"), 1.0_f64)?;
+        kwargs.set_item(intern!(py, "enter_editmode"), false)?;
+        operator_created_object(access, "object", "text_add", &kwargs)
+    })
 }
 
 pub(super) fn new_volume(
@@ -134,9 +158,11 @@ pub(super) fn new_volume(
     rotation: [f64; 3],
 ) -> Result<Object> {
     let py = access.raw_python();
-    context::force_object_mode(access)?;
-    let kwargs = transform_kwargs(py, location, rotation)?;
-    operator_created_object(access, "object", "volume_add", &kwargs)
+    with_object_transform_preflight("volume_add", location, rotation, || {
+        context::force_object_mode(access)?;
+        let kwargs = transform_kwargs(py, location, rotation)?;
+        operator_created_object(access, "object", "volume_add", &kwargs)
+    })
 }
 
 pub(super) fn from_name(access: SessionAccess<'_, '_>, name: &str) -> Result<Object> {
@@ -236,4 +262,40 @@ pub(super) fn new_armature(
     rotation: [f64; 3],
 ) -> Result<Object> {
     armature_object(access, location, rotation)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::with_object_transform_preflight;
+    use crate::error::BlError;
+    use std::cell::Cell;
+
+    #[test]
+    fn constructor_transform_validation_precedes_the_side_effect_closure() {
+        for invalid in [
+            ([f64::NAN, 0.0, 0.0], [0.0; 3]),
+            ([0.0; 3], [0.0, f64::INFINITY, 0.0]),
+            ([f64::MAX, 0.0, 0.0], [0.0; 3]),
+        ] {
+            let called = Cell::new(false);
+            let error = with_object_transform_preflight("empty_add", invalid.0, invalid.1, || {
+                called.set(true);
+                Ok(())
+            })
+            .expect_err("invalid transform must fail preflight");
+            assert!(matches!(error, BlError::ValueError(_)));
+            assert!(
+                !called.get(),
+                "invalid input reached the side-effect closure"
+            );
+        }
+
+        let called = Cell::new(false);
+        with_object_transform_preflight("empty_add", [1.0; 3], [0.0; 3], || {
+            called.set(true);
+            Ok(())
+        })
+        .expect("finite in-range transform should reach the constructor");
+        assert!(called.get());
+    }
 }

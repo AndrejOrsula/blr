@@ -26,6 +26,14 @@ use std::{
     thread::ThreadId,
 };
 
+fn log_compatibility_rejection(error: &BlError) {
+    tracing::debug!(
+        status = "error",
+        category = error.tracing_category(),
+        "blender session compatibility rejected"
+    );
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum SessionState {
     Initializing,
@@ -665,7 +673,7 @@ impl SessionRuntime {
             Err(error) => {
                 // The rejection reason is returned to the caller; this event only preserves the
                 // lifecycle context, so the level stays below the invalidation warning.
-                tracing::debug!(error = %error, "blender session compatibility rejected");
+                log_compatibility_rejection(&error);
                 self.invalidate();
                 Err(error)
             }
@@ -1623,7 +1631,25 @@ fn panic_payload_message(payload: &(dyn Any + Send)) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{cell::Cell, process::Command, thread};
+    use std::{
+        cell::Cell,
+        process::{Command, Output},
+        thread,
+    };
+
+    #[test]
+    fn compatibility_rejection_trace_omits_path() {
+        let secret_path = "/private/users/alice/blender/python";
+        let error = BlError::DependencyError(format!("interpreter at {secret_path} is invalid"));
+        let (_, capture) = crate::utils::test_tracing::with_capture(|| {
+            log_compatibility_rejection(&error);
+        });
+        let event = capture.events_named("blender session compatibility rejected")[0];
+        assert_eq!(event.field("status"), Some("error"));
+        assert_eq!(event.field("category"), Some("dependency"));
+        assert!(!format!("{event:?}").contains(secret_path));
+        assert!(error.to_string().contains(secret_path));
+    }
 
     fn active_test_session() -> BlenderSession {
         BlenderSession {
@@ -1632,13 +1658,41 @@ mod tests {
     }
 
     fn run_child(test_name: &str, variable: &str) {
-        let status = Command::new(std::env::current_exe().expect("test binary path"))
-            .arg(test_name)
-            .arg("--nocapture")
+        let output = Command::new(std::env::current_exe().expect("test binary path"))
+            .args(["--exact", test_name])
             .env(variable, "1")
-            .status()
+            .output()
             .expect("child test process should start");
-        assert!(status.success(), "child test process failed: {status}");
+        assert_child_test_passed(&output, test_name);
+    }
+
+    fn assert_child_test_passed(output: &Output, test_name: &str) {
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let details = format!("stdout:\n{stdout}\nstderr:\n{stderr}");
+        assert!(
+            output.status.success(),
+            "child test process failed: {details}"
+        );
+        assert!(
+            stdout
+                .lines()
+                .any(|line| line.trim() == format!("test {test_name} ... ok")),
+            "child did not report the exact intended test as passed: {details}"
+        );
+        let summaries = stdout
+            .lines()
+            .filter(|line| line.starts_with("test result:"))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            summaries.len(),
+            1,
+            "child test summary missing or ambiguous: {details}"
+        );
+        assert!(
+            summaries[0].starts_with("test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured;"),
+            "child did not execute exactly one passing test: {details}"
+        );
     }
 
     #[test]
@@ -1655,7 +1709,10 @@ mod tests {
             return;
         }
 
-        run_child("wrong_thread_is_rejected_before_python_access", CHILD);
+        run_child(
+            "runtime::session::tests::wrong_thread_is_rejected_before_python_access",
+            CHILD,
+        );
     }
 
     #[test]
@@ -1669,14 +1726,41 @@ mod tests {
 
         // A child process starts with a fresh owner registry. There is intentionally no in-process
         // reset API because Python/Blender finalization is not safe for this embedded runtime.
-        run_child("runtime_reset_is_process_scoped", CHILD);
+        run_child(
+            "runtime::session::tests::runtime_reset_is_process_scoped",
+            CHILD,
+        );
+    }
+
+    #[test]
+    fn unmatched_child_filter_is_not_accepted_as_a_pass() {
+        let missing_test = "runtime::session::tests::intentionally_missing_child_test";
+        let output = Command::new(std::env::current_exe().expect("test binary path"))
+            .args(["--exact", missing_test])
+            .output()
+            .expect("child test process should start");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success(),
+            "libtest no-match control changed: {stdout}"
+        );
+        assert!(stdout.lines().any(|line| {
+            line.starts_with("test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured;")
+        }));
+        assert!(
+            std::panic::catch_unwind(|| assert_child_test_passed(&output, missing_test)).is_err(),
+            "zero-test child must fail the exact-child-result assertion"
+        );
     }
 
     #[test]
     fn invalidation_is_shared_and_blocks_attachment_entry() {
         const CHILD: &str = "BLR_SESSION_INVALIDATION_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child("invalidation_is_shared_and_blocks_attachment_entry", CHILD);
+            run_child(
+                "runtime::session::tests::invalidation_is_shared_and_blocks_attachment_entry",
+                CHILD,
+            );
             return;
         }
 
@@ -1760,7 +1844,7 @@ mod tests {
         const CHILD: &str = "BLR_SESSION_STALE_PROJECT_OPERATIONS_CHILD";
         if std::env::var_os(CHILD).is_none() {
             run_child(
-                "stale_project_operations_do_not_dispatch_python_operators",
+                "runtime::session::tests::stale_project_operations_do_not_dispatch_python_operators",
                 CHILD,
             );
             return;
@@ -2065,7 +2149,7 @@ mod tests {
         const CHILD: &str = "BLR_SESSION_REENTRANT_POST_FAIL_CHILD";
         if std::env::var_os(CHILD).is_none() {
             run_child(
-                "reentrant_load_post_fail_invalidates_with_python_success",
+                "runtime::session::tests::reentrant_load_post_fail_invalidates_with_python_success",
                 CHILD,
             );
             return;
@@ -2105,7 +2189,7 @@ mod tests {
         const CHILD: &str = "BLR_SESSION_FOREIGN_CALLBACK_CHILD";
         if std::env::var_os(CHILD).is_none() {
             run_child(
-                "foreign_python_load_callback_invalidates_before_safe_entry",
+                "runtime::session::tests::foreign_python_load_callback_invalidates_before_safe_entry",
                 CHILD,
             );
             return;
@@ -2215,7 +2299,7 @@ mod tests {
         );
         let invalidated = &log.events[0];
         assert_eq!(invalidated.level, Level::WARN);
-        assert!(invalidated.fields.is_empty());
+        assert_eq!(invalidated.fields, [] as [(String, String); 0]);
         let released = &log.events[1];
         assert_eq!(released.level, Level::DEBUG);
         assert_eq!(released.field_keys(), ["session_state"]);
@@ -2275,7 +2359,7 @@ mod tests {
         const CHILD: &str = "BLR_SESSION_SHARED_PROCESS_CHILD";
         if std::env::var_os(CHILD).is_none() {
             run_child(
-                "independently_constructed_sessions_share_process_runtime",
+                "runtime::session::tests::independently_constructed_sessions_share_process_runtime",
                 CHILD,
             );
             return;
@@ -2310,7 +2394,7 @@ mod tests {
         const CHILD: &str = "BLR_SESSION_HOSTILE_REGISTRY_CHILD";
         if std::env::var_os(CHILD).is_none() {
             run_child(
-                "preexisting_handler_registry_is_rejected_before_callback_installation",
+                "runtime::session::tests::preexisting_handler_registry_is_rejected_before_callback_installation",
                 CHILD,
             );
             return;
@@ -2344,7 +2428,10 @@ sys.modules['_blr_runtime_handlers'] = types.ModuleType('_blr_runtime_handlers')
     fn persistent_marker_removal_invalidates_safe_access() {
         const CHILD: &str = "BLR_SESSION_HANDLER_MARKER_REMOVAL_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child("persistent_marker_removal_invalidates_safe_access", CHILD);
+            run_child(
+                "runtime::session::tests::persistent_marker_removal_invalidates_safe_access",
+                CHILD,
+            );
             return;
         }
 
@@ -2382,7 +2469,7 @@ del registry._blr_load_pre_callback._bpy_persistent\n",
         const CHILD: &str = "BLR_SESSION_HANDLER_MARKER_VALUE_CHILD";
         if std::env::var_os(CHILD).is_none() {
             run_child(
-                "persistent_marker_wrong_value_invalidates_safe_access",
+                "runtime::session::tests::persistent_marker_wrong_value_invalidates_safe_access",
                 CHILD,
             );
             return;
@@ -2421,7 +2508,10 @@ registry._blr_load_pre_callback._bpy_persistent = True\n",
     fn external_load_post_can_be_attached_once() {
         const CHILD: &str = "BLR_SESSION_EXTERNAL_LOAD_ATTACH_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child("external_load_post_can_be_attached_once", CHILD);
+            run_child(
+                "runtime::session::tests::external_load_post_can_be_attached_once",
+                CHILD,
+            );
             return;
         }
 
@@ -2478,7 +2568,7 @@ registry._blr_load_pre_callback._bpy_persistent = True\n",
         const CHILD: &str = "BLR_SESSION_AMBIGUOUS_PROJECT_ATTACH_CHILD";
         if std::env::var_os(CHILD).is_none() {
             run_child(
-                "ambiguous_project_load_can_be_recovered_with_explicit_attachment",
+                "runtime::session::tests::ambiguous_project_load_can_be_recovered_with_explicit_attachment",
                 CHILD,
             );
             return;
@@ -2530,7 +2620,7 @@ bpy.ops.wm.read_factory_settings = ambiguous_read
         const CHILD: &str = "BLR_SESSION_LATE_ACTIVATION_CHILD";
         if std::env::var_os(CHILD).is_none() {
             run_child(
-                "late_external_load_post_after_activation_is_not_certification",
+                "runtime::session::tests::late_external_load_post_after_activation_is_not_certification",
                 CHILD,
             );
             return;
@@ -2599,7 +2689,7 @@ bpy.ops.wm.read_factory_settings = ambiguous_read
         const CHILD: &str = "BLR_SESSION_DOCUMENT_CALLBACK_CHILD";
         if std::env::var_os(CHILD).is_none() {
             run_child(
-                "fake_load_callbacks_drive_lifecycle_and_explicit_attachment",
+                "runtime::session::tests::fake_load_callbacks_drive_lifecycle_and_explicit_attachment",
                 CHILD,
             );
             return;
@@ -2855,7 +2945,7 @@ bpy.ops.wm.read_factory_settings = op\n",
         const CHILD: &str = "BLR_SESSION_HANDLER_NATIVE_MUTATION_CHILD";
         if std::env::var_os(CHILD).is_none() {
             run_child(
-                "handler_native_mutation_during_load_is_detected_before_project_return",
+                "runtime::session::tests::handler_native_mutation_during_load_is_detected_before_project_return",
                 CHILD,
             );
             return;
@@ -2869,7 +2959,7 @@ bpy.ops.wm.read_factory_settings = op\n",
         const CHILD: &str = "BLR_SESSION_HANDLER_CODE_MUTATION_CHILD";
         if std::env::var_os(CHILD).is_none() {
             run_child(
-                "handler_code_mutation_during_load_is_detected_before_project_return",
+                "runtime::session::tests::handler_code_mutation_during_load_is_detected_before_project_return",
                 CHILD,
             );
             return;
@@ -2888,7 +2978,7 @@ bpy.ops.wm.read_factory_settings = op\n",
         const CHILD: &str = "BLR_SESSION_TRACE_LIFECYCLE_CHILD";
         if std::env::var_os(CHILD).is_none() {
             run_child(
-                "session_lifecycle_events_cover_claim_activation_operator_and_release",
+                "runtime::session::tests::session_lifecycle_events_cover_claim_activation_operator_and_release",
                 CHILD,
             );
             return;
@@ -2935,7 +3025,7 @@ bpy.ops.wm.read_factory_settings = op\n",
         assert_eq!(claimed.field_keys(), ["owner_thread"]);
         let activated = log.events_named("blender session activated")[0];
         assert_eq!(activated.level, Level::INFO);
-        assert!(activated.fields.is_empty());
+        assert_eq!(activated.fields, [] as [(String, String); 0]);
         let released = log.events_named("blender session released")[0];
         assert_eq!(released.field("session_state"), Some("active"));
 
@@ -2977,7 +3067,10 @@ bpy.ops.wm.read_factory_settings = op\n",
 
         const CHILD: &str = "BLR_SESSION_TRACE_REJECTION_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child("session_compatibility_rejection_events_are_captured", CHILD);
+            run_child(
+                "runtime::session::tests::session_compatibility_rejection_events_are_captured",
+                CHILD,
+            );
             return;
         }
 
@@ -2988,6 +3081,7 @@ bpy.ops.wm.read_factory_settings = op\n",
                 let error =
                     BlenderSession::from_attached(py).expect_err("fake bpy 4.5.0 must be rejected");
                 assert!(matches!(error, BlError::DependencyError(_)));
+                assert!(error.to_string().contains("4.5.0"));
             });
         });
 
@@ -3002,8 +3096,9 @@ bpy.ops.wm.read_factory_settings = op\n",
         );
         let rejected = log.events_named("blender session compatibility rejected")[0];
         assert_eq!(rejected.level, Level::DEBUG);
-        assert_eq!(rejected.field_keys(), ["error"]);
-        assert!(rejected.field("error").unwrap().contains("4.5.0"));
+        assert_eq!(rejected.field_keys(), ["status", "category"]);
+        assert_eq!(rejected.field("status"), Some("error"));
+        assert_eq!(rejected.field("category"), Some("dependency"));
         let invalidated = log.events_named("blender session invalidated")[0];
         assert_eq!(invalidated.level, Level::WARN);
         let released = log.events_named("blender session released")[0];

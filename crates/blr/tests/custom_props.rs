@@ -3,8 +3,8 @@
 //! the blanket impl reaches more than one ID type.
 //!
 //! Like the other runtime-proof tests this is `#[ignore]`d because it needs a live
-//! embedded `bpy`; run it with `cargo test -p blr --features python -- --ignored`
-//! inside the bpy container.
+//! embedded `bpy`; run `bash scripts/run_live_tests.sh --only custom_props`
+//! in the bpy container.
 
 #[cfg(test)]
 mod tests {

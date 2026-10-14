@@ -11,6 +11,32 @@ mod tests {
     use blr::nalgebra::{Quaternion, UnitQuaternion};
     use blr::prelude::*;
     use pyo3::{intern, prelude::*};
+    use std::collections::BTreeSet;
+
+    #[derive(Debug, Eq, PartialEq)]
+    struct ContextOracle {
+        selected: BTreeSet<i64>,
+        active: Option<i64>,
+    }
+
+    fn object_session_uid(py: Python<'_>, object: &Object) -> BlResult<i64> {
+        Ok(object
+            .bind(py)
+            .getattr(intern!(py, "session_uid"))?
+            .extract()?)
+    }
+
+    fn context_oracle(py: Python<'_>) -> BlResult<ContextOracle> {
+        let selected = bpy::context_manifest::selected_objects(py)?
+            .iter()
+            .map(|object| object_session_uid(py, object))
+            .collect::<BlResult<BTreeSet<_>>>()?;
+        let active = bpy::context_manifest::active_object(py)?
+            .as_ref()
+            .map(|object| object_session_uid(py, object))
+            .transpose()?;
+        Ok(ContextOracle { selected, active })
+    }
 
     fn world_matrix(py: Python<'_>, object: &Object) -> BlResult<Vec<f64>> {
         let mut values = Vec::with_capacity(16);
@@ -78,6 +104,355 @@ mod tests {
                 "stored quaternion must match the applied rotation (angle diff {angle_diff:.2e})"
             );
         });
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy interpreter; run in the bpy container"]
+    fn transform_preflight_rejects_non_finite_and_overflow_without_mutation() -> BlResult<()> {
+        Python::initialize();
+        Python::try_attach(|py| -> BlResult<()> {
+            let session = BlenderSession::from_attached(py)?;
+            let _blend = BlendProject::empty(&session)?;
+            let access = session.access(py)?;
+            let object = Object::new_empty(access, [1.0, 2.0, 3.0], [0.2, -0.3, 0.4])?;
+            object.set_scale(py, &[2.0, 1.5, 0.75])?;
+
+            let initial_location = object.location(py)?;
+            let initial_euler = object.rotation_euler(py)?;
+            let initial_scale = object.scale(py)?;
+            let initial_mode = object.rotation_mode(py)?;
+
+            assert!(matches!(
+                object.translate(access, [f64::NAN, 0.0, 0.0]),
+                Err(blr::BlError::ValueError(_))
+            ));
+            assert!(matches!(
+                object.rotate_euler(access, [0.0, f64::INFINITY, 0.0]),
+                Err(blr::BlError::ValueError(_))
+            ));
+            assert!(matches!(
+                object.resize(access, [1.0, f64::NAN, 1.0]),
+                Err(blr::BlError::ValueError(_))
+            ));
+
+            assert_eq!(object.location(py)?, initial_location);
+            assert_eq!(object.rotation_euler(py)?, initial_euler);
+            assert_eq!(object.rotation_mode(py)?, initial_mode);
+            assert_eq!(object.scale(py)?, initial_scale);
+
+            assert!(matches!(
+                object.resize(access, [f64::MAX, 1.0, 1.0]),
+                Err(blr::BlError::ValueError(_))
+            ));
+            assert_eq!(
+                object.scale(py)?,
+                initial_scale,
+                "overflow preflight must leave object scale unchanged"
+            );
+            Ok(())
+        })
+        .expect("initialized test interpreter should be attachable")
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy interpreter; run in the bpy container"]
+    fn invalid_object_constructors_preserve_edit_mode_and_data() -> BlResult<()> {
+        Python::initialize();
+        Python::attach(|py| -> BlResult<()> {
+            let session = BlenderSession::from_attached(py)?;
+            let _blend = BlendProject::empty(&session)?;
+            let access = session.access(py)?;
+            let object = Object::new_mesh(access, [0.0; 3], [0.0; 3])?;
+            object.set_mode(access, blr::types::Object_mode::Edit)?;
+
+            let data = py.import("bpy")?.getattr("data")?;
+            let object_count = data.getattr("objects")?.len()?;
+            let mesh_count = data.getattr("meshes")?.len()?;
+            let before = context_oracle(py)?;
+            macro_rules! reject_without_mode_change {
+                ($label:literal, $call:expr_2021) => {{
+                    assert!(matches!($call, Err(blr::BlError::ValueError(_))), $label);
+                    let mode: String = object.bind(py).getattr(intern!(py, "mode"))?.extract()?;
+                    assert_eq!(mode, "EDIT", concat!($label, " must preserve Edit mode"));
+                    assert_eq!(data.getattr("objects")?.len()?, object_count, $label);
+                    assert_eq!(data.getattr("meshes")?.len()?, mesh_count, $label);
+                    assert_eq!(context_oracle(py)?, before, $label);
+                }};
+            }
+
+            reject_without_mode_change!(
+                "empty NaN location",
+                Object::new_empty(access, [f64::NAN, 0.0, 0.0], [0.0; 3])
+            );
+            reject_without_mode_change!(
+                "camera infinite rotation",
+                Object::new_camera(access, [0.0; 3], [0.0, f64::INFINITY, 0.0])
+            );
+            reject_without_mode_change!(
+                "light out-of-range location",
+                Object::new_light(
+                    access,
+                    blr::types::Light_type::Point,
+                    [f64::MAX, 0.0, 0.0],
+                    [0.0; 3]
+                )
+            );
+            reject_without_mode_change!(
+                "mesh negative-infinite rotation",
+                Object::new_mesh(access, [0.0; 3], [0.0, f64::NEG_INFINITY, 0.0])
+            );
+            reject_without_mode_change!(
+                "pointcloud out-of-range location",
+                Object::new_pointcloud(access, [-f64::MAX, 0.0, 0.0], [0.0; 3])
+            );
+            reject_without_mode_change!(
+                "text NaN rotation",
+                Object::new_text(access, [0.0; 3], [0.0, f64::NAN, 0.0])
+            );
+            reject_without_mode_change!(
+                "volume out-of-range location",
+                Object::new_volume(access, [f64::MAX, 0.0, 0.0], [0.0; 3])
+            );
+            object.set_mode(access, blr::types::Object_mode::Object)?;
+            Ok(())
+        })
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy interpreter; run in the bpy container"]
+    fn rotate_quaternion_composes_from_every_active_rotation_mode() -> BlResult<()> {
+        Python::initialize();
+        Python::try_attach(|py| -> BlResult<()> {
+            let session = BlenderSession::from_attached(py)?;
+            let _blend = BlendProject::empty(&session)?;
+            let access = session.access(py)?;
+            let initial_euler = [0.31, -0.47, 0.22];
+            let delta = UnitQuaternion::from_euler_angles(0.4, 0.7, -0.2);
+            let initial_quaternion = py
+                .import("mathutils")?
+                .getattr("Euler")?
+                .call1((initial_euler, "XZY"))?
+                .call_method0("to_quaternion")?;
+            let initial_wxyz = [
+                initial_quaternion.get_item(0)?.extract::<f64>()?,
+                initial_quaternion.get_item(1)?.extract::<f64>()?,
+                initial_quaternion.get_item(2)?.extract::<f64>()?,
+                initial_quaternion.get_item(3)?.extract::<f64>()?,
+            ];
+            let current = UnitQuaternion::from_quaternion(Quaternion::new(
+                initial_wxyz[0],
+                initial_wxyz[1],
+                initial_wxyz[2],
+                initial_wxyz[3],
+            ));
+            let expected_rotation = current * delta;
+            let expected_quaternion = expected_rotation.quaternion();
+            let expected_wxyz = [
+                expected_quaternion.w,
+                expected_quaternion.i,
+                expected_quaternion.j,
+                expected_quaternion.k,
+            ];
+            let mut mismatches = Vec::new();
+
+            for mode in ["XZY", "AXIS_ANGLE", "QUATERNION"] {
+                let object = Object::new_empty(access, [0.0; 3], [0.0; 3])?;
+                let expected = Object::new_empty(access, [0.0; 3], [0.0; 3])?;
+                object
+                    .bind(py)
+                    .setattr(intern!(py, "rotation_mode"), mode)?;
+                match mode {
+                    "XZY" => object
+                        .bind(py)
+                        .setattr(intern!(py, "rotation_euler"), initial_euler)?,
+                    "AXIS_ANGLE" => {
+                        let axis_angle = initial_quaternion.call_method0("to_axis_angle")?;
+                        let axis: [f64; 3] = axis_angle.get_item(0)?.extract()?;
+                        let angle: f64 = axis_angle.get_item(1)?.extract()?;
+                        object.bind(py).setattr(
+                            intern!(py, "rotation_axis_angle"),
+                            [angle, axis[0], axis[1], axis[2]],
+                        )?;
+                    }
+                    "QUATERNION" => object
+                        .bind(py)
+                        .setattr(intern!(py, "rotation_quaternion"), initial_wxyz)?,
+                    _ => unreachable!(),
+                }
+                expected
+                    .bind(py)
+                    .setattr(intern!(py, "rotation_mode"), "QUATERNION")?;
+                expected
+                    .bind(py)
+                    .setattr(intern!(py, "rotation_quaternion"), expected_wxyz)?;
+
+                object.rotate_quaternion(access, delta)?;
+                py.import("bpy")?
+                    .getattr("context")?
+                    .getattr("view_layer")?
+                    .call_method0("update")?;
+                let actual_matrix = world_matrix(py, &object)?;
+                let expected_matrix = world_matrix(py, &expected)?;
+                let max_error = actual_matrix
+                    .iter()
+                    .zip(&expected_matrix)
+                    .map(|(actual, expected)| (actual - expected).abs())
+                    .fold(0.0_f64, f64::max);
+                if max_error >= 1.0e-6 {
+                    mismatches.push(format!("{mode}: matrix max error {max_error}"));
+                }
+            }
+
+            assert_eq!(mismatches.len(), 0, "{mismatches:?}");
+            Ok(())
+        })
+        .expect("initialized test interpreter should be attachable")
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy interpreter; run in the bpy container"]
+    fn rotate_euler_converts_alternate_mode_before_component_addition() -> BlResult<()> {
+        Python::initialize();
+        Python::try_attach(|py| -> BlResult<()> {
+            let session = BlenderSession::from_attached(py)?;
+            let _blend = BlendProject::empty(&session)?;
+            let access = session.access(py)?;
+            let object = Object::new_empty(access, [0.0; 3], [0.0; 3])?;
+            let expected = Object::new_empty(access, [0.0; 3], [0.0; 3])?;
+            let initial = [0.31, -0.47, 0.22];
+            let increment = [0.4, 0.7, -0.2];
+
+            object
+                .bind(py)
+                .setattr(intern!(py, "rotation_mode"), "XZY")?;
+            object
+                .bind(py)
+                .setattr(intern!(py, "rotation_euler"), initial)?;
+
+            // Convert the active XZY orientation without changing it, then add the increment in
+            // XYZ components. This distinguishes component addition from quaternion composition.
+            let xyz: [f64; 3] = py
+                .import("mathutils")?
+                .getattr("Euler")?
+                .call1((initial, "XZY"))?
+                .call_method1("to_quaternion", ())?
+                .call_method1("to_euler", ("XYZ",))?
+                .extract()?;
+            expected.bind(py).setattr(
+                intern!(py, "rotation_euler"),
+                [
+                    xyz[0] + increment[0],
+                    xyz[1] + increment[1],
+                    xyz[2] + increment[2],
+                ],
+            )?;
+
+            object.rotate_euler(access, increment)?;
+            py.import("bpy")?
+                .getattr("context")?
+                .getattr("view_layer")?
+                .call_method0("update")?;
+
+            let mode: String = object
+                .bind(py)
+                .getattr(intern!(py, "rotation_mode"))?
+                .extract()?;
+            assert_eq!(mode, "XYZ");
+
+            let actual_matrix = world_matrix(py, &object)?;
+            let expected_matrix = world_matrix(py, &expected)?;
+            for (index, (actual, expected)) in
+                actual_matrix.iter().zip(&expected_matrix).enumerate()
+            {
+                assert!(
+                    (actual - expected).abs() < 1.0e-6,
+                    "matrix element {index} differs: {actual} vs {expected}"
+                );
+            }
+            Ok(())
+        })
+        .expect("initialized test interpreter should be attachable")
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy interpreter; run in the bpy container"]
+    fn rotate_euler_converts_quaternion_and_axis_angle_before_component_addition() -> BlResult<()> {
+        Python::initialize();
+        Python::try_attach(|py| -> BlResult<()> {
+            let session = BlenderSession::from_attached(py)?;
+            let _blend = BlendProject::empty(&session)?;
+            let access = session.access(py)?;
+            let initial = [0.31, -0.47, 0.22];
+            let increment = [0.4, 0.7, -0.2];
+            let initial_quaternion = py
+                .import("mathutils")?
+                .getattr("Euler")?
+                .call1((initial, "XZY"))?
+                .call_method0("to_quaternion")?;
+            let xyz: [f64; 3] = initial_quaternion
+                .call_method1("to_euler", ("XYZ",))?
+                .extract()?;
+
+            for mode in ["QUATERNION", "AXIS_ANGLE"] {
+                let object = Object::new_empty(access, [0.0; 3], [0.0; 3])?;
+                let expected = Object::new_empty(access, [0.0; 3], [0.0; 3])?;
+                object
+                    .bind(py)
+                    .setattr(intern!(py, "rotation_mode"), mode)?;
+                if mode == "QUATERNION" {
+                    let quaternion: [f64; 4] = [
+                        initial_quaternion.get_item(0)?.extract()?,
+                        initial_quaternion.get_item(1)?.extract()?,
+                        initial_quaternion.get_item(2)?.extract()?,
+                        initial_quaternion.get_item(3)?.extract()?,
+                    ];
+                    object
+                        .bind(py)
+                        .setattr(intern!(py, "rotation_quaternion"), quaternion)?;
+                } else {
+                    let axis_angle = initial_quaternion.call_method0("to_axis_angle")?;
+                    let axis: [f64; 3] = axis_angle.get_item(0)?.extract()?;
+                    let angle: f64 = axis_angle.get_item(1)?.extract()?;
+                    object.bind(py).setattr(
+                        intern!(py, "rotation_axis_angle"),
+                        [angle, axis[0], axis[1], axis[2]],
+                    )?;
+                }
+                expected.bind(py).setattr(
+                    intern!(py, "rotation_euler"),
+                    [
+                        xyz[0] + increment[0],
+                        xyz[1] + increment[1],
+                        xyz[2] + increment[2],
+                    ],
+                )?;
+
+                object.rotate_euler(access, increment)?;
+                py.import("bpy")?
+                    .getattr("context")?
+                    .getattr("view_layer")?
+                    .call_method0("update")?;
+                assert_eq!(
+                    object
+                        .bind(py)
+                        .getattr(intern!(py, "rotation_mode"))?
+                        .extract::<String>()?,
+                    "XYZ"
+                );
+                let actual_matrix = world_matrix(py, &object)?;
+                let expected_matrix = world_matrix(py, &expected)?;
+                for (index, (actual, expected)) in
+                    actual_matrix.iter().zip(&expected_matrix).enumerate()
+                {
+                    assert!(
+                        (actual - expected).abs() < 1.0e-6,
+                        "mode {mode}, matrix element {index} differs: {actual} vs {expected}"
+                    );
+                }
+            }
+            Ok(())
+        })
+        .expect("initialized test interpreter should be attachable")
     }
 
     #[test]

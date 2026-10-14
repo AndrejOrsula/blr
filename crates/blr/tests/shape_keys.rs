@@ -40,6 +40,22 @@ mod tests {
                 }
             }
 
+            // Non-finite coordinates are rejected before foreach_set, preserving all positions.
+            for invalid in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+                let mut invalid_positions = read.clone();
+                invalid_positions[0][1] = invalid;
+                let rejected = morph.set_positions(access, &invalid_positions);
+                assert!(
+                    matches!(&rejected, Err(BlError::ValueError(message)) if message.contains("vertex 0, component 1")),
+                    "non-finite shape-key coordinate must be rejected: {rejected:?}"
+                );
+                assert_eq!(
+                    morph.positions(access).expect("positions after rejection"),
+                    read,
+                    "rejected coordinates must not mutate the shape key"
+                );
+            }
+
             // Blend value round-trips (generated ShapeKeyMethods).
             morph.set_value(py, 1.0).expect("set value");
             assert!((morph.value(py).expect("value") - 1.0).abs() < 1e-6);

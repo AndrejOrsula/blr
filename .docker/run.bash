@@ -394,13 +394,32 @@ fi
 GUI_VOLUMES=()
 GUI_ENVS=()
 XAUTH=
+cleanup_xauth() {
+    local original_status=$? cleanup_status=0 status
+    trap - EXIT
+    if [[ -n "$XAUTH" ]]; then
+        if rm -f -- "$XAUTH"; then
+            :
+        else
+            status=$?
+            printf 'ERROR: failed to remove owned Xauth file %s (status %s)\n' \
+                "$XAUTH" "$status" >&2
+            cleanup_status=$status
+        fi
+        if [[ -e "$XAUTH" || -L "$XAUTH" ]]; then
+            printf 'ERROR: owned Xauth file remains after cleanup: %s\n' "$XAUTH" >&2
+            ((cleanup_status != 0)) || cleanup_status=1
+        fi
+    fi
+    ((original_status == 0)) || exit "$original_status"
+    ((cleanup_status == 0)) || exit "$cleanup_status"
+}
 if [[ "$ENABLE_GUI" == true || "$ENABLE_GUI" == TRUE ]]; then
     [[ -n "${DISPLAY:-}" ]] || die 'ENABLE_GUI=true requires DISPLAY'
     command -v xauth >/dev/null 2>&1 || die 'ENABLE_GUI=true requires xauth'
     XAUTH="$(mktemp "${TMPDIR:-/tmp}/blr-xauth.XXXXXX")"
-    chmod 600 "$XAUTH"
-    cleanup_xauth() { rm -f -- "$XAUTH"; }
     trap cleanup_xauth EXIT
+    chmod 600 "$XAUTH"
     XAUTH_LIST="$(xauth nlist "$DISPLAY")" ||
         die 'xauth could not read the current display authorization'
     if [[ -n "$XAUTH_LIST" ]]; then
@@ -455,8 +474,6 @@ if [[ -n "$XAUTH" ]]; then
     else
         DOCKER_STATUS=$?
     fi
-    cleanup_xauth
-    trap - EXIT
     exit "$DOCKER_STATUS"
 fi
 exec "${DOCKER_RUN_CMD[@]}"

@@ -1,0 +1,345 @@
+//! Host proof for the public custom-executor error boundary.
+
+use blr::domain::{OperatorOutcome, OperatorOutcomeError, OperatorRequest, OperatorStatus};
+use blr::{
+    BlError,
+    error::BlErrorKind,
+    export::{BlendExport, ObjExporter},
+    runtime::{OperatorExecutionError, OperatorExecutor, OperatorResult},
+};
+use pyo3::types::{PyAnyMethods, PyStringMethods};
+use std::{error::Error, fmt};
+
+#[derive(Debug)]
+struct AdapterError {
+    detail: &'static str,
+}
+
+impl fmt::Display for AdapterError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.detail)
+    }
+}
+
+impl Error for AdapterError {}
+
+struct FailingExecutor;
+
+impl OperatorExecutor for FailingExecutor {
+    fn execute(&mut self, _request: &OperatorRequest) -> OperatorResult<OperatorOutcome> {
+        Err(OperatorExecutionError::Adapter(Box::new(AdapterError {
+            detail: "custom adapter failed for /private/assets/secret.obj",
+        })))
+    }
+}
+
+struct PreflightExecutor;
+
+impl OperatorExecutor for PreflightExecutor {
+    fn execute(&mut self, _request: &OperatorRequest) -> OperatorResult<OperatorOutcome> {
+        Err(OperatorExecutionError::preflight_adapter(AdapterError {
+            detail: "preflight rejected request",
+        }))
+    }
+}
+
+struct DispatchedExecutor;
+
+impl OperatorExecutor for DispatchedExecutor {
+    fn execute(&mut self, _request: &OperatorRequest) -> OperatorResult<OperatorOutcome> {
+        Err(OperatorExecutionError::dispatched_adapter(AdapterError {
+            detail: "operator failed after dispatch",
+        }))
+    }
+}
+
+struct BlErrorAdapterExecutor;
+
+impl OperatorExecutor for BlErrorAdapterExecutor {
+    fn execute(&mut self, _request: &OperatorRequest) -> OperatorResult<OperatorOutcome> {
+        Err(OperatorExecutionError::Adapter(Box::new(
+            BlError::TypeError("typed adapter error".to_owned()),
+        )))
+    }
+}
+
+struct CancelledExecutor;
+
+impl OperatorExecutor for CancelledExecutor {
+    fn execute(&mut self, _request: &OperatorRequest) -> OperatorResult<OperatorOutcome> {
+        Err(OperatorExecutionError::Outcome(
+            OperatorOutcomeError::Cancelled {
+                statuses: vec![OperatorStatus::Cancelled],
+            },
+        ))
+    }
+}
+
+#[test]
+fn facade_preserves_custom_adapter_diagnostic_text_but_flattens_its_type() {
+    let error = ObjExporter::default()
+        .export_with(&mut FailingExecutor, "out.obj")
+        .expect_err("custom adapter failure must reach the facade");
+
+    let BlError::PartialMutation { source, .. } = &error else {
+        panic!("dispatched adapter failure must be marked partial: {error:?}");
+    };
+    let BlError::DependencyError(message) = source.as_ref() else {
+        panic!("custom adapter error currently maps to DependencyError: {source:?}");
+    };
+    assert!(message.contains("custom adapter failed"));
+    assert!(message.contains("/private/assets/secret.obj"));
+    assert!(Error::source(source.as_ref()).is_none());
+    assert!(error.to_string().contains("/private/assets/secret.obj"));
+}
+
+#[test]
+fn facade_preserves_typed_operator_outcome() {
+    let error = ObjExporter::default()
+        .export_with(&mut CancelledExecutor, "out.obj")
+        .expect_err("cancelled operator outcome must reach the facade");
+
+    let BlError::PartialMutation { source, .. } = &error else {
+        panic!("an attempted operator call must remain partial: {error:?}");
+    };
+    let BlError::OperatorOutcome(outcome) = source.as_ref() else {
+        panic!("operator outcome was flattened before reaching BlError: {source:?}");
+    };
+    assert_eq!(
+        outcome,
+        &OperatorOutcomeError::Cancelled {
+            statuses: vec![OperatorStatus::Cancelled],
+        }
+    );
+    assert_eq!(
+        error.to_string(),
+        "asset export failed after 0 completed mutation step(s): Value error: Blender operator returned CANCELLED: [Cancelled]"
+    );
+    assert_eq!(error.kind(), BlErrorKind::PartialMutation);
+    assert_eq!(source.kind(), BlErrorKind::OperatorOutcome);
+    let outcome_source = Error::source(source.as_ref()).expect("typed outcome is an error source");
+    assert!(
+        outcome_source
+            .downcast_ref::<OperatorOutcomeError>()
+            .is_some()
+    );
+}
+
+#[test]
+fn custom_adapter_phase_is_explicit_and_unknown_stays_conservative() {
+    let preflight = ObjExporter::default()
+        .export_with(&mut PreflightExecutor, "preflight.obj")
+        .expect_err("preflight failure must reach the facade");
+    assert_eq!(preflight.kind(), BlErrorKind::DependencyError);
+    assert!(!matches!(preflight, BlError::PartialMutation { .. }));
+
+    let dispatched = ObjExporter::default()
+        .export_with(&mut DispatchedExecutor, "dispatched.obj")
+        .expect_err("dispatched failure must reach the facade");
+    assert!(matches!(dispatched, BlError::PartialMutation { .. }));
+
+    let unknown = ObjExporter::default()
+        .export_with(&mut FailingExecutor, "unknown.obj")
+        .expect_err("unclassified failure must reach the facade");
+    assert!(matches!(unknown, BlError::PartialMutation { .. }));
+}
+
+#[test]
+fn typed_blerror_adapter_source_survives_partial_mutation_wrapper() {
+    let error = ObjExporter::default()
+        .export_with(&mut BlErrorAdapterExecutor, "typed.obj")
+        .expect_err("typed adapter error must reach the facade");
+
+    let causes = error.causes().collect::<Vec<_>>();
+    let [source] = causes.as_slice() else {
+        panic!("expected one nested typed cause: {error:?}");
+    };
+    assert_eq!(error.kind(), BlErrorKind::PartialMutation);
+    assert_eq!(source.kind(), BlErrorKind::TypeError);
+    assert!(matches!(source, BlError::TypeError(message) if message == "typed adapter error"));
+}
+
+#[test]
+fn paired_and_partial_causes_are_iterable_primary_first_and_source_uses_primary() {
+    let error = BlError::PrimaryAndCleanup {
+        primary: Box::new(BlError::PartialMutation {
+            operation: "primary mutation",
+            completed_steps: 1,
+            source: Box::new(BlError::OperatorOutcome(OperatorOutcomeError::Cancelled {
+                statuses: vec![OperatorStatus::Cancelled],
+            })),
+        }),
+        cleanup: Box::new(BlError::PartialMutation {
+            operation: "cleanup mutation",
+            completed_steps: 0,
+            source: Box::new(BlError::ValueError("cleanup cause".to_owned())),
+        }),
+    };
+
+    let causes = error.causes().collect::<Vec<_>>();
+    assert_eq!(causes.len(), 4);
+    assert_eq!(causes[0].kind(), BlErrorKind::PartialMutation);
+    assert_eq!(causes[1].kind(), BlErrorKind::OperatorOutcome);
+    assert_eq!(causes[2].kind(), BlErrorKind::PartialMutation);
+    assert_eq!(causes[3].kind(), BlErrorKind::ValueError);
+    assert_eq!(
+        error.causes().next().unwrap().kind(),
+        BlErrorKind::PartialMutation
+    );
+
+    let primary = Error::source(&error).expect("standard source chain follows primary");
+    assert!(
+        primary.to_string().contains("primary mutation"),
+        "standard error source must be the primary branch: {primary:?}"
+    );
+    let primary_cause =
+        Error::source(primary).expect("standard source chain follows the primary cause");
+    assert!(
+        primary_cause
+            .to_string()
+            .contains("Value error: Blender operator returned CANCELLED")
+    );
+}
+
+#[test]
+fn primary_and_validation_preserves_both_branches_with_primary_source() {
+    let error = BlError::PrimaryAndValidation {
+        primary: Box::new(BlError::PartialMutation {
+            operation: "set and read back property",
+            completed_steps: 1,
+            source: Box::new(BlError::ValueError("setter failed".to_owned())),
+        }),
+        validation: Box::new(BlError::StaleDocument {
+            expected_epoch: 4,
+            actual_epoch: Some(5),
+        }),
+    };
+
+    assert_eq!(error.kind(), BlErrorKind::PrimaryAndValidation);
+    assert_eq!(
+        error.to_string(),
+        "operation failed: set and read back property failed after 1 completed mutation step(s): Value error: setter failed; state validation failed: stale Blender document handle: expected epoch 4, current epoch Some(5)"
+    );
+    let causes = error.causes().collect::<Vec<_>>();
+    assert_eq!(
+        causes.iter().map(|cause| cause.kind()).collect::<Vec<_>>(),
+        [
+            BlErrorKind::PartialMutation,
+            BlErrorKind::ValueError,
+            BlErrorKind::StaleDocument,
+        ]
+    );
+    let primary = Error::source(&error).expect("standard source chain follows primary");
+    assert!(primary.to_string().contains("setter failed"));
+    assert!(!primary.to_string().contains("state validation failed"));
+}
+
+#[test]
+fn bl_error_kind_covers_every_variant_and_blerror_remains_send_sync() {
+    fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<BlError>();
+
+    let current = std::thread::current().id();
+    let errors = [
+        BlError::BuilderUninitializedFieldError(derive_builder::UninitializedFieldError::new(
+            "value",
+        )),
+        BlError::DependencyError("missing".to_owned()),
+        BlError::IoError(std::io::Error::other("io")),
+        BlError::PyError(pyo3::exceptions::PyValueError::new_err("python")),
+        BlError::TypeError("type".to_owned()),
+        BlError::ResourceClosed { resource: "test" },
+        BlError::WrongOwner {
+            resource: "test",
+            owner: current,
+            current,
+        },
+        BlError::StaleDocument {
+            expected_epoch: 1,
+            actual_epoch: None,
+        },
+        BlError::PrimaryAndCleanup {
+            primary: Box::new(BlError::ValueError("primary".to_owned())),
+            cleanup: Box::new(BlError::ValueError("cleanup".to_owned())),
+        },
+        BlError::PrimaryAndValidation {
+            primary: Box::new(BlError::ValueError("primary".to_owned())),
+            validation: Box::new(BlError::ValueError("validation".to_owned())),
+        },
+        BlError::PartialMutation {
+            operation: "test",
+            completed_steps: 0,
+            source: Box::new(BlError::ValueError("source".to_owned())),
+        },
+        BlError::OperatorOutcome(OperatorOutcomeError::EmptyStatusSet),
+        BlError::ValueError("value".to_owned()),
+    ];
+    let expected = [
+        BlErrorKind::BuilderUninitializedFieldError,
+        BlErrorKind::DependencyError,
+        BlErrorKind::IoError,
+        BlErrorKind::PyError,
+        BlErrorKind::TypeError,
+        BlErrorKind::ResourceClosed,
+        BlErrorKind::WrongOwner,
+        BlErrorKind::StaleDocument,
+        BlErrorKind::PrimaryAndCleanup,
+        BlErrorKind::PrimaryAndValidation,
+        BlErrorKind::PartialMutation,
+        BlErrorKind::OperatorOutcome,
+        BlErrorKind::ValueError,
+    ];
+    assert_eq!(errors.map(|error| error.kind()), expected);
+}
+
+#[test]
+fn pyerr_conversion_keeps_operator_display_and_python_cause_behavior() {
+    pyo3::Python::initialize();
+    let outcome = BlError::OperatorOutcome(OperatorOutcomeError::EmptyStatusSet);
+    assert_eq!(
+        outcome.to_string(),
+        "Value error: Blender operator returned an empty status set"
+    );
+    let converted: pyo3::PyErr = outcome.into();
+    pyo3::Python::attach(|py| {
+        let python_error_owner =
+            BlError::PyError(pyo3::exceptions::PyValueError::new_err("python cause"));
+        assert!(python_error_owner.to_string().contains("python cause"));
+        assert!(Error::source(&python_error_owner).is_none());
+
+        assert!(converted.is_instance_of::<pyo3::exceptions::PyValueError>(py));
+        let converted_text = converted
+            .value(py)
+            .str()
+            .expect("converted exception should stringify")
+            .to_str()
+            .expect("exception text should be UTF-8")
+            .to_owned();
+        assert_eq!(
+            converted_text,
+            "Blender operator returned an empty status set"
+        );
+    });
+    assert!(Error::source(&converted).is_none());
+
+    let paired = BlError::PrimaryAndValidation {
+        primary: Box::new(BlError::ValueError("setter failed".to_owned())),
+        validation: Box::new(BlError::StaleDocument {
+            expected_epoch: 4,
+            actual_epoch: Some(5),
+        }),
+    };
+    let paired_python: pyo3::PyErr = paired.into();
+    pyo3::Python::attach(|py| {
+        assert!(paired_python.is_instance_of::<pyo3::exceptions::PyRuntimeError>(py));
+        let text = paired_python
+            .value(py)
+            .str()
+            .expect("paired exception should stringify")
+            .to_str()
+            .expect("paired exception should be UTF-8")
+            .to_owned();
+        assert!(text.contains("setter failed"));
+        assert!(text.contains("expected epoch 4, current epoch Some(5)"));
+    });
+}

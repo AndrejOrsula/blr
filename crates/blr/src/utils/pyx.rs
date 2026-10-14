@@ -13,8 +13,8 @@ pub(crate) fn finish_with_cleanup<T>(primary: Result<T>, cleanup: Result<()>) ->
     match (primary, cleanup) {
         (Err(primary), Err(cleanup)) => {
             tracing::warn!(
-                primary_error = %primary,
-                cleanup_error = %cleanup,
+                primary_category = primary.tracing_category(),
+                cleanup_category = cleanup.tracing_category(),
                 "cleanup failed after primary operation failed; preserving both errors",
             );
             Err(crate::error::BlError::PrimaryAndCleanup {
@@ -25,7 +25,7 @@ pub(crate) fn finish_with_cleanup<T>(primary: Result<T>, cleanup: Result<()>) ->
         (Err(primary), Ok(())) => Err(primary),
         (Ok(_value), Err(cleanup)) => {
             tracing::warn!(
-                cleanup_error = %cleanup,
+                cleanup_category = cleanup.tracing_category(),
                 "cleanup failed; cleanup error returned",
             );
             Err(cleanup)
@@ -55,10 +55,16 @@ pub(crate) fn foreach_get_f32<'py>(
         }
     }
     let raw: Vec<u8> = buf.call_method0(intern!(py, "tobytes"))?.extract()?;
-    Ok(raw
-        .chunks_exact(std::mem::size_of::<f32>())
-        .map(|chunk| f32::from_ne_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
-        .collect())
+    let expected_bytes = len.checked_mul(std::mem::size_of::<f32>()).ok_or_else(|| {
+        crate::error::BlError::ValueError("foreach buffer byte length overflows usize".to_owned())
+    })?;
+    ensure_exact_byte_len(raw.len(), expected_bytes, "f32 foreach")?;
+    let mut values = try_result_vec(len, "f32 foreach")?;
+    values.extend(
+        raw.chunks_exact(std::mem::size_of::<f32>())
+            .map(|chunk| f32::from_ne_bytes([chunk[0], chunk[1], chunk[2], chunk[3]])),
+    );
+    Ok(values)
 }
 
 /// Allocates an `array.array` of `len` zeroed items of `typecode` from a byte buffer.
@@ -77,10 +83,41 @@ fn new_zeroed_array<'py>(
     let bytes = len.checked_mul(width).ok_or_else(|| {
         crate::error::BlError::ValueError("foreach buffer byte length overflows usize".to_owned())
     })?;
-    let zeroed = pyo3::types::PyBytes::new(py, &vec![0_u8; bytes]);
-    Ok(py
+    if bytes > isize::MAX as usize {
+        return Err(crate::error::BlError::ValueError(
+            "foreach buffer byte length exceeds Python's maximum size".to_owned(),
+        ));
+    }
+    let mut storage = Vec::new();
+    storage.try_reserve_exact(bytes).map_err(|_| {
+        crate::error::BlError::ValueError("unable to allocate foreach buffer".to_owned())
+    })?;
+    storage.resize(bytes, 0_u8);
+    let zeroed = pyo3::types::PyBytes::new(py, &storage);
+    let array = py
         .import(intern!(py, "array"))?
-        .call_method1(intern!(py, "array"), (typecode, zeroed))?)
+        .call_method1(intern!(py, "array"), (typecode, zeroed))?;
+    ensure_array_itemsize(&array, width)?;
+    Ok(array)
+}
+
+fn ensure_array_itemsize(buf: &Bound<'_, PyAny>, expected: usize) -> Result<()> {
+    let actual: usize = buf.getattr(intern!(buf.py(), "itemsize"))?.extract()?;
+    if actual != expected {
+        return Err(crate::error::BlError::ValueError(format!(
+            "foreach buffer itemsize is {actual} byte(s); expected {expected}"
+        )));
+    }
+    Ok(())
+}
+
+fn ensure_exact_byte_len(actual: usize, expected: usize, what: &str) -> Result<()> {
+    if actual != expected {
+        return Err(crate::error::BlError::ValueError(format!(
+            "{what} buffer has {actual} byte(s); expected exactly {expected}"
+        )));
+    }
+    Ok(())
 }
 
 /// Allocates a zeroed native `array.array` for callers outside this module.
@@ -95,7 +132,7 @@ pub(crate) fn new_zeroed_i32_array<'py>(py: Python<'py>, len: usize) -> Result<B
 /// objects: the 2026-09-03 measurement recorded a 2,048 x 2,048 RGBA float image write
 /// falling from 427 ms to 104 ms, and smaller writes improving by up to 20x.
 pub(crate) fn native_f32_array<'py>(py: Python<'py>, values: &[f32]) -> Result<Bound<'py, PyAny>> {
-    let mut bytes = Vec::with_capacity(std::mem::size_of_val(values));
+    let mut bytes = try_result_vec(std::mem::size_of_val(values), "pixel staging")?;
     for value in values {
         bytes.extend_from_slice(&value.to_ne_bytes());
     }
@@ -113,11 +150,28 @@ pub(crate) fn new_zeroed_i8_array<'py>(py: Python<'py>, len: usize) -> Result<Bo
 /// Reads an `array.array` of machine-native `i32` values back into Rust.
 pub(crate) fn array_to_i32_vec(buf: &Bound<'_, PyAny>) -> Result<Vec<i32>> {
     let width = std::mem::size_of::<i32>();
+    ensure_array_itemsize(buf, width)?;
     let raw: Vec<u8> = buf.call_method0(intern!(buf.py(), "tobytes"))?.extract()?;
-    Ok(raw
-        .chunks_exact(width)
-        .map(|chunk| i32::from_ne_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
-        .collect())
+    if !raw.len().is_multiple_of(width) {
+        return Err(crate::error::BlError::ValueError(format!(
+            "i32 foreach buffer has {} byte(s), not a multiple of itemsize {width}",
+            raw.len()
+        )));
+    }
+    let mut values = try_result_vec(raw.len() / width, "i32 foreach")?;
+    values.extend(
+        raw.chunks_exact(width)
+            .map(|chunk| i32::from_ne_bytes([chunk[0], chunk[1], chunk[2], chunk[3]])),
+    );
+    Ok(values)
+}
+
+fn try_result_vec<T>(len: usize, what: &str) -> Result<Vec<T>> {
+    let mut values = Vec::new();
+    values.try_reserve_exact(len).map_err(|_| {
+        crate::error::BlError::ValueError(format!("unable to allocate {what} result"))
+    })?;
+    Ok(values)
 }
 
 /// `collection.get(key)` → `Some(extract::<T>())`, or `None` when the key is absent
@@ -180,8 +234,159 @@ pub(crate) fn scene_master_collection(py: Python<'_>) -> Result<Bound<'_, PyAny>
 
 #[cfg(test)]
 mod tests {
-    use super::{finish_with_cleanup, flatten};
+    use super::{
+        array_to_i32_vec, finish_with_cleanup, flatten, foreach_get_f32, native_f32_array,
+        new_zeroed_array, new_zeroed_i8_array, new_zeroed_i32_array, try_result_vec,
+    };
     use crate::BlError;
+    use pyo3::{
+        intern,
+        prelude::*,
+        types::{PyAnyMethods, PyDict, PyDictMethods},
+    };
+    use std::ffi::CString;
+
+    #[test]
+    fn foreach_buffers_preserve_native_values_and_empty_lengths() {
+        Python::initialize();
+        Python::attach(|py| -> crate::result::Result<()> {
+            let floats = fake_collection(py, "out.extend([1.25, -2.5])");
+            assert_eq!(foreach_get_f32(&floats, py, Some("co"), 2)?, [1.25, -2.5]);
+            let empty = fake_collection(py, "pass");
+            assert_eq!(
+                foreach_get_f32(&empty, py, Some("co"), 0)?,
+                Vec::<f32>::new()
+            );
+
+            let ints = new_zeroed_i32_array(py, 2)?;
+            let zeroed_ints: Vec<u8> = ints.call_method0(intern!(py, "tobytes"))?.extract()?;
+            assert_eq!(zeroed_ints, [0; 8]);
+            let values = py
+                .import(intern!(py, "array"))?
+                .call_method1(intern!(py, "array"), ("i", vec![i32::MIN, i32::MAX]))?;
+            assert_eq!(array_to_i32_vec(&values)?, [i32::MIN, i32::MAX]);
+            assert_eq!(
+                array_to_i32_vec(&new_zeroed_i32_array(py, 0)?)?,
+                Vec::<i32>::new()
+            );
+
+            let bytes = new_zeroed_i8_array(py, 2)?;
+            let zeroed_bytes: Vec<u8> = bytes.call_method0(intern!(py, "tobytes"))?.extract()?;
+            assert_eq!(zeroed_bytes, [0; 2]);
+            assert_eq!(
+                bytes.getattr(intern!(py, "itemsize"))?.extract::<usize>()?,
+                1
+            );
+            assert_eq!(
+                ints.getattr(intern!(py, "itemsize"))?.extract::<usize>()?,
+                4
+            );
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn native_f32_staging_preserves_bytes_and_reports_capacity_failure() {
+        Python::initialize();
+        Python::attach(|py| -> crate::result::Result<()> {
+            let values = [1.25_f32, -2.5, -0.0];
+            let array = native_f32_array(py, &values)?;
+            let actual: Vec<u8> = array.call_method0(intern!(py, "tobytes"))?.extract()?;
+            let expected: Vec<u8> = values
+                .iter()
+                .flat_map(|value| value.to_ne_bytes())
+                .collect();
+            assert_eq!(actual, expected);
+            assert_eq!(
+                array.getattr(intern!(py, "itemsize"))?.extract::<usize>()?,
+                4
+            );
+            Ok(())
+        })
+        .unwrap();
+
+        assert!(matches!(
+            try_result_vec::<u8>(usize::MAX, "pixel staging"),
+            Err(BlError::ValueError(message)) if message == "unable to allocate pixel staging result"
+        ));
+    }
+
+    fn fake_collection<'py>(py: Python<'py>, body: &str) -> Bound<'py, pyo3::types::PyAny> {
+        let globals = PyDict::new(py);
+        let source = format!(
+            "class FakeCollection:\n    def foreach_get(self, _attr, out):\n        del out[:]\n        {body}\n"
+        );
+        py.run(
+            CString::new(source)
+                .expect("fake collection source has no NUL")
+                .as_c_str(),
+            Some(&globals),
+            None,
+        )
+        .expect("define fake collection");
+        globals
+            .get_item("FakeCollection")
+            .expect("class lookup")
+            .expect("class defined")
+            .call0()
+            .expect("construct fake collection")
+    }
+
+    #[test]
+    fn foreach_readback_rejects_mutated_length_and_wrong_itemsize() {
+        Python::initialize();
+        Python::attach(|py| -> crate::result::Result<()> {
+            let extra_float = fake_collection(py, "out.extend([1.0, 2.0, 3.0])");
+            assert!(matches!(
+                foreach_get_f32(&extra_float, py, Some("co"), 2),
+                Err(BlError::ValueError(message)) if message.contains("has 12 byte(s); expected exactly 8")
+            ));
+            let short_float = fake_collection(py, "out.append(1.0)");
+            assert!(matches!(
+                foreach_get_f32(&short_float, py, Some("co"), 2),
+                Err(BlError::ValueError(message)) if message.contains("has 4 byte(s); expected exactly 8")
+            ));
+
+            assert!(matches!(
+                new_zeroed_array(py, "b", 1, 4),
+                Err(BlError::ValueError(message)) if message.contains("itemsize is 1 byte(s); expected 4")
+            ));
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn i32_readback_rejects_trailing_bytes_and_huge_counts() {
+        Python::initialize();
+        Python::attach(|py| -> crate::result::Result<()> {
+            let malformed = PyDict::new(py);
+            py.run(
+                CString::new(
+                    "class Malformed:\n    itemsize = 4\n    def tobytes(self): return b'abc'\n",
+                )
+                .expect("malformed class source has no NUL")
+                .as_c_str(),
+                Some(&malformed),
+                None,
+            )?;
+            let value = malformed
+                .get_item("Malformed")?
+                .expect("class defined")
+                .call0()?;
+            assert!(matches!(
+                array_to_i32_vec(&value),
+                Err(BlError::ValueError(message)) if message.contains("not a multiple")
+            ));
+            assert!(matches!(
+                new_zeroed_i32_array(py, usize::MAX),
+                Err(BlError::ValueError(message)) if message.contains("overflows")
+            ));
+            Ok(())
+        })
+        .unwrap();
+    }
 
     #[test]
     fn flatten_is_row_major() {
@@ -219,35 +424,42 @@ mod tests {
         use crate::utils::test_tracing::with_capture;
         use tracing::Level;
 
-        // Dual failure: one warning that names both diagnostics.
+        // Dual failure: one warning that identifies both failure categories.
         let (result, log) = with_capture(|| {
             finish_with_cleanup::<()>(
-                Err(BlError::ValueError("primary boom".to_owned())),
-                Err(BlError::ValueError("cleanup boom".to_owned())),
+                Err(BlError::ValueError(
+                    "/private/users/alice/primary.blend".to_owned(),
+                )),
+                Err(BlError::ValueError(
+                    "/private/users/alice/cleanup.blend".to_owned(),
+                )),
             )
         });
-        result.expect_err("dual failure must fail");
+        let Err(BlError::PrimaryAndCleanup { primary, cleanup }) = result else {
+            panic!("dual failure must preserve both rich errors");
+        };
+        assert!(
+            primary
+                .to_string()
+                .contains("/private/users/alice/primary.blend")
+        );
+        assert!(
+            cleanup
+                .to_string()
+                .contains("/private/users/alice/cleanup.blend")
+        );
         assert_eq!(
             log.event_messages(),
             ["cleanup failed after primary operation failed; preserving both errors"]
         );
         let event = &log.events[0];
         assert_eq!(event.level, Level::WARN);
-        assert_eq!(event.field_keys(), ["primary_error", "cleanup_error"]);
-        assert!(
-            event
-                .field("primary_error")
-                .unwrap()
-                .contains("primary boom")
-        );
-        assert!(
-            event
-                .field("cleanup_error")
-                .unwrap()
-                .contains("cleanup boom")
-        );
+        assert_eq!(event.field_keys(), ["primary_category", "cleanup_category"]);
+        assert_eq!(event.field("primary_category"), Some("value"));
+        assert_eq!(event.field("cleanup_category"), Some("value"));
+        assert!(!format!("{event:?}").contains("/private/users/alice/"));
 
-        // Cleanup-only failure: the diagnostic keeps the `cleanup_error` key.
+        // Cleanup-only failure: the bounded category remains present.
         let (result, log) = with_capture(|| {
             finish_with_cleanup(Ok(7), Err(BlError::ValueError("cleanup boom".to_owned())))
         });
@@ -258,13 +470,8 @@ mod tests {
         );
         let event = &log.events[0];
         assert_eq!(event.level, Level::WARN);
-        assert_eq!(event.field_keys(), ["cleanup_error"]);
-        assert!(
-            event
-                .field("cleanup_error")
-                .unwrap()
-                .contains("cleanup boom")
-        );
+        assert_eq!(event.field_keys(), ["cleanup_category"]);
+        assert_eq!(event.field("cleanup_category"), Some("value"));
 
         // Primary-only failure and full success stay silent: the primary error is owned by the
         // failing operation's own seam, not by this combinator.

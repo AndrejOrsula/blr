@@ -92,7 +92,7 @@ impl<'a> RollbackRunner<'a> {
             completed_steps = self.completed_steps,
             irreversible_steps = self.irreversible_steps,
             rollback_action_count = self.rollback_actions.len(),
-            primary_error = %primary,
+            primary_category = primary.tracing_category(),
             "mutation rollback started"
         );
         let mut cleanup_errors = Vec::new();
@@ -103,7 +103,7 @@ impl<'a> RollbackRunner<'a> {
                 tracing::warn!(
                     operation = self.operation,
                     rollback_action_index,
-                    cleanup_error = %error,
+                    cleanup_category = error.tracing_category(),
                     "rollback action failed"
                 );
                 cleanup_errors.push(error);
@@ -247,7 +247,7 @@ mod tests {
         })?;
 
         assert_eq!(graph.borrow().sockets, ["input", "output"]);
-        assert!(graph.borrow().rollback_order.is_empty());
+        assert_eq!(graph.borrow().rollback_order, [] as [&str; 0]);
         Ok(())
     }
 
@@ -275,7 +275,7 @@ mod tests {
 
         assert_eq!(graph.borrow().nodes, ["input", "output"]);
         assert_eq!(graph.borrow().links, [("input", "output")]);
-        assert!(graph.borrow().rollback_order.is_empty());
+        assert_eq!(graph.borrow().rollback_order, [] as [&str; 0]);
         Ok(())
     }
 
@@ -500,19 +500,14 @@ mod tests {
                 "completed_steps",
                 "irreversible_steps",
                 "rollback_action_count",
-                "primary_error",
+                "primary_category",
             ]
         );
         assert_eq!(started.field("operation"), Some("recording zone"));
         assert_eq!(started.field("completed_steps"), Some("2"));
         assert_eq!(started.field("irreversible_steps"), Some("0"));
         assert_eq!(started.field("rollback_action_count"), Some("2"));
-        assert!(
-            started
-                .field("primary_error")
-                .expect("primary_error field")
-                .contains("step pair failed")
-        );
+        assert_eq!(started.field("primary_category"), Some("partial_mutation"));
 
         let failures = log.events_named("rollback action failed");
         assert_eq!(failures.len(), 2, "one warning per failed rollback action");
@@ -524,7 +519,7 @@ mod tests {
             assert_eq!(event.level, Level::WARN);
             assert_eq!(
                 event.field_keys(),
-                ["operation", "rollback_action_index", "cleanup_error"]
+                ["operation", "rollback_action_index", "cleanup_category"]
             );
             assert_eq!(event.field("operation"), Some("recording zone"));
             assert_eq!(
@@ -532,12 +527,8 @@ mod tests {
                 Some(index.to_string().as_str()),
                 "rollback actions are indexed in execution (reverse registration) order"
             );
-            assert!(
-                event
-                    .field("cleanup_error")
-                    .expect("cleanup_error field")
-                    .contains(expected)
-            );
+            assert_eq!(event.field("cleanup_category"), Some("value"));
+            assert!(!format!("{event:?}").contains(expected));
         }
 
         let completed = log.events_named("mutation rollback completed")[0];
@@ -547,6 +538,45 @@ mod tests {
             ["operation", "failed_rollback_count"]
         );
         assert_eq!(completed.field("failed_rollback_count"), Some("2"));
+    }
+
+    #[test]
+    fn rollback_trace_omits_private_paths_and_returned_pair_keeps_both_errors() {
+        use crate::utils::test_tracing::with_capture;
+
+        let primary_path = "/private/users/alice/primary.blend";
+        let cleanup_path = "/private/users/alice/cleanup.blend";
+        let (result, capture) = with_capture(|| {
+            run("private operation", |runner| {
+                runner.register_rollback(|| {
+                    Err(BlError::ValueError(format!(
+                        "rollback failed at {cleanup_path}"
+                    )))
+                });
+                runner.non_restorable_step(|| {
+                    Err(BlError::ValueError(format!(
+                        "primary failed at {primary_path}"
+                    )))
+                })?;
+                Ok(())
+            })
+        });
+
+        let Err(BlError::PrimaryAndCleanup { primary, cleanup }) = result else {
+            panic!("both errors must remain returned: {result:?}");
+        };
+        assert!(primary.to_string().contains(primary_path));
+        assert!(cleanup.to_string().contains(cleanup_path));
+        assert_eq!(
+            capture.events_named("mutation rollback started")[0].field("primary_category"),
+            Some("partial_mutation")
+        );
+        assert_eq!(
+            capture.events_named("rollback action failed")[0].field("cleanup_category"),
+            Some("value")
+        );
+        assert!(!format!("{capture:?}").contains(primary_path));
+        assert!(!format!("{capture:?}").contains(cleanup_path));
     }
 
     #[test]

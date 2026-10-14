@@ -3,7 +3,7 @@
 //! collection instancing.
 //!
 //! Like the other runtime-proof tests this is `#[ignore]`d because it needs a live embedded
-//! `bpy`; run it with `cargo test -p blr --features python -- --ignored` inside the bpy container.
+//! `bpy`; run `bash scripts/run_live_tests.sh --only collections` in the bpy container.
 
 #[cfg(test)]
 mod tests {
@@ -457,6 +457,134 @@ mod tests {
             );
 
             Ok(())
+        })
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
+    fn collection_exclusion_discards_deferred_mode_context() -> BlResult<()> {
+        Python::initialize();
+        Python::attach(|py| -> BlResult<()> {
+            let session = BlenderSession::from_attached(py)?;
+
+            let run_case = |exclude_other: bool| -> BlResult<()> {
+                let _blend = BlendProject::empty(&session)?;
+                let access = session.access(py)?;
+                let receiver = Object::new_mesh_primitive_cube(
+                    access, 1.0, true, [0.0; 3], [0.0; 3], [1.0; 3],
+                )?;
+                let other = Object::new_mesh_primitive_cube(
+                    access,
+                    1.0,
+                    true,
+                    [3.0, 0.0, 0.0],
+                    [0.0; 3],
+                    [1.0; 3],
+                )?;
+                let previous_context = Collection::new(
+                    access,
+                    if exclude_other {
+                        "ExcludedPreviousContext"
+                    } else {
+                        "VisiblePreviousContext"
+                    },
+                )?;
+                previous_context.link_to_scene(access)?;
+
+                // Keep `other` exclusively in the collection that exclusion will hide. Set up
+                // membership before entering Edit Mode so it cannot consume the snapshot under
+                // test.
+                for collection in other
+                    .bind(py)
+                    .getattr(intern!(py, "users_collection"))?
+                    .try_iter()?
+                {
+                    let collection = collection?;
+                    collection
+                        .getattr(intern!(py, "objects"))?
+                        .call_method1(intern!(py, "unlink"), (other.bind(py),))?;
+                }
+                previous_context.link_object(access, &other)?;
+
+                let view_layer = bpy::context::view_layer(py)?.ok_or_else(|| {
+                    BlError::ValueError("test requires an active view layer".to_owned())
+                })?;
+                for selected in bpy::context_manifest::selected_objects(py)? {
+                    let kwargs = pyo3::types::PyDict::new(py);
+                    kwargs.set_item(intern!(py, "state"), false)?;
+                    kwargs.set_item(intern!(py, "view_layer"), view_layer.bind(py))?;
+                    selected
+                        .bind(py)
+                        .call_method(intern!(py, "select_set"), (), Some(&kwargs))?;
+                }
+                for object in [&receiver, &other] {
+                    let kwargs = pyo3::types::PyDict::new(py);
+                    kwargs.set_item(intern!(py, "state"), true)?;
+                    kwargs.set_item(intern!(py, "view_layer"), view_layer.bind(py))?;
+                    object
+                        .bind(py)
+                        .call_method(intern!(py, "select_set"), (), Some(&kwargs))?;
+                }
+                view_layer
+                    .objects(py)?
+                    .bind(py)
+                    .setattr(intern!(py, "active"), other.bind(py))?;
+
+                let expected_selected =
+                    HashSet::from([receiver.session_uid(py)?, other.session_uid(py)?]);
+                let expected_active = other.session_uid(py)?;
+                let selected_before = bpy::context_manifest::selected_objects(py)?
+                    .iter()
+                    .map(|object| object.session_uid(py).map_err(BlError::from))
+                    .collect::<BlResult<HashSet<_>>>()?;
+                assert_eq!(
+                    selected_before, expected_selected,
+                    "test selection setup differs"
+                );
+                assert_eq!(
+                    bpy::context_manifest::active_object(py)?
+                        .ok_or_else(|| BlError::ValueError("no active object".to_owned()))?
+                        .session_uid(py)?,
+                    expected_active,
+                    "test active-object setup differs"
+                );
+
+                receiver.set_mode(access, Object_mode::Edit)?;
+                if exclude_other {
+                    previous_context.set_excluded(access, &view_layer, true)?;
+                    receiver.set_mode(access, Object_mode::Object)?;
+
+                    let selected_after = bpy::context_manifest::selected_objects(py)?
+                        .iter()
+                        .map(|object| object.session_uid(py).map_err(BlError::from))
+                        .collect::<BlResult<HashSet<_>>>()?;
+                    assert_eq!(
+                        selected_after,
+                        HashSet::from([receiver.session_uid(py)?]),
+                        "mode exit after exclusion must not restore an object outside the view layer"
+                    );
+                } else {
+                    // A normal mode round trip establishes that the saved snapshot is valid and
+                    // would restore the other object absent the exclusion mutation.
+                    receiver.set_mode(access, Object_mode::Object)?;
+                    let selected_after = bpy::context_manifest::selected_objects(py)?
+                        .iter()
+                        .map(|object| object.session_uid(py).map_err(BlError::from))
+                        .collect::<BlResult<HashSet<_>>>()?;
+                    assert_eq!(selected_after, expected_selected);
+                    assert_eq!(
+                        bpy::context_manifest::active_object(py)?
+                            .ok_or_else(|| BlError::ValueError("no active object".to_owned()))?
+                            .session_uid(py)?,
+                        expected_active
+                    );
+                }
+
+                Ok(())
+            };
+
+            run_case(false)?;
+            run_case(true)
         })
     }
 

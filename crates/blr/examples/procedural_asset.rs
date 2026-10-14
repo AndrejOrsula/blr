@@ -2,11 +2,11 @@
 
 use blr::{
     Material, Mesh, Scene,
-    export::GltfExporter,
+    gltf::GlbPreset,
     prelude::*,
     pyo3::{
         prelude::*,
-        types::{PyBytes, PyDict},
+        types::{PyBytes, PyDict, PyList},
     },
     raw::blr_sys::bpy::types::{ShaderNodeTexImage, ShaderNodeTexImageMethods},
 };
@@ -429,6 +429,98 @@ pub(crate) fn manifest_record<'py>(
     Ok(record)
 }
 
+fn add_glb_conversion_record(
+    py: Python<'_>,
+    record: &Bound<'_, PyDict>,
+    output: &Path,
+    glb_report: &blr::gltf::GlbExportReport,
+) -> BlResult<()> {
+    let conversion = PyDict::new(py);
+    conversion.set_item("scene_unit_scale", glb_report.scene_unit_scale)?;
+    conversion.set_item("coordinate_policy", &glb_report.coordinate_policy)?;
+    conversion.set_item("effective_options", glb_report.effective_options.clone())?;
+    let candidates = PyList::empty(py);
+    for object in &glb_report.selected_candidates {
+        let observed = PyDict::new(py);
+        observed.set_item("name", &object.name)?;
+        observed.set_item("type", &object.object_type)?;
+        observed.set_item("data_name", &object.data_name)?;
+        observed.set_item("matrix_world", &object.matrix_world)?;
+        candidates.append(observed)?;
+    }
+    conversion.set_item("selected_candidates", candidates)?;
+    let file = glb_report
+        .output_file
+        .as_ref()
+        .ok_or_else(|| invalid("observed GLB report has no validated output file"))?;
+    conversion.set_item(
+        "output_path",
+        manifest_relative_output_path(output, &file.path)?,
+    )?;
+    conversion.set_item("output_bytes", file.byte_length)?;
+    conversion.set_item("glb_version", file.version)?;
+    record.set_item("glb_conversion", conversion)?;
+    Ok(())
+}
+
+fn manifest_relative_output_path(output: &Path, actual_path: &Path) -> BlResult<String> {
+    let relative_path = actual_path
+        .strip_prefix(output)
+        .map_err(|_| invalid("observed GLB output path is outside the recipe output directory"))?;
+    let relative_path = relative_path
+        .to_str()
+        .ok_or_else(|| invalid("observed GLB output path is not valid UTF-8"))?;
+    if Path::new(relative_path).is_absolute() {
+        return Err(invalid(
+            "manifest GLB output path must be relative to the recipe directory",
+        ));
+    }
+    Ok(relative_path.to_owned())
+}
+
+fn manifest_record_with_glb<'py>(
+    access: SessionAccess<'_, 'py>,
+    options: &Options,
+    output: &Path,
+    scene: &Scene,
+    glb_report: &blr::gltf::GlbExportReport,
+) -> BlResult<Bound<'py, PyDict>> {
+    let py = access.raw_python();
+    let record = manifest_record(access, options, output, scene)?;
+    add_glb_conversion_record(py, &record, output, glb_report)?;
+    Ok(record)
+}
+
+fn observed_glb_error(error: blr::gltf::GlbConversionError<blr::gltf::GlbExportReport>) -> BlError {
+    let mut message = format!("GLB export failed: {}", error.source);
+    if let Some(report) = error.report {
+        message.push_str(&format!(
+            "\nPartial report: output_path={}, output_path_exists={:?}, selected_candidates={}, final_selection_observed={}",
+            report.path.display(),
+            report.output_path_exists,
+            report.selected_candidates.len(),
+            report.final_selection.is_some(),
+        ));
+        match report.output_file {
+            Some(file) => message.push_str(&format!(
+                ", validated_output={} ({} bytes, GLB version {})",
+                file.path.display(),
+                file.byte_length,
+                file.version,
+            )),
+            None => message.push_str(", validated_output=none"),
+        }
+    }
+    for (index, observation_error) in error.observation_errors.iter().enumerate() {
+        message.push_str(&format!(
+            "\nObservation error {}: {}",
+            index + 1,
+            observation_error,
+        ));
+    }
+    BlError::ValueError(message)
+}
+
 pub(crate) fn file_record<'py>(
     py: Python<'py>,
     output: &Path,
@@ -485,11 +577,12 @@ pub(crate) fn run_with_checkpoint(
     let session = BlenderSession::initialize()?;
     let project = BlendProject::empty(&session)?;
     let (scene, texture) = session.with_python(|access| author_scene(access, options, &output))?;
-    let exporter = GltfExporter {
-        use_selection: true,
-        ..GltfExporter::default()
-    };
-    project.export(exporter, output.join("asset.glb"))?;
+    let glb_report = project
+        .export_glb_observed(
+            GlbPreset::StaticMeshInterchange.exporter(),
+            output.join("asset.glb"),
+        )
+        .map_err(observed_glb_error)?;
     before_render(&output)?;
     session.with_python(|access| scene.render_to_file(access, &output.join("preview.png")))?;
     session.with_python(|access| {
@@ -499,7 +592,10 @@ pub(crate) fn run_with_checkpoint(
     })?;
     project.save(output.join("asset.blend"))?;
     session.with_python(|access| {
-        write_manifest(&output, &manifest_record(access, options, &output, &scene)?)
+        write_manifest(
+            &output,
+            &manifest_record_with_glb(access, options, &output, &scene, &glb_report)?,
+        )
     })
 }
 
@@ -526,5 +622,53 @@ fn main() -> ExitCode {
             eprintln!("{error}\n{HELP}");
             ExitCode::from(2)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn observed_glb_path_is_recorded_as_a_portable_recipe_relative_path() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let actual = directory.path().join("asset.glb");
+        let manifest_path = manifest_relative_output_path(directory.path(), &actual)
+            .expect("GLB output is inside the recipe directory");
+        assert_eq!(manifest_path, "asset.glb");
+        assert!(!Path::new(&manifest_path).is_absolute());
+
+        assert!(
+            manifest_relative_output_path(directory.path(), Path::new("/tmp/asset.glb")).is_err()
+        );
+    }
+
+    #[test]
+    fn observed_glb_cli_error_keeps_primary_and_partial_observations() {
+        let error = blr::gltf::GlbConversionError {
+            source: BlError::ValueError("export operator failed".to_owned()),
+            report: Some(Box::new(blr::gltf::GlbExportReport {
+                effective_options: Vec::new(),
+                path: PathBuf::from("/tmp/asset.glb"),
+                scene_unit_scale: 1.0,
+                coordinate_policy: "fixture policy".to_owned(),
+                selected_candidates: Vec::new(),
+                final_selection: None,
+                output_file: None,
+                output_path_exists: Some(true),
+            })),
+            observation_errors: vec![BlError::ValueError(
+                "selection observation failed".to_owned(),
+            )],
+        };
+
+        let diagnostic = observed_glb_error(error).to_string();
+        assert!(diagnostic.contains("GLB export failed: Value error: export operator failed"));
+        assert!(diagnostic.contains("output_path=/tmp/asset.glb"));
+        assert!(diagnostic.contains("output_path_exists=Some(true)"));
+        assert!(diagnostic.contains("validated_output=none"));
+        assert!(
+            diagnostic.contains("Observation error 1: Value error: selection observation failed")
+        );
     }
 }

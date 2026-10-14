@@ -1,0 +1,534 @@
+#!/usr/bin/env python3
+"""Compile, run and strictly inspect each std-only Rust scene example."""
+
+import argparse
+import hashlib
+import json
+import math
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+PREFIX = "BLR_SCENE_COMMANDS "
+LIMITS = {"text": 256 * 1024, "objects": 64, "vertices": 100_000, "triangles": 200_000}
+RUSTC = shlex.split(os.environ.get("RUSTC", "rustc"))
+
+
+def strict_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise AssertionError(f"duplicate JSON key: {key}")
+        result[key] = value
+    return result
+
+
+def reject_constant(value):
+    raise AssertionError(f"non-JSON numeric constant: {value}")
+
+
+def parse_record(output, label):
+    records = [
+        line[len(PREFIX) :] for line in output.splitlines() if line.startswith(PREFIX)
+    ]
+    assert (
+        len(records) == 1
+    ), f"{label}: expected one command record; got {len(records)}"
+    encoded = records[0]
+    assert (
+        len(encoded.encode("utf-8")) <= LIMITS["text"]
+    ), f"{label}: command text limit"
+    command = json.loads(
+        encoded, object_pairs_hook=strict_object, parse_constant=reject_constant
+    )
+    assert set(command) == {"schema", "objects"}, f"{label}: command keys"
+    assert command["schema"] == "blr-scene-commands-v1", f"{label}: schema"
+    objects = command["objects"]
+    assert (
+        isinstance(objects, list) and len(objects) <= LIMITS["objects"]
+    ), f"{label}: object count"
+    names = set()
+    vertices = triangles = 0
+    allowed = {
+        "cube": {"size"},
+        "plane": {"size"},
+        "uv_sphere": {"radius", "segments", "ring_count"},
+        "cylinder": {"radius", "depth", "segments"},
+        "cone": {"radius1", "radius2", "depth", "segments"},
+        "torus": {"major_radius", "minor_radius", "major_segments", "minor_segments"},
+    }
+    for obj in objects:
+        required = {"kind", "name", "location", "rotation", "scale", "color"}
+        assert required <= set(obj), f"{label}: required object fields"
+        assert set(obj) - {
+            "kind",
+            "name",
+            "location",
+            "rotation",
+            "scale",
+            "color",
+        } <= allowed.get(obj.get("kind"), set()), f"{label}: unexpected object fields"
+        assert obj["kind"] in allowed, f"{label}: unknown kind"
+        assert (
+            obj["name"] and len(obj["name"].encode()) <= 128 and "\0" not in obj["name"]
+        ), f"{label}: name bound"
+        assert obj["name"] not in names, f"{label}: duplicate name"
+        names.add(obj["name"])
+        assert len(obj["location"]) == len(obj["rotation"]) == len(obj["scale"]) == 3
+        assert len(obj["color"]) == 4
+        numbers = obj["location"] + obj["rotation"] + obj["scale"] + obj["color"]
+        assert all(
+            isinstance(value, (int, float))
+            and value == value
+            and abs(value) != float("inf")
+            for value in numbers
+        )
+        assert all(
+            abs(value) <= 1000
+            for value in obj["location"] + obj["rotation"] + obj["scale"]
+        )
+        assert all(value != 0 for value in obj["scale"])
+        assert all(0 <= value <= 1 for value in obj["color"])
+        for field in allowed[obj["kind"]] - {
+            "segments",
+            "ring_count",
+            "major_segments",
+            "minor_segments",
+            "radius2",
+        }:
+            if field in obj:
+                assert 0 < obj[field] <= 1000, f"{label}: {field} bound"
+        if "radius2" in obj:
+            assert 0 <= obj["radius2"] <= 1000, f"{label}: radius2 bound"
+        kind = obj["kind"]
+        if kind == "cube":
+            primitive_radius = obj.get("size", 1.0) * math.sqrt(3) / 2
+            vertices += 8
+            triangles += 12
+        elif kind == "plane":
+            primitive_radius = obj.get("size", 2.0) / math.sqrt(2)
+            vertices += 4
+            triangles += 2
+        elif kind == "uv_sphere":
+            s, r = obj.get("segments", 16), obj.get("ring_count", 8)
+            assert 3 <= s <= 64 and 3 <= r <= 64
+            primitive_radius = obj.get("radius", 1.0)
+            vertices += s * r + 2
+            triangles += 2 * s * r
+        elif kind in ("cylinder", "cone"):
+            s = obj.get("segments", 32)
+            assert 3 <= s <= 128
+            if kind == "cylinder":
+                primitive_radius = math.hypot(
+                    obj.get("radius", 1.0), obj.get("depth", 2.0) / 2
+                )
+                vertices += 2 * s
+                triangles += 4 * s - 4
+            elif obj.get("radius2", 0) > 0:
+                primitive_radius = math.hypot(
+                    max(obj.get("radius1", 1.0), obj["radius2"]),
+                    obj.get("depth", 2.0) / 2,
+                )
+                vertices += 2 * s
+                triangles += 4 * s - 4
+            else:
+                primitive_radius = math.hypot(
+                    obj.get("radius1", 1.0), obj.get("depth", 2.0) / 2
+                )
+                vertices += s + 1
+                triangles += 2 * s - 2
+        elif kind == "torus":
+            major, minor = obj.get("major_segments", 32), obj.get("minor_segments", 12)
+            assert 3 <= major <= 64 and 3 <= minor <= 64
+            assert obj.get("minor_radius", 0.25) < obj.get("major_radius", 1.0)
+            primitive_radius = obj.get("major_radius", 1.0) + obj.get(
+                "minor_radius", 0.25
+            )
+            vertices += major * minor
+            triangles += 2 * major * minor
+        world_bound = max(
+            abs(value) for value in obj["location"]
+        ) + primitive_radius * max(abs(value) for value in obj["scale"])
+        assert world_bound <= 1_000_000, f"{label}: transformed world bound"
+        if kind == "cube":
+            minimum_feature = obj.get("size", 1.0)
+        elif kind == "plane":
+            minimum_feature = obj.get("size", 2.0)
+        elif kind == "uv_sphere":
+            minimum_feature = obj.get("radius", 1.0)
+        elif kind == "cylinder":
+            minimum_feature = min(obj.get("radius", 1.0), obj.get("depth", 2.0))
+        elif kind == "cone":
+            minimum_feature = min(obj.get("radius1", 1.0), obj.get("depth", 2.0))
+        else:
+            minimum_feature = obj.get("minor_radius", 0.25)
+        effective_feature = minimum_feature * min(abs(value) for value in obj["scale"])
+        assert effective_feature >= 1.0e-4, f"{label}: minimum feature bound"
+    assert vertices <= LIMITS["vertices"], f"{label}: vertex bound"
+    assert triangles <= LIMITS["triangles"], f"{label}: triangle bound"
+    return command
+
+
+def run_rustc(source: Path, work: Path, name: str):
+    shutil.copy2(ROOT / "blr_demo.rs", work / "blr_demo.rs")
+    main = work / "main.rs"
+    if source.resolve() != main.resolve():
+        shutil.copy2(source, main)
+    library = work / "libblr.rlib"
+    helper_result = subprocess.run(
+        [
+            *RUSTC,
+            "--edition=2021",
+            "--crate-name",
+            "blr",
+            "--crate-type=rlib",
+            str(work / "blr_demo.rs"),
+            "-o",
+            str(library),
+        ],
+        cwd=work,
+        text=True,
+        encoding="utf-8",
+        capture_output=True,
+        check=False,
+    )
+    assert (
+        helper_result.returncode == 0
+    ), f"{name} helper compile failed:\n{helper_result.stderr}"
+    assert (
+        "warning:" not in helper_result.stderr
+    ), f"{name} helper emitted warnings:\n{helper_result.stderr}"
+    binary = work / name
+    compile_result = subprocess.run(
+        [
+            *RUSTC,
+            "--edition=2021",
+            "--crate-name",
+            name,
+            str(main),
+            "--extern",
+            f"blr={library}",
+            "-o",
+            str(binary),
+        ],
+        cwd=work,
+        text=True,
+        encoding="utf-8",
+        capture_output=True,
+        check=False,
+    )
+    assert (
+        compile_result.returncode == 0
+    ), f"{name} compile failed:\n{compile_result.stderr}"
+    run_result = subprocess.run(
+        [str(binary)],
+        cwd=work,
+        text=True,
+        encoding="utf-8",
+        capture_output=True,
+        check=False,
+    )
+    assert run_result.returncode == 0, f"{name} run failed:\n{run_result.stderr}"
+    return run_result
+
+
+def check_source_diagnostic(work: Path):
+    shutil.copy2(ROOT / "blr_demo.rs", work / "blr_demo.rs")
+    library = work / "libblr.rlib"
+    helper = subprocess.run(
+        [
+            *RUSTC,
+            "--edition=2021",
+            "--crate-name",
+            "blr",
+            "--crate-type=rlib",
+            str(work / "blr_demo.rs"),
+            "-o",
+            str(library),
+        ],
+        cwd=work,
+        text=True,
+        encoding="utf-8",
+        capture_output=True,
+        check=False,
+    )
+    assert helper.returncode == 0, f"diagnostic helper compile failed:\n{helper.stderr}"
+    source = work / "invalid.rs"
+    source.write_text('fn main() {\n    let value: u32 = "bad";\n}\n', encoding="utf-8")
+    result = subprocess.run(
+        [
+            *RUSTC,
+            "--edition=2021",
+            str(source),
+            "--extern",
+            f"blr={library}",
+            "-o",
+            str(work / "invalid"),
+        ],
+        cwd=work,
+        text=True,
+        encoding="utf-8",
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode != 0, "invalid source unexpectedly compiled"
+    assert (
+        "invalid.rs:2:" in result.stderr
+    ), f"user diagnostic line changed:\n{result.stderr}"
+    assert (
+        "blr_demo.rs" not in result.stderr
+    ), f"invalid source diagnostic points into helper:\n{result.stderr}"
+    print("PASS invalid Rust source: user line preserved through external helper")
+
+
+def normalized_object(obj):
+    defaults = {
+        "location": [0, 0, 0],
+        "rotation": [0, 0, 0],
+        "scale": [1, 1, 1],
+        "color": [1, 1, 1, 1],
+        "cube": {"size": 1},
+        "plane": {"size": 2},
+        "uv_sphere": {"radius": 1, "segments": 16, "ring_count": 8},
+        "cylinder": {"radius": 1, "depth": 2, "segments": 32},
+        "cone": {"radius1": 1, "radius2": 0, "depth": 2, "segments": 32},
+        "torus": {
+            "major_radius": 1,
+            "minor_radius": 0.25,
+            "major_segments": 32,
+            "minor_segments": 12,
+        },
+    }
+    result = dict(obj)
+    for key in ("location", "rotation", "scale", "color"):
+        result.setdefault(key, defaults[key])
+    for key, value in defaults.get(obj.get("kind"), {}).items():
+        result.setdefault(key, value)
+    return result
+
+
+def normalized_json(value):
+    """Canonical representation for committed command parity fixtures."""
+    return (
+        json.dumps(
+            value,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+            allow_nan=False,
+        )
+        + "\n"
+    )
+
+
+def check_command_fixture(case_id, command, write_directory=None):
+    fixture_path = ROOT.parent / "bridge" / "examples" / "commands" / f"{case_id}.json"
+    generated = normalized_json(command)
+    if write_directory is not None:
+        write_directory.mkdir(parents=True, exist_ok=True)
+        (write_directory / f"{case_id}.json").write_text(generated, encoding="utf-8")
+        return
+
+    assert (
+        fixture_path.is_file()
+    ), f"{case_id}: missing Rust/Python command parity fixture {fixture_path}"
+    fixture = json.loads(
+        fixture_path.read_text(encoding="utf-8"),
+        object_pairs_hook=strict_object,
+        parse_constant=reject_constant,
+    )
+    assert normalized_json(fixture) == generated, (
+        f"{case_id}: Rust command differs from committed Rust/Python parity fixture; "
+        f"regenerate from current Rust with `python3 web/guest/tests/check_examples.py "
+        f"--write-command-fixtures <directory>` and review the result"
+    )
+
+
+def run_fixture_checks(temp_root: Path):
+    fixture_path = ROOT.parent / "protocol" / "fixtures.json"
+    fixtures = json.loads(fixture_path.read_text(encoding="utf-8"))
+    assert fixtures["schema"] == "blr-scene-protocol-fixtures-v1"
+    cases = fixtures["cases"]
+    assert isinstance(cases, list)
+    case_ids = [item["id"] for item in cases]
+    assert all(re.fullmatch(r"[a-z0-9][a-z0-9-]*", case_id) for case_id in case_ids)
+    assert len(set(case_ids)) == len(case_ids), "duplicate protocol fixture id"
+    body = ["mod blr_demo;", "use blr_demo::{Object, Scene};", "fn main() {"]
+    helper_cases = []
+    for item in cases:
+        case_id = item["id"]
+        helper = item.get("helper")
+        assert isinstance(helper, dict), f"{case_id}: missing helper metadata"
+        assert isinstance(
+            helper.get("constructible"), bool
+        ), f"{case_id}: helper.constructible must be boolean"
+        if not helper["constructible"]:
+            continue
+        helper_cases.append(item)
+        assert isinstance(helper.get("expression"), str) and helper[
+            "expression"
+        ].startswith("Object::")
+        assert isinstance(
+            item.get("bridgeAccept"), bool
+        ), f"{case_id}: bridgeAccept must be boolean"
+        assert isinstance(
+            helper.get("addAccept"), bool
+        ), f"{case_id}: helper.addAccept must be boolean"
+        assert (
+            helper["addAccept"] == item["bridgeAccept"]
+        ), f"{case_id}: helper and bridge acceptance metadata differ"
+        expected_accept = str(helper["addAccept"]).lower()
+        body.extend(
+            [
+                "    {",
+                "        let mut scene = Scene::new();",
+                f"        let accepted = scene.add({helper['expression']}).is_ok();",
+                f'        assert_eq!(accepted, {expected_accept}, "{case_id}: helper acceptance");',
+                f'        println!("BLR_HELPER_FIXTURE::{case_id}::accepted={{}}", accepted);',
+                "        if accepted {",
+                f'            println!("BLR_HELPER_FIXTURE::{case_id}::json={{}}", scene.to_json().expect("fixture scene encodes"));',
+                "        }",
+                "    }",
+            ]
+        )
+    body.append("}")
+    work = temp_root / "protocol-fixtures"
+    work.mkdir()
+    source = work / "main.rs"
+    source.write_text("\n".join(body) + "\n", encoding="utf-8")
+    result = run_rustc(source, work, "protocol_fixtures")
+    records = {}
+    for line in result.stdout.splitlines():
+        if line.startswith("BLR_HELPER_FIXTURE::"):
+            prefix, value = line.split("=", 1)
+            records[prefix] = value
+    for item in helper_cases:
+        case_id = item["id"]
+        accepted_key = f"BLR_HELPER_FIXTURE::{case_id}::accepted"
+        assert (
+            records.get(accepted_key) == str(item["helper"]["addAccept"]).lower()
+        ), f"{case_id}: helper acceptance output"
+        if item["helper"]["addAccept"]:
+            json_key = f"BLR_HELPER_FIXTURE::{case_id}::json"
+            assert json_key in records, f"{case_id}: missing helper serialization"
+            fixture_command = json.loads(
+                item["commandText"],
+                object_pairs_hook=strict_object,
+                parse_constant=reject_constant,
+            )
+            helper_command = json.loads(
+                records[json_key],
+                object_pairs_hook=strict_object,
+                parse_constant=reject_constant,
+            )
+            assert set(fixture_command) == {"schema", "objects"}
+            assert fixture_command["schema"] == "blr-scene-commands-v1"
+            assert set(helper_command) == {"schema", "objects"}
+            assert helper_command["schema"] == "blr-scene-commands-v1"
+            assert (
+                len(fixture_command["objects"]) == 1
+            ), f"{case_id}: helper fixture must describe one object"
+            assert (
+                len(helper_command["objects"]) == 1
+            ), f"{case_id}: expected one serialized object"
+            assert normalized_object(helper_command["objects"][0]) == normalized_object(
+                fixture_command["objects"][0]
+            ), f"{case_id}: helper serialization differs from protocol fixture"
+    assert len(records) == sum(
+        1 + int(item["helper"]["addAccept"]) for item in helper_cases
+    ), "unexpected helper fixture output"
+    print(f"PASS protocol fixtures: {len(helper_cases)} helper cases crosschecked")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--write-command-fixtures",
+        type=Path,
+        metavar="DIR",
+        help="write canonical command JSON generated by the current Rust examples into DIR",
+    )
+    args = parser.parse_args()
+    if not RUSTC:
+        raise AssertionError("RUSTC must name a Rust compiler")
+    compiler = subprocess.run(
+        [*RUSTC, "--version"],
+        text=True,
+        encoding="utf-8",
+        capture_output=True,
+        check=False,
+    )
+    assert compiler.returncode == 0, f"cannot run RUSTC={RUSTC!r}:\n{compiler.stderr}"
+    print(f"Using {compiler.stdout.strip()}")
+    manifest = json.loads((ROOT / "examples.json").read_text(encoding="utf-8"))
+    assert manifest["schema"] == "blr-rust-demo-examples-v1"
+    assert manifest["compilerTarget"] == "wasm32-wasip1"
+    assert manifest["languages"] == ["rust", "python"]
+    assert manifest["helperModule"] == "blr_demo.rs"
+    assert (
+        manifest["helperSha256"]
+        == hashlib.sha256((ROOT / "blr_demo.rs").read_bytes()).hexdigest()
+    )
+    assert len(manifest["examples"]) == 4
+    assert len({item["id"] for item in manifest["examples"]}) == len(
+        manifest["examples"]
+    )
+    example_names = {path.stem for path in (ROOT / "examples").glob("*.rs")}
+    assert example_names == {item["id"] for item in manifest["examples"]}
+
+    with tempfile.TemporaryDirectory(prefix="blr-rust-demo-check-") as temp:
+        temp_root = Path(temp)
+        for item in manifest["examples"]:
+            source_path = ROOT / "examples" / f"{item['id']}.rs"
+            assert item["source"] == source_path.read_text(
+                encoding="utf-8"
+            ), f"{item['id']}: stale manifest source"
+            python_path = ROOT / "examples" / f"{item['id']}.py"
+            assert item["pythonSource"] == python_path.read_text(
+                encoding="utf-8"
+            ), f"{item['id']}: stale Python manifest source"
+            assert (
+                "mod blr_demo;" not in item["source"]
+            ), f"{item['id']}: unexpected helper module declaration"
+            assert (
+                "blr::Object::" in item["source"] and "blr::Scene::" in item["source"]
+            ), f"{item['id']}: browser helper namespace is not explicit"
+            work = temp_root / item["id"]
+            work.mkdir()
+            result = run_rustc(source_path, work, item["id"])
+            command = parse_record(result.stdout, item["id"])
+            check_command_fixture(item["id"], command, args.write_command_fixtures)
+            fixture_status = (
+                "command fixture generated"
+                if args.write_command_fixtures is not None
+                else "command fixture matched"
+            )
+            print(
+                f"PASS {item['id']}: {len(command['objects'])} objects, {len(result.stdout)} output bytes, {fixture_status}"
+            )
+
+        diagnostic_dir = temp_root / "diagnostic"
+        diagnostic_dir.mkdir()
+        check_source_diagnostic(diagnostic_dir)
+
+        validation_dir = temp_root / "validation"
+        validation_dir.mkdir()
+        validation = run_rustc(
+            ROOT / "tests" / "validation.rs", validation_dir, "validation"
+        )
+        command = parse_record(validation.stdout, "validation")
+        escaped = command["objects"][0]["name"]
+        assert escaped == 'quoted "name" \\ path\nline\t\x01'
+        print(
+            "PASS validation: escaping, invalid values, duplicate names, object and geometry bounds"
+        )
+        run_fixture_checks(temp_root)
+
+
+if __name__ == "__main__":
+    main()

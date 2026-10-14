@@ -1,7 +1,11 @@
 //! Host and Blender runtime coverage for `bpy.utils` helpers.
 //!
 //! `#[ignore]`d because they need a live embedded `bpy`; run with
-//! `cargo test -p blr -- --ignored` inside the bpy container.
+//! `bash scripts/run_live_tests.sh --only bpy_utils` in the bpy container.
+
+#[cfg(test)]
+#[path = "test_support/native_child.rs"]
+mod native_child;
 
 #[cfg(test)]
 mod tests {
@@ -162,7 +166,7 @@ def unregister():
             )?;
 
             // Configure child-only environment before the test harness and native threads start.
-            let status = std::process::Command::new(std::env::current_exe()?)
+            let child = std::process::Command::new(std::env::current_exe()?)
                 .args([
                     "--exact",
                     "tests::bpy_utils_load_scripts_loads_fixture_and_reloads_in_order",
@@ -172,8 +176,13 @@ def unregister():
                 .env(CHILD, "1")
                 .env("BLENDER_SYSTEM_SCRIPTS", directory.path())
                 .env("BLR_BPY_UTILS_LOAD_SCRIPTS_EVENTS", &events)
-                .status()?;
-            assert!(status.success(), "load-scripts child failed: {status}");
+                .output()?;
+            super::native_child::assert_passed(
+                &child,
+                "tests::bpy_utils_load_scripts_loads_fixture_and_reloads_in_order",
+                "load-scripts child",
+            )
+            .unwrap_or_else(|error| panic!("{error}"));
             return Ok(());
         }
         let directory = std::path::PathBuf::from(

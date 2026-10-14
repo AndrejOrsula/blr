@@ -6,6 +6,9 @@ use pyo3::{intern, prelude::*, types::PyDict};
 use std::ffi::CString;
 use std::sync::{Mutex, MutexGuard};
 
+#[path = "test_support/native_child.rs"]
+mod native_child;
+
 fn python_test_lock() -> MutexGuard<'static, ()> {
     static LOCK: Mutex<()> = Mutex::new(());
     match LOCK.lock() {
@@ -113,7 +116,7 @@ fn live_binary_path_assignment_and_autodetection_round_trip() -> BlResult<()> {
         let new_path = std::env::join_paths(search_path)
             .map_err(|error| BlError::ValueError(format!("unable to construct PATH: {error}")))?;
         // The child starts with PATH configured before either Python or Blender starts threads.
-        let status = std::process::Command::new(std::env::current_exe()?)
+        let child = std::process::Command::new(std::env::current_exe()?)
             .args([
                 "--exact",
                 "live_binary_path_assignment_and_autodetection_round_trip",
@@ -122,8 +125,13 @@ fn live_binary_path_assignment_and_autodetection_round_trip() -> BlResult<()> {
             ])
             .env(CHILD, &fake_binary)
             .env("PATH", new_path)
-            .status()?;
-        assert!(status.success(), "binary-path child failed: {status}");
+            .output()?;
+        native_child::assert_passed(
+            &child,
+            "live_binary_path_assignment_and_autodetection_round_trip",
+            "binary-path child",
+        )
+        .unwrap_or_else(|error| panic!("{error}"));
         return Ok(());
     }
     let fake_binary = std::path::PathBuf::from(std::env::var_os(CHILD).expect("child binary path"));

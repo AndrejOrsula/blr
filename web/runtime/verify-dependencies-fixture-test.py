@@ -1,0 +1,151 @@
+#!/usr/bin/env python3
+"""Exercise verifier rejection paths with deliberately fake temporary inputs."""
+
+import hashlib
+import importlib.util
+import json
+import tempfile
+from pathlib import Path
+
+MODULE_PATH = Path(__file__).with_name("verify-dependencies.py")
+SPEC = importlib.util.spec_from_file_location("runtime_verifier", MODULE_PATH)
+assert SPEC and SPEC.loader
+verifier = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(verifier)
+
+
+def rejected(action, expected: str) -> None:
+    try:
+        action()
+    except SystemExit as exc:
+        assert expected in str(exc), (expected, exc)
+    else:
+        raise AssertionError(f"expected rejection containing {expected!r}")
+
+
+with tempfile.TemporaryDirectory(prefix="blr-runtime-verifier-fixture-") as temporary:
+    base = Path(temporary)
+    assets = base / "bundle" / "root"
+    assets.mkdir(parents=True)
+    payload = b"fixture only; not a Blender runtime"
+    (assets / "fixture.dat").write_bytes(payload)
+    digest = hashlib.sha256(payload).hexdigest()
+    manifest = {
+        "embed": "--embed-file root@/assets",
+        "files": [{"path": "fixture.dat", "bytes": len(payload), "sha256": digest}],
+    }
+    manifest_path = assets.parent / "MANIFEST.json"
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    lock = base / "runtime-assets.lock.tsv"
+    lock.write_text(
+        f"path\tbytes\tsha256\nfixture.dat\t{len(payload)}\t{digest}\n",
+        encoding="utf-8",
+    )
+    pins = {
+        "runtime_assets": {
+            "embed": "--embed-file root@/assets",
+            "manifest_sha256": hashlib.sha256(manifest_path.read_bytes()).hexdigest(),
+        }
+    }
+
+    _, count = verifier.verify_assets(assets, pins, lock)
+    assert count == 1
+
+    original_manifest = manifest_path.read_bytes()
+    manifest_path.write_text(
+        json.dumps({**manifest, "metadata": "changed"}), encoding="utf-8"
+    )
+    rejected(
+        lambda: verifier.verify_assets(assets, pins, lock), "manifest SHA-256 mismatch"
+    )
+    manifest_path.write_bytes(original_manifest)
+
+    (assets / "fixture.dat").write_bytes(b"tampered")
+    rejected(lambda: verifier.verify_assets(assets, pins, lock), "content mismatch")
+    (assets / "fixture.dat").write_bytes(payload)
+
+    (assets / "extra.dat").write_bytes(b"unexpected")
+    rejected(
+        lambda: verifier.verify_assets(assets, pins, lock), "unexpected runtime asset"
+    )
+    (assets / "extra.dat").unlink()
+
+    rejected(
+        lambda: verifier.require_tree_pin("wrong", "pinned", "fake toolchain"),
+        "fake toolchain",
+    )
+    wasm32 = "File: member-32.o\nFormat: WASM\nArch: wasm32\nAddressSize: 32bit\n"
+    verifier.verify_wasm32_member_headers(wasm32, "fake wasm archive")
+    mixed = (
+        wasm32 + "\nFile: member-64.o\nFormat: WASM\nArch: wasm64\nAddressSize: 64bit\n"
+    )
+    rejected(
+        lambda: verifier.verify_wasm32_member_headers(mixed, "fake mixed archive"),
+        "non-wasm32 member",
+    )
+    fake_archive = base / "fake.a"
+    fake_archive.write_bytes(b"not a wasm archive")
+    receipt = base / "receipt.json"
+    receipt.write_text(
+        json.dumps(
+            {
+                "schema": "fake-receipt-v1",
+                "archive": {"size": fake_archive.stat().st_size, "sha256": "0" * 64},
+            }
+        ),
+        encoding="utf-8",
+    )
+    rejected(
+        lambda: verifier.verify_receipt(receipt, "fake-receipt-v1", fake_archive, {}),
+        "does not match",
+    )
+
+    rejected(
+        lambda: verifier.canonical("relative/path", "fake input"), "must be absolute"
+    )
+    rejected(
+        lambda: verifier.canonical(str(MODULE_PATH), "checkout input", directory=False),
+        "outside the checkout",
+    )
+    rejected(
+        lambda: verifier.canonical(
+            str(assets / ".." / "root"), "aliased asset root", directory=True
+        ),
+        "must be passed as its canonical path",
+    )
+    cache = base / "private-cache"
+    cache.mkdir()
+    marker = cache / ".blr-runtime-cache-v1"
+    marker.write_bytes(b"")
+    verifier.verify_cache_marker(cache)
+    marker.unlink()
+    marker.symlink_to(manifest_path)
+    rejected(
+        lambda: verifier.verify_cache_marker(cache), "not marked as privately owned"
+    )
+    marker.unlink()
+    marker.write_bytes(b"")
+    assert (
+        verifier.receipt_output_path(str(cache / "verification.json"), cache)
+        == cache / "verification.json"
+    )
+    rejected(
+        lambda: verifier.receipt_output_path(str(base / "outside.json"), cache),
+        "inside the private cache root",
+    )
+    rejected(
+        lambda: verifier.receipt_output_path("relative-receipt.json", cache),
+        "must be absolute",
+    )
+    checkout_alias = base / "checkout-alias"
+    checkout_alias.symlink_to(verifier.REPO_ROOT, target_is_directory=True)
+    rejected(
+        lambda: verifier.canonical(
+            str(checkout_alias / "README.md"), "symlink checkout input", directory=False
+        ),
+        "outside the checkout",
+    )
+
+print(
+    "RUNTIME_VERIFIER_FAKE_FIXTURES_OK tampered_asset manifest extra_asset wrong_toolchain mixed_archive receipt path_caps"
+)

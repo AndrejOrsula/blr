@@ -4,7 +4,10 @@
 #[cfg(test)]
 mod tests {
     use blr::prelude::*;
-    use blr::{Object, nalgebra::UnitQuaternion};
+    use blr::{
+        Object,
+        nalgebra::{Quaternion, UnitQuaternion},
+    };
     use pyo3::prelude::*;
 
     #[test]
@@ -81,6 +84,78 @@ mod tests {
                 matches!(root.rotation(access), Err(BlError::ValueError(_))),
                 "a non-XYZ Euler pose bone must yield BlError::ValueError"
             );
+
+            // Invalid UnitQuaternion values can be built through `new_unchecked`. Reject them
+            // before switching modes or changing the stored Euler rotation.
+            bound
+                .setattr("rotation_euler", [0.17f64, -0.28, 0.39])
+                .expect("set preflight rotation");
+            let mode_before: String = bound
+                .getattr("rotation_mode")
+                .expect("mode before preflight")
+                .extract()
+                .expect("mode string before preflight");
+            let euler_before: [f64; 3] = bound
+                .getattr("rotation_euler")
+                .expect("euler before preflight")
+                .extract()
+                .expect("euler before preflight values");
+            for rotation in [
+                UnitQuaternion::new_unchecked(Quaternion::new(f64::NAN, 0.0, 0.0, 0.0)),
+                UnitQuaternion::new_unchecked(Quaternion::new(0.0, 0.0, 0.0, 0.0)),
+            ] {
+                assert!(matches!(
+                    root.set_rotation(access, rotation),
+                    Err(BlError::ValueError(_))
+                ));
+                let mode_after: String = bound
+                    .getattr("rotation_mode")
+                    .expect("mode after rejected set")
+                    .extract()
+                    .expect("mode string after rejected set");
+                let euler_after: [f64; 3] = bound
+                    .getattr("rotation_euler")
+                    .expect("euler after rejected set")
+                    .extract()
+                    .expect("euler after rejected set values");
+                assert_eq!(
+                    mode_after, mode_before,
+                    "invalid input changed rotation mode"
+                );
+                assert_eq!(euler_after, euler_before, "invalid input changed rotation");
+            }
+
+            // A zero-angle, zero-axis value is the valid identity representation.
+            bound
+                .setattr("rotation_mode", "AXIS_ANGLE")
+                .expect("set axis-angle mode");
+            bound
+                .setattr("rotation_axis_angle", [0.0f64; 4])
+                .expect("set axis-angle identity");
+            assert_eq!(
+                root.rotation(access).expect("axis-angle identity"),
+                UnitQuaternion::identity()
+            );
+
+            // A nonzero angle requires an axis, and invalid quaternion data must not silently
+            // become identity through the compatibility conversion helper.
+            bound
+                .setattr("rotation_axis_angle", [0.5f64, 0.0, 0.0, 0.0])
+                .expect("set degenerate axis-angle");
+            assert!(matches!(
+                root.rotation(access),
+                Err(BlError::ValueError(message)) if message.contains("nonzero")
+            ));
+            bound
+                .setattr("rotation_mode", "QUATERNION")
+                .expect("set quaternion mode");
+            bound
+                .setattr("rotation_quaternion", [0.0f64; 4])
+                .expect("set degenerate quaternion");
+            assert!(matches!(
+                root.rotation(access),
+                Err(BlError::ValueError(message)) if message.contains("all zero")
+            ));
         });
     }
 }

@@ -100,15 +100,10 @@ fn run(py: Python<'_>) -> PyResult<()> {
 
     // --- 4. TYPED ENUM mirrors (generated `Object_type` / `Object_mode`).
     //
-    // RUNTIME FINDING (invisible to compile checks): the generated *property
-    // accessors* `Object::type` / `Object::mode` model each RNA enum as a Python enum
-    // *class* (`bpy.types.Object_type`) whose instances carry a `.name`. Against a
-    // real `bpy`, RNA enum properties instead return BARE STRINGS ('MESH', 'OBJECT')
-    // and `bpy.types.Object_type` does not exist, so the generated `FromPyObject`
-    // raises `AttributeError`. We therefore exercise the generated enum *type* via its
-    // working `from_py_name` / `as_py_name` surface on the genuine string the property
-    // yields (read here through the typed newtype's own Python handle), then prove the
-    // accessor defect explicitly so the codegen model mismatch is on record.
+    // Blender RNA enum properties return strings such as 'MESH' and 'OBJECT', not
+    // instances of a `bpy.types.Object_type` class. Check the enum's wire conversions
+    // against those genuine strings, then exercise the generated property accessors
+    // below to guard the corrected string-first extraction behavior.
     let cube_any = cube.__pyo3_obj().bind(py);
     let type_str: String = cube_any.getattr("type")?.extract()?;
     let mode_str: String = cube_any.getattr("mode")?.extract()?;

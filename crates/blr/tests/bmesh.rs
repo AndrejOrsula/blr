@@ -4,7 +4,7 @@
 //! Like the other runtime-proof tests these are `#[ignore]`d because they need a live embedded
 //! `bpy`, which stays bound to one thread while libtest gives every `#[test]` a fresh one — so
 //! run ONE test per process inside the bpy container:
-//! `cargo test -p blr --features python --test bmesh -- --ignored <test_name>`.
+//! `bash scripts/run_live_tests.sh --only bmesh` in the bpy container.
 
 #[cfg(test)]
 mod tests {
@@ -44,6 +44,21 @@ mod tests {
             .try_iter()?
             .map(|polygon| Ok(polygon?.getattr(intern!(py, "vertices"))?.len()?))
             .collect()
+    }
+
+    fn mesh_coords(mesh: &Mesh, py: Python<'_>) -> BlResult<Vec<[f32; 3]>> {
+        mesh.bind(py)
+            .getattr(intern!(py, "vertices"))?
+            .try_iter()?
+            .map(|vertex| Ok(vertex?.getattr(intern!(py, "co"))?.extract()?))
+            .collect()
+    }
+
+    fn assert_numeric_preflight(result: BlResult<impl Sized>, operation: &str) {
+        assert!(
+            matches!(result, Err(BlError::ValueError(_))),
+            "{operation} must reject invalid numeric input before dispatch"
+        );
     }
 
     #[test]
@@ -196,6 +211,114 @@ mod tests {
             let n_polys = bound.getattr(intern!(py, "polygons"))?.len()?;
             assert!(n_verts > 4, "editing should add vertices, got {n_verts}");
             assert!(n_polys > 1, "editing should add polygons, got {n_polys}");
+            bm.close(access)?;
+            Ok(())
+        })
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
+    fn bmesh_numeric_preflight_preserves_geometry() -> BlResult<()> {
+        let session = BlenderSession::initialize()?;
+        session.with_python(|access| -> BlResult<()> {
+            let py = access.raw_python();
+            let mesh = new_mesh(py, "NumericPreflightQuad")?;
+            let mut bm = BMesh::new(access)?;
+            let v0 = bm.add_vert(access, [0.0, 0.0, 0.0])?;
+            let v1 = bm.add_vert(access, [1.0, 0.0, 0.0])?;
+            let v2 = bm.add_vert(access, [1.0, 1.0, 0.0])?;
+            let v3 = bm.add_vert(access, [0.0, 1.0, 0.0])?;
+            bm.add_face(access, &[v0, v1, v2, v3])?;
+
+            let verts = bm.all_verts(access)?;
+            let edges = bm.all_edges(access)?;
+            let faces = bm.all_faces(access)?;
+            bm.to_mesh(access, &mesh)?;
+            let before = mesh_coords(&mesh, py)?;
+            assert_eq!(before.len(), 4);
+
+            // Invalid floating-point values must be rejected before the operator can touch native
+            // BMesh elements or stale any geometry snapshots.
+            assert_numeric_preflight(
+                bm.translate(access, [f64::NAN, 0.0, 0.0], &verts),
+                "translate NaN",
+            );
+            assert_numeric_preflight(
+                bm.translate(access, [f64::from(f32::MAX) * 2.0, 0.0, 0.0], &verts),
+                "translate f32 overflow",
+            );
+            assert_numeric_preflight(
+                bm.bevel(access, &edges, f64::INFINITY, 1, Affect::Edges),
+                "bevel infinity",
+            );
+            assert_numeric_preflight(
+                bm.bevel(access, &edges, f64::from(f32::MAX) * 2.0, 1, Affect::Edges),
+                "bevel f32 overflow",
+            );
+            assert_numeric_preflight(
+                bm.inset_faces(access, &faces, f64::INFINITY, 0.0),
+                "inset thickness infinity",
+            );
+            assert_numeric_preflight(
+                bm.inset_faces(access, &faces, 0.0, f64::from(f32::MAX) * 2.0),
+                "inset depth f32 overflow",
+            );
+            assert_numeric_preflight(
+                bm.remove_doubles(access, &verts, f64::NAN),
+                "remove_doubles NaN",
+            );
+            assert_numeric_preflight(
+                bm.remove_doubles(access, &verts, f64::from(f32::MAX) * 2.0),
+                "remove_doubles f32 overflow",
+            );
+            assert_numeric_preflight(
+                bm.spin(
+                    access,
+                    &verts,
+                    [f64::NAN, 0.0, 0.0],
+                    [0.0, 0.0, 1.0],
+                    1.0,
+                    1,
+                    false,
+                ),
+                "spin center NaN",
+            );
+            assert_numeric_preflight(
+                bm.spin(
+                    access,
+                    &verts,
+                    [0.0, 0.0, 0.0],
+                    [0.0, f64::INFINITY, 1.0],
+                    1.0,
+                    1,
+                    false,
+                ),
+                "spin axis infinity",
+            );
+            assert_numeric_preflight(
+                bm.spin(
+                    access,
+                    &verts,
+                    [0.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0],
+                    f64::from(f32::MAX) * 2.0,
+                    1,
+                    false,
+                ),
+                "spin angle f32 overflow",
+            );
+
+            bm.to_mesh(access, &mesh)?;
+            assert_eq!(mesh_coords(&mesh, py)?, before);
+
+            // The snapshots captured before every rejected operator remain valid for a real call.
+            bm.translate(access, [-0.25, 0.0, 0.0], &verts)?;
+            bm.to_mesh(access, &mesh)?;
+            let after_valid_translate = mesh_coords(&mesh, py)?;
+            assert_eq!(after_valid_translate.len(), before.len());
+            for (before, after) in before.iter().zip(after_valid_translate) {
+                assert_eq!(after, [before[0] - 0.25, before[1], before[2]]);
+            }
             bm.close(access)?;
             Ok(())
         })
@@ -364,7 +487,7 @@ mod tests {
 
             bm.to_mesh(access, &mesh)?;
             assert_eq!(mesh_counts(&mesh, py)?, (4, 4, 0));
-            assert!(mesh_face_sizes(&mesh, py)?.is_empty());
+            assert_eq!(mesh_face_sizes(&mesh, py)?, [] as [usize; 0]);
             bm.close(access)?;
             Ok(())
         })

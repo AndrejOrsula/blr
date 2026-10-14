@@ -1,0 +1,63 @@
+{
+  "schema": "blr-gui-shader-dependencies-v1",
+  "qualification": "fresh maintained exact-pin source acquisition and dependency build passed; unified Node shaderc-to-Tint semantic probe passed; Blender GUI link/build qualification remains open",
+  "toolchain": {
+    "emsdk_source_commit": "1518bec61a0430aa5cfda576f5ce3191004c84d9",
+    "resolved_sdk_commit": "4857659ec65fbcf1f3e43c88499925475957b238",
+    "emcc_version": "6.0.1 (25e4e8d6550d392ba9e0c2936bce7cf41ee47cc0)",
+    "node_version": "v22.16.0",
+    "cmake_version": "3.22.1",
+    "generator": "Unix Makefiles"
+  },
+  "shaderc": {
+    "repository": "https://github.com/google/shaderc.git",
+    "revision": "caa54d9779d5605aca4e1a0c0c962a3d8f4aeb31",
+    "version": "v2024.4"
+  },
+  "glslang": {
+    "repository": "https://github.com/KhronosGroup/glslang.git",
+    "revision": "aa8e19e05f8b30d14b894fb2d94875bb6c8be3c6"
+  },
+  "dawn_tint": {
+    "repository": "https://dawn.googlesource.com/dawn",
+    "revision": "31e25af254ab572c77054edec4946d2244e184dd"
+  },
+  "abseil_cpp": {
+    "revision": "dd4432fb02583b7a5b2b4fbf2012f7053e286ce0"
+  },
+  "spirv_headers": {
+    "revision": "ad9184e76a66b1001c29db9b0a3e87f646c64de0"
+  },
+  "spirv_tools": {
+    "revision": "ff5c50339cc1e9f34f04cb440a3e5fe89db0161d"
+  },
+  "archives": {
+    "shaderc": 4,
+    "tint": 48,
+    "abseil": 9,
+    "abseil_paths": [
+      "base/libabsl_base.a",
+      "base/libabsl_log_severity.a",
+      "base/libabsl_raw_logging_internal.a",
+      "base/libabsl_spinlock_wait.a",
+      "base/libabsl_throw_delegate.a",
+      "numeric/libabsl_int128.a",
+      "strings/libabsl_strings.a",
+      "strings/libabsl_strings_internal.a",
+      "types/libabsl_source_location.a"
+    ],
+    "spirv": 2,
+    "total": 63,
+    "link_groups": 1,
+    "combined_shaderc": false
+  },
+  "wasm_probe": {
+    "compile_flags": ["-pthread", "-msimd128", "-fno-exceptions", "-fno-rtti", "-std=c++20"],
+    "main_stack_bytes": 16777216,
+    "pthread_stack_bytes": 4194304,
+    "initial_memory_bytes": 536870912,
+    "maximum_memory_bytes": 4294967296,
+    "memory_growth": true,
+    "pthread_pool_size": 2
+  }
+}

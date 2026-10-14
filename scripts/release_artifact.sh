@@ -14,9 +14,36 @@ readonly CMP_BIN='/usr/bin/cmp'
 WORK_DIR=''
 
 cleanup() {
-  if [[ -n "${WORK_DIR}" ]]; then
-    rm -rf -- "${WORK_DIR}"
+  local original_status=$? cleanup_status=0 status
+  trap - EXIT
+  if remove_work_dir; then
+    :
+  else
+    cleanup_status=$?
   fi
+  ((original_status == 0)) || exit "${original_status}"
+  ((cleanup_status == 0)) || exit "${cleanup_status}"
+}
+
+remove_work_dir() {
+  local cleanup_status=0 status
+  [[ -n "${WORK_DIR}" ]] || return 0
+  if rm -rf -- "${WORK_DIR}"; then
+    :
+  else
+    status=$?
+    echo "release artifact: ERROR: failed to remove work directory ${WORK_DIR} (status ${status})" >&2
+    cleanup_status=${status}
+  fi
+  if [[ -e "${WORK_DIR}" || -L "${WORK_DIR}" ]]; then
+    echo "release artifact: ERROR: work directory remains after cleanup: ${WORK_DIR}" >&2
+    ((cleanup_status != 0)) || cleanup_status=1
+  fi
+  if ((cleanup_status == 0)); then
+    WORK_DIR=''
+    return 0
+  fi
+  return "${cleanup_status}"
 }
 
 trap cleanup EXIT
@@ -225,7 +252,7 @@ create_artifact() {
   require_tag "${tag}"
   require_directory "${input}"
   require_empty_directory "${output}"
-  local work listing sys_path='' lib_path='' path name
+  local work listing sys_path='' lib_path='' path name exit_status
   work="$(mktemp -d -t blr-release-artifact-create.XXXXXX)"
   WORK_DIR="${work}"
   listing="${work}/entries.nul"
@@ -238,8 +265,12 @@ create_artifact() {
   expected_metadata "${source_sha}" "${tag}" "${output}/${sys_path##*/}" \
     "${output}/${lib_path##*/}" >"${output}/release-metadata.txt"
   expected_sums "${output}/${sys_path##*/}" "${output}/${lib_path##*/}" >"${output}/SHA256SUMS"
-  rm -rf -- "${WORK_DIR}"
-  WORK_DIR=''
+  if remove_work_dir; then
+    :
+  else
+    exit_status=$?
+    exit "${exit_status}"
+  fi
   verify_artifact "${output}" "${source_sha}" "${tag}"
 }
 

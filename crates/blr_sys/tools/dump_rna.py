@@ -8,6 +8,7 @@ headless-capable from a bpy module. Emits JSON + scale counts to drive blr_sys c
 
 Run with the python that bpy was BUILT against (the bundled lib/.../python).
 """
+import argparse
 import json
 import os
 import stat
@@ -15,7 +16,24 @@ import sys
 import tempfile
 import time
 
-out_path = sys.argv[1] if len(sys.argv) > 1 else "rna_dump.json"
+
+def parse_args(argv):
+    parser = argparse.ArgumentParser(
+        description="dump Blender RNA to a JSON schema",
+        add_help=False,
+        allow_abbrev=False,
+    )
+    parser.add_argument("output", nargs="?", default="rna_dump.json")
+    if argv in (["--help"], ["-h"]):
+        parser.print_help()
+        raise SystemExit(0)
+    if argv == ["--"]:
+        parser.error("'--' must be followed by an output path")
+    return parser.parse_args(argv)
+
+
+args = parse_args(sys.argv[1:])
+out_path = args.output
 t0 = time.time()
 
 try:

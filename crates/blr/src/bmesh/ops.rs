@@ -3,12 +3,31 @@
 //! These are `impl BMesh` methods kept separate from the core handle/`BmGeom` machinery in the
 //! parent module. As a child module, `ops` can call the parent's module-private helpers
 //! (`run_op_returning`, `run_op_inplace`) and touch `BmGeom`'s private accessors.
+//! Floating-point operator arguments are checked for finiteness and Blender `f32` representability
+//! before kwargs are built or geometry generations are invalidated; Blender remains responsible
+//! for each operator's own range and geometric semantics.
 use super::{BMesh, BmGeom};
-use crate::{result::Result, runtime::SessionAccess};
+use crate::{error::BlError, result::Result, runtime::SessionAccess};
 use pyo3::{
     intern,
     types::{PyDict, PyDictMethods},
 };
+
+fn validate_blender_float(value: f64, name: &str) -> Result<()> {
+    if !value.is_finite() || !(value as f32).is_finite() {
+        return Err(BlError::ValueError(format!(
+            "{name} must be finite and representable as a Blender float"
+        )));
+    }
+    Ok(())
+}
+
+fn validate_blender_vector(value: [f64; 3], name: &str) -> Result<()> {
+    for component in value {
+        validate_blender_float(component, name)?;
+    }
+    Ok(())
+}
 
 /// Which elements [`BMesh::bevel`] operates on (`bmesh.ops.bevel(affect=…)`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -149,6 +168,7 @@ impl BMesh {
         segments: i32,
         affect: Affect,
     ) -> Result<BmGeom> {
+        validate_blender_float(offset, "bevel offset")?;
         let py = self.checked_python(access)?;
         let elems = match affect {
             Affect::Edges => geom.edges_bound(py),
@@ -174,6 +194,8 @@ impl BMesh {
         thickness: f64,
         depth: f64,
     ) -> Result<BmGeom> {
+        validate_blender_float(thickness, "inset thickness")?;
+        validate_blender_float(depth, "inset depth")?;
         let py = self.checked_python(access)?;
         let kwargs = PyDict::new(py);
         kwargs.set_item(intern!(py, "faces"), geom.faces_bound(py))?;
@@ -190,6 +212,7 @@ impl BMesh {
         vec: [f64; 3],
         geom: &BmGeom,
     ) -> Result<()> {
+        validate_blender_vector(vec, "translate vector")?;
         let py = self.checked_python(access)?;
         let kwargs = PyDict::new(py);
         kwargs.set_item(intern!(py, "vec"), vec)?;
@@ -306,6 +329,7 @@ impl BMesh {
         geom: &BmGeom,
         dist: f64,
     ) -> Result<()> {
+        validate_blender_float(dist, "remove-doubles distance")?;
         let py = self.checked_python(access)?;
         let kwargs = PyDict::new(py);
         kwargs.set_item(intern!(py, "verts"), geom.verts_bound(py))?;
@@ -353,6 +377,9 @@ impl BMesh {
         steps: i32,
         use_duplicate: bool,
     ) -> Result<BmGeom> {
+        validate_blender_vector(center, "spin center")?;
+        validate_blender_vector(axis, "spin axis")?;
+        validate_blender_float(angle, "spin angle")?;
         let py = self.checked_python(access)?;
         let kwargs = PyDict::new(py);
         kwargs.set_item(intern!(py, "geom"), geom.all(py))?;
