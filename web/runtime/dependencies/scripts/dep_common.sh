@@ -67,6 +67,20 @@ NPROC="${BLR_RUNTIME_JOBS:-4}"
 WASM_CFLAGS="${WASM_CFLAGS:--O2 -pthread -msimd128 -fexceptions}"
 WASM_CXXFLAGS="${WASM_CXXFLAGS:-$WASM_CFLAGS}"
 
+# Keep the compiler's recorded source locations stable in archives. CMake parses
+# these strings as command lines, so quote the old prefix here to preserve a
+# cache root that contains spaces. The cache root owns dependency sources,
+# builds, and the sysroot; do not map unverified toolchain roots.
+dependency_path_remap_flag() {
+  local escaped_root="${ROOT//\\/\\\\}"
+  escaped_root="${escaped_root//\"/\\\"}"
+  printf -- '-ffile-prefix-map="%s"=/blr-runtime' "$escaped_root"
+}
+
+DEPENDENCY_PATH_REMAP_FLAG="$(dependency_path_remap_flag)"
+WASM_CFLAGS_WITH_PATH_REMAP="$WASM_CFLAGS $DEPENDENCY_PATH_REMAP_FLAG"
+WASM_CXXFLAGS_WITH_PATH_REMAP="$WASM_CXXFLAGS $DEPENDENCY_PATH_REMAP_FLAG"
+
 mkdir -p "$DL" "$SRC" "$BLD" "$SYSROOT"
 
 # Write to stderr: fetch_extract returns its path on stdout via `echo`, so log
@@ -198,8 +212,8 @@ em_cmake() {
     -DCMAKE_FIND_ROOT_PATH="$SYSROOT" \
     -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=BOTH \
     -DBUILD_SHARED_LIBS=OFF \
-    -DCMAKE_C_FLAGS="$WASM_CFLAGS" \
-    -DCMAKE_CXX_FLAGS="$WASM_CXXFLAGS" \
+    -DCMAKE_C_FLAGS="$WASM_CFLAGS_WITH_PATH_REMAP" \
+    -DCMAKE_CXX_FLAGS="$WASM_CXXFLAGS_WITH_PATH_REMAP" \
     "$@"
   cmake --build "$b" --parallel "$NPROC"
   cmake --install "$b"

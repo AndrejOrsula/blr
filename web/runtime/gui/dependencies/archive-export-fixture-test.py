@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise relocatable 63-archive records and the GUI closure verifier."""
+
 import hashlib
 import json
 import subprocess
@@ -41,7 +42,8 @@ def main():
     verifier = recipe.parent / "verify-archive-inputs.py"
     pins = json.loads((recipe / "pins.json").read_text(encoding="utf-8"))
     with tempfile.TemporaryDirectory(prefix="blr-shader-archive-fixture-") as temporary:
-        root = Path(temporary)
+        root = Path(temporary) / "dependencies root with spaces"
+        root.mkdir()
         shader_records = [
             record(
                 root,
@@ -91,9 +93,20 @@ def main():
                 "semantic_assertions": ["WGSL output verified"],
             },
         }
+        escaped_root = str(root).replace("\\", "\\\\").replace('"', '\\"')
+        path_map = f'-ffile-prefix-map="{escaped_root}"=/blr-shader-dependencies'
         tint_receipt = {
             "sources": TINT_PINS,
-            "build": {"archives": tint_records + absl_records + spirv_records},
+            "build": {
+                "archives": tint_records + absl_records + spirv_records,
+                "effective_cmake_flags": {
+                    "CMAKE_C_FLAGS": f"-O2 -pthread -msimd128 {path_map}",
+                    "CMAKE_CXX_FLAGS": f"-O2 -pthread -msimd128 -fexceptions -fno-exceptions -fno-rtti {path_map}",
+                },
+                "build_script_sha256": hashlib.sha256(
+                    (recipe / "build.sh").read_bytes()
+                ).hexdigest(),
+            },
         }
         (root / "shaderc-unified").mkdir(parents=True, exist_ok=True)
         (root / "tint").mkdir(parents=True, exist_ok=True)
@@ -178,6 +191,47 @@ def main():
             lists["spirv"],
         ]
         subprocess.run(invocation, check=True, capture_output=True, text=True)
+        for field, value in (
+            ("build_script_sha256", "0" * 64),
+            (
+                "effective_cmake_flags",
+                {
+                    "CMAKE_C_FLAGS": f"-O2 -msimd128 {path_map}",
+                    "CMAKE_CXX_FLAGS": f"-O2 -pthread -msimd128 -fexceptions -fno-exceptions -fno-rtti {path_map}",
+                },
+            ),
+            (
+                "effective_cmake_flags",
+                {
+                    "CMAKE_C_FLAGS": "-O2 -pthread -msimd128",
+                    "CMAKE_CXX_FLAGS": f"-O2 -pthread -msimd128 -fexceptions -fno-exceptions -fno-rtti {path_map}",
+                },
+            ),
+            (
+                "effective_cmake_flags",
+                {
+                    "CMAKE_C_FLAGS": f"-O2 -pthread -msimd128 {path_map}",
+                    "CMAKE_CXX_FLAGS": "-O2 -pthread -msimd128 -fexceptions -fno-rtti",
+                },
+            ),
+            (
+                "effective_cmake_flags",
+                {
+                    "CMAKE_C_FLAGS": f"-O2 -pthread -msimd128 {path_map}",
+                    "CMAKE_CXX_FLAGS": f"-O2 -pthread -msimd128 -fno-exceptions -fexceptions -fno-rtti {path_map}",
+                },
+            ),
+        ):
+            original = tint_receipt["build"].get(field)
+            tint_receipt["build"][field] = value
+            tint_path.write_text(json.dumps(tint_receipt), encoding="utf-8")
+            rejected = subprocess.run(invocation, capture_output=True, text=True)
+            if rejected.returncode == 0:
+                raise SystemExit(
+                    f"archive verifier accepted invalid Tint producer evidence: {field}"
+                )
+            tint_receipt["build"][field] = original
+        tint_path.write_text(json.dumps(tint_receipt), encoding="utf-8")
     print(
         "GUI_SHADER_ARCHIVE_EXPORT_FIXTURE_OK synthetic_records=63 order=preserved tamper=rejected"
     )

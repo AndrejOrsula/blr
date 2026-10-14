@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Verify the common Emscripten and CPython inputs against headless exact pins."""
+
 import argparse
 import hashlib
 import json
+import os
 import runpy
 import shlex
 import subprocess
@@ -37,6 +39,50 @@ def verify_rustc_identity(rustc: Path, pinned_version: str, pinned_commit: str) 
         fail("Rust compiler commit differs from exact pins")
 
 
+def emcc_version(emcc: Path, emsdk: Path, em_cache: Path) -> str:
+    """Return emcc's version using the explicitly selected SDK configuration/cache."""
+    environment = os.environ.copy()
+    environment.update(
+        {
+            "EM_CACHE": str(em_cache),
+            "EM_CONFIG": str(emsdk / ".emscripten"),
+        }
+    )
+    return subprocess.check_output(
+        [str(emcc), "--version"], text=True, env=environment
+    ).splitlines()[0]
+
+
+def validate_profile_arguments(profile_args, dependencies_root):
+    if not any(profile_args) and dependencies_root is None:
+        return None
+    if not all(profile_args) or dependencies_root is None:
+        fail(
+            "GUI profile verification requires preset, cache, build directory, link command, and dependencies root"
+        )
+    if not dependencies_root.is_absolute() or not dependencies_root.is_dir():
+        fail("GUI profile dependencies root must be an absolute existing directory")
+    return dependencies_root.resolve(strict=True)
+
+
+def verify_profile_compiler_flags(cache, dependencies_root: Path) -> None:
+    escaped_root = str(dependencies_root).replace("\\", "\\\\").replace('"', '\\"')
+    selected_flag = f'-ffile-prefix-map="{escaped_root}"=/blr-shader-dependencies'
+    expected = [
+        "-pthread",
+        "-fexceptions",
+        "-msimd128",
+        "-msse4.2",
+        "--use-port=emdawnwebgpu",
+        f"-ffile-prefix-map={dependencies_root}=/blr-shader-dependencies",
+    ]
+    for key in ("CMAKE_C_FLAGS", "CMAKE_CXX_FLAGS"):
+        if shlex.split(cache.get(key, "")) != expected:
+            fail(f"GUI CMake cache differs from exact profile: {key}")
+    if cache.get("BLR_SHADER_PATH_REMAP_FLAG") != selected_flag:
+        fail("GUI CMake cache differs from the exact shader build-info remap")
+
+
 def verify_gui_profile(
     preset: Path,
     cache_path: Path,
@@ -45,6 +91,7 @@ def verify_gui_profile(
     emsdk: Path,
     sysroot: Path,
     python_native: Path,
+    dependencies_root: Path,
 ) -> None:
     helper = runpy.run_path(str(ROOT / "verify-blender-preset-cache.py"))
     if helper["verify"](preset, cache_path, build_dir) != 0:
@@ -56,8 +103,6 @@ def verify_gui_profile(
             cache[key] = value
     expected = {
         "CMAKE_BUILD_TYPE": "Release",
-        "CMAKE_C_FLAGS": "-pthread -fexceptions -msimd128 -msse4.2 --use-port=emdawnwebgpu",
-        "CMAKE_CXX_FLAGS": "-pthread -fexceptions -msimd128 -msse4.2 --use-port=emdawnwebgpu",
         "CMAKE_C_FLAGS_RELEASE": "-O2 -DNDEBUG",
         "CMAKE_CXX_FLAGS_RELEASE": "-O2 -DNDEBUG",
         "CMAKE_EXE_LINKER_FLAGS": "-pthread -fexceptions -msimd128 -msse4.2 --use-port=emdawnwebgpu -sERROR_ON_UNDEFINED_SYMBOLS=1 -sEXIT_RUNTIME=0",
@@ -68,6 +113,7 @@ def verify_gui_profile(
     for key, value in expected.items():
         if cache.get(key) != value:
             fail(f"GUI CMake cache differs from exact profile: {key}")
+    verify_profile_compiler_flags(cache, dependencies_root)
     make_pin = PINS["host_tools"]["make"]["path"]
     if Path(cache.get("CMAKE_MAKE_PROGRAM", "")).resolve() != Path(make_pin).resolve():
         fail("GUI CMake cache does not select pinned make")
@@ -273,6 +319,7 @@ def main():
     parser.add_argument("--profile-cache", type=Path)
     parser.add_argument("--profile-build-dir", type=Path)
     parser.add_argument("--profile-link-command", type=Path)
+    parser.add_argument("--profile-dependencies-root", type=Path)
     args = parser.parse_args()
     if any(
         not path.is_absolute()
@@ -286,6 +333,15 @@ def main():
         )
     ):
         fail("toolchain input paths must be absolute")
+    profile_args = (
+        args.profile_preset,
+        args.profile_cache,
+        args.profile_build_dir,
+        args.profile_link_command,
+    )
+    profile_dependencies_root = validate_profile_arguments(
+        profile_args, args.profile_dependencies_root
+    )
     emsdk, sysroot, native, rust_root, gui_em_cache = (
         path.resolve(strict=True)
         for path in (
@@ -326,9 +382,7 @@ def main():
         != em["node_version"]
     ):
         fail("Emscripten Node version differs from exact pins")
-    emcc = subprocess.check_output(
-        [str(emsdk / "upstream/emscripten/emcc"), "--version"], text=True
-    ).splitlines()[0]
+    emcc = emcc_version(emsdk / "upstream/emscripten/emcc", emsdk, gui_em_cache)
     if em["emcc_version"] not in emcc:
         fail("Emscripten compiler version differs from exact pins")
     for tool in ("clang", "wasm-ld"):
@@ -406,16 +460,6 @@ def main():
             emsdk,
             gui_em_cache,
         )
-    profile_args = (
-        args.profile_preset,
-        args.profile_cache,
-        args.profile_build_dir,
-        args.profile_link_command,
-    )
-    if any(profile_args) and not all(profile_args):
-        fail(
-            "GUI profile verification requires preset, cache, build directory, and link command"
-        )
     if all(profile_args):
         verify_gui_profile(
             args.profile_preset,
@@ -425,6 +469,7 @@ def main():
             emsdk,
             sysroot,
             native,
+            profile_dependencies_root,
         )
     print("GUI_TOOLCHAIN_INPUTS_OK emsdk=6.0.1 cpython=3.13.13 sysroot=exact")
 

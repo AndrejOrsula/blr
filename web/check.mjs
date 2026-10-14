@@ -54,6 +54,9 @@ async function main() {
     '--protocol-root', 'web/protocol', '--notices-root', 'web/notices']);
   run('bash', ['web/runtime/activate-emsdk-fixture-test.sh']);
   run('bash', ['web/runtime/headless-recipe-guards-fixture-test.sh']);
+  run('bash', ['web/runtime/python/normalize-sysconfig-fixture-test.sh']);
+  run('bash', ['web/runtime/python/path-remap-flags-fixture-test.sh']);
+  run('bash', ['web/runtime/python/build-cpython-paths-fixture-test.sh']);
   run('bash', ['web/runtime/build-bridge-staticlib-path-remap-fixture-test.sh']);
   run('bash', ['web/runtime/acquire-blender-source-receipt-fixture-test.sh']);
   run('bash', ['web/runtime/tracked-diff-hash-fixture-test.sh']);
@@ -62,7 +65,10 @@ async function main() {
   run(selectedPython, ['web/runtime/gui/source-content-inventory-fixture-test.py']);
   run(selectedPython, ['web/runtime/gui/source-freeze-fixture-test.py']);
   run(selectedPython, ['web/runtime/gui/verify-gui-assets-fixture-test.py']);
+  run(selectedPython, ['web/runtime/gui/verify-toolchain-cache-fixture-test.py']);
+  run(selectedPython, ['web/runtime/gui/verify-toolchain-profile-fixture-test.py']);
   run(selectedPython, ['web/runtime/gui/dependencies/archive-export-fixture-test.py']);
+  run(selectedPython, ['web/runtime/gui/dependencies/path-remap-fixture-test.py', '--guard-only']);
   run('bash', ['web/runtime/check-path-guards.sh']);
   run(selectedPython, ['web/guest/tests/check_examples.py']);
   run(selectedPython, ['web/tests/gui_driver_test.py']);

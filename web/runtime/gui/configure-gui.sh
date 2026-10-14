@@ -201,7 +201,13 @@ port_package_sha512="$(python3 -c 'import runpy,sys; print(runpy.run_path(sys.ar
 port_script_sha512="$(python3 -c 'import hashlib,sys; print(hashlib.sha512(open(sys.argv[1],"rb").read()).hexdigest())' "$emsdk/upstream/emscripten/tools/ports/emdawnwebgpu.py")"
 [[ "$port_script_sha512" = de8f5702b7c270bbcc7fbc8a3bc194071fd39ebcbe1bc1221107c70eb193de7b2756f3505e5039bc3addc145afa0c96df6359c7cd6efe916809e3ffcebbe8356 ]] || { echo 'emdawnwebgpu port script differs from the recorded SDK bytes' >&2; exit 1; }
 
-c_flags='-pthread -fexceptions -msimd128 -msse4.2 --use-port=emdawnwebgpu'
+shader_path_remap_flag() {
+  local escaped_root="${dependencies_root//\\/\\\\}"
+  escaped_root="${escaped_root//\"/\\\"}"
+  printf -- '-ffile-prefix-map="%s"=/blr-shader-dependencies' "$escaped_root"
+}
+SHADER_PATH_REMAP_FLAG="$(shader_path_remap_flag)"
+c_flags="-pthread -fexceptions -msimd128 -msse4.2 --use-port=emdawnwebgpu $SHADER_PATH_REMAP_FLAG"
 link_flags='-pthread -fexceptions -msimd128 -msse4.2 --use-port=emdawnwebgpu -sERROR_ON_UNDEFINED_SYMBOLS=1 -sEXIT_RUNTIME=0'
 if cmake \
   -S "$source_dir" -B "$build_dir" -G 'Unix Makefiles' \
@@ -210,6 +216,7 @@ if cmake \
   -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$sysroot" -DCMAKE_FIND_ROOT_PATH="$sysroot" \
   -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=ONLY -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=ONLY -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=ONLY \
   -DCMAKE_C_FLAGS="$c_flags" -DCMAKE_CXX_FLAGS="$c_flags" -DCMAKE_EXE_LINKER_FLAGS="$link_flags" \
+  -DBLR_SHADER_PATH_REMAP_FLAG:STRING="$SHADER_PATH_REMAP_FLAG" \
   -DPYTHON_EXECUTABLE="$python_native" \
   -DPYTHON_INCLUDE_DIR="$sysroot/include/python3.13" -DPYTHON_INCLUDE_CONFIG_DIR:PATH="$sysroot/include/python3.13" \
   -DPYTHON_LIBRARY="$sysroot/lib/libpython3.13.a" -DPYTHON_LIBPATH="$sysroot/lib" \
@@ -228,10 +235,58 @@ else
   tail -n 100 "$log" >&2
   exit "$rc"
 fi
+python3 - "$build_dir" "$dependencies_root" <<'PY'
+from pathlib import Path
+import shlex
+import sys
+
+build, dependencies = Path(sys.argv[1]), Path(sys.argv[2]).resolve(strict=True)
+mapping = f"-ffile-prefix-map={dependencies}=/blr-shader-dependencies"
+escaped_dependencies = str(dependencies).replace("\\", "\\\\").replace('"', '\\"')
+selected_flag = f'-ffile-prefix-map="{escaped_dependencies}"=/blr-shader-dependencies'
+cache = {}
+for line in (build / "CMakeCache.txt").read_text(encoding="utf-8").splitlines():
+    key, separator, value = line.partition("=")
+    if separator:
+        cache[key.split(":", 1)[0]] = value
+for key in ("CMAKE_C_FLAGS", "CMAKE_CXX_FLAGS"):
+    cache[key] = shlex.split(cache.get(key, ""))
+for key in ("CMAKE_C_FLAGS", "CMAKE_CXX_FLAGS"):
+    if mapping not in cache.get(key, []):
+        raise SystemExit(f"configured GUI {key} lost shader SDK path remap")
+if cache.get("BLR_SHADER_PATH_REMAP_FLAG") != selected_flag:
+    raise SystemExit("configured GUI shader build-info map differs from the exact selected remap")
+header = build / "source/creator/buildinfo_static.h"
+if not header.is_file():
+    raise SystemExit(f"generated GUI build-info header is missing: {header}")
+header_text = header.read_text(encoding="utf-8")
+if str(dependencies) in header_text or "/blr-shader-dependencies" in header_text:
+    raise SystemExit("generated GUI build-info header retains the shader dependency remap")
+for macro in ("BUILD_CFLAGS", "BUILD_CXXFLAGS"):
+    line = next(
+        (line for line in header_text.splitlines() if line.startswith(f"#define {macro} ")),
+        None,
+    )
+    if line is None or "-pthread" not in line or "--use-port=emdawnwebgpu" not in line:
+        raise SystemExit(f"generated GUI {macro} lost effective compiler flags")
+gpu_flags = build / "source/blender/gpu/CMakeFiles/bf_gpu.dir/flags.make"
+make_flags = {}
+if not gpu_flags.is_file():
+    raise SystemExit(f"generated bf_gpu compile flags are missing: {gpu_flags}")
+for line in gpu_flags.read_text(encoding="utf-8").splitlines():
+    key, separator, value = line.partition("=")
+    if separator and key.strip() in ("C_FLAGS", "CXX_FLAGS"):
+        make_flags[key.strip()] = shlex.split(value)
+if not make_flags.get("CXX_FLAGS") or mapping not in make_flags["CXX_FLAGS"]:
+    raise SystemExit(f"generated bf_gpu compile flags lack shader SDK path remap: {gpu_flags}")
+if "C_FLAGS" in make_flags and mapping not in make_flags["C_FLAGS"]:
+    raise SystemExit(f"generated bf_gpu C compile flags lack shader SDK path remap: {gpu_flags}")
+PY
 python3 "$TOOLS_DIR/verify-toolchain.py" --emsdk "$emsdk" --rust-root "$rust_root" --em-cache "$em_cache" --sysroot "$sysroot" --python-native "$python_native" --python-native-receipt "$python_native_receipt" \
   --bridge-archive "$rust_staticlib" --bridge-receipt "$bridge_receipt" --bridge-attestation "$bridge_attestation" \
   --profile-preset "$TOOLS_DIR/blender-wasm-gui.cmake" --profile-cache "$build_dir/CMakeCache.txt" --profile-build-dir "$build_dir" \
-  --profile-link-command "$build_dir/source/creator/CMakeFiles/blender.dir/link.txt"
+  --profile-link-command "$build_dir/source/creator/CMakeFiles/blender.dir/link.txt" \
+  --profile-dependencies-root "$dependencies_root"
 python3 "$TOOLS_DIR/source-content-inventory.py" --source-dir "$source_dir" --assets-manifest "$runtime_assets/MANIFEST.gui.json" --output "$source_inventory"
 python3 - "$source_dir" <<'PY'
 from pathlib import Path

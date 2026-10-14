@@ -63,9 +63,18 @@ TINT_BUILD="$ROOT/tint/deps/build/tint"
 SPVH="$DAWN/third_party/spirv-headers/src"
 SPVT="$DAWN/third_party/spirv-tools/src"
 SPIRV_BUILD="$TINT_BUILD/third_party/spirv-tools"
-EXTRA_INC="-I\"$SPVH/include\" -I\"$SPVH/include/spirv/unified1\" -I\"$SPVT\" -I\"$SPVT/include\" -I\"$SPIRV_BUILD\""
-WASM_C_FLAGS="-O2 -pthread -msimd128 -Wno-error -Wno-deprecated-pragma $EXTRA_INC"
-WASM_CXX_FLAGS="-O2 -pthread -msimd128 -fexceptions -fno-exceptions -fno-rtti -Wno-error -Wno-deprecated-pragma $EXTRA_INC"
+cmake_quote_path() {
+  local escaped_path="${1//\\/\\\\}"
+  escaped_path="${escaped_path//\"/\\\"}"
+  printf '"%s"' "$escaped_path"
+}
+EXTRA_INC="-I$(cmake_quote_path "$SPVH/include") -I$(cmake_quote_path "$SPVH/include/spirv/unified1") -I$(cmake_quote_path "$SPVT") -I$(cmake_quote_path "$SPVT/include") -I$(cmake_quote_path "$SPIRV_BUILD")"
+dependency_path_remap_flag() {
+  printf -- '-ffile-prefix-map=%s=/blr-shader-dependencies' "$(cmake_quote_path "$ROOT")"
+}
+TINT_PATH_REMAP_FLAG="$(dependency_path_remap_flag)"
+WASM_C_FLAGS="-O2 -pthread -msimd128 -Wno-error -Wno-deprecated-pragma $TINT_PATH_REMAP_FLAG $EXTRA_INC"
+WASM_CXX_FLAGS="-O2 -pthread -msimd128 -fexceptions -fno-exceptions -fno-rtti -Wno-error -Wno-deprecated-pragma $TINT_PATH_REMAP_FLAG $EXTRA_INC"
 NODE_EMULATOR="$NODE"
 
 cmake -S "$DAWN" -B "$TINT_BUILD" -G "Unix Makefiles" \

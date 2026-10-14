@@ -1,9 +1,25 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PYTHON_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_DIR="$(cd "$PYTHON_DIR/.." && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+activate_emsdk="$SCRIPT_DIR/activate-emsdk.sh"
+path_remap_flags_script="$PYTHON_DIR/path-remap-flags.sh"
+normalizer="$PYTHON_DIR/normalize_sysconfig.py"
+for dependency in \
+  "$SCRIPT_DIR/path_guard.sh" \
+  "$activate_emsdk" \
+  "$SCRIPT_DIR/pins.json" \
+  "$path_remap_flags_script" \
+  "$normalizer"; do
+  [[ -f "$dependency" ]] || { printf 'missing CPython recipe dependency: %s\n' "$dependency" >&2; exit 1; }
+done
 source "$SCRIPT_DIR/path_guard.sh"
+# shellcheck source=/dev/null
+source "$activate_emsdk"
+# shellcheck source=/dev/null
+source "$path_remap_flags_script"
 cache_root=""
 emsdk=""
 sysroot=""
@@ -55,6 +71,7 @@ download_dir="$python_root/downloads"
 source_dir="$python_root/src/Python-3.13.13"
 native_build="$python_root/build/python-native"
 wasm_build="$python_root/build/python-wasm-system-expat"
+wasm_stage="$python_root/stage/python-wasm-system-expat"
 archive="$download_dir/Python-3.13.13.tar.xz"
 expected_sha=2ab91ff401783ccca64f75d10c882e957bdfd60e2bf5a72f8421793729b78a71
 pins="$SCRIPT_DIR/pins.json"
@@ -71,6 +88,49 @@ fi
 printf '%s  %s\n' "$expected_sha" "$archive" | sha256sum --check -
 [[ ! -e "$source_dir" ]] || { echo "refusing to reuse extracted Python source: $source_dir" >&2; exit 2; }
 tar -C "$python_root/src" -xf "$archive"
+python3 - "$source_dir/Makefile.pre.in" <<'PY'
+# CPYTHON_GETPATH_PATCH_BEGIN
+import os
+import pathlib
+import sys
+
+path = pathlib.Path(sys.argv[1])
+original = path.read_bytes()
+vpath_declaration = b"VPATH=\t\t@srcdir@\n"
+getpath_macro = b"\t\t-DVPATH='\"$(VPATH)\"' \\\n"
+if original.count(vpath_declaration) != 1:
+    raise SystemExit("expected one exact VPATH declaration in pinned Makefile.pre.in")
+if original.count(getpath_macro) != 1:
+    raise SystemExit("expected one exact getpath.c VPATH macro recipe in pinned Makefile.pre.in")
+if b"PYTHON_GETPATH_VPATH" in original:
+    raise SystemExit("Makefile.pre.in already contains the getpath VPATH override")
+
+updated = original.replace(
+    vpath_declaration,
+    vpath_declaration + b"PYTHON_GETPATH_VPATH= $(VPATH)\n",
+    1,
+).replace(
+    getpath_macro,
+    b"\t\t-DVPATH='\"$(PYTHON_GETPATH_VPATH)\"' \\\n",
+    1,
+)
+if updated == original:
+    raise SystemExit("no Makefile.pre.in changes were produced")
+
+mode = path.stat().st_mode & 0o777
+temporary = path.with_name(f".{path.name}.getpath-vpath-{os.getpid()}.tmp")
+if temporary.exists():
+    raise SystemExit(f"refusing to overwrite temporary file: {temporary}")
+try:
+    temporary.write_bytes(updated)
+    temporary.chmod(mode)
+    temporary.replace(path)
+finally:
+    if temporary.exists():
+        temporary.unlink()
+print("CPYTHON_GETPATH_VPATH_PATCHED declarations=1 recipe=1 native-default=preserved")
+# CPYTHON_GETPATH_PATCH_END
+PY
 [[ ! -e "$native_build" && ! -e "$wasm_build" ]] || { echo 'refusing to overwrite existing CPython build directories' >&2; exit 2; }
 mkdir -p "$native_build" "$wasm_build"
 
@@ -122,10 +182,20 @@ if (( native_only )); then
   exit 0
 fi
 
-source "$SCRIPT_DIR/../activate-emsdk.sh"
 blr_activate_emsdk "$emsdk" "$em_cache" >/dev/null
 export CONFIG_SITE="$source_dir/Tools/wasm/config.site-wasm32-emscripten"
-export CFLAGS='-fexceptions -DPY_CALL_TRAMPOLINE'
+# More specific roots precede their parents so nested source/build paths receive
+# stable names even when the cache itself is private.
+path_remap_flags="$(blr_cpython_path_remap_flags \
+  "$source_dir" /build/cpython-src \
+  "$wasm_build" /build/cpython-wasm \
+  "$native_build" /build/cpython-native \
+  "$sysroot" /assets \
+  "$em_cache" /toolchain/em-cache \
+  "$emsdk" /toolchain/emsdk \
+  "$python_root" /build/cpython \
+  "$cache_root" /build/cache)"
+export CFLAGS="-fexceptions -DPY_CALL_TRAMPOLINE $path_remap_flags"
 export LIBEXPAT_CFLAGS="-I$sysroot/include"
 export LIBEXPAT_LDFLAGS="-L$sysroot/lib -lexpat"
 if (cd "$wasm_build" && emconfigure "$source_dir/configure" -C \
@@ -133,7 +203,7 @@ if (cd "$wasm_build" && emconfigure "$source_dir/configure" -C \
   --build=x86_64-pc-linux-gnu \
   --enable-wasm-pthreads \
   --with-build-python="$native_python" \
-  --prefix="$sysroot" \
+  --prefix=/assets \
   --disable-shared \
   --disable-test-modules \
   --with-ensurepip=no \
@@ -144,20 +214,54 @@ else
   tail -n 100 "$python_root/wasm-configure.log" >&2
   exit "$rc"
 fi
-if (cd "$wasm_build" && emmake make -j"$jobs" > "$python_root/wasm-build.log" 2>&1); then
+if (cd "$wasm_build" && emmake make -j"$jobs" PYTHON_GETPATH_VPATH=/build/cpython-src > "$python_root/wasm-build.log" 2>&1); then
   :
 else
   rc=$?
   tail -n 100 "$python_root/wasm-build.log" >&2
   exit "$rc"
 fi
-if (cd "$wasm_build" && emmake make install > "$python_root/wasm-install.log" 2>&1); then
+[[ ! -e "$wasm_stage" ]] || { echo "refusing to reuse CPython install stage: $wasm_stage" >&2; exit 2; }
+mkdir -p "$wasm_stage"
+if (cd "$wasm_build" && DESTDIR="$wasm_stage" emmake make install PYTHON_GETPATH_VPATH=/build/cpython-src > "$python_root/wasm-install.log" 2>&1); then
   :
 else
   rc=$?
   tail -n 80 "$python_root/wasm-install.log" >&2
   exit "$rc"
 fi
+
+stage_assets="$wasm_stage/assets"
+[[ -d "$stage_assets/include" && -d "$stage_assets/lib" ]] || { echo 'staged CPython install must contain assets/include and assets/lib' >&2; exit 1; }
+sysconfig_files=("$stage_assets"/lib/python3.13/_sysconfigdata_*.py)
+(( ${#sysconfig_files[@]} == 1 )) || { echo 'expected exactly one generated CPython _sysconfigdata module' >&2; exit 1; }
+normalization_maps=(
+  "$source_dir=/build/cpython-src"
+  "$wasm_build=/build/cpython-wasm"
+  "$native_build=/build/cpython-native"
+  "$sysroot=/assets"
+  "$em_cache=/toolchain/em-cache"
+  "$emsdk=/toolchain/emsdk"
+  "$python_root=/build/cpython"
+  "$cache_root=/build/cache"
+)
+normalization_args=()
+for mapping in "${normalization_maps[@]}"; do
+  normalization_args+=(--map "$mapping")
+done
+normalization_args+=(
+  --expect-root "$source_dir"
+  --expect-root "$wasm_build"
+  --expect-root "$native_build"
+  --expect-root "$sysroot"
+  --expect-root "$em_cache"
+  --expect-root "$emsdk"
+)
+python3 "$normalizer" "${sysconfig_files[0]}" "${normalization_args[@]}"
+
+# CPython's logical prefix remains /assets; DESTDIR is only the owned staging
+# root. Overlay the staged assets so the sysroot retains its include/lib layout.
+cp -a -- "$stage_assets/." "$sysroot/"
 
 fold_root="$python_root/archive-fold"
 [[ ! -e "$fold_root" ]] || { echo "refusing to overwrite archive fold: $fold_root" >&2; exit 2; }
@@ -177,7 +281,7 @@ if ! rg -q '^#define SIZEOF_VOID_P 4$' "$sysroot/include/python3.13/pyconfig.h";
   exit 1
 fi
 members="$python_root/python-archive-members.txt"
-llvm-ar t "$sysroot/lib/libpython3.13.a" > "$members"
+"$emsdk/upstream/bin/llvm-ar" t "$sysroot/lib/libpython3.13.a" > "$members"
 if rg -q '^(xmlparse|xmltok|xmlrole|pymod_xml)' "$members"; then
   echo 'system-Expat CPython archive contains bundled Expat objects' >&2
   exit 1
