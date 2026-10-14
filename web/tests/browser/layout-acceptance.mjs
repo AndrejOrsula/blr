@@ -7,6 +7,125 @@ async function setHashTheme(page, theme) {
     && window.demoTheme?.() === value, theme);
 }
 
+// Writes the saved scheme from a second same-origin document, as the portfolio's switcher or
+// another tab does, so the page's theme.js receives a storage event.
+async function writeSavedTheme(page, value) {
+  await page.evaluate(value => {
+    const frame = document.createElement('iframe');
+    frame.hidden = true;
+    document.body.append(frame);
+    try {
+      if (value === null) frame.contentWindow.localStorage.removeItem('theme');
+      else frame.contentWindow.localStorage.setItem('theme', value);
+    } finally {
+      frame.remove();
+    }
+  }, value);
+}
+
+async function waitForTheme(page, theme) {
+  await page.waitForFunction(value => document.documentElement.dataset.theme === value
+    && window.demoTheme?.() === value, theme);
+}
+
+async function themeState(page) {
+  return page.evaluate(() => {
+    const toggle = document.querySelector('.topbar .demo-theme-toggle');
+    return {
+      hash: location.hash,
+      theme: document.documentElement.dataset.theme,
+      saved: localStorage.getItem('theme'),
+      pressed: toggle?.getAttribute('aria-pressed') ?? null,
+      themeColor: document.querySelector('meta[name="theme-color"]')?.content ?? null,
+      background: getComputedStyle(document.documentElement).getPropertyValue('--demo-bg').trim(),
+    };
+  });
+}
+
+// Checks the demo-kit scheme precedence (host, fragment, saved choice, dark) and the header toggle.
+async function checkThemePrecedenceAndToggle(page) {
+  const steps = [];
+  await page.emulateMedia({ colorScheme: 'light' });
+  await writeSavedTheme(page, null);
+  await page.evaluate(() => { location.hash = ''; });
+  await page.waitForFunction(() => location.hash === '');
+  await waitForTheme(page, 'dark');
+  steps.push({ step: 'default-dark-despite-light-system', ...(await themeState(page)) });
+
+  await writeSavedTheme(page, 'light');
+  await waitForTheme(page, 'light');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal(await page.evaluate(() => window.demoTheme()), 'light', 'a saved choice must outrank the system preference');
+  steps.push({ step: 'saved-light', ...(await themeState(page)) });
+
+  await setHashTheme(page, 'dark');
+  assert.equal(await page.evaluate(() => localStorage.getItem('theme')), 'light');
+  steps.push({ step: 'fragment-beats-saved', ...(await themeState(page)) });
+
+  const embedded = await page.evaluate(async () => {
+    const themeUrl = document.querySelector('script[src*="demo-kit/theme.js"]').src;
+    const tokensUrl = document.querySelector('link[href*="demo-kit/tokens.css"]').href;
+    const frame = document.createElement('iframe');
+    frame.style.cssText = 'position:absolute;width:200px;height:80px;left:-1000px;top:0';
+    const loaded = new Promise(resolve => frame.addEventListener('load', resolve, { once: true }));
+    frame.srcdoc = `<!doctype html><html><head><script src="${themeUrl}"></script><link rel="stylesheet" href="${tokensUrl}"></head>`
+      + '<body><a class="demo-home" href="/">Portfolio</a><button type="button" class="demo-theme-toggle" data-demo-theme-toggle aria-label="Toggle dark mode"></button></body></html>';
+    document.body.append(frame);
+    await loaded;
+    const view = frame.contentWindow;
+    const root = frame.contentDocument.documentElement;
+    const read = () => ({
+      theme: root.dataset.theme,
+      embedded: root.hasAttribute('data-embedded'),
+      toggleDisplay: view.getComputedStyle(frame.contentDocument.querySelector('.demo-theme-toggle')).display,
+      homeDisplay: view.getComputedStyle(frame.contentDocument.querySelector('.demo-home')).display,
+      saved: view.localStorage.getItem('theme'),
+    });
+    const first = read();
+    location.hash = 'light';
+    await new Promise(resolve => view.addEventListener('demo-theme', resolve, { once: true }));
+    const followed = read();
+    frame.remove();
+    return { first, followed };
+  });
+  assert.equal(embedded.first.theme, 'dark', 'an embedded demo must follow its host over its saved choice');
+  assert.equal(embedded.first.saved, 'light');
+  assert.equal(embedded.first.embedded, true);
+  assert.equal(embedded.first.toggleDisplay, 'none', 'the scheme toggle must be hidden when embedded');
+  assert.equal(embedded.first.homeDisplay, 'none', 'portfolio links must be hidden when embedded');
+  assert.equal(embedded.followed.theme, 'light', 'an embedded demo must follow host scheme changes live');
+  await waitForTheme(page, 'light');
+  steps.push({ step: 'host-beats-all', ...embedded });
+
+  await page.evaluate(() => {
+    window.__blrToggleEvents = [];
+    window.addEventListener('demo-theme', event => window.__blrToggleEvents.push(event.detail));
+  });
+  const toggle = page.locator('.topbar .demo-theme-toggle');
+  assert.equal(await toggle.count(), 1, 'the header must have one scheme toggle');
+  assert.notEqual(await toggle.evaluate(element => getComputedStyle(element).display), 'none',
+    'the scheme toggle must show on the full page');
+  await toggle.click();
+  await waitForTheme(page, 'dark');
+  const toDark = await themeState(page);
+  assert.equal(toDark.hash, '', 'a toggle choice must drop the #light/#dark fragment');
+  assert.equal(toDark.saved, 'dark', 'a toggle choice must be saved as localStorage "theme"');
+  assert.equal(toDark.pressed, 'true');
+  assert.equal(toDark.themeColor, toDark.background, 'theme-color must follow the dark page background');
+  steps.push({ step: 'toggle-dark', ...toDark });
+  await toggle.click();
+  await waitForTheme(page, 'light');
+  const toLight = await themeState(page);
+  assert.equal(toLight.saved, 'light');
+  assert.equal(toLight.pressed, 'false');
+  assert.equal(toLight.themeColor, toLight.background, 'theme-color must follow the light page background');
+  assert.deepEqual(await page.evaluate(() => window.__blrToggleEvents), ['dark', 'light'],
+    'each toggle click must dispatch one demo-theme event');
+  steps.push({ step: 'toggle-light', ...toLight });
+  return steps;
+}
+
 async function capture(page, out, name, viewport, theme) {
   await page.setViewportSize(viewport);
   await setHashTheme(page, theme);
@@ -19,8 +138,25 @@ async function capture(page, out, name, viewport, theme) {
     editor: document.querySelector('#source-editor')?.getBoundingClientRect().toJSON() ?? null,
     preview: document.querySelector('#preview-host')?.getBoundingClientRect().toJSON() ?? null,
     theme: document.documentElement.dataset.theme,
+    toggle: (() => {
+      const toggle = document.querySelector('.topbar .demo-theme-toggle');
+      const home = document.querySelector('.topbar .demo-home');
+      if (!toggle || !home) return null;
+      return {
+        rect: toggle.getBoundingClientRect().toJSON(),
+        home: home.getBoundingClientRect().toJSON(),
+        display: getComputedStyle(toggle).display,
+        pressed: toggle.getAttribute('aria-pressed'),
+      };
+    })(),
   }));
   assert.equal(metrics.width, viewport.width);
+  assert.ok(metrics.toggle && metrics.toggle.display !== 'none' && metrics.toggle.rect.width >= 28
+    && metrics.toggle.rect.right <= metrics.width, `${name} header must show the scheme toggle`);
+  assert.ok(Math.abs((metrics.toggle.rect.top + metrics.toggle.rect.bottom) / 2
+    - (metrics.toggle.home.top + metrics.toggle.home.bottom) / 2) <= 2,
+  `${name} scheme toggle must align with the portfolio link`);
+  assert.equal(metrics.toggle.pressed, String(theme === 'dark'));
   assert.equal(metrics.height, viewport.height);
   assert.ok(metrics.scrollWidth <= metrics.width, `${name} must not overflow horizontally`);
   assert.ok(metrics.editor && metrics.editor.width > 0 && metrics.editor.top < metrics.height,
@@ -84,6 +220,8 @@ export async function runLayoutAcceptance({ page, out, report }) {
     hash: await page.evaluate(() => location.hash),
     scrollY: await page.evaluate(() => window.scrollY),
     mediaDark: await page.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches),
+    theme: await page.evaluate(() => window.demoTheme?.()),
+    savedTheme: await page.evaluate(() => localStorage.getItem('theme')),
     focused: await page.evaluate(() => {
       window.__blrLayoutOriginalFocus = document.activeElement;
       return document.activeElement?.id || null;
@@ -176,14 +314,16 @@ export async function runLayoutAcceptance({ page, out, report }) {
       window.addEventListener('demo-theme', event => window.__blrLayoutThemeEvents.push(event.detail));
       return { mediaDark: matchMedia('(prefers-color-scheme: dark)').matches, theme: window.demoTheme?.() };
     });
-    await setHashTheme(page, 'dark');
-    result.themes.push({ step: 'hash-dark', ...(await page.evaluate(() => ({ hash: location.hash, theme: window.demoTheme?.() }))) });
-    assert.ok(await page.evaluate(() => window.__blrLayoutThemeEvents.includes('dark')),
-      'hash change must dispatch demo-theme for dark mode');
+    result.themes.push({ step: 'initial', ...themeEvents });
+    // The page starts dark by default, so switch to light first for both changes to fire events.
     await setHashTheme(page, 'light');
     result.themes.push({ step: 'hash-light', ...(await page.evaluate(() => ({ hash: location.hash, theme: window.demoTheme?.() }))) });
     assert.ok(await page.evaluate(() => window.__blrLayoutThemeEvents.includes('light')),
-      'dark-to-light hash change must dispatch demo-theme for light mode');
+      'hash change must dispatch demo-theme for light mode');
+    await setHashTheme(page, 'dark');
+    result.themes.push({ step: 'hash-dark', ...(await page.evaluate(() => ({ hash: location.hash, theme: window.demoTheme?.() }))) });
+    assert.ok(await page.evaluate(() => window.__blrLayoutThemeEvents.includes('dark')),
+      'light-to-dark hash change must dispatch demo-theme for dark mode');
 
     const viewports = {
       desktop: { width: 1365, height: 900 },
@@ -197,31 +337,16 @@ export async function runLayoutAcceptance({ page, out, report }) {
       }
     }
 
-    await page.evaluate(() => { location.hash = ''; });
-    await page.waitForFunction(() => !document.documentElement.hasAttribute('data-theme'));
-    await page.emulateMedia({ colorScheme: 'dark' });
-    await page.waitForFunction(() => matchMedia('(prefers-color-scheme: dark)').matches
-      && window.demoTheme?.() === 'dark');
-    await page.emulateMedia({ colorScheme: 'light' });
-    await page.waitForFunction(() => !matchMedia('(prefers-color-scheme: dark)').matches
-      && window.demoTheme?.() === 'light');
-    const systemEvents = await page.evaluate(() => window.__blrLayoutThemeEvents.slice());
-    assert.ok(systemEvents.includes('dark') && systemEvents.includes('light'),
-      'system preference changes must dispatch demo-theme for both schemes');
-    result.themes.push({ step: 'system-follow', mediaDark: false, theme: 'light', events: systemEvents });
+    result.themes.push(...(await checkThemePrecedenceAndToggle(page)));
     report.layoutAcceptance = result;
     return result;
   } finally {
     await page.emulateMedia({ colorScheme: original.mediaDark ? 'dark' : 'light' });
+    await writeSavedTheme(page, original.savedTheme);
     if (original.hash) await page.evaluate(hash => { location.hash = hash; }, original.hash.slice(1));
     else await page.evaluate(() => { location.hash = ''; });
     await page.waitForFunction(hash => location.hash === hash, original.hash);
-    if (original.hash === '#light' || original.hash === '#dark') {
-      await page.waitForFunction(theme => window.demoTheme?.() === theme, original.hash.slice(1));
-    } else if (!original.hash) {
-      await page.waitForFunction(() => !document.documentElement.hasAttribute('data-theme')
-        && window.demoTheme?.() === (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
-    }
+    await page.waitForFunction(theme => window.demoTheme?.() === theme, original.theme);
     await page.setViewportSize(original.viewport);
     await page.evaluate(scrollY => {
       const element = window.__blrLayoutOriginalFocus;
@@ -235,6 +360,7 @@ export async function runLayoutAcceptance({ page, out, report }) {
 
 export async function assertSettledPreviewTheme(page, report) {
   const originalHash = await page.evaluate(() => location.hash);
+  const originalTheme = await page.evaluate(() => window.demoTheme?.());
   const previews = [];
   try {
     for (const theme of ['light', 'dark']) {
@@ -288,6 +414,6 @@ export async function assertSettledPreviewTheme(page, report) {
     if (originalHash) await page.evaluate(hash => { location.hash = hash; }, originalHash.slice(1));
     else await page.evaluate(() => { location.hash = ''; });
     await page.waitForFunction(hash => location.hash === hash, originalHash);
-    if (!originalHash) await page.waitForFunction(() => !document.documentElement.hasAttribute('data-theme'));
+    await page.waitForFunction(theme => window.demoTheme?.() === theme, originalTheme);
   }
 }

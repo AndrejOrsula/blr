@@ -9,9 +9,9 @@ const CODE_PATH = /\.(?:js|html|css)$/i;
 const OPAQUE_VENDOR_WORKERS = 'vendor/model-viewer.min.js';
 const DEMO_KIT_THEME_PATH = 'demo-kit/theme.js';
 // Canonical identities from portfolio-content/static/demo-kit/v1 and static media.
-const DEMO_KIT_THEME_SHA256 = '687f176ac57b01a13f191df2fc46ff1c258f8dd4b860243b191e1965faa8b0be';
+const DEMO_KIT_THEME_SHA256 = 'f4fbec7f0ac721f498451ed395ae8d8d553711e0731e99313b750146879bbc3f';
 const DEMO_KIT_TOKENS_PATH = 'demo-kit/tokens.css';
-const DEMO_KIT_TOKENS_SHA256 = '9e9bd8ccd49800894c48159eb23190bf75863fa648d88f266dde5cb5350f91dd';
+const DEMO_KIT_TOKENS_SHA256 = 'ce241c3377d7c6803a9489c1c2b035af7e855caabfdb69a70b0d5bae2688d5d2';
 const DEMO_KIT_LOCAL_FONT_CSS_PATH = 'demo-kit/local-font.css';
 const DEMO_KIT_LOCAL_FONT_CSS = "@font-face {\n    font-family: 'Inter Demo';\n    src: url('./Inter4.woff2') format('woff2');\n    font-weight: 100 900;\n    font-display: swap;\n}\n";
 const DEMO_KIT_LOCAL_FONT_CSS_SHA256 = '0cd0e57ff8ba0298ce74ef9808a5f0c59044cdcbfc9a062e5bfc93aa646eb068';

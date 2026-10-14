@@ -105,7 +105,10 @@ The native Blender 5.2.0 matrix remains the supported environment. Browser workf
 
 The demo opens directly into the code editor and scene preview. Four runnable examples are
 available in both languages, with independent saved drafts. Its interface follows the portfolio's
-demo-kit v1 in light and dark themes. The former static showcase routes back to the playground;
+demo-kit v1 in light and dark themes: it opens dark unless the embedding page, a `#light`/`#dark`
+fragment or the visitor's saved choice says otherwise, and a header toggle switches and saves the
+scheme as the portfolio's switcher does. The Blender editor keeps Blender's own dark interface in
+both schemes. The former static showcase routes back to the playground;
 precomputed gallery downloads are no longer part of the browser artifact. Native gallery tooling
 remains available for private documentation builds.
 

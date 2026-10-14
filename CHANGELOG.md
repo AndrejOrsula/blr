@@ -9,9 +9,9 @@ All notable changes to this project are documented here. The format is based on
 ### Changed
 
 - The browser demo centers the runnable Rust/Python editor and scene preview, with portfolio
-  demo-kit v1 light/dark styling and a local pinned font. Static gallery assets are removed from
-  browser assembly; the former showcase route links to the runnable workspace. Private native
-  gallery tooling remains available.
+  demo-kit v1 light/dark styling, a header scheme toggle (dark by default) and a local pinned
+  font. Static gallery assets are removed from browser assembly; the former showcase route links
+  to the runnable workspace. Private native gallery tooling remains available.
 - Browser bridge builds remap private workspace, cache and Rust toolchain paths to stable generic
   prefixes. Artifact qualification scans decompressed runtime bytes as well as text assets.
 - Browser dependency and GUI shader builds remap their source paths, including shader headers
