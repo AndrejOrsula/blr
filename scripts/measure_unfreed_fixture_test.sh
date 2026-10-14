@@ -10,7 +10,7 @@ source "${SCRIPT_DIR}/measure_unfreed_output.lib.sh"
 
 expect_parse() {
   local name=$1 expected_status=$2 expected=$3 input=$4 actual status
-  if actual=$(printf '%s\n' "$input" | awk -f "${SCRIPT_DIR}/measure_unfreed_parse.awk" 2>"${FIXTURE_ROOT}/${name}.stderr"); then
+  if actual=$(printf '%s\n' "$input" | LC_ALL=C awk -f "${SCRIPT_DIR}/measure_unfreed_parse.awk" 2>"${FIXTURE_ROOT}/${name}.stderr"); then
     status=0
   else
     status=$?
@@ -31,9 +31,34 @@ expect_parse no-report 0 '0 0' 'ordinary process shutdown output'
 expect_parse truncated 2 '' 'Error: Not freed memory blocks:'
 expect_parse malformed 2 '' 'Not freed memory blocks: twelve, total unfreed memory 1.2 MB'
 
+# mawk parses decimal strings using the active decimal separator. Exercise the C-locale pin under
+# a comma-decimal locale when both are installed, using mawk even if another awk is the default.
+mawk_bin=$(type -P mawk || true)
+comma_locale=''
+if [[ -n "$mawk_bin" ]]; then
+  while IFS= read -r candidate; do
+    decimal_point=$(LC_ALL="$candidate" locale decimal_point 2>/dev/null || true)
+    if [[ "$decimal_point" == ',' ]]; then
+      comma_locale=$candidate
+      break
+    fi
+  done < <(locale -a)
+fi
+if [[ -n "$mawk_bin" && -n "$comma_locale" ]]; then
+  mawk_bin_dir="${FIXTURE_ROOT}/mawk-bin"
+  mkdir -- "$mawk_bin_dir"
+  ln -s -- "$mawk_bin" "${mawk_bin_dir}/awk"
+  PATH="${mawk_bin_dir}:${PATH}" LC_ALL="$comma_locale" \
+    expect_parse comma-decimal-locale 0 '12 1572864' \
+      'Not freed memory blocks: 12, total unfreed memory 1.50 MB'
+  printf 'measurement comma-decimal regression: PASS (%s via mawk)\n' "$comma_locale"
+else
+  printf '%s\n' 'measurement comma-decimal regression: SKIP (no mawk and comma-decimal locale pair)'
+fi
+
 if printf '%s\n' 'Not freed memory blocks: 1, total unfreed memory 1 MB' \
   'Not freed memory blocks: 1, total unfreed memory 1 MB' |
-  awk -f "${SCRIPT_DIR}/measure_unfreed_parse.awk" >"${FIXTURE_ROOT}/multiple.stdout" 2>"${FIXTURE_ROOT}/multiple.stderr"; then
+  LC_ALL=C awk -f "${SCRIPT_DIR}/measure_unfreed_parse.awk" >"${FIXTURE_ROOT}/multiple.stdout" 2>"${FIXTURE_ROOT}/multiple.stderr"; then
   printf 'multiple reports unexpectedly parsed\n' >&2
   exit 1
 else

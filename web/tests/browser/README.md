@@ -38,10 +38,13 @@ The maintained browser flow also checks the runnable-first layout before Run and
 additional screenshots: `layout-desktop-light.png`, `layout-desktop-dark.png`,
 `layout-mobile-light.png`, and `layout-mobile-dark.png`. The report records viewport overflow,
 initial editor/preview visibility, labeled example/language/Run controls, removal of static gallery
-links, portfolio links, keyboard focus and About disclosure behavior, demo-kit hash/system theme
-events, and the locally loaded Inter font. After a real scene preview settles, it checks the
+links, portfolio links, keyboard focus and About disclosure behavior, demo-kit hash theme events,
+the scheme precedence (embedding page, then fragment, then saved `theme` choice, then dark regardless
+of the system preference), the header toggle (aligned in each capture, flips and saves the scheme,
+drops a `#light`/`#dark` fragment, updates `theme-color`, hidden in a same-origin embed), and the
+locally loaded Inter font. After a real scene preview settles, it checks the
 computed preview host backgrounds against the light and dark kit tokens; this does not claim GPU
-rendering. The helper restores the page hash, emulated color scheme, viewport, and focused element
+rendering. The helper restores the page hash, saved scheme, emulated color scheme, viewport, and focused element
 before the existing runtime request correlation phases continue. The existing strict artifact
 inventory and raw Request failure oracle remain authoritative.
 

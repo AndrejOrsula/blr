@@ -219,7 +219,7 @@ run_once() {
     echo "ERROR: workload failed (exit ${rc}): $* — see ${log}" >&2
     return "${rc}"
   fi
-  awk -f "${SCRIPT_DIR}/measure_unfreed_parse.awk" "${log}"
+  LC_ALL=C awk -f "${SCRIPT_DIR}/measure_unfreed_parse.awk" "${log}"
 }
 
 # Median of newline-separated integers on stdin (even N: mean of the two middles).

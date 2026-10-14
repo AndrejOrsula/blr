@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#ffffff">
+  <meta name="theme-color" content="#1f1f1f">
   <meta name="description" content="Write and run Rust or Python examples with Blender in your browser.">
   <link rel="icon" type="image/svg+xml" href="./demo-kit/favicon.svg">
   <title>BLR · Runnable Rust and Blender playground</title>
@@ -17,7 +17,10 @@
 <body>
   <header class="topbar">
     <a class="wordmark" href="./" aria-label="BLR playground home"><span class="mark" aria-hidden="true">B</span><span>BLR <span class="wordmark-light">/ browser lab</span></span></a>
-    <a class="demo-home" href="/" aria-label="Back to Andrej Orsula’s portfolio">Portfolio <span aria-hidden="true">↗</span></a>
+    <div class="topbar-actions">
+      <a class="demo-home" href="/" aria-label="Back to Andrej Orsula’s portfolio">Portfolio <span aria-hidden="true">↗</span></a>
+      <button type="button" class="demo-theme-toggle" data-demo-theme-toggle aria-label="Toggle dark mode" title="Toggle dark/light mode"></button>
+    </div>
   </header>
 
   <main>

@@ -105,7 +105,10 @@ The native Blender 5.2.0 matrix remains the supported environment. Browser workf
 
 The demo opens directly into the code editor and scene preview. Four runnable examples are
 available in both languages, with independent saved drafts. Its interface follows the portfolio's
-demo-kit v1 in light and dark themes.
+demo-kit v1 in light and dark themes: it opens dark unless the embedding page, a `#light`/`#dark`
+fragment or the visitor's saved choice says otherwise, and a header toggle switches and saves the
+scheme as the portfolio's switcher does. The Blender editor keeps Blender's own dark interface in
+both schemes.
 
 The playground offers a persistent Blender 5.2 workspace and a headless GLB workflow. It starts
 with GLB selected while an isolated check requests a real WebGPU adapter and device. If that check

@@ -159,14 +159,14 @@
     {
       "source": "site:app.css",
       "target": "app.css",
-      "size": 17420,
-      "sha256": "f7dd8e81ac5d706158644b4279939104e2c866d079318918b00ae4f319eaf4f2"
+      "size": 17519,
+      "sha256": "ce82eafacae281c5b0e36f29b153c0bbc78fab02938e6e31c87ad499f714382b"
     },
     {
       "source": "site:app.js",
       "target": "app.js",
-      "size": 80529,
-      "sha256": "37cf2f0c756b4e9bd94954ff5a6903785d24999aee60a737d5bb67f950ae61d3"
+      "size": 80995,
+      "sha256": "fba39a653167e2760acd9eebf054f809f55e42bd6ef6368f8f0321295ac4e933"
     },
     {
       "source": "site:blender-runner.js",
@@ -487,14 +487,14 @@
     {
       "source": "site:demo-kit/theme.js",
       "target": "demo-kit/theme.js",
-      "size": 2208,
-      "sha256": "687f176ac57b01a13f191df2fc46ff1c258f8dd4b860243b191e1965faa8b0be"
+      "size": 3858,
+      "sha256": "f4fbec7f0ac721f498451ed395ae8d8d553711e0731e99313b750146879bbc3f"
     },
     {
       "source": "site:demo-kit/tokens.css",
       "target": "demo-kit/tokens.css",
-      "size": 2012,
-      "sha256": "9e9bd8ccd49800894c48159eb23190bf75863fa648d88f266dde5cb5350f91dd"
+      "size": 4639,
+      "sha256": "ce241c3377d7c6803a9489c1c2b035af7e855caabfdb69a70b0d5bae2688d5d2"
     },
     {
       "source": "guest:examples.json",
@@ -536,8 +536,8 @@
     {
       "source": "site:index.html",
       "target": "index.html",
-      "size": 10727,
-      "sha256": "8f49cbfcddd8ede00e452aa974b0de02ba510dbe437e01cfaf725e451e8f55c7"
+      "size": 10921,
+      "sha256": "7048a0b1e2f9862ef9cb614ff3b650fa8a5a3c711feb70243b259cc1ef76bdca"
     },
     {
       "source": "site:isolation.js",

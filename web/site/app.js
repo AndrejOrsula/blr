@@ -1586,6 +1586,16 @@ $("#pan-right").addEventListener("click", () => preview.pan(0.15, 0));
 $("#preview-reset").addEventListener("click", () => preview.reset());
 $("#download-scene").addEventListener("click", () => preview.download());
 
+// Keep the browser chrome on the demo kit's page background as the scheme changes.
+function syncThemeColor() {
+  const meta = document.querySelector('meta[name="theme-color"]');
+  const background = document.documentElement
+    && window.getComputedStyle?.(document.documentElement).getPropertyValue("--demo-bg").trim();
+  if (meta && background) meta.setAttribute("content", background);
+}
+window.addEventListener("demo-theme", syncThemeColor);
+syncThemeColor();
+
 window.__blrPlayground = {
   get activeRun() { return activeRun?.id ?? null; },
   get ready() { return ready; },
