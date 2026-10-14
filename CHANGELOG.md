@@ -8,6 +8,158 @@ All notable changes to this project are documented here. The format is based on
 
 ### Changed
 
+- The browser demo centers the runnable Rust/Python editor and scene preview, with portfolio
+  demo-kit v1 light/dark styling and a local pinned font. Static gallery assets are removed from
+  browser assembly; the former showcase route links to the runnable workspace. Private native
+  gallery tooling remains available.
+- Browser bridge builds remap private workspace, cache and Rust toolchain paths to stable generic
+  prefixes. Artifact qualification scans decompressed runtime bytes as well as text assets.
+- Operator outcome failures retain their typed domain value through `BlError`. Public error kinds,
+  primary-first cause traversal and distinct cleanup/validation pairs support structured recovery;
+  custom executors can explicitly certify preflight or mark dispatched failures. Existing Rust
+  diagnostics and Python exception text remain stable for prior variants; new variants affect
+  exhaustive matches in the pre-release API.
+- Object constructors reject nonfinite and unrepresentable transform inputs before changing mode.
+  Legacy transform keyframing reports confirmed prior steps and preserves its failure cause.
+  Render-observation budget preflight preserves held evaluated meshes when no synchronization is
+  needed to reject the request.
+- Camera calibration and original world-space mesh snapshots reject statically invalid inputs
+  before synchronizing the dependency graph. BMesh operators and data-based collection-instance
+  and armature constructors validate finite Blender-float inputs before mutation or invalidation.
+- Late browser snapshot success or rejection cannot overwrite a newer document's invalidation
+  state. Deferred fallback and reset completions also check their owning GUI lifecycle.
+- Live-test cases have a configurable 300-second deadline with owned-process cleanup; compilation
+  and enumeration remain outside that per-case deadline. Generator and schema-dump CLIs reject
+  unsupported arguments before side effects. Documentation exports require output outside the
+  checkout and include the object-edit source only in private full exports.
+- Missing-library-name diagnostics stay within 8,192 bytes and report truncated counts while
+  preserving ordinary short messages.
+- Image distribution uses configurable command deadlines, reaps owned child processes after
+  cancellation, and verifies Docker cleanup by captured container ID. Metadata reads allocate
+  against the observed file size while retaining existing size and concurrent-change checks.
+- Gallery output and runtime acquisition receipts validate their external path boundaries before
+  work begins. The gallery capture server rejects symlinked artifact paths, including aliases
+  within the selected site.
+- Child-process test oracles verify that the requested test ran. Browser failure fixtures
+  distinguish compilation, guest execution and scene validation, require specific panic and
+  output-limit evidence, and attribute aborted requests to their owning cancellation or document.
+- Parenting reports partial mutation when a dispatched setter fails, including a failed matrix
+  restore after a successful parent assignment. Interface socket rollback retains per-resource
+  identity before fallible readback and avoids ambiguous or repeated removal. Armature edit-mode
+  entry reconciles an uncertain mode change and retains any cleanup error.
+- Browser editor startup can retry after an invisible fatal failure, and callbacks from replaced
+  instances cannot change the active editor. Blender document handlers survive repeated loads;
+  a failed load stops dispatch after invalidating the previous scene lease.
+- Browser Blender startup disables saved-file thumbnail previews, avoiding the unsupported
+  preview path during `.blend` saves while retaining scene serialization.
+- Browser assembly rejects output roots that overlap its inputs. Browser acceptance verifies all
+  artifact hashes and served bytes, bounds the complete run, and checks owned-container cleanup.
+- Headless runtime recipes accept the documented shared sysroot and verify a separate writable
+  Emscripten cache after SDK activation. The source gate includes the new ownership regressions.
+- Release preparation isolates candidate validation on ephemeral runners and keeps candidate code
+  out of the trusted publishing job. The publisher reconstructs approved package bytes without
+  executing candidate build scripts or Cargo configuration.
+- Image distribution limits bundle and archive JSON metadata to 16 MiB. Dependency policy checks
+  reject malformed wheel hashes; gallery revision inputs accept either hexadecimal letter case
+  and emit lowercase provenance.
+- Browser assembly versions the application module, worker, frame and stylesheet graph together,
+  so a normal reload with fresh HTML can load matching code while the previous service worker
+  still controls the page. Both Blender frame validators accept the verified revision query;
+  exact artifact hashes and per-language drafts remain intact.
+- The isolated allocator probe inherits locked registry dependencies, rejects version/checksum
+  drift, and builds offline with `--locked`. Its fixtures do not run memory measurements.
+- Camera projection validates directly constructed calibration dimensions, clipping, projection
+  parameters and camera transforms before returning pixels. Valid translation, rotation and
+  reflection remain supported.
+- Geometry-node bake synchronization invalidates evaluated-mesh reservations after the view-layer
+  update dispatch, including an update error, while preserving pre-dispatch lookup failures.
+- Collection exclusion discards deferred mode snapshots after each setter attempt, preventing a
+  later mode exit from restoring selection through objects removed from the view layer.
+- Closing the browser editor while Python runs respects a declined Stop confirmation and
+  disposes the editor only once after acceptance.
+- Docker container joining preserves listing failures instead of reporting no active containers.
+  Installer temporary-directory cleanup verifies removal and preserves any earlier failure.
+- Browser example loading requests the Rust helper by the manifest's expected hash, preventing
+  older HTTP-cache entries from blocking startup after deployment. A mismatched response gets one
+  bounded cache-refresh attempt; exact verification and saved drafts remain intact.
+- Browser isolation setup uses one marked navigation so Chrome can recover after a hard refresh
+  bypasses the service worker. The bootstrap restores the original URL, preserves saved drafts,
+  stops after one failed attempt, and explains when an embedding page prevents isolation.
+- The experimental browser playground source adds a capability check that keeps GLB available when
+  WebGPU cannot provide a usable device, streamed download progress with totals only from the
+  verified manifest, separate initialization phases, automatic `blr::` helper support, Rust and
+  Python drafts for the built-in examples, and automatic generated-scene replacement. Python runs
+  real Blender `bpy` in editor and headless workflows. It is trusted code, and arbitrary edits to
+  existing Blender state cannot be fully rolled back.
+- The private `web/` consumer maintains the browser playground, standalone scene bridge,
+  Rust authoring helper, shared protocol fixtures, pinned runtime recipes and artifact-only
+  assembly. The demo protocol remains separate from the native `blr` API.
+- Object transforms reject nonfinite inputs and computed values before assignment. Rotation
+  representation/value assignment failures retain their original error and confirmed successful
+  assignment count through `PartialMutation`.
+- `Object_rotation_mode` is available through the hand-layer type reexports, so callers can name
+  the rotation mode returned by `ModeAwareKeyframeTransformOutcome` without raw-tier imports.
+- Pose-bone reads reject invalid quaternions and accept an identity axis-angle rotation with a
+  zero axis. Pose rotation and shape-key coordinate writes validate values before mutation.
+- Node item keys survive failed read-only creation preflight. Link rollback records a newly
+  returned link's identity before reading its endpoints, so endpoint failures can remove that
+  exact link. BMesh Drop releases cached vertex wrappers before freeing the BMesh.
+- Render observations reject changes to scene-object identity or the captured object-index
+  mapping detected after rendering or pass decoding, preserving capture-state restoration.
+- Mesh attribute row decoding reserves its output fallibly. Image read documentation now
+  explains complete-buffer copies and the caller's responsibility for a memory budget.
+- Operator adapter documentation distinguishes concrete errors retained at the executor seam
+  from diagnostic text retained when arbitrary custom errors become `BlError::DependencyError`.
+- Failure traces emit bounded status and error-category fields instead of free-form `error`,
+  `primary_error`, `cleanup_error` or `panic` payloads. Unknown operator status tokens appear as
+  `<unknown>` in traces; returned errors retain their original diagnostic text and paired errors.
+- Release artifact and performance-lock cleanup verify resource absence, report cleanup
+  failures and preserve an earlier primary failure. Performance cleanup fixtures use mocked
+  commands and collect no benchmark measurements.
+- Workflow documentation uses the evaluated snapshot and quaternion-keyframe APIs. Full private
+  documentation exports include the render-observation example; procedural GLB failures retain
+  partial reports and observation diagnostics.
+- Bulk float writes reserve their byte staging buffer fallibly before Python dispatch, returning
+  a `ValueError` on reservation failure. Normal values and machine-byte transfer remain unchanged.
+- `CameraProjectedPoint.depth` documents signed camera-axis distance. Orthographic points behind
+  the camera retain negative depth and remain outside the clip range; projection behavior is unchanged.
+- The gallery keeps every variant's static preview, scene, GLB, manifest and frame links available
+  when catalog initialization fails. Decorative recipe thumbnails no longer repeat accessible names,
+  and the failure status appears once.
+- Manual Pages builds default to showcase mode.
+- Image bundle verification streams inventory payloads with a 16 MiB inventory-JSON cap. Cargo
+  archive records are checked against the lockfile again after selection, before claiming verification.
+- Docs target, Pages container and GUI authorization-file cleanup report failures and surviving
+  resources, fail otherwise successful runs, and preserve primary command failures.
+- Bulk readback checks exact element sizes and byte lengths and uses fallible allocation for
+  float and integer buffers, including mesh attributes and geometry.
+- The node example consumes owned evaluated snapshots with requested corner normals and UVs;
+  the turntable keys quaternion transforms; the procedural asset recipe records an observed
+  static GLB export with portable manifest paths.
+- Package staging and publisher cleanup preserve primary failures and fail successful runs when
+  owned temporary paths cannot be removed or remain after a reported successful removal.
+- `ObjectExt::rotate_euler` converts every non-XYZ rotation mode to XYZ before adding Euler
+  components. Quaternion composition remains `current * rotation`, a local-frame increment.
+- FBX, glTF and USD importers validate documented string enum tokens in builders and direct
+  `operator_request` calls before Blender dispatch.
+- `NodeExt::set_input_at` writes socket defaults by index, including duplicate-named inputs.
+  Both input setters preserve evaluated-mesh reservations when socket lookup or value conversion
+  fails before dispatch, and invalidate them after a Python assignment attempt.
+- BMesh topology invalidation releases cached vertex wrappers while retaining operator arguments
+  through dispatch and rejecting stale geometry tokens. Generation counters retain checked
+  exhaustion behavior on the minimum supported Rust version.
+- Paired camera clip/sensor assignments and pose-bone rotation assignments report dispatched
+  failures as `PartialMutation`, preserving the successful-assignment count and original error.
+  Earlier assigned values remain visible; each dispatched assignment invalidates evaluated meshes.
+- Rustdoc clarifies scene-linear attribute colors, image buffer channels and save encoding, and
+  `add_bones`' final Object mode. Live tests now cover raw document loads and handler tampering,
+  transformed and empty evaluated geometry, and injected paired-setter failures.
+- Showcase exports derive their identity from emitted public content, resolve recipe links under
+  project subpaths, and skip Rustdoc in showcase-only mode. Browser checks reject contradictory
+  renderer evidence. The pinned wheel build accepts expired signed snapshot metadata, and CI
+  checks the standalone raw crate without Python on every Rust matrix entry.
+- The allocator diagnostic harness rejects malformed reports and existing, symlinked or
+  repository-local output destinations. Its parser and path fixtures run in the host gate.
 - Both workspace crates use Rust edition 2024 and Cargo resolver 3. The minimum Rust
   version remains 1.92, and the Blender target remains 5.2.0.
 
@@ -168,6 +320,36 @@ worktree, not release benchmarks.
   coverage jobs retain revision-bound host line/branch evidence.
 
 ### Added
+
+- Project-bound owned object inventories, opaque document/UID selectors and typed unique-name
+  selection. Checked absolute local-transform edits validate RNA precision, reject stale expected
+  state, verify readback and recognize already-applied targets without another write. The
+  `object_edit` example demonstrates inspection and bounded recovery without diagnostic parsing.
+
+- Local Blender image preparation, archive verification and offline consumer checks, with
+  separate source/wheel identities, captured source/notices and explicit redistribution gaps.
+  Notice aliases stay within configured roots; original Cargo archives are checked against the
+  copied lockfile, with missing or invalid material reported explicitly.
+  Review bundles remain nonpublishable; the release workflow does not upload images.
+
+- Owned mesh snapshots with explicit original/evaluated sources and local/world coordinates,
+  validated topology mappings, optional normals and named attributes. World conversion preserves
+  topology slots, reports reflections and rejects singular transforms. Attribute discovery and
+  typed reads cover supported scalar, integer, Boolean, vector, color and UV storage/domains.
+
+- `CameraCalibration` provides owned perspective or orthographic projection and world-to-camera
+  data with explicit pixel conventions. `SceneExt::render_observation` captures selected color,
+  depth, world normals and object indices in one Cycles CPU render, bounds EXR decoding and restores
+  temporary scene settings. The `render_observation` example writes full buffers and calibration
+  to a new JSON artifact.
+
+- `ObjectExt::keyframe_transform_for_rotation_mode` selects Euler, quaternion or axis-angle
+  channels from the active mode, prevalidates stored values and reports insertion outcomes and
+  partial failures. Existing Euler-only keyframing and Blender interpolation remain unchanged.
+
+- GLB static/animated presets and observed project import/export methods return effective options,
+  coordinate/unit policy and owned object/file descriptions. Failures retain partial observations;
+  reports do not infer conversion fidelity from operator success or promise rollback.
 
 - Runnable `doctor` example reports build, embedded Python and Blender identities and preserves
   startup failures. README diagnosis explains build-time interpreter selection and loader errors.

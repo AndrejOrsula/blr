@@ -5,7 +5,7 @@
 //! Like the other runtime-proof tests these are `#[ignore]`d because they need a live embedded
 //! `bpy`, which stays bound to one thread while libtest gives every `#[test]` a fresh one — so
 //! run ONE test per process inside the bpy container:
-//! `cargo test -p blr --features python --test modcon -- --ignored <test_name>`.
+//! `bash scripts/run_live_tests.sh --only modcon` in the bpy container.
 
 #[cfg(test)]
 mod tests {

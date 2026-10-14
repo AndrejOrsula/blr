@@ -3,6 +3,41 @@ use crate::runtime::{OperatorExecutionError, OperatorExecutionPhase};
 use std::thread::ThreadId;
 use thiserror::Error;
 
+/// Stable classification of a [`BlError`] variant.
+///
+/// A kind identifies the error shape only. It does not prove that an operation made no changes
+/// or that retrying it is safe.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum BlErrorKind {
+    /// A required builder field was missing.
+    BuilderUninitializedFieldError,
+    /// A required external dependency was unavailable or incompatible.
+    DependencyError,
+    /// An I/O operation failed.
+    IoError,
+    /// A Python-level operation failed.
+    PyError,
+    /// A type mismatch or invalid downcast occurred.
+    TypeError,
+    /// A resource had already been closed.
+    ResourceClosed,
+    /// A thread-affine resource was accessed from a different thread.
+    WrongOwner,
+    /// The expected Blender document generation was unavailable.
+    StaleDocument,
+    /// Both a primary operation and mandatory cleanup failed.
+    PrimaryAndCleanup,
+    /// An operation failed and subsequent validation also found invalid state.
+    PrimaryAndValidation,
+    /// A mutation failed after its effects became uncertain or prior steps completed.
+    PartialMutation,
+    /// An operator returned a parsed outcome rejected by policy.
+    OperatorOutcome,
+    /// An invalid value was provided or returned by `bpy`.
+    ValueError,
+}
+
 /// Error type returned by fallible `blr` operations.
 #[derive(Error, Debug)]
 pub enum BlError {
@@ -66,9 +101,20 @@ pub enum BlError {
     #[error("primary operation failed: {primary}; cleanup also failed: {cleanup}")]
     PrimaryAndCleanup {
         /// Error from the primary operation.
+        #[source]
         primary: Box<Self>,
         /// Error from mandatory cleanup.
         cleanup: Box<Self>,
+    },
+
+    /// The operation failed and subsequent state validation also failed.
+    #[error("operation failed: {primary}; state validation failed: {validation}")]
+    PrimaryAndValidation {
+        /// Error from the operation itself.
+        #[source]
+        primary: Box<Self>,
+        /// Error proving that the resulting state failed validation.
+        validation: Box<Self>,
     },
 
     /// A Blender mutation failed after some irreversible steps had already completed.
@@ -83,18 +129,105 @@ pub enum BlError {
         source: Box<Self>,
     },
 
+    /// A Blender operator returned a parsed outcome rejected by its caller's policy.
+    ///
+    /// The display text matches the former `ValueError` representation so existing diagnostics
+    /// remain stable while callers can inspect the precise outcome.
+    #[error("Value error: {0}")]
+    OperatorOutcome(#[source] crate::domain::OperatorOutcomeError),
+
     /// An invalid value was provided or returned by `bpy`.
     #[error("Value error: {0}")]
     ValueError(String),
 }
 
+impl BlError {
+    /// Returns the stable variant category for this error.
+    ///
+    /// The category does not imply whether an operation mutated Blender state or whether retry
+    /// is safe. Inspect [`Self::causes`] and the operation's contract for those details.
+    pub fn kind(&self) -> BlErrorKind {
+        match self {
+            Self::BuilderUninitializedFieldError(_) => BlErrorKind::BuilderUninitializedFieldError,
+            Self::DependencyError(_) => BlErrorKind::DependencyError,
+            Self::IoError(_) => BlErrorKind::IoError,
+            Self::PyError(_) => BlErrorKind::PyError,
+            Self::TypeError(_) => BlErrorKind::TypeError,
+            Self::ResourceClosed { .. } => BlErrorKind::ResourceClosed,
+            Self::WrongOwner { .. } => BlErrorKind::WrongOwner,
+            Self::StaleDocument { .. } => BlErrorKind::StaleDocument,
+            Self::PrimaryAndCleanup { .. } => BlErrorKind::PrimaryAndCleanup,
+            Self::PrimaryAndValidation { .. } => BlErrorKind::PrimaryAndValidation,
+            Self::PartialMutation { .. } => BlErrorKind::PartialMutation,
+            Self::OperatorOutcome(_) => BlErrorKind::OperatorOutcome,
+            Self::ValueError(_) => BlErrorKind::ValueError,
+        }
+    }
+
+    /// Iterates over nested [`BlError`] causes in depth-first, primary-first order.
+    ///
+    /// The iterator excludes `self`. For paired errors, it visits the primary branch before the
+    /// cleanup or validation branch; for [`Self::PartialMutation`], it visits the nested source.
+    /// Errors stored as non-`BlError` sources, such as the typed operator outcome, remain
+    /// available through [`std::error::Error::source`].
+    pub fn causes(&self) -> impl Iterator<Item = &BlError> {
+        let mut pending = Vec::new();
+        push_bl_error_children(self, &mut pending);
+
+        std::iter::from_fn(move || {
+            let error = pending.pop()?;
+            push_bl_error_children(error, &mut pending);
+            Some(error)
+        })
+    }
+
+    /// Stable category for tracing. This intentionally excludes the rendered error message,
+    /// which may contain caller-controlled paths or other sensitive details.
+    pub(crate) fn tracing_category(&self) -> &'static str {
+        match self {
+            Self::BuilderUninitializedFieldError(_) => "builder",
+            Self::DependencyError(_) => "dependency",
+            Self::IoError(_) => "io",
+            Self::PyError(_) => "python",
+            Self::TypeError(_) => "type",
+            Self::ResourceClosed { .. } => "resource_closed",
+            Self::WrongOwner { .. } => "wrong_owner",
+            Self::StaleDocument { .. } => "stale_document",
+            Self::PrimaryAndCleanup { .. } => "primary_and_cleanup",
+            Self::PrimaryAndValidation { .. } => "primary_and_validation",
+            Self::PartialMutation { .. } => "partial_mutation",
+            Self::OperatorOutcome(_) => "value",
+            Self::ValueError(_) => "value",
+        }
+    }
+}
+
+fn push_bl_error_children<'a>(error: &'a BlError, pending: &mut Vec<&'a BlError>) {
+    match error {
+        BlError::PrimaryAndCleanup { primary, cleanup } => {
+            pending.push(cleanup.as_ref());
+            pending.push(primary.as_ref());
+        }
+        BlError::PrimaryAndValidation {
+            primary,
+            validation,
+        } => {
+            pending.push(validation.as_ref());
+            pending.push(primary.as_ref());
+        }
+        BlError::PartialMutation { source, .. } => pending.push(source.as_ref()),
+        _ => {}
+    }
+}
+
 /// Converts an operator failure while retaining whether the production adapter had reached the
 /// invocation boundary.
 ///
-/// The phase marker is private to the runtime. An unmarked adapter error is produced by a custom
-/// [`crate::runtime::OperatorExecutor`], whose point of failure is unknown; it is therefore
-/// conservatively reported as a partial mutation. The original [`BlError`] or [`pyo3::PyErr`]
-/// remains the nested source instead of being flattened into a string.
+/// The phase marker remains private to the runtime and is encoded by the public adapter
+/// constructors. An adapter error created directly with [`OperatorExecutionError::Adapter`] has
+/// an unknown phase and is conservatively reported as a partial mutation. The original
+/// [`BlError`] or [`pyo3::PyErr`] remains the nested source instead of being flattened into a
+/// string.
 pub(crate) fn operator_execution_error(
     operation: &'static str,
     error: OperatorExecutionError,
@@ -111,7 +244,7 @@ pub(crate) fn operator_execution_error(
             }
         }
         OperatorExecutionError::Outcome(error) => {
-            partial_operator_error(operation, BlError::ValueError(error.to_string()))
+            partial_operator_error(operation, BlError::OperatorOutcome(error))
         }
     }
 }
@@ -175,6 +308,12 @@ impl From<BlError> for pyo3::PyErr {
                     "primary operation failed: {primary}; cleanup also failed: {cleanup}"
                 ))
             }
+            BlError::PrimaryAndValidation {
+                primary,
+                validation,
+            } => pyo3::exceptions::PyRuntimeError::new_err(format!(
+                "operation failed: {primary}; state validation failed: {validation}"
+            )),
             BlError::PartialMutation {
                 operation,
                 completed_steps,
@@ -182,6 +321,7 @@ impl From<BlError> for pyo3::PyErr {
             } => pyo3::exceptions::PyRuntimeError::new_err(format!(
                 "{operation} failed after {completed_steps} completed mutation step(s): {source}"
             )),
+            BlError::OperatorOutcome(e) => pyo3::exceptions::PyValueError::new_err(e.to_string()),
             BlError::ValueError(e) => pyo3::exceptions::PyValueError::new_err(e),
         }
     }

@@ -1,7 +1,7 @@
 //! Live tests for the light-datablock subtype downcasts (`LightExt::as_*_light`).
 //!
 //! `#[ignore]`d because they need a live embedded `bpy`; run with
-//! `cargo test -p blr -- --ignored` inside the bpy container.
+//! `bash scripts/run_live_tests.sh --only lights` in the bpy container.
 
 #[cfg(test)]
 mod tests {

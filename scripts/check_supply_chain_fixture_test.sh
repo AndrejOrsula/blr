@@ -39,7 +39,7 @@ env:
   PYTHON_VERSION: "3.13.15"
 jobs:
   check:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: {CHECKOUT}
         with:
@@ -57,6 +57,12 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
+      site_mode:
+        type: choice
+        options:
+          - showcase
+          - full
+        default: showcase
       deploy:
         type: boolean
         default: false
@@ -64,7 +70,7 @@ permissions:
   contents: read
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
     steps:
@@ -76,6 +82,8 @@ jobs:
           REPOSITORY_PRIVATE: ${{{{ github.event.repository.private }}}}
           REF: ${{{{ github.ref }}}}
           WORKFLOW_REF: ${{{{ github.workflow_ref }}}}
+          SITE_MODE: ${{{{ inputs.site_mode }}}}
+          DEPLOY_REQUESTED: ${{{{ inputs.deploy }}}}
         run: |
           set -euo pipefail
           [[ "${{EVENT_NAME}}" == workflow_dispatch ]] || exit 1
@@ -83,18 +91,85 @@ jobs:
           [[ "${{REPOSITORY_PRIVATE}}" == false ]] || exit 1
           [[ "${{REF}}" == refs/heads/main ]] || exit 1
           [[ "${{WORKFLOW_REF}}" == AndrejOrsula/blr/.github/workflows/pages.yml@refs/heads/main ]] || exit 1
+          [[ "${{SITE_MODE}}" == showcase || "${{SITE_MODE}}" == full ]] || exit 1
+          [[ "${{DEPLOY_REQUESTED}}" == true || "${{DEPLOY_REQUESTED}}" == false ]] || exit 1
+          if [[ "${{SITE_MODE}}" == full && "${{DEPLOY_REQUESTED}}" == true ]]; then exit 1; fi
       - uses: {CHECKOUT}
         with:
           persist-credentials: false
-      - run: bash scripts/build_docs.sh
+      - name: Select Pages artifact mode
+        id: site-mode
+        env:
+          EVENT_NAME: ${{{{ github.event_name }}}}
+          REQUESTED_SITE_MODE: ${{{{ inputs.site_mode }}}}
+        run: |
+          set -euo pipefail
+          requested_site_mode="${{REQUESTED_SITE_MODE:-}}"
+          case "${{EVENT_NAME}}" in
+            pull_request)
+              [[ -z "${{requested_site_mode}}" ]] || {{ echo "pull request must not set a manual Pages mode" >&2; exit 1; }}
+              site_mode=full
+              ;;
+            workflow_dispatch)
+              case "${{requested_site_mode}}" in
+                showcase|full) site_mode="${{requested_site_mode}}" ;;
+                *) echo "manual Pages mode must be showcase or full" >&2; exit 1 ;;
+              esac
+              ;;
+            *)
+              echo "unsupported Pages event" >&2
+              exit 1
+              ;;
+          esac
+          printf 'mode=%s\\n' "${{site_mode}}" >> "${{GITHUB_OUTPUT}}"
+      - name: Build selected Pages artifact
+        env:
+          SITE_MODE: ${{{{ steps.site-mode.outputs.mode }}}}
+        run: |
+          set -euo pipefail
+          case "${{SITE_MODE}}" in
+            showcase) bash scripts/build_docs.sh --showcase-only "$RUNNER_TEMP/blr-pages-site" ;;
+            full) bash scripts/build_docs.sh "$RUNNER_TEMP/blr-pages-site" ;;
+            *) echo "selected Pages mode is invalid" >&2
+              exit 1
+              ;;
+          esac
+          if [[ "${{SITE_MODE}}" == showcase ]]; then
+            [[ -s "${{RUNNER_TEMP}}/blr-pages-site/gallery.json" ]] || {{ echo "showcase Pages build is missing gallery.json" >&2
+              exit 1
+            }}
+            [[ -s "${{RUNNER_TEMP}}/blr-pages-site/showcase/index.html" ]] || {{ echo "showcase Pages build is missing the standalone showcase" >&2
+              exit 1
+            }}
+            [[ ! -e "${{RUNNER_TEMP}}/blr-pages-site/blr" && ! -e "${{RUNNER_TEMP}}/blr-pages-site/blr_sys" ]] || {{ echo "showcase Pages build unexpectedly contains Rustdoc" >&2
+              exit 1
+            }}
+            [[ ! -e "${{RUNNER_TEMP}}/blr-pages-site/sources" && ! -e "${{RUNNER_TEMP}}/blr-pages-site/generated-provenance.json" ]] || {{ echo "showcase Pages build unexpectedly contains source material" >&2
+              exit 1
+            }}
+          else
+            [[ -s "${{RUNNER_TEMP}}/blr-pages-site/gallery.json" ]] || {{ echo "full Pages build is missing gallery.json" >&2
+              exit 1
+            }}
+            [[ -s "${{RUNNER_TEMP}}/blr-pages-site/showcase/index.html" ]] || {{ echo "full Pages build is missing the standalone showcase" >&2
+              exit 1
+            }}
+            [[ -s "${{RUNNER_TEMP}}/blr-pages-site/blr/index.html" && -s "${{RUNNER_TEMP}}/blr-pages-site/blr_sys/index.html" ]] || {{ echo "full Pages build is missing public Rustdoc" >&2
+              exit 1
+            }}
+            [[ -s "${{RUNNER_TEMP}}/blr-pages-site/sources/procedural_asset.rs" ]] || {{ echo "full Pages build is missing example source" >&2
+              exit 1
+            }}
+          fi
       - uses: {UPLOAD_ARTIFACT}
+        if: ${{{{ steps.site-mode.outputs.mode == 'showcase' }}}}
         with:
           name: blr-pages-site
           path: target/site
   deploy:
     needs: build
-    if: ${{{{ github.event_name == 'workflow_dispatch' && inputs.deploy == true }}}}
-    runs-on: ubuntu-latest
+    if: ${{{{ github.event_name == 'workflow_dispatch' && inputs.site_mode == 'showcase' && inputs.deploy == true }}}}
+    runs-on: ubuntu-24.04
     permissions:
       pages: write
       id-token: write
@@ -108,6 +183,7 @@ jobs:
           REPOSITORY_PRIVATE: ${{{{ github.event.repository.private }}}}
           REF: ${{{{ github.ref }}}}
           WORKFLOW_REF: ${{{{ github.workflow_ref }}}}
+          SITE_MODE: ${{{{ inputs.site_mode }}}}
           DEPLOY_REQUESTED: ${{{{ inputs.deploy }}}}
         run: |
           set -euo pipefail
@@ -116,6 +192,7 @@ jobs:
           [[ "${{REPOSITORY_PRIVATE}}" == false ]] || exit 1
           [[ "${{REF}}" == refs/heads/main ]] || exit 1
           [[ "${{WORKFLOW_REF}}" == AndrejOrsula/blr/.github/workflows/pages.yml@refs/heads/main ]] || exit 1
+          [[ "${{SITE_MODE}}" == showcase ]] || exit 1
           [[ "${{DEPLOY_REQUESTED}}" == true ]] || exit 1
       - uses: {DOWNLOAD_ARTIFACT}
         with:
@@ -150,6 +227,10 @@ VALID_REQUIREMENTS = """\
 pre-commit==4.6.0 \\
     --hash=sha256:0000000000000000000000000000000000000000000000000000000000000000
 """
+VALID_PARSER_REQUIREMENTS = """\
+PyYAML==6.0.3 \\
+    --hash=sha256:0000000000000000000000000000000000000000000000000000000000000000
+"""
 
 
 def write_fixture(
@@ -158,6 +239,7 @@ def write_fixture(
     pre_commit: str = VALID_PRE_COMMIT,
     installer: str = VALID_INSTALLER,
     requirements: str = VALID_REQUIREMENTS,
+    parser_requirements: str = VALID_PARSER_REQUIREMENTS,
 ) -> None:
     workflows = root / ".github" / "workflows"
     workflows.mkdir(parents=True)
@@ -178,6 +260,9 @@ def write_fixture(
     (scripts / "pre_commit_requirements.txt").write_text(
         requirements, encoding="utf-8"
     )
+    (scripts / "supply_chain_parser_requirements.txt").write_text(
+        parser_requirements, encoding="utf-8"
+    )
 
 
 def evaluate(root: Path) -> tuple[int, list[str]]:
@@ -187,15 +272,89 @@ def evaluate(root: Path) -> tuple[int, list[str]]:
     return status, policy.errors
 
 
+def runner_policy_errors(runs_on: str) -> list[str]:
+    with tempfile.TemporaryDirectory(prefix="blr-runner-policy-") as temporary:
+        root = Path(temporary)
+        path = root / ".github" / "workflows" / "rust.yml"
+        path.parent.mkdir(parents=True)
+        path.write_text(f"name: fixture\njobs:\n  cargo:\n    runs-on: {runs_on}\n", encoding="utf-8")
+        policy = parser.Policy(root)
+        workflow, _ = policy.load(path)
+        assert workflow is not None
+        policy.workflow_runner_policy(path, workflow)
+        return policy.errors
+
+
+def release_runner_policy_errors(
+    candidate_runner: str, workflow_name: str = "release.yml"
+) -> list[str]:
+    with tempfile.TemporaryDirectory(prefix="blr-release-runner-policy-") as temporary:
+        root = Path(temporary)
+        path = root / ".github" / "workflows" / workflow_name
+        path.parent.mkdir(parents=True)
+        jobs = [
+            f"  {name}:\n    runs-on: {parser.HOSTED_FALLBACK_RUNNER}\n    steps: []"
+            for name in sorted(parser.RELEASE_GUARD_JOBS)
+        ]
+        jobs.extend(
+            f"  {name}:\n    needs: [trusted-ref, source-identity]\n"
+            f"    runs-on: {candidate_runner}\n    steps: []"
+            for name in sorted(parser.RELEASE_CANDIDATE_JOBS)
+        )
+        path.write_text(
+            "name: fixture\non:\n  workflow_dispatch: {}\njobs:\n"
+            + "\n".join(jobs)
+            + "\n",
+            encoding="utf-8",
+        )
+        policy = parser.Policy(root)
+        workflow, _ = policy.load(path)
+        assert workflow is not None
+        policy.workflow_runner_policy(path, workflow)
+        return policy.errors
+
+
+current_runner_selector = parser.HOSTED_FALLBACK_RUNNER
+assert not any(
+    "must use the exact trusted-hosted runner expression" in error
+    for error in runner_policy_errors(current_runner_selector)
+), "runner policy rejected the current safe fallback"
+legacy_colliding_selector = current_runner_selector.replace(
+    "ubuntu-24.04", "ubuntu-latest"
+)
+assert any(
+    "must use the exact trusted-hosted runner expression" in error
+    for error in runner_policy_errors(legacy_colliding_selector)
+), "runner policy accepted the observed ubuntu-latest fallback collision"
+assert not release_runner_policy_errors(
+    "ubuntu-24.04"
+), "release runner policy rejected the fixed hosted candidate route"
+assert any(
+    "release candidate job 'cargo' must use hosted ubuntu-24.04" in error
+    for error in release_runner_policy_errors(parser.HOSTED_FALLBACK_RUNNER)
+), "release runner policy accepted the private persistent route for candidate jobs"
+assert any(
+    "unapproved persistent runner" in error
+    for error in release_runner_policy_errors("ubuntu-24.04", "renamed.yml")
+), "a renamed workflow inherited the release runner exception"
+
+
 def accepted(
     label: str,
     workflow: str | None = None,
     installer: str = VALID_INSTALLER,
     requirements: str = VALID_REQUIREMENTS,
+    parser_requirements: str = VALID_PARSER_REQUIREMENTS,
 ) -> None:
     with tempfile.TemporaryDirectory(prefix="blr-supply-chain-") as temporary:
         root = Path(temporary)
-        write_fixture(root, workflow, installer=installer, requirements=requirements)
+        write_fixture(
+            root,
+            workflow,
+            installer=installer,
+            requirements=requirements,
+            parser_requirements=parser_requirements,
+        )
         status, errors = evaluate(root)
         if status != 0:
             raise AssertionError(f"{label}: valid fixture rejected: {errors}")
@@ -207,10 +366,18 @@ def rejected(
     pre_commit: str = VALID_PRE_COMMIT,
     installer: str = VALID_INSTALLER,
     requirements: str = VALID_REQUIREMENTS,
+    parser_requirements: str = VALID_PARSER_REQUIREMENTS,
 ) -> None:
     with tempfile.TemporaryDirectory(prefix="blr-supply-chain-") as temporary:
         root = Path(temporary)
-        write_fixture(root, workflow, pre_commit, installer, requirements)
+        write_fixture(
+            root,
+            workflow,
+            pre_commit,
+            installer,
+            requirements,
+            parser_requirements,
+        )
         status, errors = evaluate(root)
         if status == 0:
             raise AssertionError(f"{label}: adversarial fixture accepted")
@@ -230,9 +397,46 @@ rejected_missing_file("missing local pre-commit installer", ".git_hooks/install.
 rejected_missing_file(
     "missing local pre-commit requirements", "scripts/pre_commit_requirements.txt"
 )
+rejected_missing_file(
+    "missing supply-chain parser requirements",
+    "scripts/supply_chain_parser_requirements.txt",
+)
 
 
 accepted("ordinary baseline")
+rejected(
+    "parser wheel hash is 63 hexadecimal characters",
+    parser_requirements=VALID_PARSER_REQUIREMENTS.replace("0" * 64, "0" * 63),
+)
+rejected(
+    "parser wheel hash is 65 hexadecimal characters",
+    parser_requirements=VALID_PARSER_REQUIREMENTS.replace("0" * 64, "0" * 65),
+)
+rejected(
+    "parser requirement appears only in a comment",
+    parser_requirements="# PyYAML==6.0.3 --hash=sha256:" + "0" * 64 + "\n",
+)
+rejected(
+    "parser requirement is unhashed",
+    parser_requirements="PyYAML==6.0.3\n",
+)
+rejected(
+    "parser requirement is unpinned",
+    parser_requirements="PyYAML>=6.0.3 --hash=sha256:" + "0" * 64 + "\n",
+)
+rejected(
+    "parser requirement is duplicated",
+    parser_requirements=VALID_PARSER_REQUIREMENTS * 2,
+)
+rejected(
+    "new workflow uses the observed colliding ubuntu-latest label",
+    """\
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps: []
+""",
+)
 accepted(
     "global Cargo lock flag",
     """\
@@ -790,7 +994,7 @@ env:
   TOKEN: ${{ secrets[format('TOKEN')] }}
 jobs:
   drift:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Enforce trusted drift ref
         run: |
@@ -855,9 +1059,13 @@ rejected(
 rejected(
     "Pages workflow deploys on a self-hosted runner",
     VALID_PAGES_WORKFLOW.replace(
-        "  deploy:\n    needs: build\n    if: ${{ github.event_name == 'workflow_dispatch' && inputs.deploy == true }}\n    runs-on: ubuntu-latest",
-        "  deploy:\n    needs: build\n    if: ${{ github.event_name == 'workflow_dispatch' && inputs.deploy == true }}\n    runs-on: self-hosted",
+        "  deploy:\n    needs: build\n    if: ${{ github.event_name == 'workflow_dispatch' && inputs.site_mode == 'showcase' && inputs.deploy == true }}\n    runs-on: ubuntu-24.04",
+        "  deploy:\n    needs: build\n    if: ${{ github.event_name == 'workflow_dispatch' && inputs.site_mode == 'showcase' && inputs.deploy == true }}\n    runs-on: self-hosted",
     ),
+)
+rejected(
+    "Pages workflow uses the ambiguous ubuntu-latest runner label",
+    VALID_PAGES_WORKFLOW.replace("runs-on: ubuntu-24.04", "runs-on: ubuntu-latest"),
 )
 rejected(
     "Pages workflow skips the build dependency",
@@ -892,14 +1100,63 @@ rejected(
 rejected(
     "Pages workflow deploy condition ignores explicit input",
     VALID_PAGES_WORKFLOW.replace(
-        "if: ${{ github.event_name == 'workflow_dispatch' && inputs.deploy == true }}",
+        "if: ${{ github.event_name == 'workflow_dispatch' && inputs.site_mode == 'showcase' && inputs.deploy == true }}",
         "if: ${{ github.event_name == 'workflow_dispatch' }}",
+    ),
+)
+rejected(
+    "Pages workflow deploy condition allows full source mode",
+    VALID_PAGES_WORKFLOW.replace(
+        "github.event_name == 'workflow_dispatch' && inputs.site_mode == 'showcase' && inputs.deploy == true",
+        "github.event_name == 'workflow_dispatch' && inputs.deploy == true",
+    ),
+)
+rejected(
+    "Pages workflow uploads the full source-bearing mode",
+    VALID_PAGES_WORKFLOW.replace(
+        "if: ${{ steps.site-mode.outputs.mode == 'showcase' }}",
+        "if: ${{ steps.site-mode.outputs.mode == 'full' }}",
+    ),
+)
+rejected(
+    "Pages workflow has no trusted site-mode producer",
+    VALID_PAGES_WORKFLOW.replace("        id: site-mode\n", "        id: untrusted-mode\n"),
+)
+rejected(
+    "Pages workflow spoofs the validated site-mode output",
+    VALID_PAGES_WORKFLOW.replace(
+        'printf \'mode=%s\\n\' "${site_mode}"',
+        'printf \'mode=%s\\n\' "${REQUESTED_SITE_MODE}"',
+    ),
+)
+upload_step = f"      - uses: {UPLOAD_ARTIFACT}"
+source_copy_consumer = VALID_PAGES_WORKFLOW.replace(
+    f'          fi\n{upload_step}',
+    f'          fi\n          cp crates/blr/src/lib.rs "$RUNNER_TEMP/blr-pages-site/sources/leak.rs"\n{upload_step}',
+)
+assert source_copy_consumer != VALID_PAGES_WORKFLOW
+rejected(
+    "Pages showcase consumer appends a source-copy command",
+    source_copy_consumer,
+)
+rejected(
+    "Pages build guard no longer rejects full-mode deployment",
+    VALID_PAGES_WORKFLOW.replace(
+        'if [[ "${SITE_MODE}" == full && "${DEPLOY_REQUESTED}" == true ]]; then exit 1; fi',
+        "# full-mode deployment rejection removed",
+    ),
+)
+rejected(
+    "Pages deployment guard no longer requires showcase mode",
+    VALID_PAGES_WORKFLOW.replace(
+        '[[ "${SITE_MODE}" == showcase ]] || exit 1',
+        "# deployment mode check removed",
     ),
 )
 rejected(
     "Pages workflow deploy condition broadens its event allowlist",
     VALID_PAGES_WORKFLOW.replace(
-        "github.event_name == 'workflow_dispatch' && inputs.deploy == true",
+        "github.event_name == 'workflow_dispatch' && inputs.site_mode == 'showcase' && inputs.deploy == true",
         "github.event_name == 'workflow_dispatch' || inputs.deploy == true",
     ),
 )

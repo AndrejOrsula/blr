@@ -26,6 +26,39 @@ fn repo_root() -> PathBuf {
         .expect("repository root above crates/blr")
 }
 
+/// The native Linux Docker build context intentionally excludes this host-only fixture;
+/// a full checkout must contain it so the deadline contract cannot silently skip.
+#[cfg(target_os = "linux")]
+#[test]
+fn live_test_deadline_process_contract() {
+    let root = repo_root();
+    let fixture = root.join("scripts/run_live_tests_timeout_fixture_test.sh");
+    if !fixture.is_file() {
+        if !root.join(".git").exists() && !root.join(".docker/run.bash").is_file() {
+            println!(
+                "SKIP: live-test deadline fixture omitted from Docker build context; enforced by host tooling contract"
+            );
+            return;
+        }
+        panic!("scripts/run_live_tests_timeout_fixture_test.sh is missing from a full checkout");
+    }
+    let output = Command::new("bash")
+        .arg(&fixture)
+        .output()
+        .expect("failed to spawn scripts/run_live_tests_timeout_fixture_test.sh");
+    assert!(
+        output.status.success(),
+        "live-test deadline fixture failed ({}):\n--- stdout ---\n{}--- stderr ---\n{}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("live test deadline fixture passed"),
+        "fixture exited successfully without proving it ran"
+    );
+}
+
 /// Runs `scripts/check_wrapper_args.sh`: every wrapper, invoked with
 /// `BLR_WRAPPER_DRY_RUN=true`, must deliver an argument containing whitespace, an
 /// armed glob, and a quote character as exactly one verbatim argv element.
@@ -730,6 +763,54 @@ fn docker_supply_chain_recipes_are_pinned() {
     };
     docker_recipe_policy(&root_text, true).expect("root Dockerfile supply-chain policy");
     docker_recipe_policy(&tool_text, false).expect("Dockerfile.blr supply-chain policy");
+}
+
+#[test]
+fn wheel_snapshot_ignores_expiry_but_keeps_signature_checks() {
+    let root = repo_root();
+    let Some(wheel_text) =
+        read_docker_recipe(&root.join(".docker/Dockerfile.wheel"), "Dockerfile.wheel")
+    else {
+        return;
+    };
+    let commands =
+        run_commands(&docker_instructions(&wheel_text).expect("wheel Dockerfile instructions"));
+    let updates: Vec<_> = commands
+        .iter()
+        .filter(|(_, command)| {
+            command_name(command) == Some("apt-get") && command_has(command, "update")
+        })
+        .collect();
+    assert_eq!(
+        updates.len(),
+        1,
+        "wheel recipe must have one apt metadata update"
+    );
+    let update = &updates[0].1;
+    assert!(
+        command_has(update, "Acquire::Check-Valid-Until=false"),
+        "archived Debian snapshot expiry must be ignored"
+    );
+    for signature_policy in [
+        "Acquire::AllowInsecureRepositories=false",
+        "Acquire::AllowDowngradeToInsecureRepositories=false",
+    ] {
+        assert!(
+            command_has(update, signature_policy),
+            "apt signature policy must remain fail-closed: {signature_policy}"
+        );
+    }
+    assert!(
+        !update
+            .iter()
+            .any(|token| token.contains("AllowInsecureRepositories=true")),
+        "wheel recipe must not enable insecure Debian repositories"
+    );
+    assert!(
+        wheel_text.contains("snapshot.debian.org/archive/debian/20260927T000000Z")
+            && wheel_text.contains("snapshot.debian.org/archive/debian-security/20260927T000000Z"),
+        "wheel recipe must retain both pinned Debian snapshots"
+    );
 }
 
 #[test]

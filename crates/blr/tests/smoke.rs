@@ -1,8 +1,8 @@
 //! Compile-only smoke test for the ported, `blr_sys`-wired public API (G5).
 //!
-//! The functions that touch Blender's Python runtime are never executed here (there is no Blender
-//! available in CI); they exist purely to type-check that the wired API composes. A small set of
-//! assertions that do *not* require Python are run as real tests.
+//! The functions that touch Blender's Python runtime are never executed by host CI (there is no
+//! Blender runtime there); they exist purely to type-check that the wired API composes. A small set
+//! of assertions that do *not* require Python are run as real tests.
 #![allow(dead_code, unused_variables)]
 
 use blr::{
@@ -618,8 +618,15 @@ fn operator_execution_errors_convert_structurally_at_the_blr_facade() {
     ));
     assert!(matches!(
         converted,
-        BlError::PartialMutation { source, .. }
-            if matches!(source.as_ref(), BlError::ValueError(message) if message.contains("CANCELLED"))
+        BlError::PartialMutation {
+            operation: "Blender operator",
+            completed_steps: 0,
+            source,
+        } if matches!(
+            source.as_ref(),
+            BlError::OperatorOutcome(OperatorOutcomeError::Cancelled { statuses })
+                if statuses == &[OperatorStatus::Cancelled]
+        )
     ));
 }
 

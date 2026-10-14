@@ -21,6 +21,13 @@ use std::{convert::From, fmt::Debug, path::Path};
 const PLY_IMPORT_COLOR_TOKENS: &[&str] = &["NONE", "SRGB", "LINEAR"];
 const PLY_IMPORT_GLOBAL_SCALE_MIN: f32 = 1e-6;
 const PLY_IMPORT_GLOBAL_SCALE_MAX: f32 = 1e6;
+const FBX_IMPORT_COLOR_TOKENS: &[&str] = &["NONE", "SRGB", "LINEAR"];
+const GLTF_IMPORT_LIGHTING_TOKENS: &[&str] = &["SPEC", "COMPAT", "RAW"];
+const GLTF_IMPORT_SHADING_TOKENS: &[&str] = &["NORMALS", "FLAT", "SMOOTH"];
+const GLTF_IMPORT_BONE_TOKENS: &[&str] = &["BLENDER", "TEMPERANCE", "FORTUNE"];
+const USD_MATERIAL_COLLISION_TOKENS: &[&str] = &["MAKE_UNIQUE", "REFERENCE_EXISTING"];
+const USD_TEXTURE_IMPORT_TOKENS: &[&str] = &["IMPORT_NONE", "IMPORT_PACK", "IMPORT_COPY"];
+const USD_TEXTURE_COLLISION_TOKENS: &[&str] = &["USE_EXISTING", "OVERWRITE"];
 
 fn direction_base_axis(direction: DirectionXYZ) -> u8 {
     match direction {
@@ -410,7 +417,7 @@ pub struct FbxImporter {
     pub bake_space_transform: bool,
     /// Import custom normals from the FBX file.
     pub use_custom_normals: bool,
-    /// Vertex-color layer type (`"SRGB"`, `"LINEAR"`).
+    /// Vertex-color layer type (`"NONE"`, `"SRGB"`, `"LINEAR"`).
     #[builder(setter(into))]
     pub colors_type: String,
     /// Search adjacent directories for missing texture images.
@@ -451,7 +458,9 @@ pub struct FbxImporter {
 impl FbxImporterBuilder {
     /// Builds an [`FbxImporter`] from the current builder state.
     pub fn build(&self) -> Result<FbxImporter> {
-        self.fallible_build()
+        let importer = self.fallible_build()?;
+        importer.validate()?;
+        Ok(importer)
     }
 }
 
@@ -490,6 +499,10 @@ impl BlendImport for FbxImporter {
         Ok(OperatorId::new("import_scene", "fbx"))
     }
 
+    fn validate(&self) -> Result<()> {
+        validate_enum_token("colors_type", &self.colors_type, FBX_IMPORT_COLOR_TOKENS)
+    }
+
     fn operator_arguments(&self) -> OperatorArguments {
         self.build_arguments()
     }
@@ -522,7 +535,9 @@ pub struct GltfImporter {
 impl GltfImporterBuilder {
     /// Builds a [`GltfImporter`] from the current builder state.
     pub fn build(&self) -> Result<GltfImporter> {
-        self.fallible_build()
+        let importer = self.fallible_build()?;
+        importer.validate()?;
+        Ok(importer)
     }
 }
 
@@ -544,6 +559,24 @@ impl BlendImport for GltfImporter {
 
     fn operator(&self) -> Result<OperatorId> {
         Ok(OperatorId::new("import_scene", "gltf"))
+    }
+
+    fn validate(&self) -> Result<()> {
+        validate_enum_token(
+            "export_import_convert_lighting_mode",
+            &self.export_import_convert_lighting_mode,
+            GLTF_IMPORT_LIGHTING_TOKENS,
+        )?;
+        validate_enum_token(
+            "import_shading",
+            &self.import_shading,
+            GLTF_IMPORT_SHADING_TOKENS,
+        )?;
+        validate_enum_token(
+            "bone_heuristic",
+            &self.bone_heuristic,
+            GLTF_IMPORT_BONE_TOKENS,
+        )
     }
 
     fn operator_arguments(&self) -> OperatorArguments {
@@ -859,7 +892,9 @@ pub struct UsdImporter {
 impl UsdImporterBuilder {
     /// Builds a [`UsdImporter`] from the current builder state.
     pub fn build(&self) -> Result<UsdImporter> {
-        self.fallible_build()
+        let importer = self.fallible_build()?;
+        importer.validate()?;
+        Ok(importer)
     }
 }
 
@@ -902,6 +937,24 @@ impl BlendImport for UsdImporter {
 
     fn operator(&self) -> Result<OperatorId> {
         Ok(OperatorId::new("wm", "usd_import"))
+    }
+
+    fn validate(&self) -> Result<()> {
+        validate_enum_token(
+            "mtl_name_collision_mode",
+            &self.mtl_name_collision_mode,
+            USD_MATERIAL_COLLISION_TOKENS,
+        )?;
+        validate_enum_token(
+            "import_textures_mode",
+            &self.import_textures_mode,
+            USD_TEXTURE_IMPORT_TOKENS,
+        )?;
+        validate_enum_token(
+            "tex_name_collision_mode",
+            &self.tex_name_collision_mode,
+            USD_TEXTURE_COLLISION_TOKENS,
+        )
     }
 
     fn operator_arguments(&self) -> OperatorArguments {

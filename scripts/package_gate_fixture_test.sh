@@ -16,6 +16,10 @@ mkdir -p "${FAKE_BIN}"
 cat >"${FAKE_BIN}/cargo" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
+is_package=0
+if [[ "${1:-}" == package || ( "${FAKE_ARCHIVE_DYNAMIC:-0}" == 1 && " $* " == *' package '* ) ]]; then
+  is_package=1
+fi
 
 if [[ "${1:-}" == package ]]; then
   printf 'P' >>"${FAKE_CARGO_LOG}"
@@ -25,7 +29,7 @@ else
   printf 'B' >>"${FAKE_CARGO_LOG}"
 fi
 
-if [[ "${1:-}" == package ]]; then
+if ((is_package)); then
   target_dir=''
   for ((index = 1; index <= $#; index++)); do
     argument="${!index}"
@@ -37,10 +41,16 @@ if [[ "${1:-}" == package ]]; then
   done
   [[ -n "${target_dir}" ]]
   mkdir -p "${target_dir}/package"
-  : >"${FAKE_ARCHIVE_PATH}"
+  if [[ "${FAKE_ARCHIVE_DYNAMIC:-0}" == 1 ]]; then
+    crate=blr
+    [[ " $* " != *' --package blr_sys '* ]] || crate=blr_sys
+    : >"${target_dir}/package/${crate}-fixture.crate"
+  else
+    : >"${FAKE_ARCHIVE_PATH}"
+  fi
 fi
 
-if [[ "${1:-}" != package ]]; then
+if ((!is_package)); then
   exit "${FAKE_NON_PACKAGE_STATUS}"
 fi
 EOF
@@ -103,6 +113,19 @@ exit "${FAKE_TAR_STATUS}"
 EOF
 chmod 0755 "${FAKE_BIN}/tar"
 
+cat >"${FAKE_BIN}/rm" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+target="${@: -1}"
+printf '%s\n' "${target}" >>"${FAKE_RM_LOG}"
+if [[ -n "${FAKE_RM_FAIL_SUFFIX:-}" && "${target}" == *"${FAKE_RM_FAIL_SUFFIX}"* ]]; then
+  [[ -z "${FAKE_RM_NOOP_SUFFIX:-}" || "${target}" != *"${FAKE_RM_NOOP_SUFFIX}"* ]] || exit 0
+  exit 73
+fi
+exec /bin/rm "$@"
+EOF
+chmod 0755 "${FAKE_BIN}/rm"
+
 # A small fake Cargo/Git pair exercises the real shared staging seam twice. The
 # archive payload is fixed so this fixture proves that separate clean staging
 # roots select byte-identical archives without contacting a registry.
@@ -111,6 +134,11 @@ mkdir -p "${DETERMINISTIC_BIN}"
 cat >"${DETERMINISTIC_BIN}/cargo" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
+
+[[ " $* " != *' --no-verify '* ]] || {
+  echo 'default package gate unexpectedly disabled Cargo verification' >&2
+  exit 96
+}
 
 target_dir=''
 crate='blr'
@@ -188,7 +216,15 @@ run_deterministic_stage() {
 }
 
 deterministic_first="$(run_deterministic_stage deterministic-staged-packaging-first)"
+[[ ! -e "${FIXTURE_ROOT}/deterministic-staged-packaging-first-work/blr-stage" ]] || {
+  echo 'successful staging cleanup left its owned root behind' >&2
+  exit 1
+}
 deterministic_second="$(run_deterministic_stage deterministic-staged-packaging-second)"
+[[ ! -e "${FIXTURE_ROOT}/deterministic-staged-packaging-second-work/blr-stage" ]] || {
+  echo 'successful staging cleanup left its owned root behind' >&2
+  exit 1
+}
 if [[ "${deterministic_first}" != "${deterministic_second}" ]]; then
   echo 'deterministic staged packaging: archive hashes differ' >&2
   diff -u <(printf '%s\n' "${deterministic_first}") \
@@ -208,6 +244,7 @@ run_gate() {
   if (
     CARGO="${CARGO_OVERRIDE:-}" \
     FAKE_ARCHIVE_PATH="${FAKE_ARCHIVE_PATH}" \
+    FAKE_ARCHIVE_DYNAMIC="${FAKE_ARCHIVE_DYNAMIC:-0}" \
     FAKE_CARGO_LOG="${cargo_log}" \
     FAKE_FORBIDDEN_LOG="${FIXTURE_ROOT}/forbidden-cargo" \
     FAKE_FIND_COUNT="${find_count}" \
@@ -217,6 +254,9 @@ run_gate() {
     FAKE_NON_PACKAGE_STATUS=0 \
     FAKE_TAR_LOG="${tar_log}" \
     FAKE_TAR_STATUS="${FAKE_TAR_STATUS}" \
+    FAKE_RM_LOG="${FIXTURE_ROOT}/${label}.rm" \
+    FAKE_RM_FAIL_SUFFIX="${FAKE_RM_FAIL_SUFFIX:-}" \
+    FAKE_RM_NOOP_SUFFIX="${FAKE_RM_NOOP_SUFFIX:-}" \
     PATH="${FAKE_BIN}:${ORIGINAL_PATH}" \
       bash "${REPO_ROOT}/scripts/package_gate.sh" \
         --allow-dirty --target-dir "${target_dir}"
@@ -312,5 +352,83 @@ FAKE_TAR_STATUS=0
 run_gate emitted-root-error 41 "${root_target}"
 [[ "$(<"${FIXTURE_ROOT}/emitted-root-error.cargo")" == PR ]] || {
   echo 'root find failure was ignored and extracted-crate build progressed' >&2
+  cat "${FIXTURE_ROOT}/emitted-root-error.cargo" >&2
+  cat "${FIXTURE_ROOT}/emitted-root-error.output" >&2
+  exit 1
+}
+grep -Fq 'cleanup also failed after package-stage error (status 73)' \
+  "${FIXTURE_ROOT}/emitted-root-error.output" && {
+  echo 'unexpected cleanup injection in primary-failure case' >&2
+  exit 1
+}
+
+# A primary failure retains its status when staging cleanup also fails; the secondary failure
+# remains explicit, and removing the owned work directory still removes the staged tree.
+FAKE_FIND_FAILURE_CALL=3
+FAKE_FIND_OUTPUT_PATH=__ROOT__
+FAKE_FIND_STATUS=41
+FAKE_TAR_STATUS=0
+primary_cleanup_target="${FIXTURE_ROOT}/primary cleanup target"
+mkdir -p "${primary_cleanup_target}"
+FAKE_ARCHIVE_PATH="${primary_cleanup_target}/package/blr_sys-primary.crate"
+FAKE_RM_FAIL_SUFFIX='/blr-stage'
+run_gate cleanup-after-primary-error 41 "${primary_cleanup_target}"
+FAKE_RM_FAIL_SUFFIX=''
+grep -Fq 'cleanup also failed after package-stage error (status 73)' \
+  "${FIXTURE_ROOT}/cleanup-after-primary-error.output" || {
+  echo 'package gate lost secondary cleanup failure diagnostic' >&2
+  cat "${FIXTURE_ROOT}/cleanup-after-primary-error.output" >&2
+  exit 1
+}
+
+# A successful gate must become a failure when cleanup cannot remove its staging root.
+normal_cleanup_target="${FIXTURE_ROOT}/normal cleanup target"
+mkdir -p "${normal_cleanup_target}"
+FAKE_ARCHIVE_PATH="${normal_cleanup_target}/package/blr_sys-cleanup.crate"
+FAKE_FIND_FAILURE_CALL=99
+FAKE_FIND_OUTPUT_PATH=''
+FAKE_FIND_STATUS=0
+FAKE_TAR_STATUS=0
+FAKE_ARCHIVE_DYNAMIC=1
+FAKE_RM_FAIL_SUFFIX='/blr-stage'
+cleanup_failure_target="${FIXTURE_ROOT}/cleanup failure target"
+mkdir -p "${cleanup_failure_target}"
+run_gate cleanup-failure 73 "${cleanup_failure_target}"
+FAKE_RM_FAIL_SUFFIX=''
+grep -Fq 'package-stage cleanup failed (status 73)' "${FIXTURE_ROOT}/cleanup-failure.output" || {
+  echo 'package gate suppressed successful-run cleanup failure' >&2
+  exit 1
+}
+
+# An owned gate work-directory deletion failure reports the residue and changes success to a
+# failure. Assert the directory remains after the injected failure, then remove it explicitly.
+FAKE_RM_FAIL_SUFFIX='blr-package-gate.'
+work_cleanup_target="${FIXTURE_ROOT}/work cleanup target"
+mkdir -p "${work_cleanup_target}"
+run_gate work-directory-cleanup-failure 73 "${work_cleanup_target}"
+FAKE_RM_FAIL_SUFFIX=''
+FAKE_ARCHIVE_DYNAMIC=0
+cleanup_path="$(tail -n 1 "${FIXTURE_ROOT}/work-directory-cleanup-failure.rm")"
+[[ -d "${cleanup_path}" ]] || {
+  echo 'package gate did not retain the injected work-directory cleanup failure' >&2
+  exit 1
+}
+grep -Fq 'failed to remove work directory' \
+  "${FIXTURE_ROOT}/work-directory-cleanup-failure.output" || {
+  echo 'package gate suppressed owned work-directory cleanup failure' >&2
+  exit 1
+}
+/bin/rm -rf -- "${cleanup_path}"
+
+# A remover that reports success but leaves the staging root must still make the gate fail.
+FAKE_RM_FAIL_SUFFIX='/blr-stage'
+FAKE_RM_NOOP_SUFFIX='/blr-stage'
+remains_target="${FIXTURE_ROOT}/remains cleanup target"
+mkdir -p "${remains_target}"
+run_gate cleanup-remains 1 "${remains_target}"
+FAKE_RM_FAIL_SUFFIX=''
+FAKE_RM_NOOP_SUFFIX=''
+grep -Fq 'staging root remains after cleanup' "${FIXTURE_ROOT}/cleanup-remains.output" || {
+  echo 'package gate accepted a staging root left behind by a successful rm' >&2
   exit 1
 }

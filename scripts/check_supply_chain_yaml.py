@@ -154,8 +154,19 @@ RUNNER_POLICY_WORKFLOWS = {
     "docker.yml",
     "drift.yml",
     "pre-commit.yml",
-    "release.yml",
     "rust.yml",
+}
+RELEASE_GUARD_JOBS = {"trusted-ref", "source-identity"}
+RELEASE_CANDIDATE_JOBS = {
+    "cargo",
+    "coverage-line",
+    "coverage-branch",
+    "deny",
+    "drift",
+    "package",
+    "live",
+    "artifact",
+    "publish",
 }
 TRUSTED_RUNNER_CONDITION = (
     "${{ github.repository == 'AndrejOrsula/blr' && "
@@ -169,7 +180,7 @@ HOSTED_FALLBACK_RUNNER = (
     "(github.event_name == 'push' || github.event_name == 'workflow_dispatch') && "
     "(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && "
     'fromJSON(\'["self-hosted","Linux","X64","ubuntu-latest"]\') '
-    "|| fromJSON('[\"ubuntu-latest\"]') }}"
+    "|| fromJSON('[\"ubuntu-24.04\"]') }}"
 )
 
 
@@ -1558,15 +1569,18 @@ class Policy:
     def workflow_runner_policy(self, path: Path, workflow: Node) -> None:
         """Keep untrusted workflows on hosted runners and trusted jobs isolated.
 
-        The public Pages workflow has its own hosted-only policy below. Every other
-        repository workflow uses one exact repository/event/ref expression; only the
-        private main/dev push or dispatch path can select the labelled runner.
+        Pages workflows have a hosted-only policy, and the canonical release workflow
+        keeps only its two input-guard jobs on the trusted runner. Every other protected
+        workflow uses one exact repository/event/ref expression.
         """
 
         jobs = self.mapping_value(workflow, "jobs")
         if not isinstance(jobs, MappingNode):
             return
         workflow_name = path.name
+        if workflow_name == "release.yml":
+            self.release_runner_policy(path, workflow, jobs)
+            return
         for key, value in jobs.value:
             job_name = self.scalar(key) or "<unknown>"
             runner = self.mapping_value(value, "runs-on")
@@ -1587,6 +1601,12 @@ class Policy:
                         path,
                         line,
                         f"job {job_name!r} introduces an unapproved persistent runner",
+                    )
+                elif "ubuntu-latest" in value_text:
+                    self.error(
+                        path,
+                        line,
+                        f"job {job_name!r} uses the colliding ubuntu-latest runner label",
                     )
 
         if workflow_name != "rust.yml":
@@ -1626,6 +1646,89 @@ class Policy:
             self.error(
                 path, None, "rust.yml must keep its repository-pinned cache step"
             )
+
+    def release_runner_policy(
+        self, path: Path, workflow: Node, jobs: MappingNode
+    ) -> None:
+        """Isolate candidate jobs on hosted runners behind exact private guards."""
+
+        triggers, _ = self.workflow_triggers(workflow)
+        if triggers != {"workflow_dispatch"}:
+            self.error(
+                path,
+                None,
+                "release runner split requires the guarded workflow_dispatch event",
+            )
+
+        job_nodes: dict[str, MappingNode] = {}
+        for key, value in jobs.value:
+            name = self.scalar(key)
+            if name is None or not isinstance(value, MappingNode):
+                self.error(
+                    path,
+                    key.start_mark.line + 1,
+                    "release job names and definitions must be scalar/mapping pairs",
+                )
+                continue
+            job_nodes[name] = value
+        expected_jobs = RELEASE_GUARD_JOBS | RELEASE_CANDIDATE_JOBS
+        if set(job_nodes) != expected_jobs:
+            self.error(
+                path,
+                jobs.start_mark.line + 1,
+                "release workflow must keep the exact guarded and candidate job set",
+            )
+
+        for name in sorted(RELEASE_GUARD_JOBS):
+            job = job_nodes.get(name)
+            if job is None:
+                continue
+            if (
+                self.scalar(self.mapping_value(job, "runs-on"))
+                != HOSTED_FALLBACK_RUNNER
+            ):
+                self.error(
+                    path,
+                    job.start_mark.line + 1,
+                    f"release guard job {name!r} must use the exact trusted-hosted runner expression",
+                )
+
+        def dependencies(job: MappingNode) -> set[str]:
+            needs = self.mapping_value(job, "needs")
+            if isinstance(needs, ScalarNode):
+                return {needs.value}
+            if isinstance(needs, SequenceNode):
+                return {
+                    item.value for item in needs.value if isinstance(item, ScalarNode)
+                }
+            return set()
+
+        def ancestors(name: str, visited: set[str] | None = None) -> set[str]:
+            visited = set() if visited is None else visited
+            if name in visited:
+                return set()
+            visited.add(name)
+            result = dependencies(job_nodes[name]) if name in job_nodes else set()
+            for dependency in tuple(result):
+                result.update(ancestors(dependency, visited))
+            return result
+
+        for name in sorted(RELEASE_CANDIDATE_JOBS):
+            job = job_nodes.get(name)
+            if job is None:
+                continue
+            if self.scalar(self.mapping_value(job, "runs-on")) != "ubuntu-24.04":
+                self.error(
+                    path,
+                    job.start_mark.line + 1,
+                    f"release candidate job {name!r} must use hosted ubuntu-24.04",
+                )
+            if not RELEASE_GUARD_JOBS <= ancestors(name):
+                self.error(
+                    path,
+                    job.start_mark.line + 1,
+                    f"release candidate job {name!r} must be downstream of both release guards",
+                )
 
     def pages_workflow_policy(
         self, path: Path, workflow: Node, actions: set[str]
@@ -1695,11 +1798,11 @@ class Policy:
                 self.error(path, key.start_mark.line + 1, f"unknown Pages job {name!r}")
 
             runner = self.scalar(self.mapping_value(value, "runs-on"))
-            if runner != "ubuntu-latest":
+            if runner != "ubuntu-24.04":
                 self.error(
                     path,
                     value.start_mark.line + 1,
-                    f"Pages job {name!r} must use hosted ubuntu-latest",
+                    f"Pages job {name!r} must use hosted ubuntu-24.04",
                 )
 
         for required in sorted(PAGES_JOB_NAMES):
@@ -1779,6 +1882,28 @@ class Policy:
             )
         dispatch = self.mapping_value(trigger_node, "workflow_dispatch")
         inputs = self.mapping_value(dispatch, "inputs")
+        site_mode_input = self.mapping_value(inputs, "site_mode")
+        if not isinstance(site_mode_input, MappingNode):
+            self.error(
+                path,
+                dispatch.start_mark.line + 1 if dispatch else None,
+                "Pages dispatch needs a site_mode input",
+            )
+        else:
+            mode_options = self.mapping_value(site_mode_input, "options")
+            if (
+                self.scalar(self.mapping_value(site_mode_input, "type")) != "choice"
+                or self.scalar(self.mapping_value(site_mode_input, "default"))
+                != "showcase"
+                or not isinstance(mode_options, SequenceNode)
+                or [self.scalar(option) for option in mode_options.value]
+                != ["showcase", "full"]
+            ):
+                self.error(
+                    path,
+                    site_mode_input.start_mark.line + 1,
+                    "Pages site_mode must be a showcase-defaulted showcase/full choice",
+                )
         deploy_input = self.mapping_value(inputs, "deploy")
         if not isinstance(deploy_input, MappingNode):
             self.error(
@@ -1804,7 +1929,7 @@ class Policy:
         if (
             deploy_if is None
             or re.fullmatch(
-                r"\$\{\{\s*github\.event_name\s*==\s*['\"]workflow_dispatch['\"]\s*&&\s*inputs\.deploy\s*==\s*true\s*\}\}",
+                r"\$\{\{\s*github\.event_name\s*==\s*['\"]workflow_dispatch['\"]\s*&&\s*inputs\.site_mode\s*==\s*['\"]showcase['\"]\s*&&\s*inputs\.deploy\s*==\s*true\s*\}\}",
                 deploy_if,
             )
             is None
@@ -1812,7 +1937,7 @@ class Policy:
             self.error(
                 path,
                 deploy.start_mark.line + 1,
-                "Pages deploy must require manual dispatch with inputs.deploy == true",
+                "Pages deploy must require manual showcase mode with inputs.deploy == true",
             )
 
         build_actions = self.workflow_actions(build)
@@ -1829,6 +1954,195 @@ class Policy:
                 build.start_mark.line + 1,
                 "Pages build must hand off a generic artifact before deploy permissions",
             )
+        build_steps = self.mapping_value(build, "steps")
+        upload_steps = (
+            [
+                step
+                for step in build_steps.value
+                if isinstance(step, MappingNode)
+                and (self.scalar(self.mapping_value(step, "uses")) or "").rsplit(
+                    "@", 1
+                )[0]
+                == "actions/upload-artifact"
+            ]
+            if isinstance(build_steps, SequenceNode)
+            else []
+        )
+        upload_condition = re.compile(
+            r"\$\{\{\s*steps\.site-mode\.outputs\.mode\s*==\s*['\"]showcase['\"]\s*\}\}"
+        )
+        if (
+            len(upload_steps) != 1
+            or upload_condition.fullmatch(
+                self.scalar(self.mapping_value(upload_steps[0], "if")) or ""
+            )
+            is None
+        ):
+            self.error(
+                path,
+                build.start_mark.line + 1,
+                "Pages may upload exactly one artifact, only for showcase mode",
+            )
+        build_step_nodes = (
+            build_steps.value if isinstance(build_steps, SequenceNode) else []
+        )
+        mode_producers = [
+            (index, step)
+            for index, step in enumerate(build_step_nodes)
+            if isinstance(step, MappingNode)
+            and self.scalar(self.mapping_value(step, "id")) == "site-mode"
+        ]
+        mode_consumers = [
+            (index, step)
+            for index, step in enumerate(build_step_nodes)
+            if isinstance(step, MappingNode)
+            and self.scalar(
+                self.mapping_value(self.mapping_value(step, "env"), "SITE_MODE")
+            )
+            == "${{ steps.site-mode.outputs.mode }}"
+        ]
+        mode_output = re.compile(r"\$\{\{\s*steps\.site-mode\.outputs\.mode\s*\}\}")
+        selector_is_valid = False
+        if len(mode_producers) != 1:
+            self.error(
+                path,
+                build.start_mark.line + 1,
+                "Pages build needs exactly one site-mode output producer",
+            )
+        else:
+            producer_index, producer = mode_producers[0]
+            producer_env = self.mapping_value(producer, "env")
+            expected_bindings = {
+                "EVENT_NAME": "${{ github.event_name }}",
+                "REQUESTED_SITE_MODE": "${{ inputs.site_mode }}",
+            }
+            for variable, expected in expected_bindings.items():
+                if self.scalar(self.mapping_value(producer_env, variable)) != expected:
+                    self.error(
+                        path,
+                        producer.start_mark.line + 1,
+                        f"Pages site-mode producer must bind {variable} from {expected}",
+                    )
+            if (
+                self.mapping_value(producer, "if") is not None
+                or self.mapping_value(producer, "continue-on-error") is not None
+            ):
+                self.error(
+                    path,
+                    producer.start_mark.line + 1,
+                    "Pages site-mode producer must always run and cannot be skippable",
+                )
+            producer_run = self.scalar(self.mapping_value(producer, "run")) or ""
+            producer_script = re.sub(
+                r"\s+", " ", self.shell_executable_text(producer_run)
+            ).strip()
+            selector_script = re.compile(
+                r'''set -euo pipefail requested_site_mode="\$\{REQUESTED_SITE_MODE:-\}" case "\$\{EVENT_NAME\}" in pull_request\) \[\[ -z "\$\{requested_site_mode\}" \]\] \|\| \{ echo "[^"]*" >&2; exit 1; \} site_mode=full ;; workflow_dispatch\) case "\$\{requested_site_mode\}" in showcase\|full\) site_mode="\$\{requested_site_mode\}" ;; \*\) echo "[^"]*" >&2;? exit 1 ;; esac ;; \*\) echo "[^"]*" >&2;? exit 1 ;; esac printf 'mode=%s\\n' "\$\{site_mode\}" >> "\$\{GITHUB_OUTPUT\}"'''
+            )
+            selector_is_valid = selector_script.fullmatch(producer_script) is not None
+            if not selector_is_valid:
+                self.error(
+                    path,
+                    producer.start_mark.line + 1,
+                    "Pages site-mode producer must map PRs to full, validate manual choices, and emit only the validated mode",
+                )
+            if len(mode_consumers) != 1:
+                self.error(
+                    path,
+                    producer.start_mark.line + 1,
+                    "Pages build needs exactly one consumer of the site-mode output",
+                )
+            elif mode_consumers[0][0] <= producer_index:
+                self.error(
+                    path,
+                    mode_consumers[0][1].start_mark.line + 1,
+                    "Pages site-mode output must be consumed after its producer",
+                )
+        if len(mode_consumers) == 1:
+            consumer_index, consumer = mode_consumers[0]
+            consumer_env = self.mapping_value(consumer, "env")
+            if (
+                mode_output.fullmatch(
+                    self.scalar(self.mapping_value(consumer_env, "SITE_MODE")) or ""
+                )
+                is None
+            ):
+                self.error(
+                    path,
+                    consumer.start_mark.line + 1,
+                    "Pages site-mode consumer must use the validated producer output",
+                )
+            consumer_run = self.scalar(self.mapping_value(consumer, "run")) or ""
+            consumer_script = re.sub(
+                r"\s+", " ", self.shell_executable_text(consumer_run)
+            ).strip()
+            expected_consumer = re.sub(
+                r"\s+",
+                " ",
+                """
+                set -euo pipefail
+                case "${SITE_MODE}" in
+                  showcase) bash scripts/build_docs.sh --showcase-only "$RUNNER_TEMP/blr-pages-site" ;;
+                  full) bash scripts/build_docs.sh "$RUNNER_TEMP/blr-pages-site" ;;
+                  *) echo "selected Pages mode is invalid" >&2
+                    exit 1
+                    ;;
+                esac
+                if [[ "${SITE_MODE}" == showcase ]]; then
+                  [[ -s "${RUNNER_TEMP}/blr-pages-site/gallery.json" ]] || {
+                    echo "showcase Pages build is missing gallery.json" >&2
+                    exit 1
+                  }
+                  [[ -s "${RUNNER_TEMP}/blr-pages-site/showcase/index.html" ]] || {
+                    echo "showcase Pages build is missing the standalone showcase" >&2
+                    exit 1
+                  }
+                  [[ ! -e "${RUNNER_TEMP}/blr-pages-site/blr" && ! -e "${RUNNER_TEMP}/blr-pages-site/blr_sys" ]] || {
+                    echo "showcase Pages build unexpectedly contains Rustdoc" >&2
+                    exit 1
+                  }
+                  [[ ! -e "${RUNNER_TEMP}/blr-pages-site/sources" && ! -e "${RUNNER_TEMP}/blr-pages-site/generated-provenance.json" ]] || {
+                    echo "showcase Pages build unexpectedly contains source material" >&2
+                    exit 1
+                  }
+                else
+                  [[ -s "${RUNNER_TEMP}/blr-pages-site/gallery.json" ]] || {
+                    echo "full Pages build is missing gallery.json" >&2
+                    exit 1
+                  }
+                  [[ -s "${RUNNER_TEMP}/blr-pages-site/showcase/index.html" ]] || {
+                    echo "full Pages build is missing the standalone showcase" >&2
+                    exit 1
+                  }
+                  [[ -s "${RUNNER_TEMP}/blr-pages-site/blr/index.html" && -s "${RUNNER_TEMP}/blr-pages-site/blr_sys/index.html" ]] || {
+                    echo "full Pages build is missing public Rustdoc" >&2
+                    exit 1
+                  }
+                  [[ -s "${RUNNER_TEMP}/blr-pages-site/sources/procedural_asset.rs" ]] || {
+                    echo "full Pages build is missing example source" >&2
+                    exit 1
+                  }
+                fi
+                """,
+            ).strip()
+            if expected_consumer != consumer_script:
+                self.error(
+                    path,
+                    consumer.start_mark.line + 1,
+                    "Pages site-mode consumer must route modes, verify mode-specific outputs, and contain no extra commands",
+                )
+            if len(mode_producers) == 1 and len(upload_steps) == 1:
+                upload_index = next(
+                    index
+                    for index, step in enumerate(build_step_nodes)
+                    if step is upload_steps[0]
+                )
+                if upload_index <= consumer_index:
+                    self.error(
+                        path,
+                        upload_steps[0].start_mark.line + 1,
+                        "Pages showcase artifact upload must follow mode selection and export",
+                    )
         if "actions/checkout" not in build_actions:
             self.error(
                 path, build.start_mark.line + 1, "Pages build must check out the source"
@@ -1945,6 +2259,12 @@ class Policy:
                 }
                 if job_name == "deploy":
                     bindings["INPUTS_DEPLOY"] = "${{ inputs.deploy }}"
+            site_mode_name = "SITE_MODE" if alias_used else "INPUTS_SITE_MODE"
+            deploy_name = "DEPLOY_REQUESTED" if alias_used else "INPUTS_DEPLOY"
+            bindings[site_mode_name] = "${{ inputs.site_mode }}"
+            bindings[deploy_name] = "${{ inputs.deploy }}"
+            shell_names["SITE_MODE"] = site_mode_name
+            shell_names["DEPLOY_REQUESTED"] = deploy_name
             expected_values = {
                 "EVENT_NAME": "workflow_dispatch",
                 "REPOSITORY": "AndrejOrsula/blr",
@@ -1953,6 +2273,8 @@ class Policy:
                 "WORKFLOW_REF": "AndrejOrsula/blr/.github/workflows/pages.yml@refs/heads/main",
                 "DEPLOY_REQUESTED": "true",
             }
+            if job_name == "deploy":
+                expected_values["SITE_MODE"] = "showcase"
             for variable, expression in bindings.items():
                 if self.scalar(self.mapping_value(env, variable)) != expression:
                     self.error(
@@ -1972,6 +2294,38 @@ class Policy:
                         path,
                         first.start_mark.line + 1,
                         f"Pages {job_name} guard must check {variable} against {expected}",
+                    )
+            if job_name == "build":
+                mode = re.escape(f'"${{{shell_names["SITE_MODE"]}}}"')
+                deploy_requested = re.escape(
+                    f'"${{{shell_names["DEPLOY_REQUESTED"]}}}"'
+                )
+                allowed_modes = re.compile(
+                    rf"\[\[\s*{mode}\s*==\s*showcase\s*\|\|\s*{mode}\s*==\s*full\s*\]\]"
+                )
+                reject_full_deploy = re.compile(
+                    rf"\[\[\s*{mode}\s*==\s*full\s*&&\s*{deploy_requested}\s*==\s*true\s*\]\]"
+                )
+                if allowed_modes.search(guard) is None:
+                    self.error(
+                        path,
+                        first.start_mark.line + 1,
+                        "Pages build guard must allow only showcase and full modes",
+                    )
+                if reject_full_deploy.search(guard) is None:
+                    self.error(
+                        path,
+                        first.start_mark.line + 1,
+                        "Pages build guard must reject full-mode deployment before checkout",
+                    )
+            else:
+                mode = re.escape(f'"${{{shell_names["SITE_MODE"]}}}"')
+                showcase_mode = re.compile(rf"\[\[\s*{mode}\s*==\s*showcase\s*\]\]")
+                if showcase_mode.search(guard) is None:
+                    self.error(
+                        path,
+                        first.start_mark.line + 1,
+                        "Pages deploy guard must require showcase mode",
                     )
             if not re.search(r"\bexit\s+1\b", guard):
                 self.error(
@@ -2422,13 +2776,17 @@ class Policy:
             output.append(char)
         return "".join(output)
 
-    def check_precommit_requirements(self, path: Path) -> None:
-        """Require exact, wheel-hashed package records for the local runner."""
+    def check_hashed_requirements(
+        self, path: Path, required_package: str, inventory_name: str
+    ) -> None:
+        """Require exact, wheel-hashed records in a consumed requirements inventory."""
 
         try:
             text = path.read_text(encoding="utf-8")
         except OSError as error:
-            self.error(path, None, f"cannot read pre-commit requirements: {error}")
+            self.error(
+                path, None, f"cannot read {inventory_name} requirements: {error}"
+            )
             return
 
         records: list[tuple[int, str]] = []
@@ -2452,18 +2810,18 @@ class Policy:
             self.error(
                 path,
                 start_line,
-                "pre-commit requirement record has an unterminated continuation",
+                f"{inventory_name} requirement record has an unterminated continuation",
             )
 
         seen: set[str] = set()
-        pre_commit_records = 0
+        required_records = 0
         for line_number, record in records:
             fields = record.split()
             if len(fields) < 2 or "==" not in fields[0]:
                 self.error(
                     path,
                     line_number,
-                    "every pre-commit requirement must pin a package version and wheel hash",
+                    f"every {inventory_name} requirement must pin a package version and wheel hash",
                 )
                 continue
             name, version = fields[0].split("==", 1)
@@ -2473,7 +2831,7 @@ class Policy:
                 self.error(
                     path,
                     line_number,
-                    f"invalid exact pre-commit requirement {fields[0]!r}",
+                    f"invalid exact {inventory_name} requirement {fields[0]!r}",
                 )
                 continue
             normalized_name = name.lower().replace("_", "-").replace(".", "-")
@@ -2486,15 +2844,30 @@ class Policy:
                     line_number,
                     f"requirement {name!r} must use only lowercase SHA-256 wheel hashes",
                 )
-            if name.lower() == "pre-commit":
-                pre_commit_records += 1
+            normalized_required = (
+                required_package.lower().replace("_", "-").replace(".", "-")
+            )
+            if normalized_name == normalized_required:
+                required_records += 1
 
-        if pre_commit_records != 1:
+        if required_records != 1:
             self.error(
                 path,
                 None,
-                "pre-commit requirements must contain exactly one pre-commit==... record",
+                f"{inventory_name} requirements must contain exactly one {required_package}==... record",
             )
+
+    def check_precommit_requirements(self, path: Path) -> None:
+        """Require exact, wheel-hashed package records for the local runner."""
+
+        self.check_hashed_requirements(path, "pre-commit", "pre-commit")
+
+    def check_parser_requirements(self) -> None:
+        path = self.root / "scripts" / "supply_chain_parser_requirements.txt"
+        if not path.is_file():
+            self.error(path, None, "pinned parser requirements are missing")
+            return
+        self.check_hashed_requirements(path, "PyYAML", "supply-chain parser")
 
     def check_git_hook_installer(self) -> None:
         installer = self.root / ".git_hooks" / "install.bash"
@@ -2645,6 +3018,7 @@ class Policy:
         self.check_workflows()
         self.check_precommit()
         self.check_git_hook_installer()
+        self.check_parser_requirements()
         self.check_scripts()
         for error in self.errors:
             print(f"ERROR: {error}", file=sys.stderr)

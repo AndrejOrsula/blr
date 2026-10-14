@@ -128,7 +128,23 @@ fi
 
 TMP_DIR="$(mktemp -d)"
 cleanup() {
-    rm -rf -- "$TMP_DIR"
+    local primary_status=$? cleanup_status=0 cleanup_failed=false
+    trap - EXIT
+    if rm -rf -- "$TMP_DIR"; then
+        :
+    else
+        cleanup_status=$?
+        cleanup_failed=true
+        echo "ERROR: temporary-directory cleanup command failed (exit ${cleanup_status}): ${TMP_DIR}" >&2
+    fi
+    if [[ -e "$TMP_DIR" || -L "$TMP_DIR" ]]; then
+        cleanup_failed=true
+        echo "ERROR: temporary directory remains after cleanup: ${TMP_DIR}" >&2
+    fi
+    if [[ "$cleanup_failed" == true && "$primary_status" -eq 0 ]]; then
+        primary_status=1
+    fi
+    exit "$primary_status"
 }
 trap cleanup EXIT
 

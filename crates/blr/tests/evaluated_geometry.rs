@@ -44,6 +44,12 @@ mod tests {
                 .expect("as subsurf")
                 .set_levels(py, 1)
                 .expect("set levels");
+            cube.bind(py)
+                .setattr("location", [10.0_f32, -3.0, 5.0])
+                .expect("translate object");
+            cube.bind(py)
+                .setattr("scale", [2.0_f32, 3.0, 4.0])
+                .expect("scale object");
 
             let depsgraph = blr::bpy::evaluated_depsgraph_get(py).expect("depsgraph");
 
@@ -57,18 +63,36 @@ mod tests {
                 "subsurf must add vertices (got {})",
                 eval_positions.len()
             );
+            assert!(
+                eval_positions
+                    .iter()
+                    .flatten()
+                    .all(|coordinate| coordinate.abs() < 1.0),
+                "evaluated positions stay in mesh-local space despite the object's nonidentity transform"
+            );
+            let matrix_world = cube.bind(py).getattr("matrix_world").expect("world matrix");
+            let mathutils = py.import(intern!(py, "mathutils")).expect("mathutils");
+            let local = mathutils
+                .getattr("Vector")
+                .expect("Vector")
+                .call1((eval_positions[0],))
+                .expect("local vector");
+            let world: [f32; 3] = matrix_world
+                .call_method1("__matmul__", (local,))
+                .expect("transform local position")
+                .extract()
+                .expect("world position");
+            assert!((world[0] - eval_positions[0][0] * 2.0 - 10.0).abs() < 1e-5);
+            assert!((world[1] - eval_positions[0][1] * 3.0 + 3.0).abs() < 1e-5);
+            assert!((world[2] - eval_positions[0][2] * 4.0 - 5.0).abs() < 1e-5);
             assert_eq!(
                 evaluated.normals(access).expect("eval normals").len(),
                 eval_positions.len()
             );
-            assert!(
-                !evaluated
-                    .triangles(access)
-                    .expect("eval triangles")
-                    .is_empty()
-            );
+            let eval_triangles = evaluated.triangles(access).expect("eval triangles");
+            assert_ne!(eval_triangles.len(), 0);
             let eval_faces = evaluated.polygon_indices(access).expect("eval faces");
-            assert!(!eval_faces.is_empty());
+            assert_ne!(eval_faces.len(), 0);
             assert!(eval_faces.iter().all(|f| f.len() >= 3));
             evaluated.close(access).expect("close evaluated mesh");
             assert!(evaluated.close(access).is_ok(), "close must be idempotent");
@@ -86,6 +110,109 @@ mod tests {
                 })
                 .expect("with_evaluated_mesh");
             assert_eq!(owned_count, eval_positions.len());
+        });
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy interpreter; run in the bpy container"]
+    fn evaluated_empty_geometry_and_edge_face_attribute_domains() {
+        Python::initialize();
+        Python::attach(|py| {
+            let session = BlenderSession::from_attached(py).expect("session");
+            let _blend = BlendProject::empty(&session).expect("factory reset");
+            let access = session.access(py).expect("access");
+            let empty = Object::new_mesh(access, [0.0; 3], [0.0; 3]).expect("empty mesh object");
+            let depsgraph = blr::bpy::evaluated_depsgraph_get(py).expect("depsgraph");
+            let mut evaluated = empty
+                .evaluated_mesh(access, &depsgraph)
+                .expect("evaluated empty mesh");
+            assert_eq!(
+                evaluated.positions(access).expect("empty positions").len(),
+                0
+            );
+            assert_eq!(evaluated.normals(access).expect("empty normals").len(), 0);
+            assert_eq!(
+                evaluated.triangles(access).expect("empty triangles").len(),
+                0
+            );
+            assert_eq!(
+                evaluated
+                    .polygon_indices(access)
+                    .expect("empty polygons")
+                    .len(),
+                0
+            );
+            evaluated.close(access).expect("close empty evaluated mesh");
+
+            let cube =
+                Object::new_mesh_primitive_cube(access, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])
+                    .expect("cube");
+            let mesh = Mesh::from_active(access).expect("cube mesh");
+            let attributes = mesh.bind(py).getattr("attributes").expect("attributes");
+            let edge_count: usize = attributes
+                .call_method1("domain_size", ("EDGE",))
+                .expect("edge domain size")
+                .extract::<i64>()
+                .expect("edge count") as usize;
+            let face_count: usize = attributes
+                .call_method1("domain_size", ("FACE",))
+                .expect("face domain size")
+                .extract::<i64>()
+                .expect("face count") as usize;
+            assert_eq!(edge_count, 12);
+            assert_eq!(face_count, 6);
+
+            let edge_values: Vec<i32> = (0..edge_count)
+                .map(|index| i32::try_from(index).expect("edge index fits i32") * 3 - 7)
+                .collect();
+            let edge_attribute = mesh
+                .set_int_attribute(access, "edge_id", Attribute_domain::Edge, &edge_values)
+                .expect("edge attribute");
+            for (index, expected) in edge_values.iter().enumerate() {
+                let actual: i32 = edge_attribute
+                    .bind(py)
+                    .getattr("data")
+                    .expect("edge data")
+                    .get_item(index)
+                    .expect("edge value")
+                    .getattr("value")
+                    .expect("edge integer")
+                    .extract()
+                    .expect("edge value extraction");
+                assert_eq!(actual, *expected, "edge attribute index {index}");
+            }
+
+            let face_values: Vec<i32> = (0..face_count)
+                .map(|index| i32::try_from(index).expect("face index fits i32") * 5 + 2)
+                .collect();
+            let face_attribute = mesh
+                .set_int_attribute(access, "face_id", Attribute_domain::Face, &face_values)
+                .expect("face attribute");
+            for (index, expected) in face_values.iter().enumerate() {
+                let actual: i32 = face_attribute
+                    .bind(py)
+                    .getattr("data")
+                    .expect("face data")
+                    .get_item(index)
+                    .expect("face value")
+                    .getattr("value")
+                    .expect("face integer")
+                    .extract()
+                    .expect("face value extraction");
+                assert_eq!(actual, *expected, "face attribute index {index}");
+            }
+
+            // Attribute writes are structural mesh mutations and must invalidate a held temporary.
+            let mut held = cube
+                .evaluated_mesh(access, &depsgraph)
+                .expect("evaluated cube");
+            mesh.set_int_attribute(access, "face_id", Attribute_domain::Face, &face_values)
+                .expect("rewrite face attribute");
+            assert!(matches!(
+                held.positions(access),
+                Err(BlError::ValueError(message)) if message.contains("invalidated")
+            ));
+            assert!(held.close(access).is_err());
         });
     }
 

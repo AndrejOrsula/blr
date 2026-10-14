@@ -1,0 +1,1150 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { createHash, webcrypto } from "node:crypto";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+const appPath = fileURLToPath(new URL("../site/app.js", import.meta.url));
+const appSource = await readFile(appPath, "utf8");
+let testId = 0;
+
+class Element {
+  constructor(tagName, ownerDocument) {
+    this.tagName = tagName;
+    this.ownerDocument = ownerDocument;
+    this.children = [];
+    this.attributes = new Map();
+    this.listeners = new Map();
+    this.dataset = {};
+    this.style = {};
+    this.hidden = false;
+    this.disabled = false;
+    this.value = "";
+    this.textContent = "";
+    this.scrollTop = 0;
+    this.scrollHeight = 0;
+    this.selectionStart = 0;
+    this.selectionEnd = 0;
+  }
+  append(...children) { for (const child of children) this.add(child); }
+  add(child) { child.parentNode = this; this.children.push(child); }
+  replaceChildren(...children) { this.children = []; this.append(...children); }
+  remove() { if (this.parentNode) this.parentNode.children = this.parentNode.children.filter(child => child !== this); }
+  setAttribute(name, value) { this.attributes.set(name, String(value)); }
+  getAttribute(name) { return this.attributes.get(name) ?? null; }
+  removeAttribute(name) { this.attributes.delete(name); }
+  addEventListener(name, listener) { const handlers = this.listeners.get(name) ?? []; handlers.push(listener); this.listeners.set(name, handlers); }
+  dispatch(name) { for (const listener of this.listeners.get(name) ?? []) listener({ type: name, preventDefault() {} }); }
+  click() { this.dispatch("click"); }
+  querySelector(selector) {
+    if (selector === "span:last-child") return this.label ??= new Element("span", this.ownerDocument);
+    return null;
+  }
+  focus() { this.ownerDocument.focused = this; }
+  async requestFullscreen() { this.ownerDocument.fullscreenElement = this; }
+  setRangeText(value, start, end) { this.value = `${this.value.slice(0, start)}${value}${this.value.slice(end)}`; }
+}
+
+function makeDocument() {
+  const nodes = new Map();
+  const document = {
+    focused: null,
+    fullscreenElement: null,
+    createElement(tagName) { return new Element(tagName, document); },
+    querySelector(selector) {
+      if (selector === "#preview-host model-viewer" || selector === "#glb-preview-host model-viewer") return null;
+      if (!nodes.has(selector)) nodes.set(selector, new Element(selector, document));
+      return nodes.get(selector);
+    },
+  };
+  const listeners = new Map();
+  const window = {
+    document,
+    URL,
+    crossOriginIsolated: true,
+    blrIsolationReady: Promise.resolve(),
+    confirm: () => true,
+    addEventListener(name, listener) { const handlers = listeners.get(name) ?? []; handlers.push(listener); listeners.set(name, handlers); },
+    removeEventListener(name, listener) { listeners.set(name, (listeners.get(name) ?? []).filter(item => item !== listener)); },
+    setTimeout,
+    clearTimeout,
+  };
+  document.defaultView = window;
+  document.exitFullscreen = async () => { document.fullscreenElement = null; };
+  return { document, window };
+}
+
+const scene = {
+  schema: "blr-scene-v1",
+  objects: [{ name: "Generated", positions: [[0, 0, 0], [1, 0, 0], [0, 1, 0]], triangles: [[0, 1, 2]], color: [1, 0, 0, 1] }],
+};
+const identity = { blender_version: [5, 2, 0], blender_build_hash: "fbe6228777e7", module: "_blr_browser_probe", backend: "webgpu" };
+const validBoundary = {
+  wasmImports: ["wasi_snapshot_preview1.fd_write"], memoryMaxBytes: 1024,
+  preopens: 0, workerTerminated: true, termination: "completed",
+};
+
+async function setup({ compile = async () => compiledResult(), guiOptions = {}, capability = { supported: true, code: "available", reason: "WebGPU is available." }, pythonResult = { ok: true, scene, identity }, waitForPrepare = true } = {}) {
+  const { document, window } = makeDocument();
+  globalThis.document = document;
+  globalThis.window = window;
+  Object.defineProperty(globalThis, "crypto", { configurable: true, value: webcrypto });
+  const storage = new Map();
+  globalThis.__draftStorage = storage;
+  globalThis.localStorage = { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, String(value)), removeItem: key => storage.delete(key) };
+  globalThis.Worker = class Worker {};
+  globalThis.__guiCompile = compile;
+  globalThis.__lastGui = null;
+  globalThis.__headlessCalls = 0;
+  globalThis.__pythonCalls = 0;
+  globalThis.__rustCalls = 0;
+  globalThis.__guiTransportImports = 0;
+  globalThis.__events = [];
+  globalThis.__pythonResult = pythonResult;
+  globalThis.__capability = capability;
+  globalThis.__capabilityChecks = 0;
+  globalThis.__userSceneObjects = 1;
+  globalThis.__guiOptions = guiOptions;
+  globalThis.__headlessRun = async () => { globalThis.__headlessCalls += 1; return { scene, identity }; };
+  globalThis.__testPreview = {
+    show: async value => {
+      globalThis.__lastPreviewScene = value;
+      const summary = { objects: value.objects.length, vertices: value.objects.reduce((n, object) => n + object.positions.length, 0), triangles: value.objects.reduce((n, object) => n + object.triangles.length, 0) };
+      if (globalThis.__deferPreviewShow) {
+        await new Promise((resolve, reject) => {
+          globalThis.__finishPreviewShow = () => resolve(summary);
+          globalThis.__rejectPreviewShow = reject;
+        });
+      }
+      return summary;
+    },
+    clear() {}, artifact: () => globalThis.__lastPreviewScene ? new Blob(["glb"]) : undefined,
+    download() {}, dispose() {}, orbit() {}, zoom() {}, pan() {}, reset() {},
+  };
+  const helper = new TextEncoder().encode("// fake helper");
+  const helperSha256 = createHash("sha256").update(helper).digest("hex");
+  const examples = ["one", "two", "three", "four"].map((id, index) => ({ id, title: `Example ${index + 1}`, source: "fn main() {}", pythonSource: "import bpy\\nbpy.ops.mesh.primitive_cube_add()" }));
+  const manifest = { schema: "blr-rust-demo-examples-v1", helperModule: "blr_demo.rs", helperSha256, compilerTarget: "wasm32-wasip1", languages: ["rust", "python"], examples };
+  globalThis.__exampleInputs = { manifest, examples: manifest.examples, helper, helperText: "// fake helper", helperSha256 };
+  const transformed = appSource
+    .replace('import("./compiler.js")', 'Promise.resolve({ compileRust: (...args) => { globalThis.__rustCalls += 1; globalThis.__events.push("compile"); return globalThis.__guiCompile(...args); } })')
+    .replace('import("./blender-runner.js")', 'Promise.resolve({ runBlenderScene: (...args) => globalThis.__headlessRun(...args), runPythonScene: async (...args) => { globalThis.__pythonCalls += 1; return globalThis.__pythonResult; } })')
+    .replace('import("./scene-viewer.js")', 'Promise.resolve({ createScenePreview: () => globalThis.__testPreview })')
+    .replace('import("./compiler-inputs.js")', 'Promise.resolve({ loadExampleInputs: async ({ onProgress } = {}) => { onProgress?.({ phase: "fetch", asset: "examples-manifest", state: "complete", loadedBytes: 120, totalBytes: 120, source: "network-or-cache", error: null }); return globalThis.__exampleInputs; } })')
+    .replace('import("./gui-capability.js")', 'Promise.resolve({ checkBlenderCapability: async () => { globalThis.__capabilityChecks += 1; if (globalThis.__capability instanceof Error) throw globalThis.__capability; return globalThis.__capability; } })')
+    .replace('import("./gui-transport.js")', 'Promise.resolve({ createBlenderGui: options => globalThis.__createGui(options) }).then(module => { globalThis.__guiTransportImports += 1; return module; })')
+    .replace("void prepare();", "globalThis.__uiPrepare = prepare();")
+    .replace("get ready() { return ready; },", "get ready() { return ready; }, run: runCurrentSource, startBlender, snapshotBlenderScene, clearGeneratedObjects, closeBlenderEditor, toggleBlenderFullscreen, setPreviewMode, cancel: cancelRun,");
+  globalThis.__createGui = createFakeGuiFactory(guiOptions);
+  await import(`data:text/javascript;base64,${Buffer.from(transformed).toString("base64")}#gui-${++testId}`);
+  if (waitForPrepare) await globalThis.__uiPrepare;
+  return { document, window, app: window.__blrPlayground, prepare: globalThis.__uiPrepare };
+}
+
+function compiledResult() {
+  return {
+    ok: true, exitCode: 0, stage: "run", compilerVersion: "test",
+    stdout: 'BLR_SCENE_COMMANDS {"schema":"blr-scene-commands-v1","objects":[]}',
+    guestBoundary: validBoundary,
+  };
+}
+
+function createFakeGuiFactory(options) {
+  return config => {
+    const state = { ready: false, visibleFrame: false, lease: null, busy: false, disposed: false, disposeCount: 0, created: 0, snapshots: 0, resets: 0 };
+    const fake = {
+      get ready() { return state.ready; },
+      get visibleFrame() { return state.visibleFrame; },
+      get lease() { return state.lease; },
+      get busy() { return state.busy; },
+      async start() {
+        globalThis.__events.push("gui-start");
+        if (options.deferStart) await new Promise(resolve => { state.finishStart = resolve; });
+        if (options.startFatal) {
+          config.onState({ state: "fatal", fatal: true, ready: false, visibleFrame: options.visibleFatal === true, message: options.startFatal });
+          throw new Error(options.startFatal);
+        }
+        if (options.startError) throw new Error(typeof options.startError === "function" ? options.startError() : options.startError);
+        state.ready = true;
+        config.onState({ state: "ready", ready: true, visibleFrame: false, leaseToken: state.lease, busy: false });
+        if (options.lateStatusOnReady) {
+          config.onStatus("Late startup status");
+          config.onProgress?.({ phase: "initialize", asset: "gui", state: "complete", loadedBytes: null, totalBytes: null, source: "work", error: null });
+        }
+        if (!options.deferFrame) fake.revealFrame();
+      },
+      finishStart() { state.finishStart?.(); },
+      revealFrame() {
+        state.visibleFrame = true;
+        config.onState({ state: "frame-available", ready: true, visibleFrame: true, leaseToken: state.lease, busy: false });
+      },
+      invalidateDocument() {
+        state.lease = null;
+        config.onState({ state: "invalidated", ready: true, visibleFrame: state.visibleFrame, leaseToken: null, busy: false, lastSnapshot: state.lastSnapshot, lastSnapshotStale: Boolean(state.lastSnapshot) });
+      },
+      resumeDocument() {
+        config.onState({ state: "ready", ready: true, visibleFrame: state.visibleFrame, leaseToken: null, busy: false, lastSnapshot: state.lastSnapshot, lastSnapshotStale: Boolean(state.lastSnapshot) });
+      },
+      finishCreate() {
+        const pending = state.pendingCreate;
+        if (!pending) throw new Error("no deferred create");
+        state.pendingCreate = null;
+        state.lease = `lease-${state.created}`;
+        state.scene = scene;
+        state.busy = false;
+        state.lastSnapshot = { scene, leaseToken: state.lease, missing: 0, identity, capturedAt: 1, source: "create" };
+        config.onState({ state: "ready", ready: true, leaseToken: state.lease, busy: false, requestId: pending.requestId, lastSnapshot: state.lastSnapshot, lastSnapshotStale: false });
+        pending.resolve({ scene, leaseToken: state.lease, missing: 0, identity });
+      },
+      poison() {
+        state.ready = false;
+        state.lease = null;
+        state.busy = false;
+        config.onState({
+          state: "fatal", fatal: true, ready: false, visibleFrame: state.visibleFrame,
+          leaseToken: null, busy: false, message: "Blender bridge state is uncertain.",
+          lastSnapshot: { scene: state.scene ?? scene, leaseToken: "lease-1", missing: 0, identity, capturedAt: 1, source: "create" },
+          lastSnapshotStale: true,
+        });
+      },
+      emitFatal(message = "Late fatal startup callback.") {
+        config.onState({ state: "fatal", fatal: true, ready: false, visibleFrame: state.visibleFrame, message });
+      },
+      async createScene(commandsJson, { signal } = {}) {
+        if (signal?.aborted) throw new DOMException("canceled", "AbortError");
+        if (options.createError && options.createErrorAt !== "after-dispatch") {
+          if (options.createErrorAt === "before-dispatch") config.onState({ state: "fatal", fatal: true, ready: false, message: options.createError });
+          throw new Error(options.createError);
+        }
+        if (typeof commandsJson !== "string" || JSON.parse(commandsJson).schema !== "blr-scene-commands-v1") {
+          throw new Error("GUI transport requires bounded raw scene-command JSON.");
+        }
+        state.commandsJson = commandsJson;
+        state.busy = true;
+        state.created += 1;
+        const requestId = state.created;
+        config.onState({ state: "busy", ready: true, leaseToken: state.lease, busy: true, requestId });
+        if (options.createError && options.createErrorAt === "after-dispatch") {
+          config.onState({ state: "fatal", fatal: true, ready: false, message: options.createError });
+          throw new Error(options.createError);
+        }
+        if (options.deferCreate && state.created === 1) {
+          return new Promise((resolve, reject) => {
+            state.pendingCreate = { resolve, requestId };
+            signal?.addEventListener("abort", () => reject(new DOMException("canceled", "AbortError")), { once: true });
+          });
+        }
+        state.lease = `lease-${state.created}`;
+        state.scene = scene;
+        state.busy = false;
+        state.lastSnapshot = { scene, leaseToken: state.lease, missing: 0, identity, capturedAt: 1, source: "create" };
+        config.onState({ state: "ready", ready: true, leaseToken: state.lease, busy: false, requestId, lastSnapshot: state.lastSnapshot, lastSnapshotStale: false });
+        return { scene: state.scene, leaseToken: state.lease, missing: 0, identity };
+      },
+      async runPython(source, { signal } = {}) {
+        if (signal?.aborted) throw new DOMException("canceled", "AbortError");
+        if (options.pythonError) throw new Error(options.pythonError);
+        state.pythonSource = source;
+        globalThis.__pythonCalls += 1;
+        if (globalThis.__pythonResult?.ok === false) return { ...globalThis.__pythonResult, leaseToken: state.lease };
+        if (options.deferPython) {
+          state.busy = true;
+          return new Promise((resolve, reject) => {
+            state.pendingPython = { resolve, reject };
+            signal?.addEventListener("abort", () => reject(new DOMException("closed", "AbortError")), { once: true });
+          });
+        }
+        state.created += 1;
+        state.lease = `lease-${state.created}`;
+        state.scene = globalThis.__pythonResult.scene ?? scene;
+        state.busy = false;
+        state.lastSnapshot = { scene: state.scene, leaseToken: state.lease, missing: 0, identity, capturedAt: 1, source: "create" };
+        return { ...globalThis.__pythonResult, leaseToken: state.lease };
+      },
+      async snapshot() {
+        if (!state.lease) throw new Error("no active lease");
+        state.snapshots += 1;
+        const value = { scene: state.scene, leaseToken: state.lease, missing: 0, identity };
+        state.lastSnapshot = { ...value, capturedAt: 1, source: "snapshot" };
+        config.onState({ state: "ready", ready: true, leaseToken: state.lease, busy: false, lastSnapshot: state.lastSnapshot, lastSnapshotStale: false });
+        if (state.deferSnapshot) {
+          return new Promise((resolve, reject) => { state.pendingSnapshot = { resolve, reject }; });
+        }
+        return value;
+      },
+      async reset() {
+        const oldLease = state.lease;
+        if (!oldLease) throw new Error("no active lease");
+        state.resets += 1;
+        state.lease = null;
+        config.onState({ state: "ready", ready: true, leaseToken: null, busy: false });
+        if (state.deferReset) {
+          return new Promise((resolve, reject) => { state.pendingReset = { resolve, reject }; });
+        }
+        return { reset: true, leaseToken: oldLease, removed: 1, missing: 0, identity };
+      },
+      dispose() {
+        state.disposeCount += 1;
+        state.disposed = true;
+        state.ready = false;
+        config.onState({ state: "disposed", ready: false, leaseToken: null, busy: false });
+      },
+      state,
+    };
+    globalThis.__lastGui = fake;
+    return fake;
+  };
+}
+
+test("Start Blender opens the editable workspace without compiling Rust", async () => {
+  const { document, app } = await setup();
+  assert.equal(document.querySelector("#example-select").children.length, 4);
+  assert.equal(document.querySelector("#language-select").value, "rust");
+  await app.startBlender();
+  const gui = globalThis.__lastGui;
+  assert.equal(gui.state.ready, true);
+  assert.equal(gui.state.created, 0);
+  assert.equal(document.querySelector("#blender-gui-host").hidden, false);
+  assert.equal(document.querySelector("#glb-preview-host").hidden, true);
+});
+
+test("an explicit Rust run starts Blender alongside compilation and waits before scene submission", async () => {
+  let finishCompile;
+  const { app } = await setup({
+    guiOptions: { deferStart: true },
+    compile: () => new Promise(resolve => { finishCompile = resolve; }),
+  });
+  const running = app.run();
+  for (let index = 0; index < 20 && !finishCompile; index += 1) await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(globalThis.__events.slice(0, 2), ["gui-start", "compile"]);
+  assert.equal(globalThis.__lastGui.state.created, 0);
+  globalThis.__lastGui.finishStart();
+  finishCompile(compiledResult());
+  await running;
+  assert.equal(globalThis.__lastGui.state.created, 1);
+  assert.equal(globalThis.__headlessCalls, 0);
+});
+
+test("startup rejection is consumed during compilation and falls back only after valid Rust output", async () => {
+  let finishCompile;
+  const { app } = await setup({
+    guiOptions: { startError: "temporary editor startup failure" },
+    compile: () => new Promise(resolve => { finishCompile = resolve; }),
+  });
+  const running = app.run();
+  for (let index = 0; index < 20 && !finishCompile; index += 1) await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(globalThis.__events.slice(0, 2), ["gui-start", "compile"]);
+  for (let index = 0; index < 20 && !globalThis.__lastGui?.state.disposed; index += 1) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(globalThis.__lastGui.state.disposed, true);
+  assert.equal(globalThis.__headlessCalls, 0, "the failed editor does not run incomplete compiler output");
+  finishCompile(compiledResult());
+  await running;
+  assert.equal(globalThis.__headlessCalls, 1);
+});
+
+test("Rust compile failure after startup rejection preserves the prior GLB without fallback execution", async () => {
+  const { app } = await setup();
+  app.setPreviewMode("glb", true);
+  await app.run();
+  const priorPreview = globalThis.__lastPreviewScene;
+  const headlessCalls = globalThis.__headlessCalls;
+  app.setPreviewMode("blender");
+  globalThis.__guiOptions.startError = "editor failed during compile";
+  let finishCompile;
+  globalThis.__guiCompile = () => new Promise(resolve => { finishCompile = resolve; });
+  const running = app.run();
+  for (let index = 0; index < 20 && !finishCompile; index += 1) await new Promise(resolve => setImmediate(resolve));
+  for (let index = 0; index < 20 && !globalThis.__lastGui?.state.disposed; index += 1) await new Promise(resolve => setImmediate(resolve));
+  finishCompile({ ok: false, exitCode: 1, stage: "compile", stderr: "invalid source" });
+  await running;
+  assert.equal(globalThis.__headlessCalls, headlessCalls);
+  app.setPreviewMode("glb");
+  assert.equal(globalThis.__lastPreviewScene, priorPreview);
+});
+
+test("late successful startup cannot overwrite a Rust compile failure or its cleared progress", async () => {
+  let finishCompile;
+  const { document, app } = await setup({
+    guiOptions: { deferStart: true, lateStatusOnReady: true },
+    compile: () => new Promise(resolve => { finishCompile = resolve; }),
+  });
+  const running = app.run();
+  for (let index = 0; index < 20 && !finishCompile; index += 1) await new Promise(resolve => setImmediate(resolve));
+  finishCompile({ ok: false, exitCode: 1, stage: "compile", stderr: "bad Rust source" });
+  await running;
+  const failureNote = document.querySelector("#runtime-note").textContent;
+  globalThis.__lastGui.finishStart();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(globalThis.__lastGui.state.ready, true);
+  assert.equal(globalThis.__lastGui.state.disposed, false);
+  assert.equal(document.querySelector("#runtime-note").textContent, failureNote);
+  assert.equal(document.querySelector("#loading-progress").hidden, true);
+  assert.equal(globalThis.__headlessCalls, 0);
+});
+
+test("cancel during overlapped startup keeps terminal status and leaves a ready editor available", async () => {
+  let finishCompile;
+  const { document, app } = await setup({
+    guiOptions: { deferStart: true, lateStatusOnReady: true },
+    compile: () => new Promise(resolve => { finishCompile = resolve; }),
+  });
+  const running = app.run();
+  for (let index = 0; index < 20 && !finishCompile; index += 1) await new Promise(resolve => setImmediate(resolve));
+  app.cancel();
+  const canceledNote = document.querySelector("#runtime-note").textContent;
+  globalThis.__lastGui.finishStart();
+  finishCompile(compiledResult());
+  await running;
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(globalThis.__lastGui.state.ready, true, "a startup that becomes ready is retained for editing");
+  assert.equal(globalThis.__lastGui.state.disposed, false);
+  assert.equal(document.querySelector("#runtime-note").textContent, canceledNote);
+  assert.equal(document.querySelector("#loading-progress").hidden, true);
+  assert.equal(globalThis.__headlessCalls, 0);
+});
+
+test("an explicit GLB Rust run never starts the Blender editor", async () => {
+  const { app } = await setup();
+  app.setPreviewMode("glb", true);
+  await app.run();
+  assert.equal(globalThis.__headlessCalls, 1);
+  assert.equal(globalThis.__lastGui, null);
+  assert.equal(globalThis.__events.includes("gui-start"), false);
+});
+
+test("runtime readiness waits for the visible frame without creating scene objects", async () => {
+  const { document, app } = await setup({ guiOptions: { deferFrame: true } });
+  const starting = app.startBlender();
+  for (let index = 0; index < 20 && !globalThis.__lastGui?.state.ready; index += 1) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(globalThis.__lastGui.state.ready, true);
+  assert.equal(globalThis.__lastGui.state.visibleFrame, false);
+  assert.equal(globalThis.__lastGui.state.created, 0);
+  assert.doesNotMatch(document.querySelector("#mode-help").textContent, /Blender editor is ready/);
+  globalThis.__lastGui.revealFrame();
+  await starting;
+  assert.match(document.querySelector("#mode-help").textContent, /Blender editor is ready/);
+  assert.match(document.querySelector("#mode-help").textContent, /Other Blender objects stay outside that lease/);
+  assert.equal(globalThis.__lastGui.state.created, 0);
+});
+
+test("a ready-before-frame callback cannot re-enable Start or create a second frame waiter", async () => {
+  const { document, app } = await setup({ guiOptions: { deferFrame: true } });
+  const starting = app.startBlender();
+  for (let index = 0; index < 20 && !globalThis.__lastGui?.state.ready; index += 1) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(globalThis.__lastGui.state.ready, true);
+  assert.equal(globalThis.__lastGui.state.visibleFrame, false);
+  assert.equal(document.querySelector("#start-blender").disabled, true);
+  await app.startBlender();
+  assert.equal(globalThis.__events.filter(event => event === "gui-start").length, 1);
+  globalThis.__lastGui.revealFrame();
+  await starting;
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(globalThis.__lastGui.state.ready, true);
+  assert.equal(globalThis.__lastGui.state.disposed, false, "an older startup waiter cannot time out and dispose the ready editor");
+  assert.equal(document.querySelector("#start-blender").disabled, true);
+});
+
+test("fullscreen opens the visible Blender canvas and can return to the page layout", async () => {
+  const { document, app } = await setup();
+  await app.startBlender();
+  app.setPreviewMode("glb");
+  await app.toggleBlenderFullscreen();
+  assert.equal(document.fullscreenElement, document.querySelector("#blender-gui-host"));
+  assert.equal(document.querySelector("#blender-gui-host").hidden, false);
+  await app.toggleBlenderFullscreen();
+  assert.equal(document.fullscreenElement, null);
+});
+
+test("GUI runs replace the prior generated lease and preserve separate user Blender contents", async () => {
+  const { document, app } = await setup();
+  await app.startBlender();
+  assert.match(document.querySelector("#mode-help").textContent, /Run Rust or Python to create or replace the generated scene/);
+  assert.doesNotMatch(document.querySelector("#mode-help").textContent, /clear .*before another run/i);
+  const gui = globalThis.__lastGui;
+  await app.run();
+  assert.equal(gui.state.created, 1);
+  assert.equal(typeof gui.state.commandsJson, "string");
+  assert.equal(globalThis.__headlessCalls, 0);
+  assert.match(document.querySelector("#preview-badge").textContent, /Blender editor · scene ready/);
+  await app.run();
+  assert.equal(gui.state.created, 2, "a successful rerun replaces the active generated lease");
+  assert.equal(gui.state.lease, "lease-2");
+  assert.equal(globalThis.__userSceneObjects, 1, "objects outside the generated lease remain");
+  await app.clearGeneratedObjects();
+  assert.equal(gui.state.resets, 1);
+  assert.equal(gui.state.lease, null);
+  assert.match(document.querySelector("#runtime-note").textContent, /User-created Blender objects remain/);
+  await app.run();
+  assert.equal(gui.state.created, 3);
+});
+
+test("GLB mode hides the live workspace, snapshot is explicit, and returning to editing marks it stale", async () => {
+  const { document, app } = await setup();
+  await app.startBlender();
+  const gui = globalThis.__lastGui;
+  await app.run();
+  app.setPreviewMode("glb");
+  assert.equal(document.querySelector("#blender-gui-host").hidden, true);
+  assert.equal(gui.state.disposed, false);
+  await app.snapshotBlenderScene();
+  assert.equal(gui.state.snapshots, 1);
+  assert.match(document.querySelector("#preview-badge").textContent, /GLB snapshot · current/);
+  app.setPreviewMode("blender");
+  assert.equal(document.querySelector("#blender-gui-host").hidden, false);
+  app.setPreviewMode("glb");
+  assert.match(document.querySelector("#preview-badge").textContent, /GLB snapshot · stale/);
+  assert.match(document.querySelector("#mode-help").textContent, /stale/);
+  assert.equal(gui.state.disposed, false);
+});
+
+test("a deferred GLB snapshot cannot overwrite document invalidation status", async () => {
+  const { document, app } = await setup();
+  await app.startBlender();
+  const gui = globalThis.__lastGui;
+  await app.run();
+  app.setPreviewMode("glb");
+  await app.snapshotBlenderScene();
+  assert.match(document.querySelector("#preview-badge").textContent, /GLB snapshot · current/);
+
+  app.setPreviewMode("blender");
+  globalThis.__deferPreviewShow = true;
+  const pending = app.snapshotBlenderScene();
+  for (let index = 0; index < 20 && !globalThis.__finishPreviewShow; index += 1) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(typeof globalThis.__finishPreviewShow, "function");
+
+  gui.invalidateDocument();
+  const invalidatedNote = document.querySelector("#runtime-note").textContent;
+  globalThis.__finishPreviewShow();
+  globalThis.__deferPreviewShow = false;
+  await pending;
+
+  assert.match(document.querySelector("#preview-badge").textContent, /previous document/i);
+  assert.match(document.querySelector("#mode-help").textContent, /previous .*document/i);
+  assert.equal(document.querySelector("#runtime-note").textContent, invalidatedNote);
+  assert.doesNotMatch(document.querySelector("#preview-badge").textContent, /snapshot · current/);
+  assert.equal(gui.state.disposed, false);
+});
+
+test("a rejected deferred snapshot preserves document invalidation status", async () => {
+  const { document, app } = await setup();
+  await app.startBlender();
+  const gui = globalThis.__lastGui;
+  await app.run();
+  app.setPreviewMode("glb");
+  await app.snapshotBlenderScene();
+  app.setPreviewMode("blender");
+
+  gui.state.deferSnapshot = true;
+  const pending = app.snapshotBlenderScene();
+  for (let index = 0; index < 20 && !gui.state.pendingSnapshot; index += 1) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(typeof gui.state.pendingSnapshot?.reject, "function");
+
+  gui.invalidateDocument();
+  const invalidatedNote = document.querySelector("#runtime-note").textContent;
+  gui.state.pendingSnapshot.reject(new Error("late snapshot failure"));
+  await pending;
+
+  assert.equal(document.querySelector("#runtime-note").textContent, invalidatedNote);
+  assert.match(document.querySelector("#runtime-note").textContent, /document changed/i);
+  assert.match(document.querySelector("#preview-badge").textContent, /previous document/i);
+});
+
+test("a rejected deferred preview preserves document invalidation status", async () => {
+  const { document, app } = await setup();
+  await app.startBlender();
+  const gui = globalThis.__lastGui;
+  await app.run();
+  app.setPreviewMode("glb");
+  await app.snapshotBlenderScene();
+  app.setPreviewMode("blender");
+
+  globalThis.__deferPreviewShow = true;
+  const pending = app.snapshotBlenderScene();
+  for (let index = 0; index < 20 && !globalThis.__rejectPreviewShow; index += 1) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(typeof globalThis.__rejectPreviewShow, "function");
+
+  gui.invalidateDocument();
+  const invalidatedNote = document.querySelector("#runtime-note").textContent;
+  globalThis.__rejectPreviewShow(new Error("late preview failure"));
+  globalThis.__deferPreviewShow = false;
+  await pending;
+
+  assert.equal(document.querySelector("#runtime-note").textContent, invalidatedNote);
+  assert.match(document.querySelector("#runtime-note").textContent, /document changed/i);
+  assert.match(document.querySelector("#preview-badge").textContent, /previous document/i);
+});
+
+test("a rejected reset from a replaced GUI cannot overwrite its replacement status", async () => {
+  const { document, app } = await setup();
+  await app.startBlender();
+  const oldGui = globalThis.__lastGui;
+  await app.run();
+
+  oldGui.state.deferReset = true;
+  const pending = app.clearGeneratedObjects();
+  for (let index = 0; index < 20 && !oldGui.state.pendingReset; index += 1) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(typeof oldGui.state.pendingReset?.reject, "function");
+
+  app.closeBlenderEditor();
+  await app.startBlender();
+  const replacement = globalThis.__lastGui;
+  assert.notEqual(replacement, oldGui);
+  const replacementNote = document.querySelector("#runtime-note").textContent;
+  oldGui.state.pendingReset.reject(new Error("late reset failure"));
+  await pending;
+
+  assert.equal(document.querySelector("#runtime-note").textContent, replacementNote);
+  assert.equal(replacement.state.disposed, false);
+  assert.equal(document.querySelector("#close-blender").disabled, false);
+});
+
+test("GUI initialization failure exposes the headless GLB path without claiming GUI success", async () => {
+  const { document, app } = await setup({ guiOptions: { startError: "WebGPU unavailable" } });
+  await app.startBlender();
+  assert.equal(document.querySelector("#mode-glb").disabled, false);
+  assert.match(document.querySelector("#runtime-note").textContent, /WebGPU unavailable/);
+  assert.equal(document.querySelector("#glb-preview-host").hidden, false);
+  await app.run();
+  assert.equal(globalThis.__headlessCalls, 1);
+  assert.match(document.querySelector("#phase").textContent, /Complete/);
+});
+
+test("a failed startup can retry without reloading and preserves the positive capability result", async () => {
+  const { document, app } = await setup({ guiOptions: { startError: "temporary WebGPU device loss" } });
+  await app.startBlender();
+  const failedInstance = globalThis.__lastGui;
+  assert.equal(failedInstance.state.disposed, true);
+  assert.equal(document.querySelector("#mode-glb").getAttribute("aria-pressed"), "true");
+  assert.equal(document.querySelector("#mode-blender").disabled, false);
+  assert.equal(document.querySelector("#start-blender").textContent, "Retry Blender");
+  assert.match(document.querySelector("#runtime-note").textContent, /temporary WebGPU device loss/);
+  const checksBeforeRetry = globalThis.__capabilityChecks;
+  globalThis.__guiOptions.startError = null;
+  await app.startBlender();
+  assert.notEqual(globalThis.__lastGui, failedInstance);
+  assert.equal(globalThis.__lastGui.state.ready, true);
+  assert.equal(globalThis.__lastGui.state.created, 0);
+  assert.equal(globalThis.__capabilityChecks, checksBeforeRetry, "a transient startup failure does not erase or recheck a known positive result");
+});
+
+test("fatal callback before invisible startup rejection resets state and permits retry", async () => {
+  const { document, app } = await setup({ guiOptions: { startFatal: "WebGPU device failed during startup" } });
+  await app.startBlender();
+  const failedInstance = globalThis.__lastGui;
+  assert.equal(failedInstance.state.disposed, true);
+  assert.equal(document.querySelector("#start-blender").disabled, false);
+  assert.equal(document.querySelector("#start-blender").textContent, "Retry Blender");
+  assert.equal(document.querySelector("#close-blender").disabled, true);
+  assert.equal(document.querySelector("#mode-glb").getAttribute("aria-pressed"), "true");
+  globalThis.__guiOptions.startFatal = null;
+  await app.startBlender();
+  assert.notEqual(globalThis.__lastGui, failedInstance);
+  assert.equal(globalThis.__lastGui.state.ready, true);
+  assert.equal(document.querySelector("#start-blender").disabled, true, "ready editor disables duplicate starts");
+});
+
+test("visible fatal startup stays blocked and the editor remains closable", async () => {
+  const { document, app } = await setup({ guiOptions: { startFatal: "Visible Blender runtime failed.", visibleFatal: true } });
+  await app.startBlender();
+  assert.equal(globalThis.__lastGui.state.disposed, false);
+  assert.equal(document.querySelector("#start-blender").disabled, true);
+  assert.equal(document.querySelector("#close-blender").disabled, false);
+});
+
+test("a stale fatal callback from a disposed GUI cannot poison a later retry", async () => {
+  const { document, app } = await setup({ guiOptions: { startFatal: "Temporary startup fatal." } });
+  await app.startBlender();
+  const oldInstance = globalThis.__lastGui;
+  globalThis.__guiOptions.startFatal = null;
+  await app.startBlender();
+  const currentInstance = globalThis.__lastGui;
+  oldInstance.emitFatal("Late fatal from disposed GUI.");
+  assert.equal(globalThis.__lastGui, currentInstance);
+  assert.equal(document.querySelector("#start-blender").disabled, true);
+  assert.equal(document.querySelector("#start-blender").textContent, "Blender initialized");
+  assert.equal(document.querySelector("#close-blender").disabled, false);
+});
+
+test("a null WebGPU adapter keeps GLB selected and never imports Blender transport", async () => {
+  const { document, app } = await setup({ capability: { supported: false, code: "no_adapter", reason: "requestAdapter returned null" } });
+  assert.equal(document.querySelector("#mode-glb").getAttribute("aria-pressed"), "true");
+  assert.equal(document.querySelector("#mode-blender").disabled, true);
+  assert.match(document.querySelector("#mode-help").textContent, /WebGPU.*GLB preview still works/);
+  assert.equal(globalThis.__guiTransportImports, 0);
+  assert.equal(globalThis.__lastGui, null);
+  await app.run();
+  assert.equal(globalThis.__headlessCalls, 1);
+  assert.equal(globalThis.__guiTransportImports, 0);
+});
+
+test("capability failures offer a fresh support check without importing Blender transport", async () => {
+  for (const failure of [
+    { supported: false, code: "no_adapter", reason: "No browser adapter is available." },
+    { supported: false, code: "timeout", reason: "Support check timed out." },
+    { supported: false, code: "worker_error", reason: "Support worker failed." },
+    new Error("support probe rejected"),
+  ]) {
+    const { document, app } = await setup({ capability: failure });
+    assert.equal(document.querySelector("#mode-glb").getAttribute("aria-pressed"), "true");
+    assert.equal(document.querySelector("#start-blender").disabled, false);
+    assert.equal(document.querySelector("#start-blender").textContent, "Check Blender support again");
+    assert.equal(globalThis.__guiTransportImports, 0);
+    assert.match(document.querySelector("#mode-help").textContent, /GLB preview still works/);
+    globalThis.__capability = { supported: true, code: "available", reason: "WebGPU is available." };
+    await app.startBlender();
+    assert.equal(globalThis.__guiTransportImports, 1, "transport loads only after the renewed positive probe");
+    assert.equal(globalThis.__lastGui, null, "checking support does not start the Blender runtime");
+    assert.equal(document.querySelector("#start-blender").textContent, "Start Blender");
+  }
+});
+
+test("Blender startup failure falls back to a headless GLB result", async () => {
+  const { document, app } = await setup({ guiOptions: { startError: "device was lost" } });
+  await app.run();
+  const failedStartup = globalThis.__lastGui;
+  assert.equal(failedStartup.state.disposed, true, "a failed run-created startup is disposed before headless fallback");
+  assert.equal(globalThis.__headlessCalls, 1);
+  assert.equal(document.querySelector("#mode-glb").getAttribute("aria-pressed"), "true");
+  assert.equal(document.querySelector("#download-scene").disabled, false);
+  assert.match(document.querySelector("#phase").textContent, /GLB fallback/);
+  assert.match(document.querySelector("#runtime-note").textContent, /headless Blender fallback/i);
+  assert.equal(document.querySelector("#start-blender").textContent, "Retry Blender");
+  globalThis.__guiOptions.startError = null;
+  await app.startBlender();
+  assert.equal(globalThis.__lastGui.state.ready, true);
+});
+
+test("startup and headless fallback failures are both reported while the previous GLB remains", async () => {
+  const { document, app } = await setup();
+  app.setPreviewMode("glb", true);
+  await app.run();
+  const previousScene = globalThis.__lastPreviewScene;
+  app.setPreviewMode("blender");
+  globalThis.__guiOptions.startError = "editor device startup failed";
+  globalThis.__headlessRun = async () => { globalThis.__headlessCalls += 1; throw new Error("headless Blender unavailable"); };
+  await app.run();
+  assert.equal(globalThis.__lastPreviewScene, previousScene);
+  assert.match(document.querySelector("#runtime-note").textContent, /editor device startup failed/);
+  assert.match(document.querySelector("#runtime-note").textContent, /headless Blender unavailable/);
+  assert.match(document.querySelector("#diagnostics").textContent, /Headless GLB fallback failed/);
+});
+
+test("GUI transport failures before or after reported dispatch never rerun the source headlessly", async () => {
+  for (const dispatchPoint of ["before-dispatch", "after-dispatch"]) {
+    const { document, app } = await setup({ guiOptions: { createError: `${dispatchPoint} replacement failure`, createErrorAt: dispatchPoint } });
+    await app.startBlender();
+    await app.run();
+    assert.equal(globalThis.__headlessCalls, 0, `${dispatchPoint} failure must not risk a second mutation`);
+    assert.equal(globalThis.__rustCalls, 1);
+    assert.equal(document.querySelector("#mode-glb").getAttribute("aria-pressed"), "true");
+    assert.match(document.querySelector("#diagnostics").textContent, new RegExp(dispatchPoint));
+  }
+});
+
+test("a positive capability probe respects an explicit GLB choice made while the probe is pending", async () => {
+  let finishProbe;
+  const { document, app, prepare } = await setup({ capability: new Promise(resolve => { finishProbe = resolve; }), waitForPrepare: false });
+  app.setPreviewMode("glb", true);
+  finishProbe({ supported: true, code: "available", reason: "adapter available" });
+  await prepare;
+  assert.equal(document.querySelector("#mode-glb").getAttribute("aria-pressed"), "true");
+  assert.equal(document.querySelector("#mode-blender").disabled, false);
+  assert.equal(globalThis.__guiTransportImports, 1);
+});
+
+test("Rust and Python keep separate drafts and dispatch to their matching Blender paths", async () => {
+  const { document, app } = await setup();
+  await app.startBlender();
+  const editor = document.querySelector("#source-editor");
+  const language = document.querySelector("#language-select");
+  editor.value = "fn main() { println!(\"rust draft\"); }";
+  language.value = "python";
+  language.dispatch("change");
+  assert.match(document.querySelector("#runtime-note").textContent, /can change any scene object/);
+  assert.match(document.querySelector("#runtime-note").textContent, /Only objects in the generated lease are replaced or cleared/);
+  assert.match(editor.value, /import bpy/);
+  editor.value = "print('python draft')";
+  await app.run();
+  assert.equal(globalThis.__rustCalls, 0);
+  assert.equal(globalThis.__pythonCalls, 1);
+  assert.equal(globalThis.__lastGui.state.pythonSource, "print('python draft')");
+  language.value = "rust";
+  language.dispatch("change");
+  assert.equal(editor.value, "fn main() { println!(\"rust draft\"); }");
+  language.value = "python";
+  language.dispatch("change");
+  assert.equal(editor.value, "print('python draft')");
+  assert.equal(globalThis.__draftStorage.get("blr-playground-draft-v1:one"), "fn main() { println!(\"rust draft\"); }");
+  assert.equal(globalThis.__draftStorage.get("blr-playground-python-draft-v1:one"), "print('python draft')");
+  app.setPreviewMode("glb");
+  await app.run();
+  assert.equal(globalThis.__pythonCalls, 2);
+  assert.equal(globalThis.__headlessCalls, 0);
+});
+
+test("a Python exception reports its traceback and retains the previous generated lease", async () => {
+  const { document, app } = await setup({ pythonResult: { ok: false, scene: null, stdout: "python stdout before failure", stderr: "UserWarning: authored warning", traceback: "RuntimeError: rejected", identity } });
+  await app.startBlender();
+  const gui = globalThis.__lastGui;
+  await app.run();
+  const lease = gui.state.lease;
+  const language = document.querySelector("#language-select");
+  language.value = "python";
+  language.dispatch("change");
+  await app.run();
+  assert.equal(gui.state.lease, lease);
+  assert.equal(gui.state.created, 1);
+  assert.match(document.querySelector("#diagnostics").textContent, /\[python stdout\] python stdout before failure/);
+  assert.match(document.querySelector("#diagnostics").textContent, /\[python stderr\] UserWarning: authored warning/);
+  assert.match(document.querySelector("#diagnostics").textContent, /RuntimeError: rejected/);
+  assert.match(document.querySelector("#runtime-note").textContent, /previous generated Blender scene remains editable/i);
+});
+
+test("explicit GLB Python failures show bounded output once and render markup as text", async () => {
+  const longStderr = "W".repeat(13000);
+  const markup = "<script>window.testInjected = true</script>";
+  const { document, app } = await setup({
+    pythonResult: { ok: false, scene: null, stdout: markup, stderr: longStderr, traceback: "RuntimeError: rejected", identity },
+  });
+  const language = document.querySelector("#language-select");
+  language.value = "python";
+  language.dispatch("change");
+  app.setPreviewMode("glb", true);
+  await app.run();
+
+  const diagnostics = document.querySelector("#diagnostics");
+  const output = diagnostics.textContent;
+  const count = pattern => [...output.matchAll(pattern)].length;
+  assert.equal(globalThis.__pythonCalls, 1);
+  assert.equal(count(/\[python stdout\]/g), 1);
+  assert.equal(count(/\[python stderr\]/g), 1);
+  assert.equal(count(/\[python traceback\]/g), 1);
+  assert.equal(count(/\[error\] Python execution failed in Blender/g), 1);
+  assert.ok(output.includes(markup));
+  assert.equal(diagnostics.innerHTML, undefined, "Python output is assigned as text, not parsed as markup");
+  const stderrLine = output.split("\n").find(line => line.startsWith("[python stderr]"));
+  assert.equal(stderrLine, `[python stderr] ${longStderr.slice(0, 12000)} … [output truncated]`);
+});
+
+test("headless Python fallback reports stdout, stderr, and traceback on success and failure", async () => {
+  for (const ok of [true, false]) {
+    const pythonResult = {
+      ok,
+      scene: ok ? scene : null,
+      stdout: "headless python stdout",
+      stderr: "UserWarning: headless authored warning",
+      traceback: ok ? "" : "RuntimeError: headless failure",
+      identity,
+    };
+    const { document, app } = await setup({ guiOptions: { startError: "editor startup failed" }, pythonResult });
+    const language = document.querySelector("#language-select");
+    language.value = "python";
+    language.dispatch("change");
+    await app.run();
+    const output = document.querySelector("#diagnostics").textContent;
+    assert.match(output, /\[python stdout\] headless python stdout/);
+    assert.match(output, /\[python stderr\] UserWarning: headless authored warning/);
+    if (ok) {
+      assert.match(document.querySelector("#phase").textContent, /GLB fallback/);
+    } else {
+      assert.match(output, /RuntimeError: headless failure/);
+      assert.match(document.querySelector("#runtime-note").textContent, /Headless GLB fallback failed: Python execution failed/i);
+    }
+  }
+});
+
+test("compile and replacement failures preserve the previous editable scene", async () => {
+  let failCompile = false;
+  const { document, app } = await setup({ compile: async () => failCompile ? { ok: false, exitCode: 1, stage: "compile", stderr: "bad source" } : compiledResult() });
+  await app.startBlender();
+  const gui = globalThis.__lastGui;
+  await app.run();
+  const lease = gui.state.lease;
+  failCompile = true;
+  await app.run();
+  assert.equal(gui.state.created, 1);
+  assert.equal(gui.state.lease, lease);
+  assert.match(document.querySelector("#runtime-note").textContent, /previous generated Blender scene remains editable/i);
+  failCompile = false;
+  globalThis.__guiOptions.createError = "replacement rejected";
+  await app.run();
+  assert.equal(gui.state.created, 1);
+  assert.equal(gui.state.lease, lease);
+  assert.match(document.querySelector("#runtime-note").textContent, /workspace remains open/i);
+});
+
+test("loading progress aggregates known bytes, stays indeterminate for unknown work, and ignores canceled reports", async () => {
+  let finishCompile;
+  let report;
+  const { document, app } = await setup({ compile: (source, options) => {
+    report = options.onProgress;
+    return new Promise(resolve => { finishCompile = resolve; });
+  } });
+  const pending = app.run();
+  for (let index = 0; index < 20 && !report; index += 1) await new Promise(resolve => setImmediate(resolve));
+  const bar = document.querySelector("#loading-progress-bar");
+  report({ phase: "fetch", asset: "rustc", state: "update", loadedBytes: 1024 * 1024, totalBytes: 2 * 1024 * 1024, source: "network-or-cache", error: null });
+  report({ phase: "fetch", asset: "sysroot", state: "update", loadedBytes: 1024 * 1024, totalBytes: 2 * 1024 * 1024, source: "network-or-cache", error: null });
+  assert.equal(document.querySelector("#loading-progress").hidden, false);
+  assert.equal(bar.value, 50);
+  assert.match(document.querySelector("#loading-progress-amount").textContent, /2\.0 MiB of 4\.0 MiB/);
+  report({ phase: "fetch", asset: "sysroot", state: "update", loadedBytes: 2 * 1024 * 1024, totalBytes: null, source: "network-or-cache", error: null });
+  assert.equal(bar.getAttribute("value"), null);
+  assert.match(document.querySelector("#loading-progress-amount").textContent, /total size unknown/);
+  report({ phase: "fetch", asset: "compiler-manifest", state: "complete", loadedBytes: null, totalBytes: null, source: "memory-cache", error: null });
+  assert.match(document.querySelector("#loading-progress-amount").textContent, /reused from memory/);
+  report({ phase: "execute", asset: "rust-guest", state: "start", loadedBytes: null, totalBytes: null, source: "work", error: null });
+  assert.equal(document.querySelector("#loading-progress-label").textContent, "Running source");
+  assert.equal(bar.getAttribute("value"), null);
+  app.cancel();
+  assert.equal(document.querySelector("#loading-progress").hidden, true);
+  report({ phase: "fetch", asset: "rustc", state: "complete", loadedBytes: 2 * 1024 * 1024, totalBytes: 2 * 1024 * 1024, source: "network-or-cache", error: null });
+  assert.equal(document.querySelector("#loading-progress").hidden, true);
+  finishCompile(compiledResult());
+  await pending;
+});
+
+test("a Rust run reuses the verified example/helper inputs already loaded by the UI", async () => {
+  const { app } = await setup({ compile: async (source, options) => {
+    assert.equal(options.exampleInputs, globalThis.__exampleInputs);
+    return compiledResult();
+  } });
+  await app.run();
+  assert.equal(globalThis.__lastGui.state.created, 1);
+});
+
+test("asset failure clears progress and reports the fetch error", async () => {
+  const { document, app } = await setup({ compile: async (source, options) => {
+    options.onProgress({ phase: "fetch", asset: "sysroot", state: "error", loadedBytes: 0, totalBytes: null, source: "network-or-cache", error: "connection lost" });
+    throw new Error("connection lost");
+  } });
+  await app.run();
+  assert.equal(document.querySelector("#loading-progress").hidden, true);
+  assert.equal(document.querySelector("#phase").dataset.state, "error");
+  assert.match(document.querySelector("#runtime-note").textContent, /connection lost/);
+});
+
+test("Python Stop keeps a dispatched run busy when close is declined and closes Blender when confirmed", async () => {
+  const { document, window, app } = await setup({ guiOptions: { deferPython: true } });
+  await app.startBlender();
+  const gui = globalThis.__lastGui;
+  const language = document.querySelector("#language-select");
+  language.value = "python";
+  language.dispatch("change");
+  const pending = app.run();
+  for (let index = 0; index < 20 && !gui.state.pendingPython; index += 1) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(typeof gui.state.pendingPython?.reject, "function");
+  assert.match(document.querySelector("#cancel-button").textContent, /Stop Python/);
+  window.confirm = () => false;
+  app.cancel();
+  assert.notEqual(app.activeRun, null);
+  assert.equal(document.querySelector("#cancel-button").hidden, false);
+  assert.equal(gui.state.disposed, false);
+  window.confirm = message => message.includes("Close the editor runtime") && message.includes("Unsaved Blender edits");
+  app.cancel();
+  await pending;
+  assert.equal(gui.state.disposed, true);
+  assert.equal(document.querySelector("#cancel-button").hidden, true);
+  assert.match(document.querySelector("#runtime-note").textContent, /stopped by closing Blender/i);
+});
+
+test("closing Blender keeps a dispatched Python run and editor open when Stop is declined", async () => {
+  const { document, window, app } = await setup({ guiOptions: { deferPython: true } });
+  await app.startBlender();
+  const gui = globalThis.__lastGui;
+  document.querySelector("#language-select").value = "python";
+  document.querySelector("#language-select").dispatch("change");
+  const pending = app.run();
+  for (let index = 0; index < 20 && !gui.state.pendingPython; index += 1) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(typeof gui.state.pendingPython?.reject, "function");
+
+  let confirmation = 0;
+  window.confirm = () => ++confirmation === 1;
+  app.closeBlenderEditor();
+
+  assert.equal(confirmation, 2, "close asks for both unsaved edits and Python stop");
+  assert.notEqual(app.activeRun, null, "declined Stop leaves the Python run active");
+  assert.equal(gui.state.disposed, false);
+  assert.equal(gui.state.disposeCount, 0);
+  assert.equal(document.querySelector("#cancel-button").hidden, false);
+  assert.equal(document.querySelector("#blender-gui-host").hidden, false);
+
+  window.confirm = () => true;
+  app.cancel();
+  await pending;
+});
+
+test("closing Blender after confirming Python Stop disposes once and leaves retry available", async () => {
+  const { document, window, app } = await setup({ guiOptions: { deferPython: true } });
+  await app.startBlender();
+  const gui = globalThis.__lastGui;
+  document.querySelector("#language-select").value = "python";
+  document.querySelector("#language-select").dispatch("change");
+  const pending = app.run();
+  for (let index = 0; index < 20 && !gui.state.pendingPython; index += 1) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(typeof gui.state.pendingPython?.reject, "function");
+
+  window.confirm = () => true;
+  let closeError;
+  try { app.closeBlenderEditor(); } catch (error) { closeError = error; }
+  assert.equal(closeError?.message, undefined);
+  await pending;
+
+  assert.equal(gui.state.disposed, true);
+  assert.equal(gui.state.disposeCount, 1);
+  assert.equal(app.activeRun, null);
+  assert.equal(document.querySelector(".run-panel").getAttribute("aria-busy"), "false");
+  assert.equal(document.querySelector("#cancel-button").hidden, true);
+  assert.equal(document.querySelector("#run-button").disabled, false);
+
+  globalThis.__guiOptions.deferPython = false;
+  await app.run();
+  assert.equal(globalThis.__pythonCalls, 2);
+  assert.equal(globalThis.__lastGui.state.disposed, false);
+  assert.equal(app.activeRun, null);
+});
+
+test("closing Blender during Rust compilation cancels the run and disposes the editor once", async () => {
+  let finishCompile;
+  const { document, window, app } = await setup({ compile: () => new Promise(resolve => { finishCompile = resolve; }) });
+  await app.startBlender();
+  const gui = globalThis.__lastGui;
+  const pending = app.run();
+  for (let index = 0; index < 20 && !finishCompile; index += 1) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(typeof finishCompile, "function");
+
+  window.confirm = () => true;
+  app.closeBlenderEditor();
+  finishCompile(compiledResult());
+  await pending;
+
+  assert.equal(gui.state.disposed, true);
+  assert.equal(gui.state.disposeCount, 1);
+  assert.equal(app.activeRun, null);
+  assert.equal(document.querySelector("#cancel-button").hidden, true);
+});
+
+test("GUI scene creation failure keeps the editor open and offers the headless GLB route", async () => {
+  const { document, app } = await setup({ guiOptions: { createError: "owner-thread request failed" } });
+  await app.startBlender();
+  await app.run();
+  assert.equal(globalThis.__headlessCalls, 0);
+  assert.equal(document.querySelector("#blender-gui-host").hidden, false);
+  assert.match(document.querySelector("#runtime-note").textContent, /Switch to GLB preview/);
+  app.setPreviewMode("glb");
+  await app.run();
+  assert.equal(globalThis.__headlessCalls, 1);
+});
+
+test("cancel during compile leaves the open Blender editor and its lease untouched", async () => {
+  let finishCompile;
+  let compileCount = 0;
+  const { document, app } = await setup({ compile: () => {
+    compileCount += 1;
+    return compileCount === 1 ? Promise.resolve(compiledResult()) : new Promise(resolve => { finishCompile = resolve; });
+  } });
+  await app.startBlender();
+  const gui = globalThis.__lastGui;
+  await app.run();
+  assert.equal(gui.state.lease, "lease-1");
+  app.setPreviewMode("glb");
+  const pending = app.run();
+  assert.equal(document.querySelector("#mode-glb").disabled, true);
+  for (let index = 0; index < 20 && !finishCompile; index += 1) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(typeof finishCompile, "function");
+  app.cancel();
+  finishCompile(compiledResult());
+  await pending;
+  assert.equal(document.querySelector("#mode-glb").disabled, false);
+  assert.equal(gui.state.created, 1);
+  assert.equal(gui.state.lease, "lease-1");
+  assert.equal(gui.state.disposed, false);
+  assert.equal(document.querySelector("#blender-gui-host").hidden, true);
+  app.setPreviewMode("blender");
+  assert.equal(document.querySelector("#blender-gui-host").hidden, false);
+  assert.match(document.querySelector("#preview-badge").textContent, /Blender editor · scene ready/);
+});
+
+test("a dispatched create that completes after cancellation becomes the visible active lease", async () => {
+  const { document, app } = await setup({ guiOptions: { deferCreate: true } });
+  await app.startBlender();
+  const gui = globalThis.__lastGui;
+  const pending = app.run();
+  for (let index = 0; index < 20 && !gui.state.pendingCreate; index += 1) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(typeof gui.state.pendingCreate?.resolve, "function");
+  app.cancel();
+  await pending;
+  assert.equal(gui.state.lease, null);
+  gui.finishCreate();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(gui.state.lease, "lease-1");
+  assert.match(document.querySelector("#preview-badge").textContent, /Blender editor · scene ready/);
+  assert.match(document.querySelector("#runtime-note").textContent, /completed in Blender after its run was canceled/i);
+  assert.equal(document.querySelector("#snapshot-glb").disabled, false);
+  assert.equal(document.querySelector("#clear-generated").disabled, false);
+  await app.run();
+  assert.equal(gui.state.created, 2, "a late lease can be replaced after reconciliation");
+  assert.equal(gui.state.lease, "lease-2");
+});
+
+test("document invalidation keeps Blender mode and restores create after ready recovery", async () => {
+  const { document, app } = await setup();
+  await app.startBlender();
+  const gui = globalThis.__lastGui;
+  await app.run();
+  await app.snapshotBlenderScene();
+  app.setPreviewMode("blender");
+  gui.invalidateDocument();
+  assert.equal(document.querySelector("#blender-gui-host").hidden, false);
+  assert.equal(document.querySelector("#mode-blender").getAttribute("aria-pressed"), "true");
+  assert.match(document.querySelector("#runtime-note").textContent, /waiting for the editor bridge to resume/i);
+  app.setPreviewMode("glb");
+  assert.match(document.querySelector("#mode-help").textContent, /previous Blender document/i);
+  app.setPreviewMode("blender");
+  await app.run();
+  assert.equal(gui.state.created, 1, "Rust dispatch waits while the document is invalidated");
+  gui.resumeDocument();
+  assert.match(document.querySelector("#runtime-note").textContent, /bridge resumed/i);
+  await app.run();
+  assert.equal(gui.state.created, 2);
+  assert.match(document.querySelector("#preview-badge").textContent, /Blender editor · scene ready/);
+});
+
+test("closing Blender requires the unsaved-edits warning confirmation", async () => {
+  const { window, app } = await setup();
+  await app.startBlender();
+  const gui = globalThis.__lastGui;
+  window.confirm = () => false;
+  app.closeBlenderEditor();
+  assert.equal(gui.state.disposed, false);
+  window.confirm = message => message.includes("Unsaved Blender edits will be lost");
+  app.closeBlenderEditor();
+  assert.equal(gui.state.disposed, true);
+});
+
+test("fatal transport keeps the editor owned and closable while preserving only a stale GLB fallback", async () => {
+  const { document, app } = await setup();
+  await app.startBlender();
+  const gui = globalThis.__lastGui;
+  await app.run();
+  gui.poison();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(document.querySelector("#blender-gui-host").hidden, false);
+  assert.equal(document.querySelector("#close-blender").disabled, false);
+  assert.equal(document.querySelector("#start-blender").disabled, true);
+  assert.equal(document.querySelector("#snapshot-glb").disabled, true);
+  assert.equal(document.querySelector("#clear-generated").disabled, true);
+  assert.match(document.querySelector("#runtime-note").textContent, /state is uncertain/i);
+  assert.equal(gui.state.disposed, false);
+  app.setPreviewMode("blender");
+  assert.equal(document.querySelector("#blender-gui-host").hidden, false);
+  assert.match(document.querySelector("#preview-badge").textContent, /state uncertain/i);
+  app.setPreviewMode("glb");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(document.querySelector("#glb-preview-host").hidden, false);
+  assert.match(document.querySelector("#preview-badge").textContent, /stale/i);
+  assert.match(document.querySelector("#mode-help").textContent, /state is uncertain/i);
+  app.closeBlenderEditor();
+  assert.equal(gui.state.disposed, true);
+  assert.equal(document.querySelector("#glb-preview-host").hidden, false);
+});

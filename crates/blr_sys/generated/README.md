@@ -45,6 +45,10 @@ cargo run --locked -p blr_sys --example generate -- --check
 env BLR_CHECK_GENERATED=1 cargo test --locked -p blr_sys --test generated_drift -- --test-threads=1
 ```
 
+The generator accepts no arguments for regeneration, or exactly one `--check` argument for a
+freshness check. `--help`/`-h` prints usage. Unknown, duplicate, and extra arguments fail before
+temporary output or generator work begins.
+
 `PYO3_PYTHON` selects the interpreter (host fallback: `python3`). The child receives
 `PYO3_BINDGEN_PYO3_VERSION` from provenance, not ambient settings, and builds with `--locked` in a
 private temporary target. `PYO3_BINDGEN_BIN` bypasses checkout verification only with the explicit

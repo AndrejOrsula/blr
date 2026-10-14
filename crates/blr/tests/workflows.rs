@@ -8,6 +8,9 @@ use blr::{BlError, BlResult, BlendProject, BlenderSession, pyo3::prelude::*};
 use std::{ffi::OsString, fs, path::Path, process::Command};
 use tempfile::tempdir;
 
+#[path = "test_support/native_child.rs"]
+mod native_child;
+
 fn options(output: &Path) -> procedural_asset::Options {
     procedural_asset::Options {
         output: output.to_owned(),
@@ -215,12 +218,12 @@ fn asset_workflow_reopens_and_roundtrips_in_fresh_processes() -> BlResult<()> {
             .env(PHASE, phase)
             .env(OUTPUT, phase_output)
             .output()?;
-        assert!(
-            child.status.success(),
-            "{phase}: {}{}",
-            String::from_utf8_lossy(&child.stdout),
-            String::from_utf8_lossy(&child.stderr)
-        );
+        native_child::assert_passed(
+            &child,
+            "asset_workflow_reopens_and_roundtrips_in_fresh_processes",
+            phase,
+        )
+        .unwrap_or_else(|error| panic!("{error}"));
     }
     Ok(())
 }

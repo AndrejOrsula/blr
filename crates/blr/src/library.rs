@@ -27,6 +27,9 @@ use std::{
 };
 
 const LIBRARY_OPERATION: &str = "load library datablocks";
+const MISSING_NAMES_DIAGNOSTIC_MAX_BYTES: usize = 8_192;
+const MISSING_NAMES_DIAGNOSTIC_NAMES_BUDGET: usize = 5_120;
+const MISSING_NAME_DEBUG_MAX_BYTES: usize = 512;
 
 /// The `bpy.data` pointer sets captured around one library context.
 ///
@@ -66,6 +69,14 @@ fn combine_library_diagnostics(errors: impl IntoIterator<Item = BlError>) -> Opt
         })
 }
 
+fn log_library_failure(error: &BlError) {
+    tracing::debug!(
+        status = "error",
+        category = error.tracing_category(),
+        "library load failed"
+    );
+}
+
 /// Returns the requested names that `available` does not contain.
 ///
 /// Requested order and duplicates are preserved, and so is the occurrence order used by the
@@ -98,10 +109,181 @@ pub(crate) fn validate_requested_names(
     if missing.is_empty() {
         return Ok(());
     }
-    Err(BlError::ValueError(format!(
-        "{attr} {missing:?} not found in {:?} (available: {available:?})",
-        filepath.display()
+    Err(BlError::ValueError(format_missing_names_diagnostic(
+        attr, &missing, available, filepath,
     )))
+}
+
+/// Formats the existing diagnostic shape while keeping its allocated output under a fixed cap.
+/// Each debug value is written through a bounded formatter; names that do not fit atomically are
+/// counted as omitted so a huge UTF-8 value cannot allocate an unbounded intermediate string.
+fn format_missing_names_diagnostic(
+    attr: &str,
+    missing: &[&str],
+    available: &[String],
+    filepath: &Path,
+) -> String {
+    use std::fmt::Write as _;
+
+    let mut output = DiagnosticWriter::new(MISSING_NAMES_DIAGNOSTIC_MAX_BYTES);
+    let attr = text_atom(attr, 256).unwrap_or_else(|| "<omitted>".to_owned());
+    let path = debug_display_atom(&filepath.display(), 2_048);
+    let mut omitted_missing = 0;
+    let mut omitted_available = 0;
+    let mut names_budget = MISSING_NAMES_DIAGNOSTIC_NAMES_BUDGET;
+
+    // Fixed suffixes fit because the name budget leaves room for the path and summary.
+    write!(&mut output, "{attr} [").expect("bounded diagnostic writer failed");
+    append_debug_values(
+        &mut output,
+        missing,
+        &mut omitted_missing,
+        &mut names_budget,
+    );
+    output
+        .try_push("] not found in ")
+        .expect("reserved diagnostic space must fit the missing-name suffix");
+    if let Some(path) = &path {
+        output
+            .try_push(path)
+            .expect("reserved diagnostic space must fit a bounded path");
+    } else {
+        output
+            .try_push("<omitted>")
+            .expect("reserved diagnostic space must fit an omitted path marker");
+    }
+    output
+        .try_push(" (available: [")
+        .expect("reserved diagnostic space must fit the available-name prefix");
+    append_debug_values(
+        &mut output,
+        available,
+        &mut omitted_available,
+        &mut names_budget,
+    );
+    output
+        .try_push("])")
+        .expect("reserved diagnostic space must fit the available-name suffix");
+
+    if omitted_missing > 0 || omitted_available > 0 || path.is_none() || attr == "<omitted>" {
+        write!(
+            &mut output,
+            " (diagnostic truncated; attr omitted {}; missing count {}, omitted {}; available count {}, omitted {}; path omitted {})",
+            usize::from(attr == "<omitted>"),
+            missing.len(),
+            omitted_missing,
+            available.len(),
+            omitted_available,
+            usize::from(path.is_none()),
+        )
+        .expect("reserved diagnostic space must fit truncation counts");
+    }
+    output.into_string()
+}
+
+fn append_debug_values<V>(
+    output: &mut DiagnosticWriter,
+    values: impl IntoIterator<Item = V>,
+    omitted: &mut usize,
+    names_budget: &mut usize,
+) where
+    V: AsRef<str>,
+{
+    let mut first = true;
+    for value in values {
+        let Some(atom) = debug_atom(value.as_ref(), MISSING_NAME_DEBUG_MAX_BYTES) else {
+            *omitted += 1;
+            continue;
+        };
+        let rendered = if first { atom } else { format!(", {atom}") };
+        if rendered.len() > *names_budget {
+            *omitted += 1;
+            continue;
+        }
+        if output.try_push(&rendered).is_err() {
+            *omitted += 1;
+            continue;
+        }
+        *names_budget -= rendered.len();
+        first = false;
+    }
+}
+
+/// Produces one complete debug value or no value; the formatter itself cannot exceed `limit`.
+fn debug_atom(value: &str, limit: usize) -> Option<String> {
+    use std::fmt::Write as _;
+
+    let mut output = DiagnosticWriter::new(limit);
+    write!(&mut output, "{value:?}").expect("bounded diagnostic writer failed");
+    if output.truncated {
+        None
+    } else {
+        Some(output.into_string())
+    }
+}
+
+fn text_atom(value: &str, limit: usize) -> Option<String> {
+    let mut output = DiagnosticWriter::new(limit);
+    if output.try_push(value).is_err() {
+        None
+    } else {
+        Some(output.into_string())
+    }
+}
+
+fn debug_display_atom(value: &impl std::fmt::Debug, limit: usize) -> Option<String> {
+    use std::fmt::Write as _;
+
+    let mut output = DiagnosticWriter::new(limit);
+    write!(&mut output, "{value:?}").expect("bounded diagnostic writer failed");
+    if output.truncated {
+        None
+    } else {
+        Some(output.into_string())
+    }
+}
+
+struct DiagnosticWriter {
+    value: String,
+    limit: usize,
+    truncated: bool,
+}
+
+impl DiagnosticWriter {
+    fn new(limit: usize) -> Self {
+        Self {
+            value: String::with_capacity(limit),
+            limit,
+            truncated: false,
+        }
+    }
+
+    fn try_push(&mut self, value: &str) -> std::fmt::Result {
+        if self.value.len() + value.len() > self.limit {
+            return Err(std::fmt::Error);
+        }
+        self.value.push_str(value);
+        Ok(())
+    }
+
+    fn into_string(self) -> String {
+        self.value
+    }
+}
+
+impl std::fmt::Write for DiagnosticWriter {
+    fn write_str(&mut self, value: &str) -> std::fmt::Result {
+        if self.try_push(value).is_err() {
+            let remaining = self.limit.saturating_sub(self.value.len());
+            let mut end = remaining.min(value.len());
+            while !value.is_char_boundary(end) {
+                end -= 1;
+            }
+            self.value.push_str(&value[..end]);
+            self.truncated = true;
+        }
+        Ok(())
+    }
 }
 
 fn snapshot_library_collection(
@@ -344,6 +526,12 @@ fn py_error_for_exit(py: Python<'_>, error: &BlError) -> PyErr {
                 "primary operation failed: {primary}; cleanup also failed: {cleanup}"
             ))
         }
+        BlError::PrimaryAndValidation {
+            primary,
+            validation,
+        } => pyo3::exceptions::PyRuntimeError::new_err(format!(
+            "operation failed: {primary}; state validation failed: {validation}"
+        )),
         BlError::PartialMutation {
             operation,
             completed_steps,
@@ -351,6 +539,9 @@ fn py_error_for_exit(py: Python<'_>, error: &BlError) -> PyErr {
         } => pyo3::exceptions::PyRuntimeError::new_err(format!(
             "{operation} failed after {completed_steps} completed mutation step(s): {source}"
         )),
+        BlError::OperatorOutcome(error) => {
+            pyo3::exceptions::PyValueError::new_err(error.to_string())
+        }
         BlError::ValueError(error) => pyo3::exceptions::PyValueError::new_err(error.clone()),
     }
 }
@@ -565,11 +756,11 @@ where
         }
     })();
 
+    // `finish_with_cleanup` owns warnings for cleanup failures. Keep the high-level outcome as
+    // context without duplicating that warning.
     match &result {
         Ok(ids) => tracing::info!(loaded_count = ids.len(), "library load completed"),
-        // `finish_with_cleanup` owns warnings for cleanup failures. Keep the high-level outcome as
-        // context without duplicating that warning.
-        Err(error) => tracing::debug!(error = %error, "library load failed"),
+        Err(error) => log_library_failure(error),
     }
     result
 }
@@ -684,13 +875,30 @@ impl BlendProject {
 
 #[cfg(test)]
 mod tests {
-    use super::{LibraryDataSnapshot, finish_library_context};
+    use super::{LibraryDataSnapshot, finish_library_context, log_library_failure};
     use crate::{error::BlError, result::Result};
     use pyo3::{
         intern,
         prelude::*,
         types::{PyAnyMethods, PyDict, PyDictMethods, PyModule},
     };
+
+    #[test]
+    fn library_failure_trace_omits_path_but_error_keeps_it() {
+        let secret_path = "/private/users/alice/assets/missing.blend";
+        let error = BlError::ValueError(format!("cannot load `{secret_path}`"));
+        let (_, capture) = crate::utils::test_tracing::with_capture(|| log_library_failure(&error));
+        let events = capture.events_named("library load failed");
+        let [event] = events.as_slice() else {
+            panic!("expected one library failure event: {capture:?}");
+        };
+
+        assert_eq!(event.field("status"), Some("error"));
+        assert_eq!(event.field("category"), Some("value"));
+        assert!(event.field("error").is_none());
+        assert!(!format!("{event:?}").contains(secret_path));
+        assert!(error.to_string().contains(secret_path));
+    }
     use std::{
         cell::Cell,
         collections::{BTreeMap, BTreeSet},
@@ -894,6 +1102,38 @@ data = FakeData()\n",
             BlError::ValueError(message)
                 if message == "collections [\"Нужен\", \"Нужен\", \"é\"] not found in \"assets/scene \\\"révisé\\\"/∆.blend\" (available: [\"Присутствует\", \"Present\"])"
         ));
+    }
+
+    #[test]
+    fn requested_name_diagnostic_is_bounded_for_large_unicode_inputs() {
+        let available = (0..4_000)
+            .map(|index| format!("Available{index}"))
+            .collect::<Vec<_>>();
+        let long_name = "界".repeat(2_000);
+        let requested = ["UsefulMissing", long_name.as_str(), "UsefulTail"];
+        let long_path = "界".repeat(4_000);
+        let error = super::validate_requested_names(
+            "objects",
+            &requested,
+            &available,
+            std::path::Path::new(&long_path),
+        )
+        .expect_err("all requested names are missing");
+        let BlError::ValueError(message) = error else {
+            panic!("missing names must retain the ValueError variant");
+        };
+
+        assert!(message.len() <= super::MISSING_NAMES_DIAGNOSTIC_MAX_BYTES);
+        assert!(message.contains("UsefulMissing"));
+        assert!(message.contains("UsefulTail"));
+        assert!(message.contains("Available0"));
+        assert!(message.contains("diagnostic truncated"));
+        assert!(message.contains("missing count 3"));
+        assert!(message.contains("available count 4000"));
+        assert!(message.contains("omitted 1"));
+        assert!(message.contains("path omitted 1"));
+        assert!(!message.contains(&long_name));
+        assert!(!message.contains(&long_path));
     }
 
     fn assert_fake_context_exit(

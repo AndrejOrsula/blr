@@ -13,6 +13,10 @@ steps run locally without fetching data.
   and verified installer pins must stay aligned with the root Dockerfile; tooling contracts check
   them. The recipes are the canonical version list.
 
+`dump_rna.py` accepts no arguments (writes `rna_dump.json`) or one output path. It supports
+`--help`/`-h`; extra arguments and unknown options fail before importing `bpy`. To use an
+output path beginning with `-`, pass it after `--`, for example `dump_rna.py -- -rna.json`.
+
 ## Producing the pinned dump
 
 To reproduce the pinned schema independently of external wheel availability, build `bpy` from

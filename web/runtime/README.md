@@ -1,0 +1,138 @@
+# Exact-pin Blender WebAssembly runtime build
+
+This directory contains the source-build recipe for the headless Blender WebAssembly runtime used by `web/bridge`. It targets Blender 5.2.0 at `fbe6228777e7d9afefcd61a413844e790ae75db7`, Emscripten 6.0.1, CPython 3.13.13, and Rust `nightly-2026-07-26`. The reviewed Blender patch and source/toolchain identities live in `pins.json`; the dependency archive hashes and staged runtime asset lock are checked before configure.
+
+## GUI request transport
+
+The GUI runtime is a separate long-lived consumer. Keep the headless v1 runner and its transient
+scene cleanup unchanged. The browser controller owns a bounded FIFO of at most eight plain JSON
+requests, with one request in flight. It publishes a request to legacy MEMFS by writing a bounded
+temporary file and renaming it into the request directory. Create command JSON and Python source use
+their own bounded, atomically published sidecars so request envelopes stay small. A `bpy.app.timers`
+callback in `web/runtime/gui/session_driver.py` polls and consumes one request at a time on
+Blender's Python owner thread; it dispatches Rust scene creation, real `bpy` Python execution,
+snapshot, or reset through the built-ins. Results are written through a temporary file and rename,
+then read by the browser controller. No Python or Rust object crosses a thread boundary.
+
+Document replacement is a recoverable transport lifecycle. `load_pre` invalidates the Rust lease,
+marks the document unavailable, and emits `document-invalidated`. The driver must not dispatch any
+request while the document is unavailable; it discards a request left pending across the load and
+publishes its correlated stale result. `load_post` emits `document-ready` only after timer
+registration succeeds, Blender/Rust/WebGPU identity is reverified, and the lease is confirmed
+clear. The browser rejects queued requests from the old document, drains any dispatched stale
+result without applying it, keeps `ready` false until `document-ready`, then resumes the same frame
+with no active lease. A failed registration or identity check is fatal and never emits recovery.
+
+Requests have strictly increasing integer IDs and four operations: `create`, `run_python`,
+`snapshot`, and `reset`. Create accepts at most 256 KiB of scene JSON; `run_python` accepts at most
+256 KiB of Python source. Both sidecars are atomically published and consumed by the owner-thread
+driver. Python execution uses Blender's current `bpy` session and the same bridge-owned replacement
+lease as Rust scene creation; source bounds do not sandbox arbitrary Python side effects. A result
+may contain at most 32 MiB of scene JSON plus its small envelope. The driver and controller reject
+duplicate JSON keys, unsupported fields, malformed envelopes, stale or duplicate IDs, and
+unsupported operations. The bridge owns scene validation and identity safety. Its
+`GuiRuntimeUncertainError` distinguishes poisoned or
+uncertain cleanup from safe preflight errors such as refusing a reset in Edit Mode. A successful
+bridge call with an invalid result is fatal because the transport cannot prove lease ownership or
+cleanup. Fatal responses stop owner-thread dispatch, clear the browser lease, and leave the editor
+mounted until explicit close; the last validated scene is exposed only as a stale GLB fallback.
+Caller deadlines are finite. Aborting a queued request removes
+it before publication; aborting after dispatch reports cancellation to the caller while the owner
+thread finishes the synchronous request and its correlated result is drained under a finite drain
+deadline. A later reset remains
+an explicit owner-thread operation. Ordinary UI mode changes retain the GUI frame and edits; only
+explicit exit or unrecoverable corruption disposes the runtime.
+
+The exact Emscripten 6.0.1 threading premise passed a minimal actual-Chrome probe: browser-main-thread
+`Module.FS.writeFile` plus rename was observed by a `PROXY_TO_PTHREAD` C thread, and its file write
+plus rename was read back on the browser main thread. The probe used `-pthread`,
+`-sPROXY_TO_PTHREAD=1`, and `-sFORCE_FILESYSTEM=1`, with an isolated `EM_CACHE`; it does not qualify
+the Blender GUI runtime. Preserve `FS`, `ccall`, and `cwrap` exports and the GUI build's filesystem
+settings. The browser GUI loader and owner-thread driver are maintained separately at
+`web/site/gui-frame.js` and `web/runtime/gui/session_driver.py`.
+
+The GUI loader checks that `navigator.gpu` is available before loading the runtime. Native startup
+requests the adapter and device in Blender's proxied owner pthread, assigns that realm's
+`Module.preinitializedWebGPUDevice`, then resumes Blender initialization. Emdawn 6.0.1's
+`emscripten_webgpu_get_device()` imports this local property; it does not request a device, and a
+parent-realm `GPUDevice` cannot be passed through pthread structured cloning. This gate avoids
+creating devices for unused pool workers and must report acquisition failure and later device loss
+through the runtime's fatal callback. The browser frame keeps the editor mounted after that error
+until explicit close.
+
+All source, cache, sysroot, build, receipt, and output roots are explicit. Keep them outside the repository and use new absent build/output paths. Runtime entrypoints set `umask 077` before creating source, cache, build, and receipt files so private source and local outputs are owner-readable. Pinned global toolchains and already-built sysroots remain read-only inputs. The cache root is marked by the acquisition script. The scripts do not install toolchains globally or remove existing build trees. The dependency sysroot is shared at `$CACHE/wasm-sysroot`: dependency recipes populate it, CPython adds its pinned system-Expat build, and the bridge consumes it. Keep this sysroot inside the marked cache root; CPython and bridge path checks enforce that ownership. Verification, bridge, and Blender builds can consume an already-built sysroot read-only after its exact receipt passes verification.
+
+## Build order
+
+Set absolute roots for the source checkout, private cache, emsdk checkout, Rust toolchain, staged asset root, and isolated Emscripten cache. `SOURCE`, `CACHE`, `RUST`, `EM_CACHE`, and the pinned SDK must resolve to disjoint external paths. `EM_CACHE` must already be an existing writable directory. The dependency, full CPython, bridge, configure, and Blender build entrypoints use that same `EM_CACHE` environment value; SDK activation may rewrite `EM_CACHE`, so each compiler entry reselects it and verifies `em-config CACHE` before compiler work. CPython `--native-only` does not invoke Emscripten or require this cache. The SDK and its accepted content hashes remain read-only. The pinned emsdk and Rust toolchain must already be available at their exact recorded revisions.
+
+Acquire and patch a clean Blender checkout. The acquisition script checks the commit, patch bytes, exact tracked diff hash, exact changed-path set, and reverse applicability. The tracked-diff digest is computed from `git diff --binary --full-index HEAD`, so object-name abbreviation settings and the checkout's object inventory cannot change the digest. It hydrates only `release/datafiles/startup.blend` from Git LFS into the private cache because Blender CMake requires that file; unrelated test LFS objects are not needed.
+Before creating cache output or contacting Git, it validates that the optional receipt is an
+absolute, absent path resolving outside both the checkout and the requested source directory.
+Receipt files inside the permitted external cache remain supported. The local boundary fixture
+can be run with `bash web/runtime/acquire-blender-source-receipt-fixture-test.sh`.
+
+```sh
+web/runtime/acquire-blender-source.sh \
+  --source-dir "$SOURCE" \
+  --cache-root "$CACHE" \
+  --receipt "$CACHE/blender-source-receipt.json"
+```
+
+Create a new external sysroot and build its pinned archives, then build CPython with system Expat. Both use at most four jobs. Existing validated sysroots can be supplied instead of rebuilt, but must pass the full verifier.
+
+```sh
+EM_CACHE="$EM_CACHE" web/runtime/build-dependencies.sh \
+  --cache-root "$CACHE" --emsdk "$EMSDK" \
+  --sysroot "$CACHE/wasm-sysroot" --jobs 4
+EM_CACHE="$EM_CACHE" web/runtime/python/build-cpython.sh \
+  --cache-root "$CACHE" --emsdk "$EMSDK" \
+  --sysroot "$CACHE/wasm-sysroot" --jobs 4
+```
+
+Build the native shader generator and the Rust bridge archive in private output roots. The bridge build fetches both the locked bridge crates and the locked Rust `library/Cargo.lock` dependencies required by `-Z build-std=std,panic_abort`. It uses a private `CARGO_HOME` and target directory. Use a new `--build-id` after changing production Rust inputs; use `--resume` only for the same explicitly owned incomplete private build.
+
+The bridge recipe supplies its own encoded Rust flags, preserving paths with spaces and replacing
+inherited plain or encoded flags. It remaps workspace, cache and Rust toolchain paths to `/blr`,
+`/build` and `/rust`, respectively, so diagnostics in the archive do not retain private build roots.
+The build-script digest in the receipt binds this configuration. The source gate exercises the
+space-path and inherited-flag regression; artifact qualification must additionally inspect the
+actual raw and decompressed runtime bytes before publication.
+
+```sh
+web/runtime/build-host-shader-tool.sh --source-dir "$SOURCE" --output "$CACHE/shader-tool"
+EM_CACHE="$EM_CACHE" web/runtime/build-bridge-staticlib.sh \
+  --cache-root "$CACHE" --emsdk "$EMSDK" --rust-root "$RUST" \
+  --sysroot "$SYSROOT" --jobs 4 --build-id frozen
+```
+
+`verify-dependencies.sh` verifies the exact Blender patch state, emsdk and LLVM trees, Rust toolchain and rustlib tree, CPython build receipt, wasm32 sysroot archives, staged asset bytes and full enumeration, bridge archive and source receipt, and host shader tool receipt. Configure runs this verifier before generating a CMake build tree. The headless preset forces every preset-owned cache option on both new configure and reconfigure; the build gate checks those cached values again before compilation.
+
+Use `--reconfigure` only when refreshing an existing private CMake tree created for the same Blender source checkout; it reruns the verifier first and rejects a tree configured for a different source path.
+
+Pass an existing writable isolated Emscripten cache with `--em-cache` or set `EM_CACHE`. One must be present before configure activates the SDK; there is no SDK-default fallback. The recipe rejects a missing cache or one that overlaps the SDK cache before SDK activation, avoiding writes to the pinned SDK cache. Configure activates the exact SDK, restores the selected cache, and requires `em-config CACHE` to resolve to it before invoking a compiler or CMake. The selected cache is recorded in CMake metadata and reused by `build-blender.sh`, which reactivates the exact SDK and repeats the assertion. Keep it separate from the SDK's own cache and every other build input.
+
+```sh
+web/runtime/configure-blender.sh \
+  --source-dir "$SOURCE" --build-dir "$BUILD" --cache-root "$CACHE" \
+  --emsdk "$EMSDK" --em-cache "$EM_CACHE" --sysroot "$SYSROOT" \
+  --python-native "$PYTHON_NATIVE" \
+  --python-native-receipt "$CACHE/python-native-receipt.json" \
+  --rust-root "$RUST" --rust-staticlib "$BRIDGE_ARCHIVE" \
+  --bridge-receipt "$BRIDGE_RECEIPT" --runtime-assets "$ASSET_ROOT" \
+  --host-shader-tool "$HOST_SHADER_TOOL"
+```
+
+Build at most four jobs. The output directory must be absent and external. The builder reads the selected Emscripten cache from CMake metadata, activates the pinned SDK, restores and verifies that cache before compiler work, then reruns the strict dependency verifier against the source, CMake roots, bridge archive and receipt, host shader tool, native Python receipt, runtime assets, emsdk, Rust toolchain, sysroot, and selected cache. The builder checks for nonempty JavaScript and Wasm outputs, compresses the Wasm with pinned emsdk Node 22.16.0 and zlib (level 9, `mtime=0`), and compresses twice to assert byte identity. `runtime-input.json` records exact byte counts and SHA-256 values for all three runtime files plus the Node/zlib versions, options, command, and raw/compressed Wasm hashes. A sibling `$RUNTIME_INPUT.build-receipt.json` binds those outputs, the builder script hash, Blender revision, patch diff, bridge archive, selected Emscripten cache path, and pre-build verification receipt.
+
+```sh
+web/runtime/build-blender.sh \
+  --build-dir "$BUILD" --output-dir "$RUNTIME_INPUT" \
+  --emsdk "$EMSDK" --jobs 4
+```
+
+Pass `$RUNTIME_INPUT` to `web/build/assemble.mjs` as `--runtime-input`. Assembly checks the pinned compression attestation, verifies that gzip expands to the exact raw Wasm bytes, and copies the supplied gzip bytes; it does not recompress Wasm.
+
+## Qualification boundary
+
+A passing source build proves the pinned headless Blender executable links the current bridge archive and the verified CPython/sysroot/runtime assets. It does not claim a GUI, rendering, WebGPU, or published runtime. Browser behavior is qualified separately by the web integration and browser handoff checks.

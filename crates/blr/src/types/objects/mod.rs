@@ -29,15 +29,18 @@ pub use blr_sys::bpy::types::{
     FluidEffectorSettingsMethods, FluidFlowSettings, FluidFlowSettings_flow_behavior,
     FluidFlowSettings_flow_type, FluidFlowSettingsMethods, FluidModifier_fluid_type,
     FluidModifierMethods, Key, Light_type, Mesh, Modifier, Modifier_type, Object, Object_mode,
-    Object_type, ParticleSettings, ParticleSettings_emit_from, ParticleSettings_physics_type,
-    ParticleSettings_render_type, ParticleSettings_type, ParticleSettingsMethods, ParticleSystem,
-    ParticleSystemMethods, Pose, PoseBone, PoseBoneMethods, PoseMethods, RigidBodyConstraint,
-    RigidBodyConstraint_type, RigidBodyConstraintMethods, RigidBodyObject,
-    RigidBodyObject_collision_shape, RigidBodyObject_mesh_source, RigidBodyObject_type,
-    RigidBodyObjectMethods, ShapeKey, ShapeKeyMethods, SoftBodySettings, SoftBodySettingsMethods,
-    VertexGroup, VertexGroupMethods, VertexGroups,
+    Object_rotation_mode, Object_type, ParticleSettings, ParticleSettings_emit_from,
+    ParticleSettings_physics_type, ParticleSettings_render_type, ParticleSettings_type,
+    ParticleSettingsMethods, ParticleSystem, ParticleSystemMethods, Pose, PoseBone,
+    PoseBoneMethods, PoseMethods, RigidBodyConstraint, RigidBodyConstraint_type,
+    RigidBodyConstraintMethods, RigidBodyObject, RigidBodyObject_collision_shape,
+    RigidBodyObject_mesh_source, RigidBodyObject_type, RigidBodyObjectMethods, ShapeKey,
+    ShapeKeyMethods, SoftBodySettings, SoftBodySettingsMethods, VertexGroup, VertexGroupMethods,
+    VertexGroups,
 };
-pub use camera::{Camera, Camera_type, CameraExt};
+pub use camera::{
+    Camera, Camera_type, CameraCalibration, CameraExt, CameraProjectedPoint, CameraProjection,
+};
 pub use constraint::{
     ActionConstraint, ArmatureConstraint, CameraSolverConstraint, ChildOfConstraint,
     ClampToConstraint, ConstraintExt, CopyLocationConstraint, CopyRotationConstraint,
@@ -51,15 +54,22 @@ pub use constraint::{
 };
 pub use light::{AreaLight, Light, LightExt, PointLight, SpotLight, SunLight};
 pub use mesh::MeshExt;
-pub use mesh_attributes::MeshAttributeExt;
-pub use mesh_geometry::{EvaluatedMesh, MeshGeometryExt};
+pub use mesh_attributes::{
+    MeshAttributeData, MeshAttributeExt, MeshAttributeInfo, MeshAttributeSnapshot,
+};
+pub use mesh_geometry::{
+    EvaluatedMesh, MeshCoordinateSpace, MeshGeometryExt, MeshPolygonRange, MeshSnapshot,
+    MeshSnapshotNormals, MeshSnapshotOptions,
+};
 pub use modifier::{
     ArrayModifier, BevelModifier, BooleanModifier, CastModifier, ClothModifier, DecimateModifier,
     DisplaceModifier, FluidModifier, MirrorModifier, ModifierExt, RemeshModifier,
     ShrinkwrapModifier, SimpleDeformModifier, SolidifyModifier, SubsurfModifier, WaveModifier,
     WeldModifier, WireframeModifier,
 };
-pub use object::{KeyframeTransformOutcome, ObjectExt};
+pub use object::{
+    KeyframeTransformOutcome, MeshSnapshotSource, ModeAwareKeyframeTransformOutcome, ObjectExt,
+};
 pub use physics::{
     ClothSpec, CollisionSpec, FluidDomainSpec, FluidEffectorSpec, FluidFlowSpec, ForceFieldSpec,
     ObjectPhysicsExt, ParticleSpec, RigidBodyConstraintSpec, RigidBodySpec, SoftBodySpec,

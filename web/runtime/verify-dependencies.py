@@ -1,0 +1,571 @@
+#!/usr/bin/env python3
+"""Verify the exact private input closure for the Blender Wasm runtime build."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import shutil
+import stat
+import subprocess
+import sys
+from pathlib import Path, PurePosixPath
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+REPO_ROOT = SCRIPT_DIR.parents[1]
+
+
+def fail(message: str) -> "NoReturn":
+    raise SystemExit(message)
+
+
+def sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def tree_sha256(root: Path) -> str:
+    """Hash path, type, mode, size, contents or link text for every tree entry."""
+    root = root.resolve(strict=True)
+    rows: list[bytes] = []
+    for current, dirs, files in os.walk(root, followlinks=False):
+        base = Path(current)
+        entries = sorted(
+            [*(base / name for name in dirs), *(base / name for name in files)]
+        )
+        dirs[:] = [name for name in dirs if not (base / name).is_symlink()]
+        for path in entries:
+            rel = path.relative_to(root).as_posix()
+            info = path.lstat()
+            mode = stat.S_IMODE(info.st_mode)
+            if stat.S_ISLNK(info.st_mode):
+                target = os.readlink(path)
+                try:
+                    path.resolve(strict=True).relative_to(root)
+                except (OSError, ValueError):
+                    fail(f"tree contains an external or dangling symlink: {rel}")
+                rows.append(f"L\t{mode:o}\t{rel}\t{target}\n".encode())
+            elif stat.S_ISDIR(info.st_mode):
+                rows.append(f"D\t{mode:o}\t{rel}\n".encode())
+            elif stat.S_ISREG(info.st_mode):
+                rows.append(
+                    f"F\t{mode:o}\t{rel}\t{info.st_size}\t{sha256(path)}\n".encode()
+                )
+            else:
+                fail(f"tree contains a special file: {rel}")
+    return hashlib.sha256(b"".join(rows)).hexdigest()
+
+
+def require_tree_pin(actual: str, expected: str, label: str) -> None:
+    if actual != expected:
+        fail(f"{label} distribution tree mismatch: {actual}")
+
+
+def verify_wasm32_member_headers(output: str, label: str) -> None:
+    blocks = [block for block in output.split("\n\n") if block.startswith("File: ")]
+    if not blocks:
+        fail(f"{label} archive has no readable members")
+    for block in blocks:
+        if (
+            "Format: WASM" not in block
+            or "Arch: wasm32" not in block
+            or "AddressSize: 32bit" not in block
+        ):
+            fail(f"{label} archive has a non-wasm32 member: {block.splitlines()[0]}")
+
+
+def production_source_closure_sha256() -> str:
+    files = {
+        REPO_ROOT / "Cargo.toml",
+        REPO_ROOT / "README.md",
+        REPO_ROOT / "crates/blr/Cargo.toml",
+        REPO_ROOT / "crates/blr/build.rs",
+        REPO_ROOT / "crates/blr_sys/Cargo.toml",
+        REPO_ROOT / "crates/blr_sys/build.rs",
+        REPO_ROOT / "crates/blr_sys/generated/blr.rs",
+        REPO_ROOT / "web/bridge/Cargo.toml",
+        REPO_ROOT / "web/bridge/Cargo.lock",
+    }
+    for directory in (
+        REPO_ROOT / "crates/blr/src",
+        REPO_ROOT / "crates/blr_sys/src",
+        REPO_ROOT / "web/bridge/src",
+    ):
+        if not directory.is_dir():
+            fail(f"native source closure is missing: {directory}")
+        for path in directory.rglob("*"):
+            if path.is_symlink():
+                fail(
+                    f"native source closure contains a symlink: {path.relative_to(REPO_ROOT)}"
+                )
+            if path.is_file():
+                files.add(path)
+    digest = hashlib.sha256()
+    for path in sorted(files, key=lambda item: item.relative_to(REPO_ROOT).as_posix()):
+        if not path.is_file() or path.is_symlink():
+            fail(f"native source closure input is missing or unsafe: {path}")
+        relative = path.relative_to(REPO_ROOT).as_posix()
+        digest.update(f"{relative}\t{path.stat().st_size}\t{sha256(path)}\n".encode())
+    return digest.hexdigest()
+
+
+def run(*args: str) -> str:
+    try:
+        return subprocess.check_output(
+            args, text=True, stderr=subprocess.STDOUT
+        ).strip()
+    except (OSError, subprocess.CalledProcessError) as exc:
+        fail(f"command failed: {args[0]} ({exc})")
+
+
+def canonical(path: str, label: str, *, directory: bool | None = None) -> Path:
+    raw = Path(path)
+    if not raw.is_absolute():
+        fail(f"{label} must be absolute: {path}")
+    try:
+        resolved = raw.resolve(strict=True)
+    except OSError as exc:
+        fail(f"{label} does not exist: {path}: {exc}")
+    if directory is True and not resolved.is_dir():
+        fail(f"{label} is not a directory: {resolved}")
+    if directory is False and not resolved.is_file():
+        fail(f"{label} is not a regular file: {resolved}")
+    try:
+        resolved.relative_to(REPO_ROOT)
+    except ValueError:
+        pass
+    else:
+        fail(f"{label} must resolve outside the checkout: {resolved}")
+    if raw != resolved:
+        fail(f"{label} must be passed as its canonical path: {path}")
+    return resolved
+
+
+def verify_cache_marker(cache: Path) -> None:
+    marker = cache / ".blr-runtime-cache-v1"
+    if marker.is_symlink() or not marker.is_file() or marker.read_bytes() != b"":
+        fail("cache root is not marked as privately owned")
+
+
+def receipt_output_path(path: str, cache: Path) -> Path:
+    raw = Path(path)
+    if not raw.is_absolute():
+        fail("verification receipt path must be absolute")
+    output = raw.resolve(strict=False)
+    if raw != output:
+        fail("verification receipt path must be canonical")
+    try:
+        output.relative_to(cache)
+    except ValueError:
+        fail("verification receipt must be inside the private cache root")
+    if output.exists() or output.is_symlink():
+        fail("verification receipt must be an absent absolute path")
+    return output
+
+
+def read_tsv(path: Path) -> dict[str, tuple[int, str]]:
+    rows: dict[str, tuple[int, str]] = {}
+    lines = path.read_text(encoding="utf-8").splitlines()
+    if not lines or lines[0] != "path\tbytes\tsha256":
+        fail(f"invalid runtime asset lock header: {path}")
+    for line_number, line in enumerate(lines[1:], 2):
+        fields = line.split("\t")
+        if len(fields) != 3:
+            fail(f"invalid runtime asset lock row {line_number}")
+        name, size_text, digest = fields
+        rel = PurePosixPath(name)
+        if rel.is_absolute() or ".." in rel.parts or "\\" in name or name in rows:
+            fail(f"unsafe or duplicate runtime asset path: {name}")
+        try:
+            size = int(size_text)
+        except ValueError:
+            fail(f"invalid runtime asset byte count: {name}")
+        if (
+            size < 0
+            or len(digest) != 64
+            or any(c not in "0123456789abcdef" for c in digest)
+        ):
+            fail(f"invalid runtime asset digest: {name}")
+        rows[name] = (size, digest)
+    return rows
+
+
+def verify_assets(
+    asset_root: Path, pins: dict, lock_path: Path | None = None
+) -> tuple[str, int]:
+    asset_root = canonical(str(asset_root), "runtime-assets", directory=True)
+    manifest_path = asset_root.parent / "MANIFEST.json"
+    lock_path = lock_path or SCRIPT_DIR / "runtime-assets.lock.tsv"
+    if manifest_path.is_symlink() or not manifest_path.is_file():
+        fail(f"runtime asset manifest is missing: {manifest_path}")
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if sha256(manifest_path) != pins["runtime_assets"]["manifest_sha256"]:
+        fail("runtime asset manifest SHA-256 mismatch")
+    if manifest.get("embed") != pins["runtime_assets"]["embed"]:
+        fail("runtime asset embed mapping mismatch")
+    lock = read_tsv(lock_path)
+    manifest_rows: dict[str, tuple[int, str]] = {}
+    for item in manifest.get("files", []):
+        name = item.get("path")
+        size = item.get("bytes")
+        digest = item.get("sha256")
+        if not isinstance(name, str) or name in manifest_rows:
+            fail(f"invalid or duplicate asset manifest path: {name!r}")
+        if (
+            not isinstance(size, int)
+            or isinstance(size, bool)
+            or not isinstance(digest, str)
+        ):
+            fail(f"invalid runtime asset manifest metadata: {name}")
+        manifest_rows[name] = (size, digest)
+    if manifest_rows != lock:
+        fail("runtime asset manifest entries differ from the reviewed asset lock")
+
+    actual: set[str] = set()
+    expected_dirs = {
+        parent.as_posix()
+        for name in lock
+        for parent in PurePosixPath(name).parents
+        if parent.as_posix() != "."
+    }
+    actual_dirs: set[str] = set()
+    for current, dirs, files in os.walk(asset_root, followlinks=False):
+        base = Path(current)
+        for name in dirs:
+            path = base / name
+            rel = path.relative_to(asset_root).as_posix()
+            if path.is_symlink():
+                fail(f"runtime assets contain a symlink: {rel}")
+            if rel not in expected_dirs:
+                fail(f"unexpected runtime asset directory: {rel}")
+            actual_dirs.add(rel)
+        for name in files:
+            path = base / name
+            rel = path.relative_to(asset_root).as_posix()
+            if path.is_symlink() or not path.is_file():
+                fail(f"runtime asset is not a regular file: {rel}")
+            expected = lock.get(rel)
+            if expected is None:
+                fail(f"unexpected runtime asset: {rel}")
+            size, digest = expected
+            if path.stat().st_size != size or sha256(path) != digest:
+                fail(f"runtime asset content mismatch: {rel}")
+            actual.add(rel)
+    missing = sorted(lock.keys() - actual)
+    if missing:
+        fail(f"missing runtime assets: {', '.join(missing[:8])}")
+    if actual_dirs != expected_dirs:
+        fail("runtime asset parent-directory enumeration mismatch")
+    return sha256(manifest_path), len(actual)
+
+
+def verify_receipt(path: Path, schema: str, output: Path, pins: dict) -> dict:
+    path = canonical(str(path), "build receipt", directory=False)
+    if not path.is_file():
+        fail(f"required build receipt is missing: {path}")
+    receipt = json.loads(path.read_text(encoding="utf-8"))
+    if receipt.get("schema") != schema:
+        fail(f"unexpected receipt schema: {path}")
+    recorded = receipt.get("archive", receipt.get("output", receipt.get("python", {})))
+    if recorded.get("size") != output.stat().st_size or recorded.get(
+        "sha256"
+    ) != sha256(output):
+        fail(f"receipt does not match output: {output}")
+    return receipt
+
+
+def verify_host_tools(pins: dict) -> None:
+    for name, pin in pins["host_tools"].items():
+        path = Path(pin["path"])
+        if not path.is_file() or sha256(path) != pin["sha256"]:
+            fail(f"pinned host tool mismatch: {name}")
+        if (
+            name in {"gxx11", "gcc"}
+            and run(str(path), "--version").splitlines()[0] != pin["version"]
+        ):
+            fail(f"pinned host compiler version mismatch: {name}")
+        if name in {"cmake", "make", "gcc"}:
+            resolved = shutil.which(name)
+            if resolved is None or Path(resolved).resolve() != path.resolve():
+                fail(f"PATH does not select the pinned host tool: {name}")
+        if name == "gcc":
+            resolved_cc = shutil.which("cc")
+            if resolved_cc is None or Path(resolved_cc).resolve() != path.resolve():
+                fail("PATH does not select the pinned host C compiler for cc")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--source-closure-sha256", action="store_true")
+    for name in (
+        "cache-root",
+        "emsdk",
+        "rust-root",
+        "sysroot",
+        "python-native",
+        "runtime-assets",
+        "blender-source",
+        "python-native-receipt",
+        "rust-staticlib",
+        "host-shader-tool",
+        "receipt",
+        "bridge-receipt",
+        "host-shader-receipt",
+    ):
+        parser.add_argument(f"--{name}")
+    args = parser.parse_args()
+    if args.source_closure_sha256:
+        print(production_source_closure_sha256())
+        return
+    for name in (
+        "cache_root",
+        "emsdk",
+        "rust_root",
+        "sysroot",
+        "python_native",
+        "runtime_assets",
+        "blender_source",
+    ):
+        if not getattr(args, name):
+            fail(f"missing --{name.replace('_', '-')}")
+
+    pins = json.loads((SCRIPT_DIR / "pins.json").read_text(encoding="utf-8"))
+    if (
+        sha256(SCRIPT_DIR / "dependencies/dependency-manifest.tsv")
+        != pins["dependency_manifest_sha256"]
+    ):
+        fail("dependency archive manifest SHA-256 mismatch")
+    verify_host_tools(pins)
+    cache = canonical(args.cache_root, "cache-root", directory=True)
+    verify_cache_marker(cache)
+    emsdk = canonical(args.emsdk, "emsdk", directory=True)
+    rust = canonical(args.rust_root, "rust-root", directory=True)
+    sysroot = canonical(args.sysroot, "sysroot", directory=True)
+    python_native = canonical(args.python_native, "python-native", directory=False)
+    blender = canonical(args.blender_source, "blender-source", directory=True)
+
+    em = pins["emscripten"]
+    if run("git", "-C", str(emsdk), "rev-parse", "HEAD") != em["emsdk_source_commit"]:
+        fail("emsdk source revision mismatch")
+    if run("git", "-C", str(emsdk), "diff", "--quiet", "HEAD", "--") != "":
+        fail("emsdk tracked source contains local modifications")
+    for key, path in {
+        "emsdk_driver": emsdk / "emsdk",
+        "emsdk_env": emsdk / "emsdk_env.sh",
+        "emcc_py": emsdk / "upstream/emscripten/emcc.py",
+        "clang": emsdk / "upstream/bin/clang",
+        "wasm_ld": emsdk / "upstream/bin/wasm-ld",
+        "node": emsdk / "node/22.16.0_64bit/bin/node",
+    }.items():
+        if sha256(path) != em["tool_sha256"][key]:
+            fail(f"Emscripten {key} SHA-256 mismatch")
+    if sha256(emsdk / ".emscripten") != em["activation_config_sha256"]:
+        fail("Emscripten activation configuration SHA-256 mismatch")
+    if (
+        run(str(emsdk / "node/22.16.0_64bit/bin/node"), "--version")
+        != em["node_version"]
+    ):
+        fail("Emscripten Node version mismatch")
+    if run(str(emsdk / "upstream/emscripten/emcc"), "--version").splitlines()[0] != (
+        "emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) "
+        + em["emcc_version"]
+    ):
+        fail("Emscripten compiler version mismatch")
+    clang_version = run(str(emsdk / "upstream/bin/clang"), "--version").splitlines()[0]
+    wasm_ld_version = run(
+        str(emsdk / "upstream/bin/wasm-ld"), "--version"
+    ).splitlines()[0]
+    if (
+        em["llvm_commit"] not in clang_version
+        or em["llvm_commit"] not in wasm_ld_version
+    ):
+        fail("Emscripten LLVM/LLD commit mismatch")
+    if (
+        emsdk / "upstream/.emsdk_version"
+    ).read_text().strip() != f"releases-{em['resolved_sdk_commit']}-64bit":
+        fail("Emscripten resolved SDK release identity mismatch")
+    for key, root in (
+        ("upstream", emsdk / "upstream"),
+        ("node", emsdk / "node/22.16.0_64bit"),
+    ):
+        actual = tree_sha256(root)
+        require_tree_pin(
+            actual, em["distribution_tree_sha256"][key], f"Emscripten {key}"
+        )
+
+    rust_pin = pins["rust"]
+    rustc = rust / "bin/rustc"
+    cargo = rust / "bin/cargo"
+    if run(str(rustc), "--version") != f"rustc {rust_pin['rustc_version']}":
+        fail("Rust compiler version mismatch")
+    verbose = run(str(rustc), "--version", "--verbose")
+    if f"commit-hash: {rust_pin['rustc_commit']}" not in verbose.splitlines():
+        fail("Rust compiler commit mismatch")
+    if run(str(cargo), "--version") != f"cargo {rust_pin['cargo_version']}":
+        fail("Cargo version mismatch")
+    for key, path in (("rustc", rustc), ("cargo", cargo)):
+        if sha256(path) != rust_pin["tool_sha256"][key]:
+            fail(f"Rust {key} SHA-256 mismatch")
+    require_tree_pin(
+        tree_sha256(rust / "lib"),
+        rust_pin["rust_lib_tree_sha256"],
+        "Rust compiler library",
+    )
+    actual_rust_tree = tree_sha256(rust / "lib/rustlib")
+    require_tree_pin(actual_rust_tree, rust_pin["rustlib_tree_sha256"], "Rust rustlib")
+
+    py = pins["cpython"]
+    python_receipt_path = (
+        Path(args.python_native_receipt)
+        if args.python_native_receipt
+        else cache / "python-native-receipt.json"
+    )
+    python_receipt = verify_receipt(
+        python_receipt_path, "blr-native-python-v1", python_native, pins
+    )
+    if python_receipt.get("python_version") != py["version"]:
+        fail("native CPython receipt version mismatch")
+    expected_python_inputs = {
+        "cpython_archive_sha256": py["archive_sha256"],
+        "build_script_sha256": sha256(SCRIPT_DIR / "python/build-cpython.sh"),
+    }
+    if python_receipt.get("inputs") != expected_python_inputs:
+        fail("native CPython receipt source inputs mismatch")
+    compiler = pins["host_tools"]["gcc"]
+    if python_receipt.get("compiler") != {
+        "path": compiler["path"],
+        "version": compiler["version"],
+        "sha256": compiler["sha256"],
+    }:
+        fail("native CPython receipt compiler identity mismatch")
+    if run(str(python_native), "--version") != f"Python {py['version']}":
+        fail("native CPython version mismatch")
+    for rel, expected in py["verified_wasm_inputs"].items():
+        path = sysroot / (
+            "include/python3.13/pyconfig.h" if rel == "pyconfig.h" else f"lib/{rel}"
+        )
+        if sha256(path) != expected:
+            fail(f"CPython {rel} SHA-256 mismatch")
+    require_tree_pin(tree_sha256(sysroot), py["sysroot_tree_sha256"], "Wasm sysroot")
+    if (
+        "#define SIZEOF_VOID_P 4"
+        not in (sysroot / "include/python3.13/pyconfig.h").read_text()
+    ):
+        fail("CPython pyconfig.h is not wasm32")
+
+    source_pin = pins["blender"]
+    if run("git", "-C", str(blender), "rev-parse", "HEAD") != source_pin["revision"]:
+        fail("Blender source revision mismatch")
+    run(str(SCRIPT_DIR / "verify-patched-source.sh"), str(blender))
+
+    lock_path = SCRIPT_DIR / "runtime-assets.lock.tsv"
+    if sha256(lock_path) != pins["runtime_assets"]["lock_sha256"]:
+        fail("reviewed runtime asset lock SHA-256 mismatch")
+    manifest_sha, asset_count = verify_assets(Path(args.runtime_assets), pins)
+    llvm_readobj = emsdk / "upstream/bin/llvm-readobj"
+    archives = sorted(sysroot.rglob("*.a"))
+    if not archives:
+        fail("sysroot contains no static archives")
+    for archive in archives:
+        verify_wasm32_member_headers(
+            run(str(llvm_readobj), "--file-headers", str(archive)), str(archive)
+        )
+
+    results: dict[str, object] = {
+        "schema": "blr-runtime-dependency-verification-v1",
+        "pins_sha256": sha256(SCRIPT_DIR / "pins.json"),
+        "blender_revision": source_pin["revision"],
+        "blender_tracked_patch_sha256": source_pin["patch"]["tracked_diff_sha256"],
+        "emsdk_source_commit": em["emsdk_source_commit"],
+        "resolved_sdk_commit": em["resolved_sdk_commit"],
+        "llvm_commit": em["llvm_commit"],
+        "rustc_commit": rust_pin["rustc_commit"],
+        "native_python_sha256": sha256(python_native),
+        "sysroot_tree_sha256": py["sysroot_tree_sha256"],
+        "runtime_asset_manifest_sha256": manifest_sha,
+        "runtime_asset_count": asset_count,
+        "wasm32_archive_count": len(archives),
+    }
+
+    if args.rust_staticlib:
+        archive = canonical(args.rust_staticlib, "rust-staticlib", directory=False)
+        receipt_path = (
+            Path(args.bridge_receipt)
+            if args.bridge_receipt
+            else cache / "bridge-staticlib-receipt.json"
+        )
+        receipt = verify_receipt(receipt_path, "blr-bridge-staticlib-v1", archive, pins)
+        expected_inputs = {
+            "build_script_sha256": sha256(SCRIPT_DIR / "build-bridge-staticlib.sh"),
+            "bridge_cargo_toml_sha256": sha256(REPO_ROOT / "web/bridge/Cargo.toml"),
+            "bridge_cargo_lock_sha256": sha256(REPO_ROOT / "web/bridge/Cargo.lock"),
+            "bridge_lib_rs_sha256": sha256(REPO_ROOT / "web/bridge/src/lib.rs"),
+            "rust_library_cargo_lock_sha256": sha256(
+                rust / "lib/rustlib/src/rust/library/Cargo.lock"
+            ),
+            "workspace_production_sources_sha256": production_source_closure_sha256(),
+        }
+        if receipt.get("inputs") != expected_inputs:
+            fail("bridge staticlib receipt source inputs mismatch")
+        tool = receipt.get("toolchain")
+        expected_toolchain = {
+            "rustc_commit": rust_pin["rustc_commit"],
+            "emsdk_source_commit": em["emsdk_source_commit"],
+            "resolved_sdk_commit": em["resolved_sdk_commit"],
+            "llvm_commit": em["llvm_commit"],
+            "rust_lib_tree_sha256": rust_pin["rust_lib_tree_sha256"],
+            "rustlib_tree_sha256": rust_pin["rustlib_tree_sha256"],
+        }
+        if tool != expected_toolchain:
+            fail("bridge staticlib receipt toolchain identity mismatch")
+        output = run(
+            str(emsdk / "upstream/bin/llvm-readobj"), "--file-headers", str(archive)
+        )
+        verify_wasm32_member_headers(output, "bridge staticlib")
+        results["bridge_staticlib_sha256"] = sha256(archive)
+
+    if args.host_shader_tool:
+        tool = canonical(args.host_shader_tool, "host-shader-tool", directory=False)
+        if not os.access(tool, os.X_OK):
+            fail("host shader tool is not executable")
+        receipt_path = args.host_shader_receipt
+        if receipt_path:
+            receipt = verify_receipt(
+                Path(receipt_path), "blr-host-shader-tool-v1", tool, pins
+            )
+            if receipt.get("source_revision") != source_pin["revision"]:
+                fail("host shader receipt Blender source identity mismatch")
+            if receipt.get("build_script_sha256") != sha256(
+                SCRIPT_DIR / "build-host-shader-tool.sh"
+            ):
+                fail("host shader receipt build script identity mismatch")
+            compiler = pins["host_tools"]["gxx11"]
+            if (
+                receipt.get("compiler_sha256") != compiler["sha256"]
+                or receipt.get("compiler_version") != compiler["version"]
+            ):
+                fail("host shader receipt compiler identity mismatch")
+            results["host_shader_sha256"] = sha256(tool)
+        elif args.rust_staticlib:
+            fail("--host-shader-receipt is required with build inputs")
+
+    if args.receipt:
+        output = receipt_output_path(args.receipt, cache)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(
+            json.dumps(results, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        )
+    print(
+        "RUNTIME_DEPENDENCIES_OK "
+        f"assets={asset_count} archives={len(archives)} "
+        f"emsdk={em['resolved_sdk_commit']} llvm={em['llvm_commit']} rust={rust_pin['toolchain']}"
+    )
+
+
+if __name__ == "__main__":
+    main()

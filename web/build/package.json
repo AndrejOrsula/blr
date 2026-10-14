@@ -1,0 +1,9 @@
+{
+  "name": "blr-web-build-tools",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "acorn": "8.15.0",
+    "parse5": "7.3.0"
+  }
+}

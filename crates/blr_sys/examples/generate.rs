@@ -27,10 +27,43 @@
 #[path = "../tests/support/provenance.rs"]
 mod provenance;
 
-use std::{env, error::Error, path::PathBuf, process::Command};
+use std::{env, error::Error, ffi::OsString, path::PathBuf, process::Command};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Mode {
+    Generate,
+    Check,
+    Help,
+}
+
+fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Mode, String> {
+    let args: Vec<_> = args.into_iter().collect();
+    match args.as_slice() {
+        [] => Ok(Mode::Generate),
+        [arg] if arg == "--check" => Ok(Mode::Check),
+        [arg] if arg == "--help" || arg == "-h" => Ok(Mode::Help),
+        _ => Err(format!(
+            "unsupported generator arguments: {}\n{}",
+            args.iter()
+                .map(|arg| arg.to_string_lossy())
+                .collect::<Vec<_>>()
+                .join(" "),
+            usage()
+        )),
+    }
+}
+
+fn usage() -> &'static str {
+    "usage: generate [--check | --help]"
+}
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let check = env::args().skip(1).any(|a| a == "--check");
+    let mode = parse_args(env::args_os().skip(1))?;
+    if mode == Mode::Help {
+        println!("{}", usage());
+        return Ok(());
+    }
+    let check = mode == Mode::Check;
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let temp = provenance::SecureTempDir::new("blr_sys_generate");
 
@@ -143,5 +176,25 @@ fn main() -> Result<(), Box<dyn Error>> {
             ir_out.path().display()
         )
         .into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Mode, parse_args};
+    use std::ffi::OsString;
+
+    #[test]
+    fn accepts_only_supported_generator_modes() {
+        assert_eq!(parse_args([]).unwrap(), Mode::Generate);
+        assert_eq!(
+            parse_args([OsString::from("--check")]).unwrap(),
+            Mode::Check
+        );
+        assert_eq!(parse_args([OsString::from("--help")]).unwrap(), Mode::Help);
+        assert_eq!(parse_args([OsString::from("-h")]).unwrap(), Mode::Help);
+        assert!(parse_args([OsString::from("--chek")]).is_err());
+        assert!(parse_args([OsString::from("--check"), OsString::from("--check")]).is_err());
+        assert!(parse_args([OsString::from("output.rs")]).is_err());
     }
 }

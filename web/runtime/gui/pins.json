@@ -1,0 +1,36 @@
+{
+  "schema": "blr-runtime-gui-draft-pins-v1",
+  "qualification": "draft pending final source freeze and browser GUI proof",
+  "blender": {
+    "repository": "https://projects.blender.org/blender/blender.git",
+    "revision": "fbe6228777e7d9afefcd61a413844e790ae75db7",
+    "version": "5.2.0",
+    "headless_patch_manifest": "../pins.json",
+    "gui_source_patch": "generated external input; do not freeze until GPU and runtime owners finish"
+  },
+  "emscripten": {
+    "emsdk_tag": "6.0.1",
+    "emsdk_source_commit": "1518bec61a0430aa5cfda576f5ce3191004c84d9",
+    "resolved_sdk_commit": "4857659ec65fbcf1f3e43c88499925475957b238",
+    "emcc_version": "6.0.1 (25e4e8d6550d392ba9e0c2936bce7cf41ee47cc0)",
+    "node_version": "v22.16.0",
+    "emdawnwebgpu": {
+      "version": "v20260423.175430",
+      "package_sha512": "42784f70b67197c614322f9fabb0f1dc64228a0de10e88f99941fa9d29bee9ad6683f4651d4eefd5a7a9fbd1f976eb522b190b683219ed1793e9b531c602ffa6",
+      "script_sha512": "de8f5702b7c270bbcc7fbc8a3bc194071fd39ebcbe1bc1221107c70eb193de7b2756f3505e5039bc3addc145afa0c96df6359c7cd6efe916809e3ffcebbe8356"
+    }
+  },
+  "cpython": {"version": "3.13.13", "archive_sha256": "2ab91ff401783ccca64f75d10c882e957bdfd60e2bf5a72f8421793729b78a71"},
+  "bridge": {"require_current_build_receipt": true},
+  "shader_pipeline": {
+    "shaderc": "caa54d9779d5605aca4e1a0c0c962a3d8f4aeb31",
+    "glslang": "aa8e19e05f8b30d14b894fb2d94875bb6c8be3c6",
+    "spirv_headers": "ad9184e76a66b1001c29db9b0a3e87f646c64de0",
+    "spirv_tools": "ff5c50339cc1e9f34f04cb440a3e5fe89db0161d",
+    "dawn_tint": "31e25af254ab572c77054edec4946d2244e184dd",
+    "archive_count": 63,
+    "link_group_count": 1,
+    "combined_shaderc_archive": false
+  },
+  "compression": {"node_version": "v22.16.0", "zlib_level": 9, "mtime": 0}
+}

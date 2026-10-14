@@ -213,16 +213,27 @@ REPORT_ARTIFACT=0
 
 # shellcheck disable=SC2329 # invoked indirectly by the EXIT trap below
 cleanup() {
-  local status=$?
+  local original_status=$? cleanup_status=0 status
   local lock_path
+  trap - EXIT
   if ((REPORT_ARTIFACT)); then
     printf 'artifact: %s\n' "${ARTIFACT_PATH}" || true
   fi
   for lock_path in "${OWNER_LOCKS[@]}"; do
-    rmdir -- "${lock_path}" 2>/dev/null || true
+    if rmdir -- "${lock_path}" 2>/dev/null; then
+      :
+    else
+      status=$?
+      echo "ERROR: failed to remove owned lock directory ${lock_path} (status ${status})" >&2
+      ((cleanup_status != 0)) || cleanup_status=${status}
+    fi
+    if [[ -e "${lock_path}" || -L "${lock_path}" ]]; then
+      echo "ERROR: owned lock directory remains after cleanup: ${lock_path}" >&2
+      ((cleanup_status != 0)) || cleanup_status=1
+    fi
   done
-  trap - EXIT
-  exit "${status}"
+  ((original_status == 0)) || exit "${original_status}"
+  ((cleanup_status == 0)) || exit "${cleanup_status}"
 }
 trap cleanup EXIT
 

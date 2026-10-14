@@ -840,7 +840,7 @@ mod tests {
         assert_eq!(state.images.len(), 1);
         assert_eq!(state.nodes.len(), 2);
         assert_eq!(state.links.len(), 2);
-        assert!(state.rollback_order.is_empty());
+        assert_eq!(state.rollback_order, [] as [String; 0]);
     }
 
     #[test]
@@ -888,7 +888,7 @@ mod tests {
         );
         assert_eq!(state.images, BTreeSet::from(["texture.png".to_owned()]));
         assert!(state.nodes.is_empty());
-        assert!(state.rollback_order.is_empty());
+        assert_eq!(state.rollback_order, [] as [String; 0]);
     }
 
     #[test]

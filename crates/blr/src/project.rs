@@ -1,8 +1,18 @@
 //! Safe and idiomatic interface for a Blender project.
+mod object_edit;
+
+pub use object_edit::{
+    ObjectEditReport, ObjectEditState, ObjectInventory, ObjectInventoryScope, ObjectNameSelection,
+    ObjectRotation, ObjectSelector, ObjectSnapshot, ObjectTransform, ObjectTransformEdit,
+};
+
 use crate::{
     bpy,
     error::BlError,
+    export::GltfExporter,
     export::{BlendExport, BlendExporter},
+    gltf::{self, GlbConversionError, GlbExportReport, GlbImportReport},
+    import::GltfImporter,
     import::{BlendImport, BlendImporter},
     result::Result,
     runtime::{BlenderSession, SessionAccess},
@@ -19,7 +29,43 @@ fn log_lifecycle_result<T>(result: &Result<T>) {
         Ok(_) => tracing::info!("project lifecycle operation completed"),
         // Dynamic operator failures already own their warning at `bpy::ops_call`; this event keeps
         // the high-level lifecycle outcome without emitting a duplicate warning.
-        Err(error) => tracing::debug!(error = %error, "project lifecycle operation failed"),
+        Err(error) => tracing::debug!(
+            status = "error",
+            category = error.tracing_category(),
+            "project lifecycle operation failed"
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tracing_tests {
+    use super::log_lifecycle_result;
+    use crate::{error::BlError, utils::test_tracing::with_capture};
+
+    #[test]
+    fn lifecycle_failure_trace_omits_path_but_returned_error_keeps_it() {
+        let secret_path = "/private/users/alice/project/missing.blend";
+        let result: crate::result::Result<()> = Err(BlError::ValueError(format!(
+            "Filepath '{secret_path}' does not point to a valid file."
+        )));
+
+        let (_, capture) = with_capture(|| log_lifecycle_result(&result));
+        let events = capture.events_named("project lifecycle operation failed");
+        let [event] = events.as_slice() else {
+            panic!("expected one project lifecycle failure event: {capture:?}");
+        };
+
+        assert_eq!(event.field("status"), Some("error"));
+        assert_eq!(event.field("category"), Some("value"));
+        assert!(event.field("error").is_none());
+        assert!(!format!("{event:?}").contains(secret_path));
+        assert!(
+            result
+                .as_ref()
+                .unwrap_err()
+                .to_string()
+                .contains(secret_path)
+        );
     }
 }
 
@@ -290,6 +336,37 @@ impl BlendProject {
         self.ensure_current()?;
         let filepath = filepath.as_ref();
         self.with_python(|access| exporter.export(access, filepath))
+    }
+
+    /// Exports a GLB and returns owned observations of the options, selected candidates and file.
+    ///
+    /// The candidate list does not prove Blender serialized every candidate. This method rejects
+    /// an existing destination and validates the resulting fixed GLB header; its existence check
+    /// does not make writing atomic. Blender state and partial output are retained on failure.
+    pub fn export_glb_observed(
+        &self,
+        exporter: GltfExporter,
+        filepath: impl AsRef<Path>,
+    ) -> std::result::Result<GlbExportReport, GlbConversionError<GlbExportReport>> {
+        let result = self
+            .with_python(|access| Ok(gltf::export_glb_observed(access, exporter, filepath)))
+            .map_err(gltf::preflight_error)?;
+        gltf::check_document_after(result, self.ensure_current())
+    }
+
+    /// Imports a GLB and returns owned descriptions of newly created objects and final selection.
+    ///
+    /// Object identity is compared only within this operation; reports contain no RNA pointers.
+    /// Blender retains created objects and its resulting selection if conversion fails.
+    pub fn import_glb_observed(
+        &self,
+        importer: GltfImporter,
+        filepath: impl AsRef<Path>,
+    ) -> std::result::Result<GlbImportReport, GlbConversionError<GlbImportReport>> {
+        let result = self
+            .with_python(|access| Ok(gltf::import_glb_observed(access, importer, filepath)))
+            .map_err(gltf::preflight_error)?;
+        gltf::check_document_after(result, self.ensure_current())
     }
 
     /// Exports the current Blender project to a given `filepath`. The exporter is determined

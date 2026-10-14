@@ -525,6 +525,6 @@ mod tests {
         let state = backend.state.borrow();
         assert_eq!(state.bones.len(), 2);
         assert_eq!(state.bones["child"].parent.as_deref(), Some("root"));
-        assert!(state.rollback_order.is_empty());
+        assert_eq!(state.rollback_order, [] as [String; 0]);
     }
 }

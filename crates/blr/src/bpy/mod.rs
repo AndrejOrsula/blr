@@ -16,17 +16,56 @@ pub mod utils;
 /// Re-export of `blr_sys::bpy::data` — `bpy.data` access (data-blocks, collections, etc.).
 pub use blr_sys::bpy::data;
 pub use blr_sys::bpy::types::*;
-// Convenience re-export so `blr::bpy::evaluated_depsgraph_get` is the stable public path.
+// Convenience re-export for the public `blr::bpy::evaluated_depsgraph_get` path.
 pub use context::evaluated_depsgraph_get;
 
 use crate::{
-    domain::{OperatorOutcome, OperatorOutcomeError, OperatorOutcomePolicy},
+    domain::{OperatorOutcome, OperatorOutcomeError, OperatorOutcomePolicy, OperatorStatus},
     error::BlError,
     result::Result,
     runtime::{OperatorExecutionError, OperatorResult},
 };
 use pyo3::{intern, prelude::*, types::PyDict};
-use std::path::Path;
+use std::{fmt, path::Path};
+
+struct TracingStatuses<'a>(&'a [OperatorStatus]);
+
+impl fmt::Debug for TracingStatuses<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_list()
+            .entries(self.0.iter().map(|status| match status {
+                OperatorStatus::Unknown(_) => "<unknown>",
+                known => known.as_str(),
+            }))
+            .finish()
+    }
+}
+
+fn log_operator_adapter_failure(error: &OperatorExecutionError) {
+    tracing::warn!(
+        status = "error",
+        category = error.tracing_category(),
+        "bpy operator failed"
+    );
+}
+
+fn log_malformed_operator_status(_error: &OperatorOutcomeError) {
+    tracing::warn!(
+        status = "error",
+        category = "outcome",
+        "bpy operator returned malformed status"
+    );
+}
+
+fn log_rejected_operator_status(statuses: &[OperatorStatus]) {
+    tracing::warn!(
+        statuses = ?TracingStatuses(statuses),
+        status = "error",
+        category = "outcome",
+        "bpy operator status rejected"
+    );
+}
 
 /// Converts a filesystem path into the `str` a Blender operator's `filepath` argument requires.
 ///
@@ -148,7 +187,7 @@ pub(crate) fn ops_call_neutral<'py>(
     let function = match resolve_operator(py, module, op) {
         Ok(function) => function,
         Err(error) => {
-            tracing::warn!(error = %error, "bpy operator failed");
+            log_operator_adapter_failure(&error);
             return Err(error);
         }
     };
@@ -157,7 +196,7 @@ pub(crate) fn ops_call_neutral<'py>(
     let result = match call_resolved_operator(&function, kwargs) {
         Ok(result) => result,
         Err(error) => {
-            tracing::warn!(error = %error, "bpy operator failed");
+            log_operator_adapter_failure(&error);
             return Err(error);
         }
     };
@@ -165,22 +204,24 @@ pub(crate) fn ops_call_neutral<'py>(
     let outcome = match parse_operator_outcome(&result) {
         Ok(outcome) => outcome,
         Err(error) => {
-            tracing::warn!(error = %error, "bpy operator returned malformed status");
+            log_malformed_operator_status(&error);
             return Err(OperatorExecutionError::Outcome(error));
         }
     };
-    tracing::debug!(statuses = ?outcome.statuses(), "bpy operator returned parsed status");
+    tracing::debug!(
+        statuses = ?TracingStatuses(outcome.statuses()),
+        "bpy operator returned parsed status"
+    );
 
     if let Err(error) = outcome.enforce(OperatorOutcomePolicy::FinishedOnly) {
-        tracing::warn!(
-            statuses = ?outcome.statuses(),
-            error = %error,
-            "bpy operator status rejected"
-        );
+        log_rejected_operator_status(outcome.statuses());
         return Err(OperatorExecutionError::Outcome(error));
     }
 
-    tracing::debug!(statuses = ?outcome.statuses(), "bpy operator completed");
+    tracing::debug!(
+        statuses = ?TracingStatuses(outcome.statuses()),
+        "bpy operator completed"
+    );
     Ok(outcome)
 }
 
@@ -271,7 +312,10 @@ fake_bpy.ops = types.SimpleNamespace()\n\
 fake_bpy.ops.test = types.SimpleNamespace()\n\
 fake_bpy.ops.test.finished = lambda **kwargs: {'FINISHED'}\n\
 fake_bpy.ops.test.cancelled = lambda **kwargs: {'CANCELLED'}\n\
-fake_bpy.ops.test.malformed = lambda **kwargs: []\n",
+fake_bpy.ops.test.malformed = lambda **kwargs: []\n\
+fake_bpy.ops.test.unknown = lambda **kwargs: {'/private/users/alice/unknown-status.blend'}\n\
+def failed(**kwargs): raise RuntimeError('/private/users/alice/operator.blend')\n\
+fake_bpy.ops.test.failed = failed\n",
             )
             .expect("test Python source has no interior NUL");
             py.run(code.as_c_str(), Some(&globals), None)?;
@@ -419,7 +463,7 @@ fake_bpy.ops.test.malformed = lambda **kwargs: []\n",
                     operation: "Blender operator",
                     completed_steps: 0,
                     source,
-                } if matches!(source.as_ref(), BlError::ValueError(message) if message.contains("malformed"))
+                } if matches!(source.as_ref(), BlError::OperatorOutcome(OperatorOutcomeError::MalformedStatusSet { .. }))
             ));
             let cancelled = ops_call(py, "test", "cancelled", &kwargs)
                 .expect_err("cancelled status must fail");
@@ -429,7 +473,7 @@ fake_bpy.ops.test.malformed = lambda **kwargs: []\n",
                     operation: "Blender operator",
                     completed_steps: 0,
                     source,
-                } if matches!(source.as_ref(), BlError::ValueError(message) if message.contains("CANCELLED"))
+                } if matches!(source.as_ref(), BlError::OperatorOutcome(OperatorOutcomeError::Cancelled { statuses }) if statuses == &[OperatorStatus::Cancelled])
             ));
 
             assert_eq!(
@@ -478,7 +522,10 @@ fake_bpy.ops = types.SimpleNamespace()\n\
 fake_bpy.ops.test = types.SimpleNamespace()\n\
 fake_bpy.ops.test.finished = lambda **kwargs: {'FINISHED'}\n\
 fake_bpy.ops.test.cancelled = lambda **kwargs: {'CANCELLED'}\n\
-fake_bpy.ops.test.malformed = lambda **kwargs: []\n",
+fake_bpy.ops.test.malformed = lambda **kwargs: []\n\
+fake_bpy.ops.test.unknown = lambda **kwargs: {'/private/users/alice/unknown-status.blend'}\n\
+def failed(**kwargs): raise RuntimeError('/private/users/alice/operator.blend')\n\
+fake_bpy.ops.test.failed = failed\n",
             )
             .expect("test Python source has no interior NUL");
             py.run(code.as_c_str(), Some(&globals), None)?;
@@ -526,15 +573,51 @@ fake_bpy.ops.test.malformed = lambda **kwargs: []\n",
             let warns = log.warn_events();
             assert_eq!(warns.len(), 1, "one failure event at the owning seam");
             assert_eq!(warns[0].message, "bpy operator failed");
-            assert_eq!(warns[0].field_keys(), ["error"]);
+            assert_eq!(warns[0].field_keys(), ["status", "category"]);
+            assert_eq!(warns[0].field("status"), Some("error"));
+            assert_eq!(warns[0].field("category"), Some("adapter"));
+
+            // A Python exception may include a private path; the caller keeps it while tracing
+            // records only the adapter category.
+            let secret_path = "/private/users/alice/operator.blend";
+            let (result, log) = with_capture(|| ops_call(py, "test", "failed", &kwargs));
+            let error = result.expect_err("the fake operator must fail");
+            let rendered = error.to_string();
+            assert!(rendered.contains(secret_path), "returned {error:?}");
+            let warns = log.warn_events();
+            assert_eq!(warns.len(), 1);
+            assert_eq!(warns[0].field("category"), Some("adapter"));
+            assert!(!format!("{log:?}").contains(secret_path));
 
             // Malformed status set: the parse failure owns its single warning.
             let (result, log) = with_capture(|| ops_call(py, "test", "malformed", &kwargs));
-            result.expect_err("a malformed status set must fail");
+            let error = result.expect_err("a malformed status set must fail");
             let warns = log.warn_events();
             assert_eq!(warns.len(), 1);
             assert_eq!(warns[0].message, "bpy operator returned malformed status");
-            assert_eq!(warns[0].field_keys(), ["error"]);
+            assert_eq!(warns[0].field_keys(), ["status", "category"]);
+            assert_eq!(warns[0].field("category"), Some("outcome"));
+            assert!(
+                error
+                    .to_string()
+                    .contains("expected a Python set of string statuses")
+            );
+
+            // Unknown operator statuses are preserved in the returned error and represented by
+            // a bounded marker in both trace events.
+            let secret_status = "/private/users/alice/unknown-status.blend";
+            let (result, log) = with_capture(|| ops_call(py, "test", "unknown", &kwargs));
+            let error = result.expect_err("unknown status must be rejected");
+            assert!(error.to_string().contains(secret_status));
+            assert!(!format!("{log:?}").contains(secret_status));
+            assert_eq!(
+                log.events_named("bpy operator returned parsed status")[0].field("statuses"),
+                Some("[\"<unknown>\"]")
+            );
+            assert_eq!(
+                log.events_named("bpy operator status rejected")[0].field("statuses"),
+                Some("[\"<unknown>\"]")
+            );
 
             // Policy rejection: statuses and error are reported together, once.
             let (result, log) = with_capture(|| ops_call(py, "test", "cancelled", &kwargs));
@@ -542,8 +625,9 @@ fake_bpy.ops.test.malformed = lambda **kwargs: []\n",
             let warns = log.warn_events();
             assert_eq!(warns.len(), 1);
             assert_eq!(warns[0].message, "bpy operator status rejected");
-            assert_eq!(warns[0].field_keys(), ["statuses", "error"]);
-            assert!(warns[0].field("statuses").unwrap().contains("Cancelled"));
+            assert_eq!(warns[0].field_keys(), ["statuses", "status", "category"]);
+            assert_eq!(warns[0].field("category"), Some("outcome"));
+            assert_eq!(warns[0].field("statuses"), Some("[\"CANCELLED\"]"));
 
             match previous {
                 Some(previous) => modules.set_item("bpy", previous)?,

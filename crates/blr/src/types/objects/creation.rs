@@ -160,6 +160,19 @@ fn resolve_new_active_object<T>(
     Ok(active)
 }
 
+fn validate_data_transform(operation: &str, location: [f64; 3], rotation: [f64; 3]) -> Result<()> {
+    for (parameter, values) in [("location", location), ("rotation", rotation)] {
+        for value in values {
+            if !value.is_finite() || value.abs() > f64::from(f32::MAX) {
+                return Err(crate::error::BlError::ValueError(format!(
+                    "{operation} parameter '{parameter}' must contain only finite values representable as Blender f32 (got {value})"
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Runs one Blender add operator and resolves the new active object.
 ///
 /// Every pre-operation object's stable `session_uid` is captured before invoking Blender;
@@ -192,6 +205,7 @@ pub(crate) fn collection_instance(
     collection: &Collection,
     location: [f64; 3],
 ) -> Result<Object> {
+    validate_data_transform("collection instance", location, [0.0; 3])?;
     let py = access.raw_python();
     let objects = py
         .import(intern!(py, "bpy"))?
@@ -248,6 +262,7 @@ pub(crate) fn armature_object(
     location: [f64; 3],
     rotation: [f64; 3],
 ) -> Result<Object> {
+    validate_data_transform("armature object", location, rotation)?;
     let py = access.raw_python();
     let data = py
         .import(intern!(py, "bpy"))?

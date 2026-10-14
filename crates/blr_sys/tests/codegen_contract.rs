@@ -17,6 +17,76 @@ fn python_bin() -> std::ffi::OsString {
     env::var_os("PYO3_PYTHON").unwrap_or_else(|| std::ffi::OsString::from("python3"))
 }
 
+#[test]
+fn dump_rna_rejects_bad_arguments_before_import_or_output_claim() {
+    let fixture = fixture_dir("dump_arguments");
+    let modules = fixture.join("modules");
+    fs::create_dir(&modules).expect("create fake Python module directory");
+    let marker = fixture.join("bpy-imported");
+    fs::write(
+        modules.join("bpy.py"),
+        "import os\nfrom pathlib import Path\nPath(os.environ['BLR_FAKE_BPY_MARKER']).write_text('imported')\nclass App:\n    version = (5, 2, 0)\n    version_string = '5.2.0 LTS'\napp = App()\n",
+    )
+    .expect("write fake bpy import marker");
+    let output = fixture.join("rna.json");
+    fs::write(&output, b"sentinel").expect("write sentinel output");
+    let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tools/dump_rna.py");
+
+    for extra_args in [
+        vec!["--chek", output.to_str().unwrap()],
+        vec![output.to_str().unwrap(), "extra"],
+        vec!["--help", "--help"],
+        vec!["--"],
+    ] {
+        let result = Command::new(python_bin())
+            .env("PYTHONPATH", &modules)
+            .env("BLR_FAKE_BPY_MARKER", &marker)
+            .arg(&script)
+            .args(&extra_args)
+            .output()
+            .expect("spawn dump_rna.py with invalid arguments");
+        assert!(
+            !result.status.success(),
+            "dump_rna.py accepted invalid arguments {extra_args:?}"
+        );
+        assert!(
+            !marker.exists(),
+            "dump_rna.py imported bpy before rejecting {extra_args:?}"
+        );
+        assert_eq!(
+            fs::read(&output).expect("read sentinel output"),
+            b"sentinel",
+            "dump_rna.py changed the existing output for {extra_args:?}"
+        );
+    }
+
+    fs::write(
+        modules.join("_rna_info.py"),
+        "def BuildRNAInfo():\n    return ({}, {}, {}, None)\n",
+    )
+    .expect("write empty fake RNA info");
+    let option_named_output = fixture.join("-rna.json");
+    let result = Command::new(python_bin())
+        .env("PYTHONPATH", &modules)
+        .env("BLR_FAKE_BPY_MARKER", &marker)
+        .current_dir(&fixture)
+        .arg(&script)
+        .args(["--", "-rna.json"])
+        .output()
+        .expect("spawn dump_rna.py with an option-shaped output path");
+    assert!(
+        result.status.success(),
+        "dump_rna.py rejected an output path after --:\n{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(
+        option_named_output.is_file(),
+        "output path after -- was not used"
+    );
+
+    let _ = fs::remove_dir_all(&fixture);
+}
+
 fn fixture_dir(label: &str) -> PathBuf {
     let nonce = SystemTime::now()
         .duration_since(UNIX_EPOCH)

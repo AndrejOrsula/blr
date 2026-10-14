@@ -51,10 +51,24 @@ use crate::runtime::SessionAccess;
 use crate::utils::pyx::{flatten, foreach_get_f32};
 use crate::{error::BlError, result::Result};
 
+fn validate_positions(positions: &[[f32; 3]]) -> Result<()> {
+    for (vertex, position) in positions.iter().enumerate() {
+        for (component, value) in position.iter().enumerate() {
+            if !value.is_finite() {
+                return Err(BlError::ValueError(format!(
+                    "shape-key position at vertex {vertex}, component {component} must be finite"
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Per-vertex position operations for the generated [`ShapeKey`] newtype.
 pub trait ShapeKeyExt: Sized {
     /// Sets this key's per-vertex positions (`shape_key.data.foreach_set("co", …)`). `positions`
-    /// must have one entry per mesh vertex; a length mismatch returns [`BlError::ValueError`].
+    /// must have one entry per mesh vertex and finite coordinates; invalid input returns
+    /// [`BlError::ValueError`] before Blender is mutated.
     fn set_positions(&self, access: SessionAccess<'_, '_>, positions: &[[f32; 3]]) -> Result<()>;
 
     /// This key's per-vertex positions (`shape_key.data.foreach_get("co", …)`).
@@ -72,6 +86,7 @@ impl ShapeKeyExt for ShapeKey {
                 positions.len()
             )));
         }
+        validate_positions(positions)?;
         let flat_len = n.checked_mul(3).ok_or_else(|| {
             BlError::ValueError("shape-key position value count overflows usize".to_owned())
         })?;
@@ -92,5 +107,22 @@ impl ShapeKeyExt for ShapeKey {
         })?;
         let flat = foreach_get_f32(&data, py, Some("co"), flat_len)?;
         Ok(flat.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_positions;
+    use crate::error::BlError;
+
+    #[test]
+    fn shape_key_positions_require_finite_coordinates() {
+        assert!(validate_positions(&[[0.0, -1.0, f32::MAX]]).is_ok());
+        for value in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert!(matches!(
+                validate_positions(&[[0.0, value, 1.0]]),
+                Err(BlError::ValueError(message)) if message.contains("vertex 0, component 1")
+            ));
+        }
     }
 }

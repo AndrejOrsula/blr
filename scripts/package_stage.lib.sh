@@ -2,7 +2,7 @@
 # shellcheck disable=SC2034 # sourced API values are consumed by gate and publisher callers
 # Shared Cargo package staging seam (sourced, not executed).
 #
-# blr_package_stage_create <repo-root> <target-dir> <work-dir> <cargo-bin> <allow-dirty>
+# blr_package_stage_create <repo-root> <target-dir> <work-dir> <cargo-bin> <allow-dirty> [MODE]
 #   Packages blr_sys from the checkout, then packages blr from the same temporary plain staging
 #   root after replacing its path dependency with the registry-shaped dependency that a published
 #   crate carries. The function exports:
@@ -19,7 +19,8 @@
 # and tag
 # bind the staged bytes to the reviewed checkout in the release artifact; no copied lock or VCS
 # metadata is treated as publication proof. Dirty source overlays are retained only for the
-# explicit local --allow-dirty audit.
+# explicit local --allow-dirty audit. MODE defaults to `verify`; `publisher` disables build
+# verification and runs Cargo from the caller-owned work directory with absolute manifests.
 
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
   echo "ERROR: package_stage.lib.sh must be sourced" >&2
@@ -52,11 +53,33 @@ blr_package_stage_copy_path() {
 
 blr_package_stage_cleanup() {
   local stage_root="${BLR_PACKAGE_STAGE_ROOT:-}"
+  local cleanup_status
   BLR_PACKAGE_STAGE_ROOT=''
   BLR_PACKAGE_STAGE_BLR_MANIFEST=''
 
   [[ -n "${stage_root}" ]] || return 0
-  rm -rf -- "${stage_root}"
+  if rm -rf -- "${stage_root}"; then
+    :
+  else
+    cleanup_status=$?
+    blr_package_stage_error "failed to remove staging root: ${stage_root}"
+    return "${cleanup_status}"
+  fi
+  if [[ -e "${stage_root}" || -L "${stage_root}" ]]; then
+    blr_package_stage_error "staging root remains after cleanup: ${stage_root}"
+    return 1
+  fi
+}
+
+blr_package_stage_cleanup_after_failure() {
+  local cleanup_status
+  if blr_package_stage_cleanup; then
+    return 0
+  else
+    cleanup_status=$?
+  fi
+  blr_package_stage_error "cleanup also failed after package-stage error (status ${cleanup_status})"
+  return 0
 }
 
 blr_package_stage_find_archive() {
@@ -86,9 +109,9 @@ blr_package_stage_find_archive() {
 }
 
 blr_package_stage_create() {
-  if (($# != 5)); then
+  if (($# < 5 || $# > 6)); then
     blr_package_stage_error \
-      'usage: blr_package_stage_create REPO_ROOT TARGET_DIR WORK_DIR CARGO_BIN ALLOW_DIRTY'
+      'usage: blr_package_stage_create REPO_ROOT TARGET_DIR WORK_DIR CARGO_BIN ALLOW_DIRTY [MODE]'
     return 2
   fi
 
@@ -97,6 +120,7 @@ blr_package_stage_create() {
   local work_dir="$3"
   local cargo_bin="$4"
   local allow_dirty="$5"
+  local mode="${6:-verify}"
   local stage_root="${work_dir}/blr-stage"
   local -a package_args=()
   local status_output
@@ -119,6 +143,10 @@ blr_package_stage_create() {
   }
   [[ "${allow_dirty}" == 0 || "${allow_dirty}" == 1 ]] || {
     blr_package_stage_error "allow-dirty flag must be 0 or 1"
+    return 1
+  }
+  [[ "${mode}" == verify || "${mode}" == publisher ]] || {
+    blr_package_stage_error "mode must be verify or publisher"
     return 1
   }
   [[ ! -e "${stage_root}" && ! -L "${stage_root}" ]] || {
@@ -163,18 +191,27 @@ blr_package_stage_create() {
   if grep -Fq '"crates/blr_sys"' "${stage_root}/Cargo.toml" \
     || grep -Fq 'path = "../blr_sys"' "${BLR_PACKAGE_STAGE_BLR_MANIFEST}"; then
     blr_package_stage_error 'failed to make the hand-layer manifest registry-shaped'
-    blr_package_stage_cleanup || true
+    blr_package_stage_cleanup_after_failure
     return 1
   fi
 
   package_args=("${cargo_bin}" package --locked --package blr_sys --target-dir "${target_dir}")
+  if [[ "${mode}" == publisher ]]; then
+    package_args+=(--no-verify --manifest-path "${repo_root}/Cargo.toml")
+  fi
   if [[ "${allow_dirty}" == 1 ]]; then
     package_args+=(--allow-dirty)
   fi
   echo '== package blr_sys ==' >&2
-  if ! (cd "${repo_root}" && "${package_args[@]}"); then
+  if [[ "${mode}" == publisher ]]; then
+    if ! (cd "${work_dir}" && "${package_args[@]}"); then
+      blr_package_stage_error 'blr_sys packaging failed'
+      blr_package_stage_cleanup_after_failure
+      return 1
+    fi
+  elif ! (cd "${repo_root}" && "${package_args[@]}"); then
     blr_package_stage_error 'blr_sys packaging failed'
-    blr_package_stage_cleanup || true
+    blr_package_stage_cleanup_after_failure
     return 1
   fi
   local archive_status
@@ -183,7 +220,7 @@ blr_package_stage_create() {
     :
   else
     archive_status=$?
-    blr_package_stage_cleanup || true
+    blr_package_stage_cleanup_after_failure
     return "${archive_status}"
   fi
 
@@ -198,13 +235,22 @@ blr_package_stage_create() {
     --manifest-path "${BLR_PACKAGE_STAGE_BLR_MANIFEST}"
     --target-dir "${target_dir}"
   )
+  if [[ "${mode}" == publisher ]]; then
+    package_args+=(--no-verify)
+  fi
   if [[ "${allow_dirty}" == 1 ]]; then
     package_args+=(--allow-dirty)
   fi
   echo '== package blr (shared registry-shaped staging root) ==' >&2
-  if ! (cd "${stage_root}" && "${package_args[@]}"); then
+  if [[ "${mode}" == publisher ]]; then
+    if ! (cd "${work_dir}" && "${package_args[@]}"); then
+      blr_package_stage_error 'blr packaging failed'
+      blr_package_stage_cleanup_after_failure
+      return 1
+    fi
+  elif ! (cd "${stage_root}" && "${package_args[@]}"); then
     blr_package_stage_error 'blr packaging failed'
-    blr_package_stage_cleanup || true
+    blr_package_stage_cleanup_after_failure
     return 1
   fi
   if blr_package_stage_find_archive "${target_dir}" blr "${work_dir}" \
@@ -212,7 +258,7 @@ blr_package_stage_create() {
     :
   else
     archive_status=$?
-    blr_package_stage_cleanup || true
+    blr_package_stage_cleanup_after_failure
     return "${archive_status}"
   fi
 }

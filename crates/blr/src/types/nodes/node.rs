@@ -8,7 +8,7 @@
 //! socket lookup and other preflight failures preserve them.
 use blr_sys::bpy::types::{NodeMethods, NodeSocket, NodeSocketMethods};
 use blr_sys::{PyCollection, PyObjectBase, PyTypeMarker};
-use pyo3::{intern, prelude::*};
+use pyo3::{conversion::IntoPyObjectExt, intern, prelude::*};
 
 use crate::{error::BlError, result::Result, runtime::SessionAccess};
 
@@ -47,6 +47,19 @@ fn socket_by_index(
             sockets.len(py)?
         ))),
     }
+}
+
+/// Converts a value before Python assignment dispatch, then invalidates evaluated-mesh
+/// reservations even when Blender rejects the assignment.
+fn set_socket_default_value<'py, V: IntoPyObject<'py>>(
+    py: Python<'py>,
+    socket: &NodeSocket,
+    value: V,
+) -> Result<()> {
+    let value = value.into_bound_py_any(py)?;
+    let result = socket.bind(py).setattr(intern!(py, "default_value"), value);
+    crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
+    Ok(result?)
 }
 
 /// Generic socket access for any node (blanket-implemented over the generated `NodeMethods`).
@@ -88,12 +101,21 @@ pub trait NodeExt: NodeMethods {
         value: V,
     ) -> Result<()> {
         let py = access.raw_python();
-        let result = self
-            .input(access, name)?
-            .bind(py)
-            .setattr(intern!(py, "default_value"), value);
-        crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
-        Ok(result?)
+        let socket = self.input(access, name)?;
+        set_socket_default_value(py, &socket, value)
+    }
+    /// Sets the unlinked default (`socket.default_value`) of the input at positional `index`;
+    /// useful when a node has duplicate socket names. Rust-to-Python conversion happens before
+    /// assignment dispatch. Value-less sockets (e.g. Geometry) error at the bpy layer.
+    fn set_input_at<'py, V: IntoPyObject<'py>>(
+        &self,
+        access: SessionAccess<'_, 'py>,
+        index: usize,
+        value: V,
+    ) -> Result<()> {
+        let py = access.raw_python();
+        let socket = self.input_at(access, index)?;
+        set_socket_default_value(py, &socket, value)
     }
 }
 

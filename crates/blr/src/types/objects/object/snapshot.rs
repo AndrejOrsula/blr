@@ -1,0 +1,207 @@
+//! Object-level owned mesh snapshot sources and coordinate conversion.
+
+use blr_sys::PyObjectBase;
+use blr_sys::bpy::types::{Depsgraph, IDMethods, Mesh, Object, Object_type, ObjectMethods};
+use pyo3::{intern, prelude::*};
+
+use super::{MeshSnapshotSource, ObjectExt};
+
+use crate::error::BlError;
+use crate::result::Result;
+use crate::runtime::SessionAccess;
+use crate::types::objects::mesh_geometry::{
+    MeshCoordinateSpace, MeshGeometryExt, MeshSnapshot, MeshSnapshotOptions,
+};
+
+fn document_epoch() -> Result<u64> {
+    crate::runtime::current_document_epoch()
+}
+
+fn ensure_document_epoch(expected: u64) -> Result<()> {
+    let actual = document_epoch()?;
+    if actual == expected {
+        Ok(())
+    } else {
+        Err(BlError::StaleDocument {
+            expected_epoch: expected,
+            actual_epoch: Some(actual),
+        })
+    }
+}
+
+fn mesh_data(object: &Object, access: SessionAccess<'_, '_>) -> Result<Mesh> {
+    let py = access.raw_python();
+    if object.r#type(py)? != Object_type::Mesh {
+        return Err(BlError::ValueError(
+            "original mesh snapshots require a mesh object".to_owned(),
+        ));
+    }
+    let mesh = object
+        .data(py)?
+        .ok_or_else(|| BlError::ValueError("mesh object has no data block".to_owned()))?
+        .downcast::<Mesh>(py)?;
+    if mesh
+        .bind(py)
+        .getattr(intern!(py, "is_editmode"))?
+        .extract::<bool>()?
+    {
+        return Err(BlError::ValueError(
+            "cannot snapshot an original mesh while it is in Edit Mode".to_owned(),
+        ));
+    }
+    Ok(mesh)
+}
+
+fn read_world_matrix(value: &Bound<'_, PyAny>) -> Result<[[f64; 4]; 4]> {
+    let mut matrix = [[0.0_f64; 4]; 4];
+    let mut rows = 0;
+    for row in value.try_iter()? {
+        if rows == 4 {
+            return Err(BlError::ValueError("world matrix must be 4x4".to_owned()));
+        }
+        let row = row?;
+        let mut columns = 0;
+        for component in row.try_iter()? {
+            if columns == 4 {
+                return Err(BlError::ValueError("world matrix must be 4x4".to_owned()));
+            }
+            matrix[rows][columns] = component?.extract::<f64>()?;
+            columns += 1;
+        }
+        if columns != 4 {
+            return Err(BlError::ValueError("world matrix must be 4x4".to_owned()));
+        }
+        rows += 1;
+    }
+    if rows != 4 {
+        return Err(BlError::ValueError("world matrix must be 4x4".to_owned()));
+    }
+    Ok(matrix)
+}
+
+fn evaluated_world_matrix(
+    object: &Object,
+    access: SessionAccess<'_, '_>,
+    depsgraph: &Depsgraph,
+) -> Result<[[f64; 4]; 4]> {
+    let py = access.raw_python();
+    let evaluated = object
+        .evaluated_get(py, depsgraph)?
+        .downcast::<Object>(py)?;
+    read_world_matrix(&evaluated.bind(py).getattr(intern!(py, "matrix_world"))?)
+}
+
+fn synchronized_original_world_matrix(
+    object: &Object,
+    access: SessionAccess<'_, '_>,
+    expected_epoch: u64,
+) -> Result<[[f64; 4]; 4]> {
+    let py = access.raw_python();
+    let context = py
+        .import(intern!(py, "bpy"))?
+        .getattr(intern!(py, "context"))?;
+    let view_layer = context.getattr(intern!(py, "view_layer"))?;
+    let update = view_layer.call_method0(intern!(py, "update")).map(|_| ());
+    crate::types::objects::mesh_geometry::invalidate_after_dispatch(update)?;
+    ensure_document_epoch(expected_epoch)?;
+
+    let depsgraph = crate::bpy::evaluated_depsgraph_get(py)?;
+    let matrix = evaluated_world_matrix(object, access, &depsgraph)?;
+    crate::types::objects::mesh_geometry::validate_world_transform(matrix)?;
+    Ok(matrix)
+}
+
+fn updated_evaluated_world_matrix(
+    object: &Object,
+    access: SessionAccess<'_, '_>,
+    depsgraph: &Depsgraph,
+    expected_epoch: u64,
+) -> Result<[[f64; 4]; 4]> {
+    let py = access.raw_python();
+    let update = depsgraph
+        .bind(py)
+        .call_method0(intern!(py, "update"))
+        .map(|_| ());
+    crate::types::objects::mesh_geometry::invalidate_after_dispatch(update)?;
+    ensure_document_epoch(expected_epoch)?;
+
+    let matrix = evaluated_world_matrix(object, access, depsgraph)?;
+    crate::types::objects::mesh_geometry::validate_world_transform(matrix)?;
+    Ok(matrix)
+}
+
+pub(super) fn mesh_snapshot(
+    object: &Object,
+    access: SessionAccess<'_, '_>,
+    source: MeshSnapshotSource<'_>,
+    space: MeshCoordinateSpace,
+    options: &MeshSnapshotOptions,
+) -> Result<MeshSnapshot> {
+    // Reject invalid requests before synchronizing Blender or reserving an evaluated temporary.
+    options.validate()?;
+    let expected_epoch = document_epoch()?;
+    let world = space == MeshCoordinateSpace::World;
+
+    match source {
+        MeshSnapshotSource::Original => {
+            // Type and mode are directly inspectable; reject them before a World update can
+            // invalidate an unrelated evaluated-mesh reservation. Do not carry this data handle
+            // across the update: a document epoch change may invalidate its RNA wrapper.
+            mesh_data(object, access)?;
+            let matrix = if world {
+                Some(synchronized_original_world_matrix(
+                    object,
+                    access,
+                    expected_epoch,
+                )?)
+            } else {
+                None
+            };
+            ensure_document_epoch(expected_epoch)?;
+            // Reacquire after synchronization and the epoch check before reading mesh buffers.
+            let mesh = mesh_data(object, access)?;
+            let mut snapshot = mesh.snapshot(access, options)?;
+            if let Some(matrix) = matrix {
+                snapshot.transform_world(matrix)?;
+            }
+            Ok(snapshot)
+        }
+        MeshSnapshotSource::Evaluated(depsgraph) => {
+            // Updating first is essential: both the evaluated mesh and its object matrix must
+            // come from the same synchronized graph state. update() invalidates prior slots even
+            // when Blender reports an error after partially dispatching the update.
+            let matrix = if world {
+                Some(updated_evaluated_world_matrix(
+                    object,
+                    access,
+                    depsgraph,
+                    expected_epoch,
+                )?)
+            } else {
+                let py = access.raw_python();
+                let update = depsgraph
+                    .bind(py)
+                    .call_method0(intern!(py, "update"))
+                    .map(|_| ());
+                crate::types::objects::mesh_geometry::invalidate_after_dispatch(update)?;
+                ensure_document_epoch(expected_epoch)?;
+                None
+            };
+
+            object.with_evaluated_mesh(
+                access,
+                depsgraph,
+                options.preserve_all_data_layers,
+                |_access, evaluated| {
+                    // The world matrix was read from this source graph after update and checked
+                    // before reading any bulk geometry buffers.
+                    let mut snapshot = evaluated.snapshot(access, options)?;
+                    if let Some(matrix) = matrix {
+                        snapshot.transform_world(matrix)?;
+                    }
+                    Ok(snapshot)
+                },
+            )
+        }
+    }
+}

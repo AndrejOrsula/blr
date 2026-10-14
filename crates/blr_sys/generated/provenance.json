@@ -11,7 +11,7 @@
   },
   "generator": {
     "repository": "https://github.com/AndrejOrsula/pyo3_bindgen",
-    "revision": "7c748b39d4d927ea56dad3be20859297df0c23ba"
+    "revision": "a0548d2c7458597b5197675a395a608afc10d18c"
   },
   "pyo3_version": "0.29.2",
   "flags": ["--no-inherent-forwarders"],

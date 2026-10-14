@@ -26,6 +26,8 @@
 #   --only  restrict the run to the named test binaries — for bounded local triage
 #           ONLY. The Docker test stage and CI invoke this script UNFILTERED; the
 #           unfiltered invocation is the gate.
+#   BLR_LIVE_TEST_TIMEOUT_SECONDS sets the per-test deadline (default 300s).
+#           Up-front compilation and test enumeration are outside this deadline.
 #
 # Any non-zero invocation aborts the whole run (and, in Docker, fails the build).
 set -euo pipefail
@@ -38,6 +40,19 @@ cd "${REPO_ROOT}"
 source "${REPO_ROOT}/scripts/live_quarantine.lib.sh"
 blr_load_quarantine "${REPO_ROOT}" || exit $?
 blr_load_live_baseline "${REPO_ROOT}" || exit $?
+
+# Keep each native test bounded while allowing substantial headroom for slower
+# environments. Compilation and enumeration remain outside this per-test deadline.
+BLR_LIVE_TEST_TIMEOUT_SECONDS="${BLR_LIVE_TEST_TIMEOUT_SECONDS:-300}"
+if ! blr__valid_positive_int64 "${BLR_LIVE_TEST_TIMEOUT_SECONDS}"; then
+  echo "ERROR: BLR_LIVE_TEST_TIMEOUT_SECONDS must be a positive base-10 integer without leading zeroes" >&2
+  exit 2
+fi
+if ! timeout_version="$(timeout --version 2>&1)" \
+  || [[ "${timeout_version}" != *"coreutils"* ]]; then
+  echo "ERROR: the live test runner requires GNU coreutils timeout" >&2
+  exit 127
+fi
 
 ONLY=()
 while [[ $# -gt 0 ]]; do
@@ -131,10 +146,16 @@ run_bin() {
   echo "== live suite: ${pkg}::${bin} (${#names[@]} ignored test(s), one process per test) =="
   for name in "${names[@]}"; do
     echo "-- ${bin}::${name}"
-    if cargo test --locked -p "${pkg}" --features python "${target[@]}" -- --ignored --exact "${name}"; then
+    if timeout --verbose --signal=TERM --kill-after=2s \
+      "${BLR_LIVE_TEST_TIMEOUT_SECONDS}s" \
+      cargo test --locked -p "${pkg}" --features python "${target[@]}" -- --ignored --exact "${name}"; then
       :
     else
-      return $?
+      local test_status=$?
+      if [[ "${test_status}" -eq 124 || "${test_status}" -eq 137 ]]; then
+        echo "!! live suite: ${pkg}::${bin}::${name} — deadline exceeded after ${BLR_LIVE_TEST_TIMEOUT_SECONDS}s (status ${test_status})" >&2
+      fi
+      return "${test_status}"
     fi
   done
 }

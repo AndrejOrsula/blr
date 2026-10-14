@@ -31,10 +31,11 @@
 //! Python; every key operation checks epoch and generation in Rust, then re-acquires the node by
 //! pointer plus witness from the owning tree's `nodes` collection before fetching the item. A
 //! stale key therefore returns an error before Blender can dereference an invalid item pointer.
-//! Item creation proves that the returned item's stable name/type identity is the sole collection
-//! addition before cleanup registration. Blender reallocates dynamic item storage on collection
-//! mutation, so RNA pointers are only used for the immediate returned handle and never for the
-//! collection delta; collateral additions or removals are reported as uncertain mutation.
+//! Item creation registers cleanup against the exact returned handle before fallible identity
+//! and collection readback, then proves that the item's stable name/type identity is the sole
+//! collection addition. Blender reallocates dynamic item storage on collection mutation, so RNA
+//! pointers are only used for the immediate returned handle and never for the collection delta;
+//! collateral additions or removals are reported as uncertain mutation.
 //! Different collections have independent generations.
 //!
 //! Generated item wrappers remain available through the explicit [`blr_sys`] raw
@@ -536,12 +537,21 @@ impl CollectionGeneration {
     }
 
     fn bump(&self) -> Result<u64> {
-        self.current
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |generation| {
-                generation.checked_add(1)
-            })
-            .map_err(|_| BlError::ValueError("node item collection generation overflowed".into()))
-            .map(|generation| generation + 1)
+        let mut generation = self.current.load(Ordering::Acquire);
+        loop {
+            let next = generation.checked_add(1).ok_or_else(|| {
+                BlError::ValueError("node item collection generation overflowed".into())
+            })?;
+            match self.current.compare_exchange_weak(
+                generation,
+                next,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return Ok(next),
+                Err(observed) => generation = observed,
+            }
+        }
     }
 }
 
@@ -1677,11 +1687,13 @@ pub(crate) fn items_new(
 ) -> Result<NodeItemKey> {
     let (collection_identity, locator, owner_tree) = capture_collection_identity(node, attr, kind)?;
     let state = collection_generation(&collection_identity);
-    let generation = state.bump()?;
 
     let collection = node.getattr(attr)?;
     let before = collection_item_identities(&collection)?;
     transaction::run("add node item", |runner| {
+        // All read-only collection inspection above is preflight. Preserve held keys when it
+        // fails, then invalidate them immediately before the potentially mutating dispatch.
+        let generation = state.bump()?;
         let created = runner.irreversible_step(|| {
             let result = collection.call_method1(intern!(py, "new"), (socket_type.token(), name));
             // `new` is a graph mutation even when Blender reports an error after committing it.
@@ -1995,6 +2007,38 @@ mod tests {
     }
 
     #[test]
+    fn collection_generation_bumps_are_atomic_under_contention() {
+        const THREADS: usize = 8;
+        const BUMPS_PER_THREAD: usize = 1_000;
+        let generation = CollectionGeneration::default();
+
+        std::thread::scope(|scope| {
+            for _ in 0..THREADS {
+                scope.spawn(|| {
+                    for _ in 0..BUMPS_PER_THREAD {
+                        generation.bump().unwrap();
+                    }
+                });
+            }
+        });
+
+        assert_eq!(generation.current(), (THREADS * BUMPS_PER_THREAD) as u64);
+    }
+
+    #[test]
+    fn collection_generation_overflow_does_not_mutate_state() {
+        let generation = CollectionGeneration::default();
+        generation.current.store(u64::MAX, Ordering::Relaxed);
+
+        let error = generation
+            .bump()
+            .expect_err("maximum generation must overflow");
+
+        assert!(error.to_string().contains("generation overflowed"));
+        assert_eq!(generation.current(), u64::MAX);
+    }
+
+    #[test]
     fn collection_identity_is_stable_per_node_and_attribute() {
         if !run_in_fresh_test_process(
             "types::nodes::items::tests::collection_identity_is_stable_per_node_and_attribute",
@@ -2096,6 +2140,126 @@ mod tests {
         assert_eq!(snapshot, generation.current());
         generation.bump().unwrap();
         assert_ne!(snapshot, generation.current());
+    }
+
+    #[test]
+    fn failed_item_creation_preflight_preserves_existing_keys() -> Result<()> {
+        const CHILD: &str = "BLR_NODE_ITEM_PREFLIGHT_KEY_CHILD";
+        if !run_in_fresh_test_process(
+            "types::nodes::items::tests::failed_item_creation_preflight_preserves_existing_keys",
+            CHILD,
+        ) {
+            return Ok(());
+        }
+
+        use std::ffi::CString;
+
+        let _python = crate::utils::test_tracing::python_test_lock();
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            let fake_bpy = CString::new(concat!(
+                "import sys, types\n",
+                "fake_bpy = types.SimpleNamespace()\n",
+                "fake_bpy.app = types.SimpleNamespace()\n",
+                "fake_bpy.app.version = (5, 2, 0)\n",
+                "fake_bpy.app.handlers = types.SimpleNamespace()\n",
+                "fake_bpy.app.handlers.load_pre = []\n",
+                "fake_bpy.app.handlers.load_post = []\n",
+                "fake_bpy.app.handlers.load_post_fail = []\n",
+                "def persistent(callback):\n",
+                "    callback._bpy_persistent = None\n",
+                "    return callback\n",
+                "fake_bpy.app.handlers.persistent = persistent\n",
+                "fake_bpy.data = types.SimpleNamespace()\n",
+                "fake_bpy.ops = types.SimpleNamespace()\n",
+                "sys.modules['bpy'] = fake_bpy\n",
+            ))
+            .expect("fake bpy source has no interior NUL");
+            py.run(fake_bpy.as_c_str(), None, None)?;
+
+            let session = crate::runtime::BlenderSession::from_attached(py)?;
+            let access = session.access(py)?;
+            let globals = pyo3::types::PyDict::new(py);
+            let node_source = CString::new(
+                r#"from types import SimpleNamespace
+class FakeItem:
+    def __init__(self):
+        self.name = 'existing'
+        self.socket_type = 'FLOAT'
+        self.pointer = 303
+        self.fail_name = False
+    def __getattribute__(self, name):
+        if name == 'name' and object.__getattribute__(self, 'fail_name'):
+            raise RuntimeError('injected item identity preflight failure')
+        return object.__getattribute__(self, name)
+    def as_pointer(self):
+        return self.pointer
+class FakeCollection(list):
+    def __init__(self):
+        super().__init__([FakeItem()])
+        self.new_calls = 0
+    def new(self, socket_type, name):
+        self.new_calls += 1
+        item = FakeItem()
+        item.name = name
+        item.socket_type = socket_type
+        item.pointer = 404
+        self.append(item)
+        return item
+class FakeTree:
+    session_uid = 202
+class FakeNode:
+    def __init__(self, tree):
+        self.id_data = tree
+        self.bl_rna = SimpleNamespace(identifier='NodeCombineBundle')
+        self.bundle_items = FakeCollection()
+    def as_pointer(self):
+        return 101
+tree = FakeTree()
+node = FakeNode(tree)
+tree.nodes = [node]
+"#,
+            )
+            .expect("fake node source has no interior NUL");
+            py.run(node_source.as_c_str(), Some(&globals), None)?;
+            let node = globals
+                .get_item("node")?
+                .ok_or_else(|| BlError::ValueError("fake node was not created".into()))?;
+            let collection = items_collection(&node, "bundle_items", ItemKind::NodeCombineBundle)?;
+            let key = collection
+                .get(access, 0)?
+                .ok_or_else(|| BlError::ValueError("fake item key was not created".into()))?;
+            let item = node.getattr(intern!(py, "bundle_items"))?.get_item(0)?;
+            item.setattr(intern!(py, "fail_name"), true)?;
+
+            let result = items_new(
+                &node,
+                py,
+                "bundle_items",
+                SocketItemType::Float,
+                "new",
+                ItemKind::NodeCombineBundle,
+            );
+            assert!(
+                result.is_err(),
+                "injected snapshot read must fail preflight"
+            );
+            assert_eq!(
+                node.getattr(intern!(py, "bundle_items"))?
+                    .getattr(intern!(py, "new_calls"))?
+                    .extract::<usize>()?,
+                0,
+                "preflight failure must not dispatch collection.new"
+            );
+
+            item.setattr(intern!(py, "fail_name"), false)?;
+            assert_eq!(
+                key.name(access)?,
+                "existing",
+                "read-only preflight failure must preserve existing keys"
+            );
+            Ok(())
+        })
     }
 
     #[test]

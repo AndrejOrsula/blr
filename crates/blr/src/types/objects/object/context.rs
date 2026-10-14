@@ -877,7 +877,7 @@ mod tests {
         );
 
         let consumed = take_mode_context(token).expect("snapshot must be present");
-        assert!(consumed.selected.is_empty());
+        assert_eq!(consumed.selected, [] as [ObjectToken; 0]);
         assert!(take_mode_context(token).is_none());
     }
 

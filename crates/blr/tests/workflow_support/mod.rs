@@ -8,6 +8,9 @@ use std::{
     process::Command,
 };
 
+#[path = "../test_support/native_child.rs"]
+mod native_child;
+
 pub fn args(output: &Path) -> [OsString; 6] {
     [
         "--output".into(),
@@ -25,12 +28,7 @@ pub fn child(test: &str, phase: &str, output: &Path) -> BlResult<()> {
         .env("BLR_WORKFLOW_PHASE", phase)
         .env("BLR_WORKFLOW_OUTPUT", output)
         .output()?;
-    assert!(
-        child.status.success(),
-        "{phase}: {}{}",
-        String::from_utf8_lossy(&child.stdout),
-        String::from_utf8_lossy(&child.stderr)
-    );
+    native_child::assert_passed(&child, test, phase).unwrap_or_else(|error| panic!("{error}"));
     Ok(())
 }
 

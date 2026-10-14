@@ -6,6 +6,9 @@
 # auto-fixing hook (end-of-file-fixer, trailing-whitespace, mixed-line-ending, ...) must never
 # rewrite them — the `pre-commit-ci/lite-action` step in `.github/workflows/pre-commit.yml`
 # commits such fixes automatically.
+# Exact pinned upstream notice/vendor/demo-kit bytes are also excluded from rewriting and spelling
+# hooks. Their source provenance is fixed; authored site files, including local-font.css, remain
+# checked. Keep exclusions hook-local so safety and structural checks still inspect these paths.
 exclude: ^(Cargo\.lock|crates/blr_sys/schema/rna_5_2\.json|crates/blr_sys/generated/blr\.rs)$
 repos:
   - repo: local
@@ -37,12 +40,19 @@ repos:
       - id: destroyed-symlinks
       - id: detect-private-key
       - id: end-of-file-fixer
+        # Keep pinned unified-diff context bytes; other hooks still inspect this patch.
+        exclude: ^(web/runtime/patches/blender-5\.2\.0-emscripten-headless\.patch$|web/notices/|web/site/compiler/browser-wasi-shim/|web/site/compiler/notices/|web/site/vendor/|web/site/demo-kit/(theme\.js|tokens\.css)$)
       - id: fix-byte-order-marker
+        exclude: ^(web/notices/|web/site/compiler/browser-wasi-shim/|web/site/compiler/notices/|web/site/vendor/|web/site/demo-kit/(theme\.js|tokens\.css)$)
       - id: mixed-line-ending
+        exclude: ^(web/runtime/patches/blender-5\.2\.0-emscripten-headless\.patch$|web/notices/|web/site/compiler/browser-wasi-shim/|web/site/compiler/notices/|web/site/vendor/|web/site/demo-kit/(theme\.js|tokens\.css)$)
       - id: name-tests-test
+        # This path is the generator-consistency CLI, not a test module; keep its documented name.
+        exclude: ^web/guest/tests/check_examples\.py$
       - id: requirements-txt-fixer
       - id: sort-simple-yaml
       - id: trailing-whitespace
+        exclude: ^(web/runtime/patches/blender-5\.2\.0-emscripten-headless\.patch$|web/notices/|web/site/compiler/browser-wasi-shim/|web/site/compiler/notices/|web/site/vendor/|web/site/demo-kit/(theme\.js|tokens\.css)$)
 
   # `beautysh` was removed on 2026-08-18: its last release (6.2.1, 2021) imports `pkg_resources`,
   # which setuptools 83 removed, so the hook had never actually run — it aborted with
@@ -54,7 +64,7 @@ repos:
     rev: 745eface02aef23e168a8afb6b5737818efbea95 # v0.11.0.1
     hooks:
       - id: shellcheck
-        args: ["-x"]
+        args: ["-x", "--source-path=SCRIPTDIR:web/runtime"]
 
   - repo: https://github.com/psf/black
     rev: e7fb048281a83733f0b162fc7fa85e48044ea9ec # 24.4.1
@@ -67,7 +77,9 @@ repos:
       - id: codespell
         # `unparseable` is the spelling used throughout the drift/provenance docs and messages;
         # codespell would rewrite it to `unparsable`. The pinned RNA dump and the generated
-        # bindings are covered by the top-level `exclude` above.
+        # bindings are covered by the top-level `exclude` above. Pinned upstream notices, vendored
+        # code and canonical demo-kit bytes retain their upstream spelling and exact provenance.
+        exclude: ^(web/notices/|web/site/compiler/browser-wasi-shim/|web/site/compiler/notices/|web/site/vendor/|web/site/demo-kit/(theme\.js|tokens\.css)$)
         args: ["--ignore-words-list", "crate,unparseable"]
 
   - repo: https://github.com/hadolint/hadolint
@@ -90,6 +102,8 @@ repos:
     rev: 6c1288142f351100fb24babd44aedd20e1599e99 # 0.7.17
     hooks:
       - id: mdformat
+        # Preserve exact pinned upstream notices and vendored documentation bytes.
+        exclude: ^(web/notices/|web/site/compiler/browser-wasi-shim/|web/site/compiler/notices/|web/site/vendor/)
 
   - repo: https://github.com/AndrejOrsula/pre-commit-cargo
     rev: 67040d6a664d4431d07bea87683a1f916f8a8437 # 0.3.0

@@ -8,16 +8,17 @@
 //!
 //! # Installation
 //!
-//! The upcoming 0.2 release uses `blr = "0.2.0"` in your Cargo dependencies. During release
-//! preparation, use a local checkout instead. Adding the crate does not install Blender.
+//! This checkout targets `blr = "0.2.0"`. During release preparation, use a local checkout
+//! instead. Adding the crate does not install Blender.
 //! The repository's [Docker setup](https://github.com/AndrejOrsula/blr#docker) builds the pinned
 //! runtime and configures the interpreter and library paths together.
 //!
 //! # Requirements
 //!
-//! Blender's bundled CPython interpreter (CPython 3.13 as shipped with Blender 5.2 LTS) must be
-//! reachable at runtime, and the matching Blender 5.2.0 `bpy` module must be importable.
-//! `pyo3` links against that interpreter; no separate Python installation is needed.
+//! The runtime activation guard requires CPython 3.10 or newer and exactly Blender 5.2.0's
+//! `bpy` module. This guard does not qualify every accepted Python version; the repository
+//! documents the tested source-built and wheel environments. `pyo3` links against the selected
+//! interpreter; adding the crate does not install Blender.
 //! Use [`BlenderSession`] to initialize and validate the process-lifetime runtime. A session is
 //! owner-thread-bound and is never finalized or reset in-process; start a separate process for a
 //! fresh Blender runtime.
@@ -38,8 +39,8 @@
 //!
 //! # Facade tiers
 //!
-//! - The stable hand-written tier lives in named modules such as [`types`], [`project`],
-//!   [`import`], and [`export`].
+//! - The recommended hand-written tier lives in named modules such as [`types`], [`project`],
+//!   [`import`], and [`export`]. The pre-release API may change.
 //! - The convenience tier is the existing crate-root reexports and [`prelude`].
 //! - The explicit escape hatch is [`raw`], which groups generated `blr_sys`, PyO3, and dynamic
 //!   [`bpy`] access. Root-level `blr_sys` and `pyo3` reexports remain compatibility aliases.
@@ -70,9 +71,11 @@ pub mod bpy;
 pub mod domain;
 pub mod enums;
 pub mod export;
+pub mod gltf;
 pub mod import;
 pub mod library;
 pub mod math;
+pub mod observation;
 /// Measurement seams for the `BLR-PERF-*` program.
 ///
 /// Compiled only under `--cfg blr_perf_probe`; never part of an ordinary build or the package.
@@ -123,15 +126,16 @@ pub mod prelude {
         NodeTreeInterfaceSocket_attribute_domain, NodeTreeInterfaceSocket_default_input,
         NodeTreeInterfaceSocketExt, NodeTreeNewExt, NodeTreeRepeatExt, NodeTreeSimulationExt,
         NodesModifier_bake_target, NodesModifierBake_bake_mode, NodesModifierBake_bake_target,
-        NodesModifierExt, Object, Object_mode, ObjectExt, ObjectPhysicsExt, ObjectPrimitivesExt,
-        ParticleSettings, ParticleSettings_emit_from, ParticleSettings_physics_type,
-        ParticleSettings_render_type, ParticleSettings_type, ParticleSpec, ParticleSystem, Pose,
-        PoseBone, PoseBoneExt, RigidBodyConstraint, RigidBodyConstraint_type,
-        RigidBodyConstraintSpec, RigidBodyObject, RigidBodyObject_collision_shape,
-        RigidBodyObject_mesh_source, RigidBodyObject_type, RigidBodySpec, RigidBodyWorld, SceneExt,
-        ShapeKey, ShapeKeyExt, SimulationStateItem_attribute_domain, SocketItemType,
-        SoftBodySettings, SoftBodySpec, StructureType, TempOverride, TextCurveExt, VertexGroup,
-        VertexGroupAssign, VertexGroupExt, VertexGroups, ViewLayerExt, WorldExt,
+        NodesModifierExt, Object, Object_mode, Object_rotation_mode, ObjectExt, ObjectPhysicsExt,
+        ObjectPrimitivesExt, ParticleSettings, ParticleSettings_emit_from,
+        ParticleSettings_physics_type, ParticleSettings_render_type, ParticleSettings_type,
+        ParticleSpec, ParticleSystem, Pose, PoseBone, PoseBoneExt, RigidBodyConstraint,
+        RigidBodyConstraint_type, RigidBodyConstraintSpec, RigidBodyObject,
+        RigidBodyObject_collision_shape, RigidBodyObject_mesh_source, RigidBodyObject_type,
+        RigidBodySpec, RigidBodyWorld, SceneExt, ShapeKey, ShapeKeyExt,
+        SimulationStateItem_attribute_domain, SocketItemType, SoftBodySettings, SoftBodySpec,
+        StructureType, TempOverride, TextCurveExt, VertexGroup, VertexGroupAssign, VertexGroupExt,
+        VertexGroups, ViewLayerExt, WorldExt,
     };
     // Generated per-type method traits (the getters/setters) for the safe newtypes the ergonomics
     // above hand back. Dynamic node-item collections are deliberately omitted: their generated

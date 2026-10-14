@@ -35,12 +35,18 @@ def _fixture_archive(path):
 
 
 class FakeDocker:
-    def __init__(self, failure=None, mismatch=False, interrupt_stage=None):
+    def __init__(
+        self,
+        failure=None,
+        mismatch=False,
+        interrupt_stage=None,
+        existing_builder=None,
+    ):
         self.failure = failure
         self.mismatch = mismatch
         self.interrupt_stage = interrupt_stage
         self.commands = []
-        self.builder = None
+        self.builder = existing_builder
         self.removed = False
         self.context = None
         self.environment_ids = set()
@@ -154,12 +160,12 @@ class FakeDocker:
                     {
                         "Name": (
                             "other-builder"
-                            if self.mismatch and self.inventory_calls >= 3
+                            if self.mismatch and self.inventory_calls >= 4
                             else self.builder
                         ),
                         "Driver": (
                             "docker"
-                            if self.mismatch and self.inventory_calls >= 3
+                            if self.mismatch and self.inventory_calls >= 4
                             else "docker-container"
                         ),
                         "Nodes": [node],
@@ -172,11 +178,15 @@ class FakeDocker:
             )
         if command[:3] == ["docker", "buildx", "create"]:
             self.assert_readonly_env(kwargs)
-            self.builder = command[command.index("--name") + 1]
-            self._write(kwargs.get("stdout"), self.builder + "\n")
+            requested_name = command[command.index("--name") + 1]
+            self.builder = requested_name
+            self._write(kwargs.get("stdout"), requested_name + "\n")
             self._write(kwargs.get("stderr"), "")
             if self.interrupt_stage == "create":
                 raise KeyboardInterrupt
+            if self.failure == "builder-create-partial":
+                self._write(kwargs.get("stderr"), "create failed after partial setup\n")
+                return subprocess.CompletedProcess(command, 37)
             if self.failure == "builder-network":
                 self._write(
                     kwargs.get("stderr"),
@@ -454,6 +464,51 @@ class PerfBuildFixture(unittest.TestCase):
                 if kwargs.get("env") is not None
             },
         )
+
+    def test_generated_name_collision_is_rejected_before_create_or_output_claim(self):
+        name = "blr-perf08-" + "c" * 32
+        fake = FakeDocker(existing_builder=name)
+        with mock.patch.object(
+            perf_build.uuid, "uuid4", return_value=mock.Mock(hex="c" * 32)
+        ):
+            with self.assertRaisesRegex(
+                ValueError, "generated builder name already exists"
+            ):
+                self.run_driver(fake)
+        self.assertFalse(self.output.exists())
+        self.assertTrue(fake.builder == name and not fake.removed)
+        self.assertFalse(
+            any(
+                command[:3] == ["docker", "buildx", "create"]
+                for command, _ in fake.commands
+            )
+        )
+        self.assertFalse(
+            any(
+                command[:4] == ["docker", "buildx", "rm", "--force"]
+                for command, _ in fake.commands
+            )
+        )
+
+    def test_failed_create_with_partial_builder_state_preserves_primary_error(self):
+        fake = FakeDocker(failure="builder-create-partial")
+        with mock.patch.object(
+            perf_build.uuid, "uuid4", return_value=mock.Mock(hex="d" * 32)
+        ):
+            self.assertEqual(self.run_driver(fake), 37)
+        metadata = self.metadata()
+        self.assertEqual(metadata["validation"], "failed")
+        self.assertIn("builder-create exited 37", metadata["error"])
+        self.assertEqual(metadata["cleanup_verified"], False)
+        self.assertEqual(metadata["cleanup"]["verified"], False)
+        self.assertIn("ownership is unverified", metadata["cleanup"]["error"])
+        self.assertFalse(
+            any(
+                command[:4] == ["docker", "buildx", "rm", "--force"]
+                for command, _ in fake.commands
+            )
+        )
+
         create = [
             command
             for command, _ in fake.commands
@@ -585,13 +640,22 @@ class PerfBuildFixture(unittest.TestCase):
                 self.assertEqual(self.run_driver(fake), 130)
                 metadata = self.metadata()
                 self.assertEqual(metadata["interrupted"], True)
-                self.assertEqual(metadata["cleanup_verified"], True)
-                self.assertTrue(
-                    any(
-                        command[:4] == ["docker", "buildx", "rm", "--force"]
-                        for command, _ in fake.commands
+                if stage == "create":
+                    self.assertEqual(metadata["cleanup_verified"], False)
+                    self.assertFalse(
+                        any(
+                            command[:4] == ["docker", "buildx", "rm", "--force"]
+                            for command, _ in fake.commands
+                        )
                     )
-                )
+                else:
+                    self.assertEqual(metadata["cleanup_verified"], True)
+                    self.assertTrue(
+                        any(
+                            command[:4] == ["docker", "buildx", "rm", "--force"]
+                            for command, _ in fake.commands
+                        )
+                    )
 
     def test_initial_disk_failure_retains_metadata_without_building(self):
         fake = FakeDocker()

@@ -1,0 +1,84 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>WASI guest browser tests</title>
+<script type="module">
+  import { runGuest } from "/compiler/guest/runner.js";
+  import { inspectWasm, MAX_MEMORY_PAGES } from "/compiler/guest/wasm-policy.js";
+
+  const base = new URL("/tests/guest/wasm/", location.origin);
+  async function guest(name, options) {
+    const bytes = new Uint8Array(await (await fetch(new URL(`${name}.wasm`, base))).arrayBuffer());
+    return runGuest(bytes, options);
+  }
+  function uleb(value) {
+    const out = [];
+    do { let byte = value & 127; value >>>= 7; if (value) byte |= 128; out.push(byte); } while (value);
+    return out;
+  }
+  function section(id, bytes) { return [id, ...uleb(bytes.length), ...bytes]; }
+  function synthetic({ module = "wasi_snapshot_preview1", name = "fd_write", memoryFlags = 1, maximum = MAX_MEMORY_PAGES } = {}) {
+    const moduleBytes = new TextEncoder().encode(module);
+    const nameBytes = new TextEncoder().encode(name);
+    const imports = [1, ...uleb(moduleBytes.length), ...moduleBytes, ...uleb(nameBytes.length), ...nameBytes, 0, 0];
+    const memory = [1, memoryFlags, 1, ...(memoryFlags & 1 ? uleb(maximum) : [])];
+    return new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, ...section(2, imports), ...section(5, memory)]);
+  }
+  const results = {};
+  try {
+    const workerResponse = await fetch("/compiler/guest/worker.js");
+    results.workerResponse = { status: workerResponse.status, type: workerResponse.headers.get("content-type"), prefix: (await workerResponse.text()).slice(0, 80) };
+    try { await import("/compiler/browser-wasi-shim/dist/index.js"); results.shimImport = "ok"; }
+    catch (error) { results.shimImport = String(error); }
+    results.workerStartup = await new Promise(resolve => {
+      const worker = new Worker("/compiler/guest/worker.js", { type: "module" });
+      const timer = setTimeout(() => { worker.terminate(); resolve({ timeout: true }); }, 2000);
+      worker.onmessage = event => {
+        if (event.data?.type === "ready") {
+          clearTimeout(timer);
+          worker.terminate();
+          resolve({ ready: true });
+        }
+      };
+      worker.onerror = event => {
+        clearTimeout(timer);
+        worker.terminate();
+        resolve({ message: event.message, filename: event.filename, line: event.lineno, error: String(event.error), type: event.type });
+      };
+    });
+    results.outputEvents = [];
+    results.stdout = await guest("stdout", { onOutput: chunk => results.outputEvents.push(chunk) });
+    results.procExit = await guest("proc_exit");
+    const panicOutput = [];
+    try { await guest("panic", { onOutput: chunk => panicOutput.push(chunk) }); throw new Error("panic guest unexpectedly succeeded"); }
+    catch (error) {
+      if (error.message === "panic guest unexpectedly succeeded") throw error;
+      results.panic = { message: error.message, boundary: error.guestBoundary, output: panicOutput };
+    }
+    const abort = new AbortController();
+    const looping = guest("infinite", { signal: abort.signal });
+    setTimeout(() => abort.abort(), 150);
+    try { await looping; throw new Error("looping guest unexpectedly succeeded"); }
+    catch (error) { if (error.message === "looping guest unexpectedly succeeded") throw error; results.abort = { name: error.name, boundary: error.guestBoundary }; }
+    try { await guest("infinite", { timeoutMs: 150 }); throw new Error("timed guest unexpectedly succeeded"); }
+    catch (error) { if (error.message === "timed guest unexpectedly succeeded") throw error; results.startupInclusiveTimeout = { name: error.name, boundary: error.guestBoundary }; }
+    results.retry = await guest("stdout");
+    try { await guest("output_limit"); throw new Error("output guest unexpectedly succeeded"); }
+    catch (error) { if (error.message === "output guest unexpectedly succeeded") throw error; results.outputLimit = { message: error.message, boundary: error.guestBoundary }; }
+    try { await guest("line_limit"); throw new Error("long-line guest unexpectedly succeeded"); }
+    catch (error) { if (error.message === "long-line guest unexpectedly succeeded") throw error; results.lineLimit = { message: error.message, boundary: error.guestBoundary }; }
+    for (const [name, bytes] of [
+      ["host-import", synthetic({ module: "host", name: "fetch" })],
+      ["filesystem-import", synthetic({ name: "path_open" })],
+      ["unbounded-memory", synthetic({ memoryFlags: 0 })],
+      ["over-cap-memory", synthetic({ maximum: MAX_MEMORY_PAGES + 1 })],
+      ["shared-memory", synthetic({ memoryFlags: 3 })],
+      ["memory64", synthetic({ memoryFlags: 5 })],
+    ]) {
+      try { inspectWasm(bytes); results[name] = "accepted"; }
+      catch (error) { results[name] = error.message; }
+    }
+    window.__guestTestResult = results;
+  } catch (error) {
+    window.__guestTestFailure = { error: error.stack || String(error), results };
+  }
+</script>

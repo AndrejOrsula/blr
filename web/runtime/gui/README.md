@@ -1,0 +1,125 @@
+# Private Blender 5.2 browser GUI build recipe
+
+This is a separate, draft recipe for the long-lived browser editor. The maintained headless
+recipe in `web/runtime/` remains the source of the geometry fallback. The GUI profile is based on
+Blender 5.2.0 at `fbe6228777e7d9afefcd61a413844e790ae75db7`, Emscripten 6.0.1, CPython 3.13.13,
+shaderc v2024.4 and Dawn/Tint commit `31e25af254ab572c77054edec4946d2244e184dd`. Detailed
+version pins are in `pins.json`; changing a shared headless pin is outside this profile.
+
+Historical build record: the earlier freeze `private-source/af3d7898266872584359b7f9a7c9f29377830fa7fce8e8ee01f0e9369f06dca7/` passed its maintained cold build with `[100%] Built target blender`; its source inventory, output, receipt and 63 ordered WebGPU archives remain evidence for those exact inputs only. The previous freeze `private-source/c59cde7cd70acd15a6071434a55d406c4e822771babda286456303b2c2a4b74d/` is preserved as failed build history. The current browser revision changes the bridge, runtime assets and GUI source, so neither earlier freeze nor output represents its build inputs. The recipe below documents the repeatable process; regenerate its source, bridge, asset and build receipts for the current revision before use. `prepare-gui-source.py` takes a candidate Blender checkout at the exact base revision and writes a private binary patch, deterministic changed-source inventory, and draft receipt into a new external directory. Pass an external `blr-blender-gui-source-allowlist-v1` JSON file with byte-sorted `paths` for reviewed untracked source files, plus the staged GUI asset manifest. The packager combines tracked changes with deterministic no-index new-file patches, excludes hydrated LFS payload bytes, verifies their OIDs and sizes from the asset manifest, and rejects every unlisted untracked path. The receipt binds the allowlist, asset manifest, and stable source inventory, and explicitly says source freeze and root review are pending. The patch is the complete candidate delta from Blender 5.2.0 `HEAD`, including the maintained headless patch. Apply it once to a clean 5.2.0 checkout; do not apply the headless patch a second time. `acquire-gui-source.sh` fetches that exact base, applies the draft patch, and records acquisition provenance. Preserve both source trees and all failed build trees for review.
+
+This opt-in mode is the sole transition from draft to `blr-runtime-gui-source-freeze-v1`; it uses
+the fixed qualification `source frozen for build verification; browser qualification separate`. The
+freeze receipt repeats and binds the exact base revision, patch size and SHA-256, allowlist SHA-256,
+asset manifest SHA-256, source inventory SHA-256, and draft receipt SHA-256. Acquisition and
+configure require this receipt and verify every binding. A changed source, patch, asset selection,
+inventory, allowlist, or draft therefore requires a new package and freeze receipt. A frozen receipt
+means only that those source bytes are fixed for build verification. It does not qualify a build,
+browser pixels, editing, or export. Keep the draft receipt as provenance.
+
+Do not copy hydrated Git LFS payloads into that directory; their verified object IDs, sizes, and
+content hashes remain in the manifests and hydration receipts. Set `<freeze-id>` to the lowercase
+SHA-256 of `source-freeze-receipt.json`, so the retained package path names the exact receipt bytes.
+These private records are not part of the public runtime artifact or a claim that the artifact
+provides the complete corresponding Blender source.
+
+Use an explicit private root for all source, build, cache, receipt, log, and output paths. Keep
+`SOURCE`, `BUILD`, `OUTPUT`, `CACHE`, and `EM_CACHE` disjoint and outside the repository. Build
+output and log paths must also be disjoint from every source, toolchain, cache, dependency, asset,
+and receipt input. The
+source acquisition cache uses `.blr-gui-cache-v1`; the Emscripten cache must be a separate writable
+copy of the pinned SDK cache. Do not point `EM_CACHE` at the shared SDK cache. Both configure and
+build source `emsdk_env.sh` first, set `EM_CACHE` afterward, then assert that `em-config CACHE`
+resolves to the private cache. Reconfigure in place only when the prior GUI configure receipt
+proves this recipe owns that same build and source path. The recipe does not clean or remove any
+directory.
+
+The input sequence is:
+
+1. Fetch the selected Blender 5.2 Git LFS assets from the candidate into a new isolated cache.
+   `stage-gui-assets.py`
+   checks each source Git blob or LFS OID and size, validates the existing headless asset manifest,
+   checks byte-identical overlaps, copies the current `session_driver.py`, and writes a complete
+   GUI additions manifest. GUI data includes the five pinned keyconfig presets and keymap modules
+   under `scripts/presets/keyconfig`; configure and build run `verify-gui-assets.py` to reject
+   older stages or changed/missing files. The staged runtime embeds the verified headless tree and
+   all selected GUI data under `/assets`.
+1. Generate the pending draft patch and receipt from the current GUI candidate, the explicit
+   reviewed new-source allowlist, and that GUI additions manifest. Source inventory records stable
+   LFS OIDs and sizes rather than embedding or pinning hydrated payload bytes.
+1. Acquire a clean exact-base checkout plus that complete candidate delta into a new private source
+   path.
+1. `hydrate-compiled-lfs.py` uses the staged manifest and same private LFS cache to hydrate only
+   the 195 selected source paths consumed by Blender's data compiler; it checks every pointer OID,
+   size, and content hash and writes a source-side receipt. Configure rejects a missing or changed
+   hydration receipt.
+1. Supply the exact Emscripten SDK, Rust toolchain, CPython-native receipt, wasm32 sysroot, current
+   Rust GUI bridge archive, standard bridge build receipt and GUI bridge attestation. The bridge
+   receipt must match the archive, build script, bridge crate and lockfile, Rust library lockfile,
+   and the complete locked production source closure. Its toolchain fields must match maintained
+   Rust/Emscripten pins. The attestation must bind that receipt, archive, SDK tree, Rust revision,
+   and private-cache environment adapter. The bridge adapter's cache is separate from the GUI
+   build's private `EM_CACHE`; both must remain outside the SDK cache.
+1. Supply the external dependencies root (containing `shaderc-unified/` and `tint/`), the shaderc
+   unified receipt and Tint receipt, and explicit absolute archive paths in receipt order.
+   Receipts store portable `path_base` + relative `path` records. `verify-archive-inputs.py`
+   resolves those under the supplied dependencies root and validates all 63 archive files and hashes: four uncombined
+   shaderc/glslang archives, 48 Tint archives, nine Abseil archives, then two matching SPIRV-Tools
+   archives. The four groups are linked in one rescan group. The legacy combined shaderc archive
+   is rejected. The receipts include a successful shaderc-to-Tint Wasm smoke; this is shader
+   pipeline evidence only.
+1. Run `configure-gui.sh` with every source, cache, tool, archive, bridge, receipt, and asset path
+   explicit. It selects the GUI CMake preset and rechecks source, bridge, toolchain, shader
+   receipts, and asset manifest. The preset-owned cache is checked entry by entry. Before compiling,
+   `build-gui.sh` repeats that check and verifies the generated creator link command has the exact C,
+   C++, link, thread, stack, WebGPU, OffscreenCanvas, export, and legacy MEMFS settings. It also
+   requires an allocated `--jobs` and rechecks configured source and input receipts/archive bytes.
+
+The preset enables `WITH_GHOST_WEB` and `WITH_WEBGPU_BACKEND`; headless, SDL, X11, Wayland,
+OpenGL, and Vulkan are disabled. The GUI source link settings keep pthreads, `PROXY_TO_PTHREAD`,
+16 MiB main and 4 MiB worker stacks, `EXIT_RUNTIME=0`, OffscreenCanvas transfer to `#canvas`,
+strict undefined symbols, and legacy MEMFS. `FS`, `ccall`, `cwrap`, and `ENV` remain exported.
+Startup selects WebGPU and the staged system datafiles, scripts, and GUI session driver.
+
+The external output directory contains exactly `blender.js`, `blender.wasm`, `blender.wasm.gz`,
+and `runtime-input.json`. The runtime input keeps the established `blr-runtime-input-v1` shape,
+including size and SHA-256 for raw Wasm and a pinned Node 22.16.0/zlib gzip attestation. Gzip uses
+level 9 and `mtime=0`, is recomputed twice for byte equality, and must stay below 100 MiB for the
+artifact branch. The sibling `<output-dir>.build-receipt.json` binds the source draft and
+acquisition receipts, source inventory, current bridge and attestation, staged assets, all ordered
+archive hashes, configure receipt, build log, script, and each output. Assembly publishes only the
+JavaScript and compressed Wasm; it uses raw Wasm metadata to verify the gzip expansion.
+
+Keep every source, SDK, sysroot, bridge, dependency, asset, and receipt input frozen and exclusively
+owned for the entire configure/build run. The recipe hashes inputs at multiple checkpoints, but a
+concurrent edit followed by restoration can race those checks; it does not make mutable inputs
+immutable. The runtime is outside the service-worker cache for its first release. A successful
+build receipt records bytes and provenance only; it does not qualify browser pixels, editing, or
+export. Those still require visible, interactive browser proof. Do not describe the private patch or
+artifact as a complete Blender source distribution.
+
+## GUI document lifecycle
+
+The session driver keeps its document lifecycle handlers persistent across Blender file loads.
+`load_pre` invalidates the current Rust scene lease on Blender's owner thread; `load_post` resumes
+requests only after timer registration and Blender/runtime identity checks succeed. Blender invokes
+`load_post_fail` after a failed file load. That path is fatal: the prior scene lease has already
+been invalidated, and the failed replacement leaves document state untrusted, so the driver does
+not claim that the old document can resume. Lifecycle callback registration is idempotent and
+preserves the same callback identities across repeated successful loads and failed loads.
+
+Browser startup sets `bpy.context.preferences.filepaths.file_preview_type` to `NONE` before the
+session driver runs. Saved `.blend` files therefore omit generated file-preview thumbnails, while
+the document's scene contents remain serialized. The preference remains in effect across document
+loads so browser saves avoid the unsupported preview path.
+
+## Private attribution and license provenance
+
+The upstream Blender source is GPL-2.0-or-later. The selected GUI backport basis is the
+HeyPuter Blender fork commit `6b031d3d41c392883e3c495aa72343e10d15b43d` and its wrapper commit
+`f8f811929f8a5bc218e04944cf2dff25eeeccbf3`; attribution and applicable notices must accompany
+any future redistribution. The WebGPU port is Emscripten's pinned `emdawnwebgpu` port. Shaderc,
+glslang, Tint/Dawn, SPIRV-Headers, SPIRV-Tools, and Abseil each carry their upstream license and
+notice files; retain the exact dependency receipts and notice set with private build records.
+This build recipe does not establish that a GUI runtime is licensed or complete as a source
+distribution for public release.

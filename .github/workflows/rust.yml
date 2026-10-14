@@ -35,7 +35,7 @@ env:
 
 jobs:
   rustfmt:
-    runs-on: ${{ github.repository == 'AndrejOrsula/blr' && github.event.repository.private == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && fromJSON('["self-hosted","Linux","X64","ubuntu-latest"]') || fromJSON('["ubuntu-latest"]') }}
+    runs-on: ${{ github.repository == 'AndrejOrsula/blr' && github.event.repository.private == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && fromJSON('["self-hosted","Linux","X64","ubuntu-latest"]') || fromJSON('["ubuntu-24.04"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -58,6 +58,10 @@ jobs:
             --requirement scripts/supply_chain_parser_requirements.txt
       - name: Supply-chain policy
         run: bash scripts/check_supply_chain.sh
+      - name: Local image artifact fixtures (without Docker or registry access)
+        run: |
+          python scripts/image_inventory_fixture_test.py
+          python scripts/image_distribution_fixture_test.py
       - name: Select Cargo installation directory
         run: |
           set -euo pipefail
@@ -107,7 +111,7 @@ jobs:
 
   cargo:
     needs: rustfmt
-    runs-on: ${{ github.repository == 'AndrejOrsula/blr' && github.event.repository.private == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && fromJSON('["self-hosted","Linux","X64","ubuntu-latest"]') || fromJSON('["ubuntu-latest"]') }}
+    runs-on: ${{ github.repository == 'AndrejOrsula/blr' && github.event.repository.private == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && fromJSON('["self-hosted","Linux","X64","ubuntu-latest"]') || fromJSON('["ubuntu-24.04"]') }}
     strategy:
       fail-fast: false
       matrix:
@@ -189,6 +193,8 @@ jobs:
         run: cargo check --locked --workspace --all-targets --verbose
       - name: cargo check --no-default-features
         run: cargo check --locked --workspace --all-targets --no-default-features --verbose
+      - name: cargo check blr_sys without Python
+        run: cargo check --locked -p blr_sys --no-default-features --verbose
       - name: cargo check --all-features
         run: cargo check --locked --workspace --all-targets --all-features --verbose
       - name: cargo test
@@ -220,7 +226,7 @@ jobs:
 
   coverage-line:
     needs: rustfmt
-    runs-on: ${{ github.repository == 'AndrejOrsula/blr' && github.event.repository.private == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && fromJSON('["self-hosted","Linux","X64","ubuntu-latest"]') || fromJSON('["ubuntu-latest"]') }}
+    runs-on: ${{ github.repository == 'AndrejOrsula/blr' && github.event.repository.private == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && fromJSON('["self-hosted","Linux","X64","ubuntu-latest"]') || fromJSON('["ubuntu-24.04"]') }}
     env:
       CARGO_LLVM_COV_SETUP: "no"
       # Host linker flags can suppress LLVM profile output (observed with mold).
@@ -343,7 +349,7 @@ jobs:
 
   coverage-branch:
     needs: rustfmt
-    runs-on: ${{ github.repository == 'AndrejOrsula/blr' && github.event.repository.private == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && fromJSON('["self-hosted","Linux","X64","ubuntu-latest"]') || fromJSON('["ubuntu-latest"]') }}
+    runs-on: ${{ github.repository == 'AndrejOrsula/blr' && github.event.repository.private == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && fromJSON('["self-hosted","Linux","X64","ubuntu-latest"]') || fromJSON('["ubuntu-24.04"]') }}
     env:
       CARGO_LLVM_COV_SETUP: "no"
       # Host linker flags can suppress LLVM profile output (observed with mold).
@@ -467,7 +473,7 @@ jobs:
   # old evidence shape explicit: this is a visible skip, never a green drift pass.
   drift-skip:
     if: ${{ github.event_name == 'pull_request' }}
-    runs-on: ${{ github.repository == 'AndrejOrsula/blr' && github.event.repository.private == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && fromJSON('["self-hosted","Linux","X64","ubuntu-latest"]') || fromJSON('["ubuntu-latest"]') }}
+    runs-on: ${{ github.repository == 'AndrejOrsula/blr' && github.event.repository.private == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && fromJSON('["self-hosted","Linux","X64","ubuntu-latest"]') || fromJSON('["ubuntu-24.04"]') }}
     permissions:
       contents: read
     steps:
@@ -479,7 +485,7 @@ jobs:
   # Advisory gate: scripts/check_deny.sh requires exit 0, all four
   # per-check verdicts, and no parser/database failure text.
   deny:
-    runs-on: ${{ github.repository == 'AndrejOrsula/blr' && github.event.repository.private == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && fromJSON('["self-hosted","Linux","X64","ubuntu-latest"]') || fromJSON('["ubuntu-latest"]') }}
+    runs-on: ${{ github.repository == 'AndrejOrsula/blr' && github.event.repository.private == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && fromJSON('["self-hosted","Linux","X64","ubuntu-latest"]') || fromJSON('["ubuntu-24.04"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:

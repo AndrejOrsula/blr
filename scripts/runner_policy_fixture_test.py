@@ -19,11 +19,14 @@ WORKFLOWS = (
     (ROOT / ".github/workflows/docker.yml", 1),
     (ROOT / ".github/workflows/pre-commit.yml", 1),
 )
+PAGES_WORKFLOW = ROOT / ".github/workflows/pages.yml"
 TRUSTED_REPOSITORY = "AndrejOrsula/blr"
 TRUSTED_REFS = {"refs/heads/main", "refs/heads/dev"}
 TRUSTED_EVENTS = {"push", "workflow_dispatch"}
 TRUSTED_RUNNERS = ("self-hosted", "Linux", "X64", "ubuntu-latest")
-HOSTED_RUNNERS = ("ubuntu-latest",)
+HOSTED_RUNNERS = ("ubuntu-24.04",)
+LEGACY_HOSTED_RUNNERS = ("ubuntu-latest",)
+OBSERVED_PERSISTENT_RUNNERS = ("self-hosted", "Linux", "X64", "ubuntu-latest")
 
 # Keep this byte-for-byte equal to each workflow's expression after YAML has
 # parsed it. The expression uses fromJSON so runs-on receives a label array.
@@ -32,7 +35,7 @@ RUNS_ON_EXPRESSION = (
     "&& (github.event_name == 'push' || github.event_name == 'workflow_dispatch') "
     "&& (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') "
     '&& fromJSON(\'["self-hosted","Linux","X64","ubuntu-latest"]\') '
-    "|| fromJSON('[\"ubuntu-latest\"]') }}"
+    "|| fromJSON('[\"ubuntu-24.04\"]') }}"
 )
 TRUSTED_GUARD = (
     "${{ github.repository == 'AndrejOrsula/blr' && github.event.repository.private == true "
@@ -63,6 +66,10 @@ def expected_runner(event: Event) -> tuple[str, ...]:
     return TRUSTED_RUNNERS if selects_persistent_runner(event) else HOSTED_RUNNERS
 
 
+def labels_match(required: tuple[str, ...], available: tuple[str, ...]) -> bool:
+    return all(label in available for label in required)
+
+
 def assert_workflow_expressions() -> None:
     runs_on_line = re.compile(r"(?m)^\s+runs-on:\s*(.*?)\s*$")
     for path, expected_jobs in WORKFLOWS:
@@ -87,6 +94,13 @@ def assert_workflow_expressions() -> None:
     assert f"if: {TRUSTED_GUARD}" in cache_step.group(
         "body"
     ), "rust.yml: persistent cache must be inaccessible to untrusted workflows"
+
+    pages = PAGES_WORKFLOW.read_text(encoding="utf-8")
+    pages_runners = re.findall(r"(?m)^\s+runs-on:\s*(.*?)\s*$", pages)
+    assert pages_runners == [
+        "ubuntu-24.04",
+        "ubuntu-24.04",
+    ], "pages.yml: build and deploy must use hosted ubuntu-24.04"
 
 
 def assert_event_matrix() -> None:
@@ -164,6 +178,17 @@ def assert_event_matrix() -> None:
         actual = expected_runner(event)
         expected = TRUSTED_RUNNERS if persistent else HOSTED_RUNNERS
         assert actual == expected, f"{name}: expected {expected}, got {actual}"
+        if not persistent:
+            assert not labels_match(
+                actual, OBSERVED_PERSISTENT_RUNNERS
+            ), f"{name}: hosted fallback matches the observed persistent runner"
+
+    assert labels_match(
+        LEGACY_HOSTED_RUNNERS, OBSERVED_PERSISTENT_RUNNERS
+    ), "fixture must reproduce the observed ubuntu-latest label collision"
+    assert not labels_match(
+        HOSTED_RUNNERS, OBSERVED_PERSISTENT_RUNNERS
+    ), "ubuntu-24.04 fallback still matches the observed persistent runner"
 
 
 def main() -> int:

@@ -11,7 +11,7 @@
 //! Refresh after regenerating the binding:
 //!
 //! ```bash
-//! BLR_REGEN_INDEX=1 cargo test -p blr_sys --test generated_index
+//! BLR_REGEN_INDEX=1 cargo test --locked -p blr_sys --test generated_index
 //! ```
 //!
 //! The index is derived navigation metadata only; `blr.rs` and `provenance.json`
@@ -81,7 +81,7 @@ fn render_index(source: &str) -> String {
     format!(
         "# Generated binding index\n\n\
          <!-- AUTO-GENERATED from `blr.rs` by `tests/generated_index.rs`; do not edit.\n     \
-         Refresh: BLR_REGEN_INDEX=1 cargo test -p blr_sys --test generated_index -->\n\n\
+         Refresh: BLR_REGEN_INDEX=1 cargo test --locked -p blr_sys --test generated_index -->\n\n\
          Line anchors into [`blr.rs`](blr.rs) for every generated public item \
          ({structs} structs, {enums} enums, {traits} traits). Drift-checked against \
          the committed artifact by `tests/generated_index.rs`.\n\n\
@@ -116,7 +116,7 @@ fn generated_index_matches_committed_artifact() {
     }
     let committed = fs::read_to_string(&index_path).unwrap_or_else(|error| {
         panic!(
-            "failed to read {}: {error}\ngenerate it with: BLR_REGEN_INDEX=1 cargo test -p \
+            "failed to read {}: {error}\ngenerate it with: BLR_REGEN_INDEX=1 cargo test --locked -p \
              blr_sys --test generated_index",
             index_path.display()
         )
@@ -124,6 +124,6 @@ fn generated_index_matches_committed_artifact() {
     assert!(
         committed == expected,
         "generated/INDEX.md is stale relative to generated/blr.rs — refresh it with: \
-         BLR_REGEN_INDEX=1 cargo test -p blr_sys --test generated_index"
+         BLR_REGEN_INDEX=1 cargo test --locked -p blr_sys --test generated_index"
     );
 }

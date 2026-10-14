@@ -13,6 +13,7 @@ use blr_sys::bpy::types::{
     NodeTreeInterface, NodeTreeInterfaceMethods, NodeTreeInterfaceSocket,
     NodeTreeInterfaceSocketMethods,
 };
+use std::{cell::Cell, rc::Rc};
 
 // Re-exported (publicly) so callers can name the interface-socket config enums without reaching
 // into `blr_sys`, matching the crate's other config-enum re-exports (`Modifier_type`, etc.).
@@ -184,21 +185,80 @@ fn remove_added_sockets(
     Ok(())
 }
 
+/// Finds additions only when every original socket remains in its original relative order.
+fn socket_additions_preserving_original(before: &[usize], after: &[usize]) -> Option<Vec<usize>> {
+    let mut original_index = 0;
+    let mut added = Vec::new();
+    for pointer in after.iter().copied() {
+        if before.get(original_index) == Some(&pointer) {
+            original_index += 1;
+        } else if before.contains(&pointer) || added.contains(&pointer) {
+            return None;
+        } else {
+            added.push(pointer);
+        }
+    }
+    (original_index == before.len()).then_some(added)
+}
+
+/// Removes only a uniquely attributable socket. If the caller returned a readable RNA identity,
+/// that witness must identify one of the additions; without a witness, exactly one addition and
+/// an unchanged original sequence are required. Any other additions remain untouched.
+fn remove_sockets_added_since(
+    interface: &Bound<'_, PyAny>,
+    expected_before: &[usize],
+    returned_pointer: Option<usize>,
+) -> Result<()> {
+    let after = interface_socket_pointers(interface)?;
+    if after == expected_before {
+        return Ok(());
+    }
+    let added = socket_additions_preserving_original(expected_before, &after).ok_or_else(|| {
+        BlError::ValueError(
+            "interface socket rollback cannot attribute additions while original membership changed"
+                .to_string(),
+        )
+    })?;
+
+    let pointer_to_remove = match returned_pointer {
+        Some(pointer) if expected_before.contains(&pointer) => {
+            return Err(BlError::ValueError(
+                "interface socket rollback returned pointer was pre-existing".to_string(),
+            ));
+        }
+        Some(pointer) if added.contains(&pointer) => pointer,
+        Some(_) => {
+            return Err(BlError::ValueError(
+                "interface socket rollback returned pointer was not a unique addition".to_string(),
+            ));
+        }
+        None if added.len() == 1 => added[0],
+        None => {
+            return Err(BlError::ValueError(
+                "interface socket rollback found no uniquely attributable addition".to_string(),
+            ));
+        }
+    };
+    remove_added_sockets(interface, expected_before, &[pointer_to_remove])
+}
+
 fn register_socket_rollback<'a>(
     runner: &mut RollbackRunner<'a>,
     interface: &NodeTreeInterface,
     py: Python<'a>,
     expected_before: Vec<usize>,
-    added_pointers: Vec<usize>,
-) {
+) -> Rc<Cell<Option<usize>>> {
+    let returned_pointer = Rc::new(Cell::new(None));
+    let rollback_pointer = Rc::clone(&returned_pointer);
     let rollback_interface = interface.__pyo3_obj().clone_ref(py);
     runner.register_rollback(move || {
-        remove_added_sockets(
+        remove_sockets_added_since(
             rollback_interface.bind(py),
             &expected_before,
-            &added_pointers,
+            rollback_pointer.get(),
         )
     });
+    returned_pointer
 }
 
 fn create_socket<'a>(
@@ -210,6 +270,10 @@ fn create_socket<'a>(
     socket_type: &str,
     before: &[usize],
 ) -> Result<Bound<'a, PyAny>> {
+    // Arm exact-identity cleanup before dispatch: new_socket may mutate the interface and then
+    // fail, or any of the handle/membership readbacks below may fail before an added pointer is
+    // known. Rollback discovers the delta from the pre-mutation snapshot and removes only it.
+    let returned_pointer_witness = register_socket_rollback(runner, interface, py, before.to_vec());
     let socket =
         runner.irreversible_step(|| new_socket(interface, py, name, in_out, socket_type))?;
     if socket.is_none() {
@@ -219,15 +283,8 @@ fn create_socket<'a>(
     }
 
     let returned_pointer = runner.non_restorable_step(|| rna_pointer(socket.as_any()))?;
+    returned_pointer_witness.set(Some(returned_pointer));
     let after = runner.non_restorable_step(|| interface_socket_pointers(interface.bind(py)))?;
-    let (added_pointers, _) = socket_membership_delta(before, &after);
-
-    // Register cleanup from the observed post-create delta before validating it. If Blender
-    // substituted a pre-existing or foreign returned handle, only genuinely new pointers can be
-    // removed; the substituted handle is never treated as ours.
-    if !added_pointers.is_empty() {
-        register_socket_rollback(runner, interface, py, before.to_vec(), added_pointers);
-    }
     runner.non_restorable_step(|| validate_socket_creation(before, &after, returned_pointer))?;
     Ok(socket)
 }
@@ -697,5 +754,347 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn production_socket_creation_rolls_back_when_returned_pointer_read_fails() {
+        Python::initialize();
+        Python::attach(|py| {
+            let source = std::ffi::CString::new(
+                r#"
+class FakeSocket:
+    item_type = 'SOCKET'
+    in_out = 'INPUT'
+    bl_socket_idname = 'NodeSocketFloat'
+    def __init__(self, pointer):
+        self.pointer = pointer
+    def as_pointer(self):
+        return self.pointer
+
+class ReturnedSocket:
+    def __init__(self, socket, fail_pointer):
+        self.socket = socket
+        self.fail_pointer = fail_pointer
+    def as_pointer(self):
+        if self.fail_pointer:
+            raise RuntimeError('returned pointer read failed')
+        return self.socket.as_pointer()
+    def __getattr__(self, name):
+        return getattr(self.socket, name)
+
+class FakeInterface:
+    def __init__(self, fail_on_call, fail_remove):
+        self.items_tree = [FakeSocket(10)]
+        self.fail_on_call = fail_on_call
+        self.fail_remove = fail_remove
+        self.calls = 0
+    def new_socket(self, name, *, in_out, socket_type):
+        self.calls += 1
+        socket = FakeSocket(10 + self.calls)
+        self.items_tree.append(socket)
+        return ReturnedSocket(socket, self.calls == self.fail_on_call)
+    def remove(self, item, do_unlink):
+        if self.fail_remove:
+            raise RuntimeError('socket removal failed')
+        self.items_tree.remove(item)
+
+fake_interface = FakeInterface(fail_on_call, fail_remove)
+"#,
+            )
+            .expect("fake interface source has no interior NUL");
+
+            for (fail_on_call, fail_second_socket, fail_remove) in
+                [(1, false, false), (2, true, false), (1, false, true)]
+            {
+                let globals = PyDict::new(py);
+                globals
+                    .set_item("fail_on_call", fail_on_call)
+                    .expect("set fake failure call");
+                globals
+                    .set_item("fail_remove", fail_remove)
+                    .expect("set fake remove behavior");
+                py.run(source.as_c_str(), Some(&globals), None)
+                    .expect("create fake interface");
+                let fake = globals
+                    .get_item("fake_interface")
+                    .expect("read fake interface")
+                    .expect("fake interface exists");
+                let interface = NodeTreeInterface::__from_obj(fake.unbind());
+                let before = interface_socket_pointers(interface.bind(py).as_any())
+                    .expect("read initial fake membership");
+                let result = transaction::run("fake interface socket creation", |runner| {
+                    let first = create_socket(
+                        runner,
+                        &interface,
+                        py,
+                        "Input",
+                        "INPUT",
+                        "NodeSocketFloat",
+                        &before,
+                    )?;
+                    if fail_second_socket {
+                        let first_pointer = rna_pointer(first.as_any())?;
+                        let before_second = interface_socket_pointers(interface.bind(py).as_any())?;
+                        assert!(before_second.contains(&first_pointer));
+                        create_socket(
+                            runner,
+                            &interface,
+                            py,
+                            "Output",
+                            "OUTPUT",
+                            "NodeSocketFloat",
+                            &before_second,
+                        )?;
+                    }
+                    Ok(())
+                });
+                assert!(result.is_err(), "pointer readback failure must fail");
+                let after = interface_socket_pointers(interface.bind(py).as_any())
+                    .expect("read final fake membership");
+                if fail_remove {
+                    assert!(
+                        matches!(
+                            &result,
+                            Err(BlError::PrimaryAndCleanup { primary, cleanup })
+                                if matches!(primary.as_ref(), BlError::PartialMutation { .. })
+                                    && matches!(cleanup.as_ref(), BlError::PyError(_))
+                        ),
+                        "uncertain cleanup must preserve primary and cleanup errors: {result:?}"
+                    );
+                    assert!(
+                        after.contains(&before[0]),
+                        "failed cleanup must leave the pre-existing socket untouched"
+                    );
+                } else {
+                    assert_eq!(
+                        after, before,
+                        "failed socket creation must preserve pre-existing identities"
+                    );
+                }
+            }
+        });
+    }
+
+    fn production_fake_interface(
+        py: Python<'_>,
+        fail_on_call: usize,
+        behavior: &str,
+        fail_remove: bool,
+    ) -> NodeTreeInterface {
+        let source = std::ffi::CString::new(
+            r#"
+class FakeSocket:
+    item_type = 'SOCKET'
+    in_out = 'INPUT'
+    bl_socket_idname = 'NodeSocketFloat'
+    def __init__(self, pointer):
+        self.pointer = pointer
+    def as_pointer(self):
+        return self.pointer
+
+class ReturnedSocket:
+    def __init__(self, socket, fail_pointer=False):
+        self.socket = socket
+        self.fail_pointer = fail_pointer
+    def as_pointer(self):
+        if self.fail_pointer:
+            raise RuntimeError('returned pointer read failed')
+        return self.socket.as_pointer()
+    def __getattr__(self, name):
+        return getattr(self.socket, name)
+
+class FakeInterface:
+    def __init__(self, fail_on_call, behavior, fail_remove):
+        self.items_tree = [FakeSocket(10)]
+        self.fail_on_call = fail_on_call
+        self.behavior = behavior
+        self.fail_remove = fail_remove
+        self.calls = 0
+        self.remove_attempts = []
+    def new_socket(self, name, *, in_out, socket_type):
+        self.calls += 1
+        mode = self.behavior if self.calls == self.fail_on_call else 'normal'
+        if mode == 'none_no_mutation':
+            return None
+        socket = FakeSocket(10 + self.calls)
+        self.items_tree.append(socket)
+        if mode == 'mutate_then_raise':
+            raise RuntimeError('creation failed after mutation')
+        if mode == 'multi_add':
+            self.items_tree.append(FakeSocket(100 + self.calls))
+        if mode == 'foreign_return':
+            return ReturnedSocket(self.items_tree[0])
+        if mode == 'none_after_mutation':
+            return None
+        return ReturnedSocket(socket, mode == 'pointer_error')
+    def remove(self, item, do_unlink):
+        self.remove_attempts.append(item.as_pointer())
+        if self.fail_remove:
+            raise RuntimeError('socket removal failed')
+        self.items_tree.remove(item)
+
+fake_interface = FakeInterface(fail_on_call, behavior, fail_remove)
+"#,
+        )
+        .expect("fake interface source has no interior NUL");
+        let globals = PyDict::new(py);
+        globals
+            .set_item("fail_on_call", fail_on_call)
+            .expect("set fake failure call");
+        globals
+            .set_item("behavior", behavior)
+            .expect("set fake behavior");
+        globals
+            .set_item("fail_remove", fail_remove)
+            .expect("set fake remove behavior");
+        py.run(source.as_c_str(), Some(&globals), None)
+            .expect("create fake interface");
+        let fake = globals
+            .get_item("fake_interface")
+            .expect("read fake interface")
+            .expect("fake interface exists");
+        NodeTreeInterface::__from_obj(fake.unbind())
+    }
+
+    #[test]
+    fn production_creation_errors_use_only_unambiguous_socket_deltas() {
+        Python::initialize();
+        Python::attach(|py| {
+            for (behavior, expected_pointers, expect_cleanup_error) in [
+                ("mutate_then_raise", vec![10], false),
+                ("none_after_mutation", vec![10], false),
+                ("none_no_mutation", vec![10], false),
+            ] {
+                let interface = production_fake_interface(py, 1, behavior, false);
+                let before = interface_socket_pointers(interface.bind(py).as_any())
+                    .expect("read initial fake membership");
+                let result = transaction::run("fake uncertain socket creation", |runner| {
+                    create_socket(
+                        runner,
+                        &interface,
+                        py,
+                        "Input",
+                        "INPUT",
+                        "NodeSocketFloat",
+                        &before,
+                    )?;
+                    Ok(())
+                });
+                assert!(result.is_err(), "{behavior} must fail");
+                assert_eq!(
+                    interface_socket_pointers(interface.bind(py).as_any())
+                        .expect("read final fake membership"),
+                    expected_pointers,
+                    "{behavior} must clean its unique addition or accept exact no-mutation state"
+                );
+                assert_eq!(
+                    matches!(&result, Err(BlError::PrimaryAndCleanup { .. })),
+                    expect_cleanup_error,
+                    "{behavior} cleanup diagnostics"
+                );
+            }
+        });
+    }
+
+    #[test]
+    fn production_rollback_refuses_ambiguous_or_foreign_socket_identity() {
+        Python::initialize();
+        Python::attach(|py| {
+            for (behavior, expected) in [
+                ("multi_add", vec![10, 101]),
+                ("foreign_return", vec![10, 11]),
+            ] {
+                let interface = production_fake_interface(py, 1, behavior, false);
+                let before = interface_socket_pointers(interface.bind(py).as_any())
+                    .expect("read initial fake membership");
+                let result = transaction::run("fake ambiguous socket creation", |runner| {
+                    create_socket(
+                        runner,
+                        &interface,
+                        py,
+                        "Input",
+                        "INPUT",
+                        "NodeSocketFloat",
+                        &before,
+                    )?;
+                    Ok(())
+                });
+                assert!(
+                    matches!(&result, Err(BlError::PrimaryAndCleanup { .. })),
+                    "{behavior} must report both primary and cleanup errors: {result:?}"
+                );
+                assert_eq!(
+                    interface_socket_pointers(interface.bind(py).as_any())
+                        .expect("read final fake membership"),
+                    expected,
+                    "{behavior} must not remove collateral or pre-existing sockets"
+                );
+            }
+        });
+    }
+
+    #[test]
+    fn geometry_rollback_does_not_retry_a_failed_second_socket_removal() {
+        Python::initialize();
+        Python::attach(|py| {
+            let interface = production_fake_interface(py, 2, "pointer_error", true);
+            let before = interface_socket_pointers(interface.bind(py).as_any())
+                .expect("read initial fake membership");
+            let result = transaction::run("fake geometry socket creation", |runner| {
+                let input = create_socket(
+                    runner,
+                    &interface,
+                    py,
+                    "Input",
+                    "INPUT",
+                    "NodeSocketFloat",
+                    &before,
+                )?;
+                let input_pointer = rna_pointer(input.as_any())?;
+                let before_output = interface_socket_pointers(interface.bind(py).as_any())?;
+                assert!(before_output.contains(&input_pointer));
+                create_socket(
+                    runner,
+                    &interface,
+                    py,
+                    "Output",
+                    "OUTPUT",
+                    "NodeSocketFloat",
+                    &before_output,
+                )?;
+                Ok(())
+            });
+            assert!(
+                matches!(&result, Err(BlError::PrimaryAndCleanup { .. })),
+                "second-socket failure and cleanup must both be retained: {result:?}"
+            );
+            let fake = interface.__pyo3_obj().bind(py);
+            let attempts = fake
+                .getattr(intern!(py, "remove_attempts"))
+                .expect("read removal attempts");
+            let attempted: Vec<usize> = attempts.extract().expect("extract removal attempts");
+            assert!(
+                attempted
+                    .iter()
+                    .all(|pointer| *pointer == 11 || *pointer == 12),
+                "only this transaction's two sockets may be targeted: {attempted:?}"
+            );
+            assert_eq!(
+                attempted.iter().filter(|pointer| **pointer == 12).count(),
+                1,
+                "the failed output removal must not be retried by input rollback"
+            );
+            assert_eq!(
+                attempted.iter().filter(|pointer| **pointer == 11).count(),
+                1,
+                "input rollback gets one attempt of its own identity"
+            );
+            assert_eq!(
+                interface_socket_pointers(interface.bind(py).as_any())
+                    .expect("read final fake membership"),
+                [10, 11, 12],
+                "failed removes retain both created sockets and preserve the original"
+            );
+        });
     }
 }

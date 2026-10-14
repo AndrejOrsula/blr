@@ -1,0 +1,52 @@
+{
+  "schema": "blr-scene-commands-v1",
+  "limits": {
+    "commandBytes": 262144,
+    "objects": 64,
+    "vertices": 100000,
+    "triangles": 200000,
+    "transformAbs": 1000,
+    "worldAbs": 1000000,
+    "minimumEffectiveFeature": 0.0001,
+    "nameUtf8Bytes": 128
+  },
+  "defaults": {
+    "location": [0, 0, 0],
+    "rotation": [0, 0, 0],
+    "scale": [1, 1, 1],
+    "color": [1, 1, 1, 1],
+    "cube.size": 1,
+    "plane.size": 2,
+    "uv_sphere.radius": 1,
+    "uv_sphere.segments": 16,
+    "uv_sphere.ring_count": 8,
+    "cylinder.radius": 1,
+    "cylinder.depth": 2,
+    "cylinder.segments": 32,
+    "cone.radius1": 1,
+    "cone.radius2": 0,
+    "cone.depth": 2,
+    "cone.segments": 32,
+    "torus.major_radius": 1,
+    "torus.minor_radius": 0.25,
+    "torus.major_segments": 32,
+    "torus.minor_segments": 12
+  },
+  "fields": {
+    "common": ["kind", "name", "location", "rotation", "scale", "color"],
+    "cube": ["size"],
+    "plane": ["size"],
+    "uv_sphere": ["radius", "segments", "ring_count"],
+    "cylinder": ["radius", "depth", "segments"],
+    "cone": ["radius1", "radius2", "depth", "segments"],
+    "torus": ["major_radius", "minor_radius", "major_segments", "minor_segments"]
+  },
+  "counts": {
+    "uv_sphere.segments": [3, 64],
+    "uv_sphere.ring_count": [3, 64],
+    "cylinder.segments": [3, 128],
+    "cone.segments": [3, 128],
+    "torus.major_segments": [3, 64],
+    "torus.minor_segments": [3, 64]
+  }
+}

@@ -4,7 +4,8 @@
 mod procedural_asset;
 
 use blr::{
-    GeometryNodeTree, NodeSocketFloat,
+    GeometryNodeTree, MeshAttributeData, MeshCoordinateSpace, MeshSnapshotNormals,
+    MeshSnapshotOptions, MeshSnapshotSource, NodeSocketFloat,
     export::GltfExporter,
     prelude::*,
     pyo3::{prelude::*, types::PyDict},
@@ -62,7 +63,7 @@ pub(crate) fn run_with_checkpoint(
         let mut variant = options.clone();
         variant.height *= scale;
         let project = BlendProject::empty(&session)?;
-        let (scene, texture) = session.with_python(|access| {
+        let ((scene, texture), snapshot) = session.with_python(|access| {
             let py = access.raw_python();
             let scene =
                 procedural_asset::author_geometry(access, &variant, &directory, grid(options))?;
@@ -85,20 +86,33 @@ pub(crate) fn run_with_checkpoint(
                 "Height",
                 variant.height,
             )?;
-            blr::bpy::context::view_layer(py)?
-                .ok_or_else(|| invalid("missing view layer"))?
-                .update(py)?;
-            // Return only owned numbers. The evaluated temporary closes before export or mutation.
+            // The owned result includes the UV corner mapping and survives temporary cleanup.
             let graph = blr::bpy::evaluated_depsgraph_get(py)?;
-            object.with_evaluated_mesh(access, &graph, false, |access, mesh| {
-                let vertices = mesh.positions(access)?;
-                if vertices.is_empty() || mesh.triangles(access)?.is_empty() {
-                    return Err(invalid("Geometry Nodes produced no mesh"));
-                }
-                Ok(())
-            })?;
-            Ok(scene)
+            let mut snapshot_options = MeshSnapshotOptions::default();
+            snapshot_options.normals = MeshSnapshotNormals::Corner;
+            snapshot_options.attributes = vec!["UVMap".to_owned()];
+            snapshot_options.preserve_all_data_layers = true;
+            let snapshot = object.mesh_snapshot(
+                access,
+                MeshSnapshotSource::Evaluated(&graph),
+                MeshCoordinateSpace::Local,
+                &snapshot_options,
+            )?;
+            Ok((scene, snapshot))
         })?;
+        if snapshot.positions.is_empty() || snapshot.triangles.is_empty() {
+            return Err(invalid("Geometry Nodes produced no mesh"));
+        }
+        let Some(MeshAttributeData::Float2(uvs)) =
+            snapshot.attributes.first().map(|attribute| &attribute.data)
+        else {
+            return Err(invalid("Geometry Nodes did not retain the UV map"));
+        };
+        if uvs.len() != snapshot.loop_vertices.len()
+            || snapshot.corner_normals.as_ref().map(Vec::len) != Some(uvs.len())
+        {
+            return Err(invalid("evaluated UV and normal corner mappings disagree"));
+        }
         project.export(
             GltfExporter {
                 use_selection: true,

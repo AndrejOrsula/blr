@@ -385,15 +385,14 @@ pub trait NodeTreeExt: NodeTreeMethods {
                 crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
                 Ok(result?)
             })?;
-            let actual = runner.non_restorable_step(|| link_endpoint(&link))?;
+            let (returned_pointer, actual) =
+                runner.non_restorable_step(|| capture_returned_link(&link, &rollback_pointer))?;
             if !link_endpoints_match_request(&link, from.bind(py), to.bind(py), requested, actual)?
             {
                 return Err(BlError::ValueError(format!(
                     "node link postcondition has endpoints {actual:?}, requested {requested:?}"
                 )));
             }
-            let returned_pointer = runner.non_restorable_step(|| link_pointer(&link))?;
-            rollback_pointer.set(Some(returned_pointer));
             let (_after, after_snapshots) = runner.non_restorable_step(|| snapshot_links(links))?;
             runner.non_restorable_step(|| {
                 // Dynamic bake endpoints are replaced by concrete sockets during `new`; use the
@@ -868,6 +867,19 @@ fn link_pointer(link: &Bound<'_, PyAny>) -> Result<u64> {
     Ok(pointer)
 }
 
+/// Records the exact object returned by `NodeLinks.new` before reading either fallible endpoint.
+/// The rollback action is already armed at this point, so a bad endpoint readback can still remove
+/// only the newly-returned link.
+fn capture_returned_link(
+    link: &Bound<'_, PyAny>,
+    rollback_pointer: &Cell<Option<u64>>,
+) -> Result<(u64, LinkEndpoint)> {
+    let pointer = link_pointer(link)?;
+    rollback_pointer.set(Some(pointer));
+    let endpoint = link_endpoint(link)?;
+    Ok((pointer, endpoint))
+}
+
 fn socket_pointer(socket: &Bound<'_, PyAny>) -> Result<u64> {
     Ok(socket
         .call_method0(intern!(socket.py(), "as_pointer"))?
@@ -1338,6 +1350,94 @@ mod tests {
             .is_err()
         );
         assert!(validate_link_creation(&before, &[created], requested, 33).is_err());
+    }
+
+    #[test]
+    fn failed_endpoint_readback_removes_the_exact_returned_link() -> Result<()> {
+        use pyo3::types::PyDict;
+        use std::ffi::CString;
+
+        let _python = crate::utils::test_tracing::python_test_lock();
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            let globals = PyDict::new(py);
+            let code = CString::new(
+                r#"class FakeSocket:
+    def __init__(self, pointer):
+        self.pointer = pointer
+    def as_pointer(self):
+        return self.pointer
+
+class FakeLink:
+    def __init__(self, pointer, source, target, fail_source_once=False):
+        self.pointer = pointer
+        self.source = source
+        self.target = target
+        self.fail_source_once = fail_source_once
+        self.is_valid = True
+        self.is_muted = False
+        self.is_hidden = False
+        self.multi_input_sort_id = 0
+    @property
+    def from_socket(self):
+        if self.fail_source_once:
+            self.fail_source_once = False
+            raise RuntimeError('injected endpoint readback failure')
+        return self.source
+    @property
+    def to_socket(self):
+        return self.target
+    def as_pointer(self):
+        return self.pointer
+
+class FakeLinks(list):
+    def new(self):
+        self.created = FakeLink(33, FakeSocket(3), FakeSocket(30), True)
+        self.append(self.created)
+        return self.created
+    def remove(self, link):
+        super().remove(link)
+
+links = FakeLinks([FakeLink(11, FakeSocket(1), FakeSocket(10))])
+"#,
+            )
+            .expect("fake link source has no interior NUL");
+            py.run(code.as_c_str(), Some(&globals), None)?;
+            let links = globals
+                .get_item("links")?
+                .ok_or_else(|| BlError::ValueError("fake links were not created".into()))?;
+            let (before, snapshots) = snapshot_links(&links)?;
+            assert_eq!(before.len(), 1);
+
+            let rollback_links = links.clone();
+            let rollback_snapshots = snapshots.clone();
+            let rollback_pointer = Rc::new(Cell::new(None));
+            let cleanup_pointer = Rc::clone(&rollback_pointer);
+            let result = transaction::run("link node sockets", |runner| {
+                runner.register_rollback(move || {
+                    remove_new_links(&rollback_links, &rollback_snapshots, cleanup_pointer.get())
+                });
+                let link = runner
+                    .irreversible_step(|| Ok(links.call_method0(intern!(py, "new"))?.unbind()))?;
+                runner.non_restorable_step(|| {
+                    capture_returned_link(link.bind(py), &rollback_pointer)
+                })?;
+                Ok(())
+            });
+
+            assert!(matches!(
+                result,
+                Err(BlError::PartialMutation {
+                    operation: "link node sockets",
+                    completed_steps: 1,
+                    ..
+                })
+            ));
+            assert_eq!(links.len()?, 1, "only the pre-existing link remains");
+            let (_, remaining) = snapshot_links(&links)?;
+            assert_eq!(remaining, snapshots);
+            Ok(())
+        })
     }
 
     #[test]

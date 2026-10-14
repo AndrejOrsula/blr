@@ -64,6 +64,143 @@ use crate::result::Result;
 use crate::runtime::SessionAccess;
 use crate::utils::pyx::foreach_get_f32;
 
+use super::mesh_attributes::{MeshAttributeExt, MeshAttributeSnapshot};
+
+fn log_evaluated_mesh_drop_cleanup_failure(_error: &pyo3::PyErr) {
+    tracing::warn!(
+        resource = "evaluated_mesh",
+        operation = "drop",
+        category = "python",
+        "evaluated mesh cleanup failed during Drop"
+    );
+}
+
+/// Requested normal arrays in an owned mesh snapshot.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum MeshSnapshotNormals {
+    /// Do not read normals.
+    #[default]
+    None,
+    /// Read one normal per vertex.
+    Vertex,
+    /// Read one normal per loop/corner.
+    Corner,
+    /// Read both vertex and corner normals.
+    Both,
+}
+
+/// Coordinate space for positions and requested normals in an owned snapshot.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum MeshCoordinateSpace {
+    /// Blender mesh-local coordinates.
+    #[default]
+    Local,
+    /// Object world coordinates.
+    World,
+}
+
+/// Options for copying a mesh into Rust-owned values.
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MeshSnapshotOptions {
+    /// Requested normal arrays.
+    pub normals: MeshSnapshotNormals,
+    /// Required named attributes to copy, in request order.
+    pub attributes: Vec<String>,
+    /// Ask Blender to preserve all data layers when producing evaluated geometry.
+    pub preserve_all_data_layers: bool,
+}
+
+impl MeshSnapshotOptions {
+    pub(crate) fn validate(&self) -> Result<()> {
+        let mut seen = std::collections::HashSet::new();
+        seen.try_reserve(self.attributes.len()).map_err(|_| {
+            BlError::ValueError(format!(
+                "unable to allocate validation set for {} requested attribute(s)",
+                self.attributes.len()
+            ))
+        })?;
+        for name in &self.attributes {
+            if name.is_empty() {
+                return Err(BlError::ValueError(
+                    "mesh snapshot attribute names must not be empty".to_owned(),
+                ));
+            }
+            if !seen.insert(name) {
+                return Err(BlError::ValueError(format!(
+                    "duplicate mesh snapshot attribute name {name:?}"
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// Select normal arrays.
+    #[must_use]
+    pub fn with_normals(mut self, normals: MeshSnapshotNormals) -> Self {
+        self.normals = normals;
+        self
+    }
+
+    /// Select required attributes while preserving their request order.
+    #[must_use]
+    pub fn with_attributes<I, S>(mut self, attributes: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.attributes = attributes.into_iter().map(Into::into).collect();
+        self
+    }
+
+    /// Enable or disable preservation of all evaluated data layers.
+    #[must_use]
+    pub fn preserve_all_data_layers(mut self, preserve: bool) -> Self {
+        self.preserve_all_data_layers = preserve;
+        self
+    }
+}
+
+/// A contiguous range of mesh loop indices owned by one polygon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MeshPolygonRange {
+    /// First loop index.
+    pub start: u32,
+    /// Number of loops.
+    pub len: u32,
+}
+
+/// An owned copy of mesh geometry and explicitly requested data.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MeshSnapshot {
+    /// Vertex positions, in the coordinate space recorded by this snapshot.
+    pub positions: Vec<[f32; 3]>,
+    /// Edge endpoint vertex indices.
+    pub edges: Vec<[u32; 2]>,
+    /// Native Blender loop-triangle vertex indices, in native order.
+    pub triangles: Vec<[u32; 3]>,
+    /// Loop indices corresponding to each triangle corner.
+    pub triangle_loops: Vec<[u32; 3]>,
+    /// Polygon index corresponding to each triangle.
+    pub triangle_polygons: Vec<u32>,
+    /// Vertex index for each loop.
+    pub loop_vertices: Vec<u32>,
+    /// Edge index for each loop.
+    pub loop_edges: Vec<u32>,
+    /// Loop span for each polygon.
+    pub polygon_loop_ranges: Vec<MeshPolygonRange>,
+    /// Optional vertex normals, in the coordinate space recorded by this snapshot.
+    pub vertex_normals: Option<Vec<[f32; 3]>>,
+    /// Optional corner normals, in the coordinate space recorded by this snapshot.
+    pub corner_normals: Option<Vec<[f32; 3]>>,
+    /// Requested attribute copies, in request order.
+    pub attributes: Vec<MeshAttributeSnapshot>,
+    /// Coordinate space for positions and normals.
+    pub space: MeshCoordinateSpace,
+    /// True when the applied world transform has a negative linear determinant.
+    pub mirrored: bool,
+}
+
 /// Stable identity for one evaluated object's single Blender-owned temporary slot.
 ///
 /// The source ID's session UID follows the R0 identity contract, while the evaluated RNA pointer
@@ -133,13 +270,18 @@ impl EvaluatedMeshReservation {
             return Err(BlError::ValueError(message.to_owned()));
         }
 
-        let token = NEXT_EVALUATED_MESH_RESERVATION
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |token| {
-                token.checked_add(1)
-            })
-            .map_err(|_| {
+        let token = loop {
+            let current = NEXT_EVALUATED_MESH_RESERVATION.load(Ordering::Acquire);
+            let next = current.checked_add(1).ok_or_else(|| {
                 BlError::ValueError("evaluated mesh reservation id overflowed".to_owned())
             })?;
+            if NEXT_EVALUATED_MESH_RESERVATION
+                .compare_exchange_weak(current, next, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+            {
+                break current;
+            }
+        };
         slots.insert(key, EvaluatedMeshSlotState::Reserved(token));
         Ok(Self {
             key,
@@ -534,12 +676,7 @@ impl Drop for EvaluatedMesh {
                     if let Some(reservation) = reservation {
                         reservation.poison();
                     }
-                    tracing::warn!(
-                        resource = "evaluated_mesh",
-                        operation = "drop",
-                        error = %error,
-                        "evaluated mesh cleanup failed during Drop"
-                    );
+                    log_evaluated_mesh_drop_cleanup_failure(&error);
                 }
                 None => {
                     if let Some(reservation) = reservation {
@@ -633,7 +770,11 @@ fn read_vec3(
     let expected = checked_flat_len(rows, 3, what)?;
     let flat = foreach_get_f32(collection, py, Some(attr), expected)?;
     ensure_exact_buffer_len(flat.len(), expected, what)?;
-    Ok(flat.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect())
+    let mut values = reserve_snapshot(rows, what)?;
+    for components in flat.chunks_exact(3) {
+        values.push([components[0], components[1], components[2]]);
+    }
+    Ok(values)
 }
 
 fn read_triangle_indices(
@@ -920,8 +1061,648 @@ fn mesh_polygon_indices(mesh: &Mesh, access: SessionAccess<'_, '_>) -> Result<Ve
     read_polygon_indices(&polygons, py, vertex_count)
 }
 
+fn reserve_snapshot<T>(count: usize, what: &str) -> Result<Vec<T>> {
+    let mut values = Vec::new();
+    values.try_reserve_exact(count).map_err(|_| {
+        BlError::ValueError(format!(
+            "unable to allocate {what} snapshot ({count} item(s))"
+        ))
+    })?;
+    Ok(values)
+}
+
+fn checked_snapshot_count(count: usize, what: &str) -> Result<u32> {
+    u32::try_from(count).map_err(|_| {
+        BlError::ValueError(format!(
+            "{what} count {count} exceeds the snapshot index range"
+        ))
+    })
+}
+
+fn checked_snapshot_index(index: i32, count: usize, what: &str, item: usize) -> Result<u32> {
+    let index = u32::try_from(index)
+        .map_err(|_| BlError::ValueError(format!("{what} {item} has invalid index {index}")))?;
+    if usize::try_from(index).map_or(true, |index| index >= count) {
+        return Err(BlError::ValueError(format!(
+            "{what} {item} has out-of-range index {index} (count {count})"
+        )));
+    }
+    Ok(index)
+}
+
+fn read_pairs(
+    collection: &Bound<'_, PyAny>,
+    py: Python<'_>,
+    attr: &str,
+    rows: usize,
+    what: &str,
+    index_count: usize,
+) -> Result<Vec<[u32; 2]>> {
+    let expected = checked_flat_len(rows, 2, what)?;
+    let flat = foreach_get_i32(collection, py, attr, expected)?;
+    ensure_exact_buffer_len(flat.len(), expected, what)?;
+    let mut output = reserve_snapshot(rows, what)?;
+    for (item, pair) in flat.chunks_exact(2).enumerate() {
+        output.push([
+            checked_snapshot_index(pair[0], index_count, what, item)?,
+            checked_snapshot_index(pair[1], index_count, what, item)?,
+        ]);
+    }
+    Ok(output)
+}
+
+fn read_triples(
+    collection: &Bound<'_, PyAny>,
+    py: Python<'_>,
+    attr: &str,
+    rows: usize,
+    what: &str,
+    index_count: usize,
+) -> Result<Vec<[u32; 3]>> {
+    let expected = checked_flat_len(rows, 3, what)?;
+    let flat = foreach_get_i32(collection, py, attr, expected)?;
+    ensure_exact_buffer_len(flat.len(), expected, what)?;
+    let mut output = reserve_snapshot(rows, what)?;
+    for (item, triple) in flat.chunks_exact(3).enumerate() {
+        output.push([
+            checked_snapshot_index(triple[0], index_count, what, item)?,
+            checked_snapshot_index(triple[1], index_count, what, item)?,
+            checked_snapshot_index(triple[2], index_count, what, item)?,
+        ]);
+    }
+    Ok(output)
+}
+
+fn read_scalar_indices(
+    collection: &Bound<'_, PyAny>,
+    py: Python<'_>,
+    attr: &str,
+    count: usize,
+    what: &str,
+    index_count: usize,
+) -> Result<Vec<u32>> {
+    let flat = foreach_get_i32(collection, py, attr, count)?;
+    ensure_exact_buffer_len(flat.len(), count, what)?;
+    let mut output = reserve_snapshot(count, what)?;
+    for (item, index) in flat.into_iter().enumerate() {
+        output.push(checked_snapshot_index(index, index_count, what, item)?);
+    }
+    Ok(output)
+}
+
+fn read_polygon_ranges(
+    polygons: &Bound<'_, PyAny>,
+    py: Python<'_>,
+    polygon_count: usize,
+    loop_count: usize,
+) -> Result<Vec<MeshPolygonRange>> {
+    let starts = foreach_get_i32(polygons, py, "loop_start", polygon_count)?;
+    let totals = foreach_get_i32(polygons, py, "loop_total", polygon_count)?;
+    ensure_exact_buffer_len(starts.len(), polygon_count, "polygon loop start")?;
+    ensure_exact_buffer_len(totals.len(), polygon_count, "polygon loop total")?;
+    let mut ranges = reserve_snapshot(polygon_count, "polygon loop range")?;
+    let mut next_loop = 0_usize;
+    for (polygon, (&start, &total)) in starts.iter().zip(&totals).enumerate() {
+        let start = usize::try_from(start).map_err(|_| {
+            BlError::ValueError(format!("polygon {polygon} has invalid loop start {start}"))
+        })?;
+        let len = usize::try_from(total).map_err(|_| {
+            BlError::ValueError(format!("polygon {polygon} has invalid loop total {total}"))
+        })?;
+        let end = start.checked_add(len).ok_or_else(|| {
+            BlError::ValueError(format!("polygon {polygon} loop range overflows usize"))
+        })?;
+        if start != next_loop || end > loop_count {
+            return Err(BlError::ValueError(format!(
+                "polygon {polygon} loop range {start}..{end} is not the next valid span (expected start {next_loop}, loop count {loop_count})"
+            )));
+        }
+        ranges.push(MeshPolygonRange {
+            start: checked_snapshot_count(start, "polygon loop start")?,
+            len: checked_snapshot_count(len, "polygon loop length")?,
+        });
+        next_loop = end;
+    }
+    if next_loop != loop_count {
+        return Err(BlError::ValueError(format!(
+            "polygon loop ranges cover {next_loop} loop(s); mesh has {loop_count}"
+        )));
+    }
+    Ok(ranges)
+}
+
+fn read_mesh_snapshot(
+    mesh: &Mesh,
+    access: SessionAccess<'_, '_>,
+    options: &MeshSnapshotOptions,
+) -> Result<MeshSnapshot> {
+    options.validate()?;
+    let py = access.raw_python();
+    let bound = mesh.bind(py);
+
+    if bound
+        .getattr(intern!(py, "is_editmode"))?
+        .extract::<bool>()?
+    {
+        return Err(BlError::ValueError(
+            "cannot snapshot an original mesh while it is in Edit Mode".to_owned(),
+        ));
+    }
+
+    // Resolve all requested data before allocating the potentially large geometry arrays.
+    let mut attributes = reserve_snapshot(options.attributes.len(), "attribute")?;
+    for name in &options.attributes {
+        let value = mesh
+            .read_attribute(access, name)?
+            .ok_or_else(|| BlError::ValueError(format!("mesh attribute {name:?} was not found")))?;
+        attributes.push(value);
+    }
+
+    let vertices = bound.getattr(intern!(py, "vertices"))?;
+    let edges_collection = bound.getattr(intern!(py, "edges"))?;
+    let loops = bound.getattr(intern!(py, "loops"))?;
+    let polygons = bound.getattr(intern!(py, "polygons"))?;
+    let vertex_count = vertices.len()?;
+    let edge_count = edges_collection.len()?;
+    let loop_count = loops.len()?;
+    let polygon_count = polygons.len()?;
+    checked_snapshot_count(vertex_count, "vertex")?;
+    checked_snapshot_count(edge_count, "edge")?;
+    checked_snapshot_count(loop_count, "loop")?;
+    checked_snapshot_count(polygon_count, "polygon")?;
+
+    let positions = read_vec3(&vertices, py, "co", vertex_count, "mesh position")?;
+    let edges = read_pairs(
+        &edges_collection,
+        py,
+        "vertices",
+        edge_count,
+        "mesh edge",
+        vertex_count,
+    )?;
+    let loop_vertices = read_scalar_indices(
+        &loops,
+        py,
+        "vertex_index",
+        loop_count,
+        "mesh loop vertex index",
+        vertex_count,
+    )?;
+    let loop_edges = read_scalar_indices(
+        &loops,
+        py,
+        "edge_index",
+        loop_count,
+        "mesh loop edge index",
+        edge_count,
+    )?;
+    let polygon_loop_ranges = read_polygon_ranges(&polygons, py, polygon_count, loop_count)?;
+
+    for (loop_index, (&vertex, &edge)) in loop_vertices.iter().zip(&loop_edges).enumerate() {
+        let [a, b] = edges[edge as usize];
+        if vertex != a && vertex != b {
+            return Err(BlError::ValueError(format!(
+                "mesh loop {loop_index} vertex {vertex} is not an endpoint of edge {edge} ({a}, {b})"
+            )));
+        }
+    }
+
+    bound.call_method0(intern!(py, "calc_loop_triangles"))?;
+    let loop_triangles = bound.getattr(intern!(py, "loop_triangles"))?;
+    let triangle_count = loop_triangles.len()?;
+    checked_snapshot_count(triangle_count, "triangle")?;
+    let triangles = read_triples(
+        &loop_triangles,
+        py,
+        "vertices",
+        triangle_count,
+        "mesh triangle vertex index",
+        vertex_count,
+    )?;
+    let triangle_loops = read_triples(
+        &loop_triangles,
+        py,
+        "loops",
+        triangle_count,
+        "mesh triangle loop index",
+        loop_count,
+    )?;
+    let triangle_polygons = read_scalar_indices(
+        &loop_triangles,
+        py,
+        "polygon_index",
+        triangle_count,
+        "mesh triangle polygon index",
+        polygon_count,
+    )?;
+
+    for triangle in 0..triangle_count {
+        let polygon = triangle_polygons[triangle] as usize;
+        let range = polygon_loop_ranges[polygon];
+        let start = range.start as usize;
+        let end = start + range.len as usize;
+        for corner in 0..3 {
+            let loop_index = triangle_loops[triangle][corner];
+            if (loop_index as usize) < start || (loop_index as usize) >= end {
+                return Err(BlError::ValueError(format!(
+                    "mesh triangle {triangle} loop {loop_index} does not belong to polygon {polygon}"
+                )));
+            }
+            let loop_vertex = loop_vertices[loop_index as usize];
+            if loop_vertex != triangles[triangle][corner] {
+                return Err(BlError::ValueError(format!(
+                    "mesh triangle {triangle} corner {corner} vertex {} disagrees with loop {loop_index} vertex {loop_vertex}",
+                    triangles[triangle][corner]
+                )));
+            }
+        }
+    }
+
+    let (vertex_normals, corner_normals) = match options.normals {
+        MeshSnapshotNormals::None => (None, None),
+        MeshSnapshotNormals::Vertex => {
+            let collection = bound.getattr(intern!(py, "vertex_normals"))?;
+            (
+                Some(read_vec3(
+                    &collection,
+                    py,
+                    "vector",
+                    vertex_count,
+                    "vertex normal",
+                )?),
+                None,
+            )
+        }
+        MeshSnapshotNormals::Corner => {
+            let collection = bound.getattr(intern!(py, "corner_normals"))?;
+            (
+                None,
+                Some(read_vec3(
+                    &collection,
+                    py,
+                    "vector",
+                    loop_count,
+                    "corner normal",
+                )?),
+            )
+        }
+        MeshSnapshotNormals::Both => {
+            let vertex_collection = bound.getattr(intern!(py, "vertex_normals"))?;
+            let corner_collection = bound.getattr(intern!(py, "corner_normals"))?;
+            (
+                Some(read_vec3(
+                    &vertex_collection,
+                    py,
+                    "vector",
+                    vertex_count,
+                    "vertex normal",
+                )?),
+                Some(read_vec3(
+                    &corner_collection,
+                    py,
+                    "vector",
+                    loop_count,
+                    "corner normal",
+                )?),
+            )
+        }
+    };
+
+    let snapshot = MeshSnapshot {
+        positions,
+        edges,
+        triangles,
+        triangle_loops,
+        triangle_polygons,
+        loop_vertices,
+        loop_edges,
+        polygon_loop_ranges,
+        vertex_normals,
+        corner_normals,
+        attributes,
+        space: MeshCoordinateSpace::Local,
+        mirrored: false,
+    };
+    validate_snapshot_topology(&snapshot)?;
+    Ok(snapshot)
+}
+
+fn validate_snapshot_topology(snapshot: &MeshSnapshot) -> Result<()> {
+    let vertex_count = snapshot.positions.len();
+    let loop_count = snapshot.loop_vertices.len();
+    for (name, values, expected) in [
+        ("loop edge", snapshot.loop_edges.len(), loop_count),
+        (
+            "triangle loop",
+            snapshot.triangle_loops.len(),
+            snapshot.triangles.len(),
+        ),
+        (
+            "triangle polygon",
+            snapshot.triangle_polygons.len(),
+            snapshot.triangles.len(),
+        ),
+    ] {
+        if values != expected {
+            return Err(BlError::ValueError(format!(
+                "snapshot {name} count is {values}; expected {expected}"
+            )));
+        }
+    }
+    if snapshot
+        .vertex_normals
+        .as_ref()
+        .is_some_and(|values| values.len() != vertex_count)
+    {
+        return Err(BlError::ValueError(
+            "snapshot vertex normal count does not match positions".to_owned(),
+        ));
+    }
+    if snapshot
+        .corner_normals
+        .as_ref()
+        .is_some_and(|values| values.len() != loop_count)
+    {
+        return Err(BlError::ValueError(
+            "snapshot corner normal count does not match loops".to_owned(),
+        ));
+    }
+
+    for (edge_index, [a, b]) in snapshot.edges.iter().copied().enumerate() {
+        if a as usize >= vertex_count || b as usize >= vertex_count {
+            return Err(BlError::ValueError(format!(
+                "snapshot edge {edge_index} has vertex outside 0..{vertex_count}"
+            )));
+        }
+    }
+    let mut next_loop = 0_usize;
+    for (polygon, range) in snapshot.polygon_loop_ranges.iter().enumerate() {
+        let start = range.start as usize;
+        let end = start.checked_add(range.len as usize).ok_or_else(|| {
+            BlError::ValueError(format!(
+                "snapshot polygon {polygon} loop range overflows usize"
+            ))
+        })?;
+        if start != next_loop || end > loop_count {
+            return Err(BlError::ValueError(format!(
+                "snapshot polygon {polygon} loop range {start}..{end} is not the next valid span"
+            )));
+        }
+        next_loop = end;
+    }
+    if next_loop != loop_count {
+        return Err(BlError::ValueError(format!(
+            "snapshot polygon ranges cover {next_loop} loop(s); snapshot has {loop_count}"
+        )));
+    }
+    for (loop_index, (&vertex, &edge)) in snapshot
+        .loop_vertices
+        .iter()
+        .zip(&snapshot.loop_edges)
+        .enumerate()
+    {
+        let [a, b] = snapshot.edges.get(edge as usize).copied().ok_or_else(|| {
+            BlError::ValueError(format!(
+                "snapshot loop {loop_index} has invalid edge {edge}"
+            ))
+        })?;
+        if vertex as usize >= vertex_count || (vertex != a && vertex != b) {
+            return Err(BlError::ValueError(format!(
+                "snapshot loop {loop_index} vertex {vertex} is not a valid endpoint of edge {edge}"
+            )));
+        }
+    }
+    for triangle in 0..snapshot.triangles.len() {
+        let polygon = snapshot.triangle_polygons[triangle] as usize;
+        let range = snapshot.polygon_loop_ranges.get(polygon).ok_or_else(|| {
+            BlError::ValueError(format!(
+                "snapshot triangle {triangle} has invalid polygon {polygon}"
+            ))
+        })?;
+        let start = range.start as usize;
+        let end = start.checked_add(range.len as usize).ok_or_else(|| {
+            BlError::ValueError(format!(
+                "snapshot polygon {polygon} loop range overflows usize"
+            ))
+        })?;
+        for corner in 0..3 {
+            let vertex = snapshot.triangles[triangle][corner];
+            let loop_index = snapshot.triangle_loops[triangle][corner];
+            if vertex as usize >= vertex_count {
+                return Err(BlError::ValueError(format!(
+                    "snapshot triangle {triangle} has invalid vertex {vertex}"
+                )));
+            }
+            if (loop_index as usize) < start || (loop_index as usize) >= end {
+                return Err(BlError::ValueError(format!(
+                    "snapshot triangle {triangle} loop {loop_index} does not belong to polygon {polygon}"
+                )));
+            }
+            if snapshot.loop_vertices[loop_index as usize] != vertex {
+                return Err(BlError::ValueError(format!(
+                    "snapshot triangle {triangle} corner {corner} vertex {vertex} disagrees with loop {loop_index}"
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn finite_f32(value: f64, what: &str, index: usize) -> Result<f32> {
+    if !value.is_finite() || value.abs() > f64::from(f32::MAX) {
+        return Err(BlError::ValueError(format!(
+            "world-transformed {what} component {index} is not representable as finite f32"
+        )));
+    }
+    let converted = value as f32;
+    if !converted.is_finite() {
+        return Err(BlError::ValueError(format!(
+            "world-transformed {what} component {index} is not representable as finite f32"
+        )));
+    }
+    Ok(converted)
+}
+
+fn determinant3(a: [[f64; 3]; 3]) -> f64 {
+    a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[2][1])
+        - a[0][1] * (a[1][0] * a[2][2] - a[1][2] * a[2][0])
+        + a[0][2] * (a[1][0] * a[2][1] - a[1][1] * a[2][0])
+}
+
+fn transform_points(points: &[[f32; 3]], rows: [[f64; 4]; 4], what: &str) -> Result<Vec<[f32; 3]>> {
+    let mut transformed = reserve_snapshot(points.len(), what)?;
+    for (point_index, point) in points.iter().enumerate() {
+        let mut output = [0.0_f32; 3];
+        for row in 0..3 {
+            let value = rows[row][0] * f64::from(point[0])
+                + rows[row][1] * f64::from(point[1])
+                + rows[row][2] * f64::from(point[2])
+                + rows[row][3];
+            output[row] = finite_f32(value, what, point_index * 3 + row)?;
+        }
+        transformed.push(output);
+    }
+    Ok(transformed)
+}
+
+fn transform_normals(
+    normals: &[[f32; 3]],
+    inverse_transpose: [[f64; 3]; 3],
+    what: &str,
+) -> Result<Vec<[f32; 3]>> {
+    let mut transformed = reserve_snapshot(normals.len(), what)?;
+    for (normal_index, normal) in normals.iter().enumerate() {
+        let mut source = normal.map(f64::from);
+        let source_length = source[0].hypot(source[1]).hypot(source[2]);
+        if source_length == 0.0 {
+            transformed.push([0.0; 3]);
+            continue;
+        }
+        for component in &mut source {
+            *component /= source_length;
+        }
+
+        let mut value = [0.0_f64; 3];
+        let mut row_scales = [0.0_f64; 3];
+        for row in 0..3 {
+            row_scales[row] = inverse_transpose[row]
+                .iter()
+                .fold(0.0_f64, |scale, coefficient| scale.max(coefficient.abs()));
+            if row_scales[row] != 0.0 {
+                value[row] = inverse_transpose[row][0] / row_scales[row] * source[0]
+                    + inverse_transpose[row][1] / row_scales[row] * source[1]
+                    + inverse_transpose[row][2] / row_scales[row] * source[2];
+            }
+        }
+        let scale = row_scales.into_iter().fold(0.0_f64, f64::max);
+        for row in 0..3 {
+            value[row] *= row_scales[row] / scale;
+        }
+        let length = value[0].hypot(value[1]).hypot(value[2]);
+        if length == 0.0 || !length.is_finite() {
+            return Err(BlError::ValueError(format!(
+                "world transform could not represent nonzero {what} {normal_index}"
+            )));
+        }
+        for component in &mut value {
+            *component /= length;
+        }
+        transformed.push([
+            finite_f32(value[0], what, normal_index * 3)?,
+            finite_f32(value[1], what, normal_index * 3 + 1)?,
+            finite_f32(value[2], what, normal_index * 3 + 2)?,
+        ]);
+    }
+    Ok(transformed)
+}
+
+fn world_transform_parts(rows: [[f64; 4]; 4]) -> Result<(f64, [[f64; 3]; 3])> {
+    if rows.iter().flatten().any(|value| !value.is_finite()) {
+        return Err(BlError::ValueError(
+            "world matrix must contain only finite values".to_owned(),
+        ));
+    }
+    if rows[3] != [0.0, 0.0, 0.0, 1.0] {
+        return Err(BlError::ValueError(
+            "world matrix must be affine with final row [0, 0, 0, 1]".to_owned(),
+        ));
+    }
+    let linear = [
+        [rows[0][0], rows[0][1], rows[0][2]],
+        [rows[1][0], rows[1][1], rows[1][2]],
+        [rows[2][0], rows[2][1], rows[2][2]],
+    ];
+    let determinant = determinant3(linear);
+    if !determinant.is_finite() {
+        return Err(BlError::ValueError(
+            "world matrix linear determinant is not finite".to_owned(),
+        ));
+    }
+    if determinant == 0.0 {
+        return Err(BlError::ValueError("world matrix is singular".to_owned()));
+    }
+
+    // The cofactor matrix divided by det(A) is inverse-transpose(A).
+    let cofactors = [
+        [
+            linear[1][1] * linear[2][2] - linear[1][2] * linear[2][1],
+            linear[1][2] * linear[2][0] - linear[1][0] * linear[2][2],
+            linear[1][0] * linear[2][1] - linear[1][1] * linear[2][0],
+        ],
+        [
+            linear[0][2] * linear[2][1] - linear[0][1] * linear[2][2],
+            linear[0][0] * linear[2][2] - linear[0][2] * linear[2][0],
+            linear[0][1] * linear[2][0] - linear[0][0] * linear[2][1],
+        ],
+        [
+            linear[0][1] * linear[1][2] - linear[0][2] * linear[1][1],
+            linear[0][2] * linear[1][0] - linear[0][0] * linear[1][2],
+            linear[0][0] * linear[1][1] - linear[0][1] * linear[1][0],
+        ],
+    ];
+    let mut inverse_transpose = cofactors;
+    for row in &mut inverse_transpose {
+        for value in row {
+            *value /= determinant;
+            if !value.is_finite() {
+                return Err(BlError::ValueError(
+                    "world matrix inverse-transpose is not finite".to_owned(),
+                ));
+            }
+        }
+    }
+    Ok((determinant, inverse_transpose))
+}
+
+pub(crate) fn validate_world_transform(rows: [[f64; 4]; 4]) -> Result<()> {
+    world_transform_parts(rows).map(|_| ())
+}
+
+impl MeshSnapshot {
+    /// Apply a finite affine world matrix to positions and requested normals.
+    ///
+    /// All transformed arrays are validated before any field changes. Triangle and loop slots
+    /// remain in Blender's original order, including under reflection.
+    pub(crate) fn transform_world(&mut self, rows: [[f64; 4]; 4]) -> Result<()> {
+        if self.space != MeshCoordinateSpace::Local {
+            return Err(BlError::ValueError(
+                "mesh snapshot is already in world coordinates".to_owned(),
+            ));
+        }
+        let (determinant, inverse_transpose) = world_transform_parts(rows)?;
+
+        let positions = transform_points(&self.positions, rows, "position")?;
+        let vertex_normals = self
+            .vertex_normals
+            .as_deref()
+            .map(|values| transform_normals(values, inverse_transpose, "vertex normal"))
+            .transpose()?;
+        let corner_normals = self
+            .corner_normals
+            .as_deref()
+            .map(|values| transform_normals(values, inverse_transpose, "corner normal"))
+            .transpose()?;
+
+        self.positions = positions;
+        self.vertex_normals = vertex_normals;
+        self.corner_normals = corner_normals;
+        self.space = MeshCoordinateSpace::World;
+        self.mirrored = determinant < 0.0;
+        Ok(())
+    }
+}
+
 /// Session-gated geometry reads for generated [`Mesh`] values and [`EvaluatedMesh`] temporaries.
 pub trait MeshGeometryExt: Sized {
+    /// Copy mesh topology, optional normals, and requested attributes into Rust-owned values.
+    ///
+    /// The result is in local coordinates. Use the object's snapshot method to select world
+    /// coordinates because a mesh alone has no object transform.
+    fn snapshot(
+        &self,
+        access: SessionAccess<'_, '_>,
+        options: &MeshSnapshotOptions,
+    ) -> Result<MeshSnapshot>;
     /// Vertex positions in mesh-local space (`mesh.vertices.foreach_get("co")`).
     fn positions(&self, access: SessionAccess<'_, '_>) -> Result<Vec<[f32; 3]>>;
     /// Per-vertex normals in mesh-local space (`mesh.vertices.foreach_get("normal")`).
@@ -937,6 +1718,14 @@ pub trait MeshGeometryExt: Sized {
 }
 
 impl MeshGeometryExt for Mesh {
+    fn snapshot(
+        &self,
+        access: SessionAccess<'_, '_>,
+        options: &MeshSnapshotOptions,
+    ) -> Result<MeshSnapshot> {
+        read_mesh_snapshot(self, access, options)
+    }
+
     fn positions(&self, access: SessionAccess<'_, '_>) -> Result<Vec<[f32; 3]>> {
         mesh_positions(self, access)
     }
@@ -955,6 +1744,14 @@ impl MeshGeometryExt for Mesh {
 }
 
 impl MeshGeometryExt for EvaluatedMesh {
+    fn snapshot(
+        &self,
+        access: SessionAccess<'_, '_>,
+        options: &MeshSnapshotOptions,
+    ) -> Result<MeshSnapshot> {
+        read_mesh_snapshot(self.open_mesh(access)?, access, options)
+    }
+
     fn positions(&self, access: SessionAccess<'_, '_>) -> Result<Vec<[f32; 3]>> {
         mesh_positions(self.open_mesh(access)?, access)
     }
@@ -976,6 +1773,25 @@ impl MeshGeometryExt for EvaluatedMesh {
 mod tests {
     use super::*;
     use std::ffi::CString;
+
+    #[test]
+    fn evaluated_mesh_cleanup_trace_omits_python_error_path() {
+        let _python = crate::utils::test_tracing::python_test_lock();
+        Python::initialize();
+        Python::attach(|_| {
+            let secret_path = "/private/users/alice/evaluated.blend";
+            let error = pyo3::exceptions::PyRuntimeError::new_err(format!(
+                "cleanup failed at {secret_path}"
+            ));
+            let (_, capture) = crate::utils::test_tracing::with_capture(|| {
+                log_evaluated_mesh_drop_cleanup_failure(&error);
+            });
+            let event = capture.events_named("evaluated mesh cleanup failed during Drop")[0];
+            assert_eq!(event.field("category"), Some("python"));
+            assert!(!format!("{event:?}").contains(secret_path));
+            assert!(error.to_string().contains(secret_path));
+        });
+    }
 
     fn fake_collection<'py>(py: Python<'py>, values: &[f32]) -> Bound<'py, PyAny> {
         let globals = pyo3::types::PyDict::new(py);
@@ -1153,6 +1969,199 @@ mod tests {
         )
         .expect("poisoned reservation lock must recover");
         reservation.release();
+    }
+}
+
+#[cfg(test)]
+mod snapshot_tests {
+    use super::*;
+
+    fn triangle_snapshot() -> MeshSnapshot {
+        MeshSnapshot {
+            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            edges: vec![[0, 1], [1, 2], [2, 0]],
+            triangles: vec![[0, 1, 2]],
+            triangle_loops: vec![[0, 1, 2]],
+            triangle_polygons: vec![0],
+            loop_vertices: vec![0, 1, 2],
+            loop_edges: vec![0, 1, 2],
+            polygon_loop_ranges: vec![MeshPolygonRange { start: 0, len: 3 }],
+            vertex_normals: Some(vec![[0.0, 0.0, 1.0]; 3]),
+            corner_normals: Some(vec![[0.0, 0.0, 1.0]; 3]),
+            attributes: Vec::new(),
+            space: MeshCoordinateSpace::Local,
+            mirrored: false,
+        }
+    }
+
+    fn identity() -> [[f64; 4]; 4] {
+        [
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ]
+    }
+
+    #[test]
+    fn topology_validation_rejects_bad_loop_ownership_and_spans() {
+        let mut snapshot = triangle_snapshot();
+        snapshot.triangle_loops[0][1] = 2;
+        assert!(matches!(
+            validate_snapshot_topology(&snapshot),
+            Err(BlError::ValueError(message)) if message.contains("disagrees")
+        ));
+
+        let mut snapshot = triangle_snapshot();
+        snapshot.polygon_loop_ranges[0].start = 1;
+        assert!(matches!(
+            validate_snapshot_topology(&snapshot),
+            Err(BlError::ValueError(message)) if message.contains("loop range")
+        ));
+    }
+
+    #[test]
+    fn options_validation_rejects_duplicate_and_empty_names_before_python_access() {
+        let duplicate = MeshSnapshotOptions {
+            attributes: vec!["value".to_owned(), "value".to_owned()],
+            ..MeshSnapshotOptions::default()
+        };
+        assert!(matches!(
+            duplicate.validate(),
+            Err(BlError::ValueError(message)) if message.contains("duplicate")
+        ));
+        let empty = MeshSnapshotOptions {
+            attributes: vec![String::new()],
+            ..MeshSnapshotOptions::default()
+        };
+        assert!(matches!(
+            empty.validate(),
+            Err(BlError::ValueError(message)) if message.contains("empty")
+        ));
+    }
+
+    #[test]
+    fn world_transform_applies_translation_scale_and_inverse_transpose_normals() {
+        let mut snapshot = triangle_snapshot();
+        snapshot.vertex_normals = Some(vec![[1.0, 1.0, 0.0]; 3]);
+        let matrix = [
+            [2.0, 0.0, 0.0, 10.0],
+            [0.0, 3.0, 0.0, -4.0],
+            [0.0, 0.0, 4.0, 7.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ];
+        snapshot
+            .transform_world(matrix)
+            .expect("finite nonsingular affine transform");
+        assert_eq!(snapshot.positions[0], [10.0, -4.0, 7.0]);
+        assert_eq!(snapshot.positions[1], [12.0, -4.0, 7.0]);
+        let normal = snapshot.vertex_normals.as_ref().unwrap()[0];
+        let norm = 13.0_f32.sqrt();
+        assert!((normal[0] - 3.0 / norm).abs() < 1.0e-6);
+        assert!((normal[1] - 2.0 / norm).abs() < 1.0e-6);
+        assert_eq!(normal[2], 0.0);
+        assert_eq!(snapshot.space, MeshCoordinateSpace::World);
+        assert!(!snapshot.mirrored);
+        assert_eq!(snapshot.triangles, [[0, 1, 2]]);
+        assert_eq!(snapshot.triangle_loops, [[0, 1, 2]]);
+    }
+
+    #[test]
+    fn reflection_preserves_slots_and_marks_mirrored_without_flipping_normals_again() {
+        let mut snapshot = triangle_snapshot();
+        snapshot.vertex_normals = Some(vec![[1.0, 0.0, 0.0]; 3]);
+        let mut matrix = identity();
+        matrix[0][0] = -2.0;
+        snapshot
+            .transform_world(matrix)
+            .expect("reflection is invertible");
+        assert!(snapshot.mirrored);
+        assert_eq!(snapshot.positions[1], [-2.0, 0.0, 0.0]);
+        assert_eq!(
+            snapshot.vertex_normals.as_ref().unwrap()[0],
+            [-1.0, 0.0, 0.0]
+        );
+        assert_eq!(snapshot.triangles, [[0, 1, 2]]);
+        assert_eq!(snapshot.triangle_loops, [[0, 1, 2]]);
+    }
+
+    #[test]
+    fn transform_rejects_singular_nonfinite_and_nonaffine_matrices_atomically() {
+        for matrix in [
+            [
+                [0.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ],
+            [
+                [f64::NAN, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ],
+            [
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [0.0, 0.0, 0.25, 1.0],
+            ],
+        ] {
+            let mut snapshot = triangle_snapshot();
+            let before = snapshot.clone();
+            assert!(snapshot.transform_world(matrix).is_err());
+            assert_eq!(snapshot, before);
+        }
+
+        let mut without_normals = triangle_snapshot();
+        without_normals.vertex_normals = None;
+        without_normals.corner_normals = None;
+        let before = without_normals.clone();
+        assert!(
+            without_normals
+                .transform_world([
+                    [0.0, 0.0, 0.0, 0.0],
+                    [0.0, 1.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0, 0.0],
+                    [0.0, 0.0, 0.0, 1.0],
+                ])
+                .is_err()
+        );
+        assert_eq!(without_normals, before);
+    }
+
+    #[test]
+    fn transform_rejects_unrepresentable_positions_and_extreme_valid_scale_is_finite() {
+        let mut overflowing = triangle_snapshot();
+        let before = overflowing.clone();
+        let mut matrix = identity();
+        matrix[0][3] = f64::MAX;
+        assert!(overflowing.transform_world(matrix).is_err());
+        assert_eq!(overflowing, before);
+
+        let mut extreme = triangle_snapshot();
+        let mut matrix = identity();
+        matrix[0][0] = 1.0e30;
+        matrix[1][1] = 1.0e-30;
+        extreme
+            .transform_world(matrix)
+            .expect("well-conditioned diagonal determinant is one");
+        assert!(
+            extreme
+                .positions
+                .iter()
+                .flatten()
+                .all(|value| value.is_finite())
+        );
+        assert!(
+            extreme
+                .vertex_normals
+                .as_ref()
+                .unwrap()
+                .iter()
+                .flatten()
+                .all(|value| value.is_finite())
+        );
     }
 }
 

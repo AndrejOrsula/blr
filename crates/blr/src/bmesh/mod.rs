@@ -31,6 +31,36 @@ use std::{
     thread::ThreadId,
 };
 
+fn log_bmesh_operator_failure(error: &BlError) {
+    tracing::warn!(
+        status = "error",
+        category = error.tracing_category(),
+        "bmesh operator failed"
+    );
+}
+
+fn log_bmesh_cleanup_failure(_error: &pyo3::PyErr, bmesh_id: u64, generation: u64) {
+    tracing::warn!(
+        resource = "bmesh",
+        operation = "free",
+        bmesh_id,
+        generation,
+        category = "python",
+        "bmesh cleanup failed; error ignored"
+    );
+}
+
+fn log_bmesh_cleanup_panic(payload: &(dyn Any + Send), bmesh_id: u64, generation: u64) {
+    tracing::warn!(
+        resource = "bmesh",
+        operation = "free",
+        bmesh_id,
+        generation,
+        panic_category = panic_payload_category(payload),
+        "bmesh cleanup panicked; error ignored"
+    );
+}
+
 /// Process-wide source of unique [`BMesh`] identities, so a [`BmGeom`] or [`BmVert`] captured from
 /// one bmesh is rejected by operators run on another. Starts at 1 so the `owner_id: 0` default of an
 /// unstamped [`BmGeom`] can never collide with a real bmesh identity.
@@ -132,8 +162,8 @@ pub struct BMesh {
     owner_thread: ThreadId,
     /// The live object returned by `bmesh.new()`, or `None` after [`BMesh::close`].
     obj: Option<Py<PyAny>>,
-    /// The `BMVert` Python handles created so far; a [`BmVert`] is an index into this vector.
-    /// Cleared when the bmesh is explicitly closed.
+    /// The `BMVert` Python handles in the current topology generation; a [`BmVert`] is an index
+    /// into this vector. Cleared on topology invalidation and explicit close.
     verts: Vec<Py<PyAny>>,
     /// Unique identity of this bmesh (see [`NEXT_BMESH_ID`]); stamped onto every [`BmGeom`] it
     /// produces so a snapshot cannot be used against a different bmesh.
@@ -142,6 +172,9 @@ pub struct BMesh {
     /// generation is rejected, closing the use-after-free from reusing a snapshot across a
     /// destructive op.
     generation: u64,
+    /// Set if the topology generation cannot be advanced without wrapping. In that state all
+    /// existing vertex tokens and geometry snapshots are rejected.
+    generation_exhausted: bool,
     /// Makes the Blender-owned handle thread-affine despite `Py<T>` being `Send`/`Sync`.
     _not_send_sync: PhantomData<Rc<()>>,
 }
@@ -162,6 +195,7 @@ impl BMesh {
             verts: Vec::new(),
             id: NEXT_BMESH_ID.fetch_add(1, Ordering::Relaxed),
             generation: 0,
+            generation_exhausted: false,
             _not_send_sync: PhantomData,
         }
     }
@@ -169,6 +203,7 @@ impl BMesh {
     /// Adds a vertex at `co` and returns its handle (`bm.verts.new(co)`).
     pub fn add_vert(&mut self, access: SessionAccess<'_, '_>, co: [f64; 3]) -> Result<BmVert> {
         let py = self.checked_python(access)?;
+        self.ensure_generation_available("BmVert")?;
         let vert = self
             .live_object(py)?
             .getattr(intern!(py, "verts"))?
@@ -194,6 +229,7 @@ impl BMesh {
                 "BmVert belongs to a different BMesh".to_string(),
             ));
         }
+        self.ensure_generation_available("BmVert")?;
         if v.generation != self.generation {
             return Err(BlError::ValueError(
                 "BmVert is stale: a bmesh operator ran after this vertex was created (which may \
@@ -548,7 +584,7 @@ impl BMesh {
                     "bmesh operator returned geometry"
                 );
             }
-            Err(error) => tracing::warn!(error = %error, "bmesh operator failed"),
+            Err(error) => log_bmesh_operator_failure(error),
         }
         result
     }
@@ -594,7 +630,7 @@ impl BMesh {
 
         match &result {
             Ok(()) => tracing::debug!("bmesh operator completed"),
-            Err(error) => tracing::warn!(error = %error, "bmesh operator failed"),
+            Err(error) => log_bmesh_operator_failure(error),
         }
         result
     }
@@ -608,6 +644,7 @@ impl BMesh {
                 "BmGeom belongs to a different BMesh".to_string(),
             ));
         }
+        self.ensure_generation_available("BmGeom")?;
         if geom.generation != self.generation {
             return Err(BlError::ValueError(
                 "BmGeom is stale: a bmesh operator ran after it was captured; \
@@ -618,10 +655,25 @@ impl BMesh {
         Ok(())
     }
 
-    /// Records that a mutating operator ran, invalidating every previously captured [`BmGeom`] and
-    /// [`BmVert`].
+    /// Records that a mutating operator was dispatched, invalidating every previously captured
+    /// [`BmGeom`] and [`BmVert`]. Drop cached wrappers now; operator arguments keep their own
+    /// references alive until the Python call and result handling finish.
     fn invalidate_geom(&mut self) {
-        self.generation += 1;
+        self.verts.clear();
+        if let Some(generation) = self.generation.checked_add(1) {
+            self.generation = generation;
+        } else {
+            self.generation_exhausted = true;
+        }
+    }
+
+    fn ensure_generation_available(&self, element: &str) -> Result<()> {
+        if self.generation_exhausted {
+            return Err(BlError::ValueError(format!(
+                "{element} is stale: the BMesh topology generation is exhausted"
+            )));
+        }
+        Ok(())
     }
 
     /// Stamps a freshly built [`BmGeom`] with this bmesh's identity and current generation.
@@ -687,6 +739,9 @@ impl Drop for BMesh {
 
             let result = catch_unwind(AssertUnwindSafe(|| {
                 Python::try_attach(|py| -> PyResult<()> {
+                    // Match `close`: release cached BMVert references while Python is attached
+                    // and before freeing the BMesh that owns their native elements.
+                    self.verts.clear();
                     obj.bind(py).call_method0(intern!(py, "free"))?;
                     Ok(())
                 })
@@ -694,14 +749,7 @@ impl Drop for BMesh {
 
             match result {
                 Ok(Some(Ok(()))) => {}
-                Ok(Some(Err(error))) => tracing::warn!(
-                    resource = "bmesh",
-                    operation = "free",
-                    bmesh_id = self.id,
-                    generation = self.generation,
-                    error = %error,
-                    "bmesh cleanup failed; error ignored",
-                ),
+                Ok(Some(Err(error))) => log_bmesh_cleanup_failure(&error, self.id, self.generation),
                 Ok(None) => tracing::warn!(
                     resource = "bmesh",
                     operation = "free",
@@ -709,14 +757,7 @@ impl Drop for BMesh {
                     generation = self.generation,
                     "bmesh cleanup skipped because Python was unavailable",
                 ),
-                Err(payload) => tracing::warn!(
-                    resource = "bmesh",
-                    operation = "free",
-                    bmesh_id = self.id,
-                    generation = self.generation,
-                    panic = %panic_payload_message(payload.as_ref()),
-                    "bmesh cleanup panicked; error ignored",
-                ),
+                Err(payload) => log_bmesh_cleanup_panic(payload.as_ref(), self.id, self.generation),
             }
         }));
     }
@@ -737,16 +778,59 @@ fn panic_payload_message(payload: &(dyn Any + Send)) -> String {
     "unknown panic payload".to_string()
 }
 
+fn panic_payload_category(payload: &(dyn Any + Send)) -> &'static str {
+    if payload.is::<String>() || payload.is::<&str>() {
+        "text"
+    } else {
+        "unknown"
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{BMesh, Mesh};
+    use super::{
+        BMesh, Mesh, log_bmesh_cleanup_failure, log_bmesh_cleanup_panic, log_bmesh_operator_failure,
+    };
     use crate::{error::BlError, result::Result, runtime::BlenderSession};
     use pyo3::{
         Bound, Python,
         exceptions::PyReferenceError,
-        types::{PyAnyMethods, PyDict, PyDictMethods},
+        types::{PyAnyMethods, PyDict, PyDictMethods, PyList},
     };
     use std::{ffi::CString, process::Command};
+
+    #[test]
+    fn bmesh_failure_traces_keep_categories_and_omit_private_paths() {
+        let _python = crate::utils::test_tracing::python_test_lock();
+        Python::initialize();
+        Python::attach(|_| {
+            let secret_path = "/private/users/alice/mesh.blend";
+            let operator_error = BlError::ValueError(format!("operator failed at {secret_path}"));
+            let cleanup_error = pyo3::exceptions::PyRuntimeError::new_err(format!(
+                "cleanup failed at {secret_path}"
+            ));
+            let panic_payload = Box::new(format!("cleanup panic at {secret_path}"));
+
+            let (_, capture) = crate::utils::test_tracing::with_capture(|| {
+                log_bmesh_operator_failure(&operator_error);
+                log_bmesh_cleanup_failure(&cleanup_error, 9, 4);
+                log_bmesh_cleanup_panic(panic_payload.as_ref(), 9, 4);
+            });
+            assert_eq!(capture.warn_events().len(), 3);
+            let operator = capture.events_named("bmesh operator failed")[0];
+            assert_eq!(operator.field("status"), Some("error"));
+            assert_eq!(operator.field("category"), Some("value"));
+            let cleanup = capture.events_named("bmesh cleanup failed; error ignored")[0];
+            assert_eq!(cleanup.field("category"), Some("python"));
+            assert_eq!(cleanup.field("bmesh_id"), Some("9"));
+            assert_eq!(cleanup.field("generation"), Some("4"));
+            let panic = capture.events_named("bmesh cleanup panicked; error ignored")[0];
+            assert_eq!(panic.field("panic_category"), Some("text"));
+            assert!(!format!("{capture:?}").contains(secret_path));
+            assert!(operator_error.to_string().contains(secret_path));
+            assert!(cleanup_error.to_string().contains(secret_path));
+        });
+    }
 
     fn run_child(test_name: &str, variable: &str) {
         let status = Command::new(std::env::current_exe().expect("test binary path"))
@@ -762,7 +846,7 @@ mod tests {
         let globals = PyDict::new(py);
         let code = CString::new(concat!(
             "import sys, types\n",
-            "stats = {'new': 0, 'from_mesh': 0, 'free': 0, 'free_error': False, 'vertex_dropped': 0}\n",
+            "stats = {'new': 0, 'from_mesh': 0, 'free': 0, 'free_error': False, 'vertex_dropped': 0, 'vertex_dropped_at_free': 0}\n",
             "class Mesh: pass\n",
             "class TrackedVertex:\n",
             "    def __del__(self):\n",
@@ -778,6 +862,7 @@ mod tests {
             "        raise RuntimeError('from_mesh failure')\n",
             "    def free(self):\n",
             "        stats['free'] += 1\n",
+            "        stats['vertex_dropped_at_free'] = stats['vertex_dropped']\n",
             "        if stats['free_error']:\n",
             "            raise RuntimeError('free failure')\n",
             "def new():\n",
@@ -948,6 +1033,35 @@ mod tests {
     }
 
     #[test]
+    fn drop_releases_cached_vertices_before_free() {
+        const CHILD: &str = "BLR_BMESH_DROP_CACHE_ORDER_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            run_child(
+                "bmesh::tests::drop_releases_cached_vertices_before_free",
+                CHILD,
+            );
+            return;
+        }
+
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            let stats = install_fake_bmesh(py)?;
+            let session = BlenderSession::from_attached(py)?;
+            session.with_python(|access| -> Result<()> {
+                let mut bmesh = BMesh::new(access)?;
+                let _ = bmesh.add_vert(access, [0.0, 0.0, 0.0])?;
+
+                drop(bmesh);
+
+                assert_eq!(stat(&stats, "vertex_dropped_at_free")?, 1);
+                assert_eq!(stat(&stats, "free")?, 1);
+                Ok(())
+            })
+        })
+        .expect("BMesh implicit-drop ordering test must initialize Python");
+    }
+
+    #[test]
     fn operator_failure_poisoning_stays_after_lookup_preflight() {
         const CHILD: &str = "BLR_BMESH_OPERATOR_FAILURE_PHASE_CHILD";
         if std::env::var_os(CHILD).is_none() {
@@ -1094,5 +1208,124 @@ mod tests {
             })
         })
         .expect("BMesh operator phase test must initialize Python");
+    }
+
+    #[test]
+    fn topology_invalidation_releases_cached_vertices_and_rejects_old_tokens() {
+        const CHILD: &str = "BLR_BMESH_CACHE_INVALIDATION_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            run_child(
+                "bmesh::tests::topology_invalidation_releases_cached_vertices_and_rejects_old_tokens",
+                CHILD,
+            );
+            return;
+        }
+
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            let stats = install_fake_bmesh(py)?;
+            let globals = PyDict::new(py);
+            globals.set_item("stats", stats.clone())?;
+            let code = CString::new(concat!(
+                "import types\n",
+                "def successful(_bmesh, **_kwargs):\n",
+                "    stats['dropped_during_op'] = stats['vertex_dropped']\n",
+                "    return None\n",
+                "def failing(_bmesh, **_kwargs):\n",
+                "    stats['dropped_during_op'] = stats['vertex_dropped']\n",
+                "    raise RuntimeError('operator failure after dispatch')\n",
+                "ops = types.SimpleNamespace(successful=successful, failing=failing)\n",
+            ))
+            .expect("fake operator source has no interior NUL");
+            py.run(code.as_c_str(), Some(&globals), None)?;
+            let ops = globals
+                .get_item("ops")?
+                .ok_or_else(|| BlError::ValueError("fake operators were not created".to_owned()))?;
+            py.import("bmesh")?.setattr("ops", ops)?;
+
+            let session = BlenderSession::from_attached(py)?;
+            session.with_python(|access| -> Result<()> {
+                let mut bmesh = BMesh::new(access)?;
+                let token = bmesh.add_vert(access, [0.0; 3])?;
+                let geom = bmesh.stamp(super::BmGeom {
+                    verts: vec![bmesh.verts[0].clone_ref(py)],
+                    ..Default::default()
+                });
+                let kwargs = PyDict::new(py);
+                kwargs.set_item("verts", PyList::new(py, geom.verts_bound(py))?)?;
+
+                bmesh.run_op_inplace(py, "successful", &geom, &kwargs)?;
+                assert_eq!(stat(&stats, "dropped_during_op")?, 0);
+                assert_eq!(bmesh.generation, 1);
+                assert!(bmesh.verts.is_empty(), "successful dispatch must clear the cache");
+                drop(kwargs);
+                drop(geom);
+                py.import("gc")?.call_method0("collect")?;
+                assert_eq!(stat(&stats, "vertex_dropped")?, 1);
+
+                let stale = bmesh.add_edge(access, token, token);
+                assert!(
+                    matches!(stale, Err(BlError::ValueError(ref message)) if message.contains("BmVert is stale")),
+                    "old tokens must be rejected before Python access, got {stale:?}"
+                );
+
+                let failed_token = bmesh.add_vert(access, [1.0, 0.0, 0.0])?;
+                let failed_geom = bmesh.stamp(super::BmGeom {
+                    verts: vec![bmesh.verts[0].clone_ref(py)],
+                    ..Default::default()
+                });
+                let failed_kwargs = PyDict::new(py);
+                failed_kwargs.set_item(
+                    "verts",
+                    PyList::new(py, failed_geom.verts_bound(py))?,
+                )?;
+                let failure = bmesh
+                    .run_op_inplace(py, "failing", &failed_geom, &failed_kwargs)
+                    .expect_err("dispatched operator failure must be reported");
+                assert!(matches!(
+                    failure,
+                    BlError::PartialMutation {
+                        operation: "bmesh operator",
+                        source,
+                        ..
+                    } if matches!(*source, BlError::PyError(_))
+                ));
+                assert_eq!(stat(&stats, "dropped_during_op")?, 1);
+                assert_eq!(bmesh.generation, 2);
+                assert!(bmesh.verts.is_empty(), "failed dispatch must clear the cache");
+                drop(failed_kwargs);
+                drop(failed_geom);
+                py.import("gc")?.call_method0("collect")?;
+                assert_eq!(stat(&stats, "vertex_dropped")?, 2);
+
+                let stale = bmesh.add_edge(access, failed_token, failed_token);
+                assert!(
+                    matches!(stale, Err(BlError::ValueError(ref message)) if message.contains("BmVert is stale")),
+                    "tokens must remain stale after failed dispatch, got {stale:?}"
+                );
+                bmesh.close(access)?;
+                drop(bmesh);
+                assert_eq!(stat(&stats, "free")?, 1);
+
+                let mut exhausted = BMesh::new(access)?;
+                exhausted.generation = u64::MAX;
+                let exhausted_token = exhausted.add_vert(access, [0.0; 3])?;
+                let exhausted_geom = exhausted.stamp(super::BmGeom::default());
+                exhausted.run_op_inplace(py, "successful", &exhausted_geom, &PyDict::new(py))?;
+                assert!(exhausted.generation_exhausted);
+                let stale = exhausted.add_edge(access, exhausted_token, exhausted_token);
+                assert!(
+                    matches!(stale, Err(BlError::ValueError(ref message)) if message.contains("generation is exhausted")),
+                    "generation exhaustion must reject tokens without wrapping, got {stale:?}"
+                );
+                let no_vertex = exhausted.add_vert(access, [2.0, 0.0, 0.0]);
+                assert!(matches!(no_vertex, Err(BlError::ValueError(_))));
+                exhausted.close(access)?;
+                drop(exhausted);
+                assert_eq!(stat(&stats, "free")?, 2);
+                Ok(())
+            })
+        })
+        .expect("BMesh cache invalidation test child must complete");
     }
 }

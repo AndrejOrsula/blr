@@ -1,8 +1,6 @@
 # blr
 
-The next release is being prepared for [AndrejOrsula/blr](https://github.com/AndrejOrsula/blr) and
-crates.io. This checkout targets `blr` 0.2.0 and `blr_sys` 0.1.0; the published `blr` 0.1.0 uses an
-earlier API.
+The experimental [browser demo](https://andrejorsula.github.io/blr/) runs editable Rust and Python examples with a precompiled Blender runtime. The intended release destinations remain [AndrejOrsula/blr](https://github.com/AndrejOrsula/blr) and crates.io. This checkout targets `blr` 0.2.0 and `blr_sys` 0.1.0; the earlier `blr` 0.1.0 API differs from this checkout.
 
 Rust interface for the Python API of [Blender](https://www.blender.org), facilitated via [PyO3](https://pyo3.rs). The type layer is **generated** from Blender's own RNA schema with [`pyo3_bindgen`](https://github.com/AndrejOrsula/pyo3_bindgen), then wrapped in a hand-written idiomatic API. The bindings target **Blender 5.2 LTS**.
 
@@ -15,11 +13,14 @@ Rust interface for the Python API of [Blender](https://www.blender.org), facilit
 
 The public facade has three deliberate tiers:
 
-- **Stable hand layer:** named `blr` modules such as `types`, `project`, `import`, and `export`.
+- **Hand layer:** named `blr` modules such as `types`, `project`, `import`, and `export`.
+  These are the recommended application paths; the pre-release API can still change.
 - **Convenience:** the existing crate-root reexports and `blr::prelude::*`; these paths remain
   compatibility adapters.
 - **Raw:** `blr::raw::{blr_sys, pyo3, bpy}` for generated RNA, PyO3, or dynamic Blender access.
   The older root-level `blr_sys` and `pyo3` aliases remain available for compatibility.
+
+Documentation map: this README owns application-facing runtime and API contracts. Consult the [`blr_sys` generation guide](crates/blr_sys/generated/README.md) and [schema tools guide](crates/blr_sys/tools/README.md) for generated bindings, [asset tooling](scripts/asset_tools/README.md) for gallery validation, and [quarantine procedures](scripts/quarantine/README.md) for unsupported live reproductions. The private [`web/`](web) consumer maintains the browser frontend, bounded scene protocol, standalone Blender bridge, pinned runtime recipes and artifact-only assembly. Its wire format is demo-local; it does not add a browser backend or wire contract to the native crates.
 
 Crate-root reexports also include public dependency types used in signatures. For example,
 `blr::bpy_version` returns `blr::BlResult<blr::semver::Version>`.
@@ -39,7 +40,7 @@ add it to your project:
 blr = "0.2.0"
 ```
 
-While this release candidate is under review, use the local checkout instead:
+For local development, use the checkout instead:
 
 ```toml
 [dependencies]
@@ -47,9 +48,9 @@ blr = { path = "../blr/crates/blr" }
 ```
 
 The runtime must provide Blender 5.2.0's importable `bpy` module and its matching Python
-interpreter; adding the Rust dependency does not install Blender. The [Docker setup](#docker)
-builds and configures that environment from pinned sources. No prebuilt runtime image is currently
-published. See the [example](#example) for session initialization and creating a scene.
+interpreter; adding the Rust dependency does not install Blender. The [Docker setup](#docker) builds
+and configures that environment from pinned sources. See the [example](#example) for session
+initialization and creating a scene.
 
 Inside the configured runtime, try the runnable example from this checkout:
 
@@ -98,6 +99,62 @@ launching. The [source-built Docker environment](#docker) supplies its own stati
 preserve its `BLR_SYS_PYLIB_DIR`, `BLR_SYS_EMBED_NOPIE` and `RUSTFLAGS` settings. A Python import
 probe alone does not prove Rust embedding, rendering or the live test suite.
 
+### Browser execution feasibility
+
+The native Blender 5.2.0 matrix remains the supported environment. Browser workflows are experimental.
+
+The demo opens directly into the code editor and scene preview. Four runnable examples are
+available in both languages, with independent saved drafts. Its interface follows the portfolio's
+demo-kit v1 in light and dark themes. The former static showcase routes back to the playground;
+precomputed gallery downloads are no longer part of the browser artifact. Native gallery tooling
+remains available for private documentation builds.
+
+The playground offers a persistent Blender 5.2 workspace and a headless GLB workflow. It starts
+with GLB selected while an isolated check requests a real WebGPU adapter and device. If that check
+fails, GLB remains available, the page explains the missing browser prerequisite, and the GUI
+runtime is not started. A successful check selects Blender unless the user has already chosen GLB.
+The editor loads compiler and Blender assets only when needed. Download progress reports streamed
+response bytes; a total is shown only when established by the verified manifest. Verification,
+decoding, unpacking, initialization, compilation and execution are separate phases, indeterminate
+when work cannot be measured. Reused memory-cached assets are identified, and progress clears on a
+terminal result or cancellation.
+
+Rust examples compile to `wasm32-wasip1` and may use `blr::` through an automatically supplied,
+standard-library-only helper crate. The browser compiles bundled `blr_demo.rs` separately as that
+crate and links the user's unchanged source, preserving line numbers and existing drafts. The helper
+has the same bounded scene-command interface: six primitive kinds, transforms and tint metadata, up
+to 64 objects. Existing programs that include the helper module remain compatible. This does not
+compile the private native `blr` crate or accept arbitrary Cargo dependencies. The maintained
+examples pair Rust and Python versions, with separate per-example, per-language drafts. Python
+executes real `bpy` code in Blender in both preview workflows; it is trusted code with access to the
+current Blender process, not a WASI sandbox.
+
+A successful Rust or Python run replaces only the previous generated-object lease, while
+separately created Blender objects remain. Clear generated objects is an optional explicit removal
+action, not a prerequisite for rerunning. Compile, syntax and scene-validation failures preserve the
+prior generated scene. Python can also edit or delete existing objects and change other Blender
+state; such arbitrary side effects are not transactional and cannot be fully rolled back. On Python
+errors, cleanup is limited to Blender IDs created by that attempt. After Python has been dispatched,
+Stop cannot safely interrupt it: closing the editor stops its runtime, and confirming the close
+discards unsaved editor changes. If editor startup fails before an operation is submitted, the same
+source or commands can run through the headless path. Once a GUI operation has been submitted,
+failures do not automatically rerun it headlessly; a fatal GUI failure switches to GLB, leaves the
+editor open for inspection and treats any last GLB snapshot as stale. The headless workflow stops a
+dispatched run by disposing its isolated runtime frame.
+
+Snapshot / Update GLB captures edited geometry only from mesh objects in the current generated
+lease; separately created Blender objects are excluded. The headless workflow also produces GLB
+previews. The revised input policy consumes the browser's wheel default over the Blender canvas so
+the event can control the editor without scrolling the page; ordinary page scrolling remains
+available outside the canvas. The Blender UI uses Workbench with gray Solid shading, and snapshot
+tint metadata becomes materials in the GLB preview. These workflows do not provide EEVEE, Cycles,
+F12 rendering, general `.blend` round trips or full native API support. Evidence applies only to the
+exact artifact, browser and device recorded there. The earlier `wasm32-unknown-unknown` build
+failure concerns that different target; the native `bpy` wheel and `abi3-py310` alone do not provide
+browser Blender.
+
+Private native source and Git history remain excluded from the demo.
+
 ### Procedural asset
 
 Create a textured, tapered prism, a portable saved scene, a GLB and a CPU-rendered preview:
@@ -117,8 +174,8 @@ included for inspection. Rendered PNGs use Blender's Standard display transform.
 The application manifest records parameters, seed, runtime/color/camera settings, geometry counts
 and output hashes. It is a recipe artifact format, not a public library protocol. Build-time
 `BLR_SOURCE_REVISION` (full Git SHA) and `BLR_SOURCE_DIRTY` (`true` or `false`) together can supply
-reviewed source provenance; otherwise those
-fields are explicitly unknown, with crate version and compiled recipe hash still recorded. A seed
+reviewed source provenance. Set both or omit both; an incomplete pair is rejected. When both are
+omitted, those fields are explicitly unknown, with crate version and compiled recipe hash still recorded. A seed
 does not promise byte-identical files or pixels across renderers, runtimes or platforms.
 
 Validate GLB structure with the pinned [asset validation tool](scripts/asset_tools/README.md).
@@ -134,9 +191,24 @@ cargo run --locked -p blr --example camera_turntable -- --output /absolute/path/
 ```
 
 The node recipe exports half/full-height grid extrusions under `low/` and `high/`, with evaluated
-geometry statistics. Here `--segments` means grid cells per axis and `--radius` means half-width.
-The turntable saves eight keyed camera/light poses and eight CPU-rendered PNGs. Native regressions
+geometry statistics and explicitly requested owned UV/corner-normal snapshots. Here `--segments`
+means grid cells per axis and `--radius` means half-width. The turntable uses rotation-aware
+quaternion keyframing for eight camera/light poses and saves eight CPU-rendered PNGs. Native regressions
 check both node variants, evaluated-mesh cleanup, every camera matrix and reopened render pixels.
+
+### Render observation
+
+Capture a fixed 64×48 Cycles CPU scene as owned pixel buffers and camera calibration:
+
+```bash
+cargo run --locked -p blr --example render_observation -- --output /absolute/path/to/new-observation.json
+```
+
+The parent directory must exist; an existing file is rejected before Blender starts. The JSON
+contains full color, depth, normal and object-index arrays, numeric projection and world-to-camera
+parameters, render settings and object-index mappings. It records the conventions described under
+[camera calibration](#camera-calibration). Buffers remain usable after the Python callback returns;
+the example serializes them into one portable inspection artifact.
 
 ### Task documentation and local gallery
 
@@ -152,7 +224,11 @@ The site includes [installation](docs/site/getting-started.html),
 Optional gallery builds consume completed recipe manifests, validate GLBs/hashes/source identity,
 and provide Blender thumbnails, selected downloads and a self-hosted interactive viewer. Follow the
 [asset tooling procedure](scripts/asset_tools/README.md) for generation and headless checks. The
-default build contains task pages without claiming gallery downloads exist.
+default build contains task pages without claiming gallery downloads exist. For an embed-ready
+export, `scripts/build_docs.sh --showcase-only OUTPUT_DIR` emits the standalone showcase and
+validated downloads without Rustdoc, Rust source copies, or private source and repository
+provenance. Its build identity hashes the canonical public output manifest, including the complete
+gallery catalog with the self-referential `build` field omitted.
 
 ### Features
 
@@ -167,13 +243,209 @@ color/armature/path/batch modes, OBJ evaluation/path modes, PLY color mode, and 
 mode. Invalid values return `BlError::ValueError`; typed axis enums continue to constrain their
 own wire tokens.
 
+Importers apply the same pre-dispatch validation contract to documented string-backed enum
+options: builders and `operator_request` reject invalid tokens before Blender invocation.
+Direct public struct construction follows the same request-time validation path.
+
+Object `rotate_euler` uses XYZ component-wise addition in radians, converting the active rotation
+representation to XYZ first. `rotate_quaternion` converts the active rotation representation to
+a quaternion before composing `current * rotation` (a local-frame increment).
+Translation, rotation and resize reject nonfinite input or computed values before assignment.
+Changing the rotation representation and then assigning its value remains sequential; a dispatched
+failure reports the preceding successful assignments through `BlError::PartialMutation`.
+`NodeExt::set_input_at` provides the
+same unlinked-default write as `set_input`, selected by index for duplicate socket names. Both
+setters preserve evaluated-mesh reservations on lookup/conversion preflight errors and invalidate
+them when a Python assignment is dispatched. BMesh topology invalidation releases its obsolete
+vertex-wrapper cache while generation checks continue to reject old tokens before Python access.
+
+Color attribute writes use scene-linear `[red, green, blue, alpha]` values in vertex order for
+`POINT` and loop order for `CORNER`; they do not convert sRGB. Image pixel methods pass through
+Blender's float buffer and current channel count. `ImageExt::save_as` uses the image's
+`file_format` setting, so set it explicitly before saving; the filename extension does not select
+the encoder. Pixel-write staging uses fallible Rust allocation and reports reservation failure
+before Blender mutation; this does not promise recovery from every Python or native allocation
+failure. `ObjectExt::add_bones` finishes in Object mode after its Edit-mode session.
+Pixel reads copy the complete current buffer, including temporary Python transfer storage. Callers
+must bound image dimensions and channel counts for their own memory budget; fallible Rust allocation
+does not impose a total process-memory limit.
+
+The paired camera clip/sensor setters and pose-bone rotation setter perform sequential Blender
+assignments. They invalidate evaluated-mesh reservations after assignment dispatch. A dispatched
+failure reports `BlError::PartialMutation` with the number of preceding successful assignments
+and the original error; values already assigned remain visible, with no atomic rollback promise.
+
+### Owned mesh reads
+
+`MeshGeometryExt::snapshot` copies local geometry;
+`ObjectExt::mesh_snapshot` explicitly selects original or evaluated geometry and local or world
+coordinates. Evaluated reads use the existing scoped temporary and paired cleanup errors. Results
+contain only owned Rust values and remain usable after cleanup or document replacement. Original
+mesh reads reject Edit Mode, whose separate edit mesh can contain unsynchronized changes.
+
+Evaluated object snapshots update the supplied dependency graph before acquiring the temporary.
+Original world snapshots update the current view layer and use its evaluated object transform
+with the original mesh. These synchronization calls invalidate earlier evaluated-mesh reservations;
+local reads of an already scoped `EvaluatedMesh` do not synchronize again.
+
+Snapshots preserve Blender's vertex, edge, polygon and loop order. They include edge endpoints,
+triangle vertex and loop indices, each triangle's polygon index, loop vertex/edge indices and
+polygon loop ranges. Normals are optional and explicitly vertex, corner, both or absent. Required
+named attributes are opt-in and retain request order; duplicate or missing names are errors.
+`preserve_all_data_layers` is an explicit evaluated-mesh option, false by default. Counts,
+allocation arithmetic, source lengths and topology relationships are checked before returning.
+
+World output uses finite affine transforms, rejects singular transforms, applies the inverse
+transpose to requested normals and normalizes nonzero results. Zero normals remain zero. A
+reflection sets `mirrored`; it preserves triangle and loop slots, so their geometric winding
+reverses relative to the transformed outward normals. Generic vector and position attributes
+retain their stored semantics and values; only snapshot positions and requested normals change
+coordinates. Nonfinite or unrepresentable transformed values are errors.
+
+`MeshAttributeExt::attribute_info` reports name, exact Blender storage type/domain, length and
+the native internal-attribute flag, including unsupported types. `read_attribute` returns an
+owned optional value; absence is `None`, while unsupported storage/domain is an error. Typed reads
+support `FLOAT`, `INT`, `BOOLEAN`, `FLOAT_VECTOR`, `FLOAT_COLOR`, `BYTE_COLOR` and `FLOAT2` on
+`POINT`, `EDGE`, `FACE` and `CORNER`. Color reads use scene-linear RGBA; metadata distinguishes
+byte storage and its lossy quantization. `read_uv_map` requires actual UV-layer membership and
+returns `FLOAT2` corner values. Names do not determine domain, color encoding or UV membership.
+
+### Rotation-aware keyframes
+
+`ObjectExt::keyframe_transform_for_rotation_mode` preserves the existing
+Euler-only `keyframe_transform`. It reads the active mode and records location, the matching Euler,
+WXYZ quaternion or angle/XYZ-axis channel, then scale. It validates finite stored components and
+rejects zero quaternions and nonzero-angle zero-axis rotations before insertion; zero-angle
+zero-axis is accepted as identity. Valid nonunit values and quaternion signs are recorded verbatim.
+It changes neither rotation mode nor interpolation, and retains curves on other rotation paths.
+
+An explicit integer frame is the insertion destination, not a request to evaluate the object at
+that frame; `None` uses the current frame. Subframe destinations are outside this method. The
+owned outcome identifies the selected mode and Blender's three insertion booleans. Calls are
+sequential: a dispatched failure reports the underlying error and the number of preceding
+successful calls as `PartialMutation`; earlier keys can remain. Blender controls interpolation,
+so equivalent quaternion signs are not a promise of shortest-path interpolation.
+
+### Camera calibration
+
+`CameraCalibration::from_object` returns an owned calibration for a camera in
+the current scene, after synchronizing the current view layer. It reads the evaluated camera and
+Blender's scene-aware `view_frame`, including lens shift, sensor fit and pixel aspect. Supported
+projections are perspective and orthographic; panoramic models, render borders, invalid dimensions,
+nonfinite or singular transforms and sheared camera bases are rejected. Camera scale is removed
+column by column, matching Blender's camera projection convention.
+
+Dimensions use integer render resolution multiplied by resolution percentage and truncated to
+whole pixels. Buffers and pixels use top-to-bottom rows, left-to-right columns and integer pixel
+centers: the top-left center is `(0, 0)`, with the image boundary at `-0.5`. Camera axes are +X right,
++Y up and -Z forward; projected depth is the signed camera-axis distance along -Z. Perspective
+projection rejects points on or behind the camera. Orthographic projection can return negative
+depth for a point behind the camera and marks it outside the clip range. The world-to-camera matrix is row-major and
+multiplies column vectors. Perspective focal lengths and principal point are in pixels;
+orthographic scale is pixels per scene unit and has no perspective intrinsic matrix. Calibration
+also records near/far clipping, frame/subframe, pixel aspect, source resolution and camera lens
+settings. `RenderObservation::render_settings` separately records the render engine, device,
+samples, seed, denoising and other capture settings. Projection
+helpers report image/clip membership and reject nonfinite inputs or perspective points at/behind
+the camera. Directly constructed or modified calibrations must also have nonzero dimensions,
+finite positive ordered clipping distances, finite positive projection scales, and a finite
+principal point. Projection validates the finite affine camera transform and its unit orthogonal
+basis within the constructor's numerical tolerance, allowing translation and reflection; it never
+normalizes caller data. Unused descriptive metadata is not reinterpreted during projection.
+Native analytical projection checks complement render observations.
+
+`SceneExt::render_observation` adds selective owned color, depth, world-normal and object-index
+buffers for a current-scene Cycles CPU observation. It renders the requested passes together at
+the current frame. The native 5.2.0 path uses one temporary File Output node per pass: a single
+node with several items lost auxiliary channels in the qualified runtime. Direct Render Result
+and Blender's multilayer image reader returned empty buffers, so the hand layer uses the `exr`
+reader (1.74.2, default parallel feature disabled) for the generated EXRs. `tempfile` supplies the
+private owned output directory. This dependency is for complete pass decoding, not a new public
+image backend. Files are validated against expected dimensions, channel names, 32-bit storage
+and bounded allocation before decoding; the default limit is 4,194,304 pixels, configurable in
+the observation options. EXR metadata/header overhead is capped at 16 MiB.
+
+Observation color is scene-linear premultiplied RGBA with no display transform; depth is positive
+camera-axis distance in scene units, with Blender's `1e10` no-hit sentinel. Normals are world-space
+XYZ with zero background. Object-index values are exact nonnegative integers, with zero used for
+background and unassigned objects; the owned mapping lists scene objects with their assigned
+indices, including duplicates, and is not a per-instance identifier. Auxiliary alpha is not a
+validity mask. Output rows use the calibration's top-left convention. Motion blur, borders,
+stereoscopic/multiview output and unsupported camera/render models are rejected before rendering.
+
+The operation temporarily enables compositing and restores its prior value, the exact prior
+compositor-group identity and touched pass/render settings, then removes its own node group and
+files. It preserves primary and cleanup errors and never
+returns a partial successful observation. Frame/camera changes detected across rendering, or changes
+to the captured object-index mapping after rendering or decoding, are errors. Raw render callbacks
+retain the documented raw-tier limits. Render Result and ordinary
+renderer caches are refreshed by the render, not rolled back. Fixed small CPU fixtures establish
+these semantics; no GPU observation support is claimed.
+
+### Observed GLB conversion
+
+The `gltf` workflow provides `GlbPreset::StaticMeshInterchange` and `AnimatedScene`, expanding
+to inspectable existing `GltfExporter` options. The static preset exports selected objects without
+animation; the animated preset exports the active scene with sampled scene animation. Both use
+GLB, Y-up conversion, UVs, normals and materials, with Draco disabled and `export_apply=false` to
+avoid implicitly dropping shape keys. Existing importer/exporter defaults remain unchanged.
+
+Observed project export/import methods return owned reports containing the effective options,
+normalized path, scene unit scale and object descriptions. Export records the selected candidates
+before dispatch, separately from observed output-file metadata; candidate membership is not proof
+that Blender serialized an object. Import diffs exact object identities within the operation and
+returns descriptions of newly created objects, never reusable RNA pointers. Reports describe
+observations and do not certify conversion fidelity from operator success.
+
+With the pinned exporter, Y-up maps `(x, y, z)` to `(x, z, -y)` and export ignores scene
+`scale_length`; import applies its inverse to convert glTF metres into scene units. Reports retain
+that scale and policy explicitly. The opt-in export method rejects existing destinations and
+non-GLB options before dispatch; collision checking is not an atomic no-overwrite guarantee.
+Neither observed method promises rollback. Imports retain Blender's created objects and resulting
+selection; the wrappers do not deliberately alter visibility or selection around export. A typed
+failure retains the underlying error and a partial report of files, created objects and final
+selection that could be observed. Failed observations remain errors, not empty successful reports.
+Native roundtrip fixtures and an independent GLB validator check supported geometry, UV, material,
+texture and animation semantics separately.
+
+### Checked object editing
+
+`BlendProject::inventory_objects` returns owned snapshots of the current scene or whole document.
+Choose a limit in `1..=4096`; `complete=false` marks a truncated inventory. Its typed
+`select_unique_name` result distinguishes a unique match, absence, ambiguity and incomplete
+information. Opaque `ObjectSelector`s combine the document epoch and Blender's object session UID.
+Current-scene selectors also retain the scene identity. Names are metadata: renaming preserves a
+selector, while deletion and same-name recreation cannot rebind it. Document replacement makes it
+stale before object access. `inspect_object` reacquires the identity instead of retaining an RNA
+wrapper. Reacquisition scans the chosen collection to establish uniqueness or absence; its cost is
+proportional to that collection, independently of the inventory allocation limit.
+
+`ObjectTransform::validated()` checks a proposed transform without Blender and returns the
+canonical `f32`-precision channels widened to `f64`. It rejects nonfinite or unrepresentable values
+and inconsistent rotation representations. Use that returned target for exact readback comparisons.
+`set_object_transform` takes an absolute target and an expected current transform. It returns an
+`Applied` report after verified readback, `Noop` when the target is already present, or `Conflict`
+without writing when the expected state changed. Missing identities return `None`. Setter attempts
+invalidate evaluated-mesh reservations; validation failures, conflicts and no-ops preserve them.
+
+The [object-edit example](crates/blr/examples/object_edit.rs) demonstrates inspection, selection,
+validation, application, verification, idempotent retry and bounded recovery:
+
+```bash
+cargo run --locked -p blr --example object_edit
+```
+
+A dispatched setter failure or unverifiable result reports `PartialMutation`, requiring fresh inspection before recovery. The example retries an absolute request once only when inspection still proves its original precondition; a different state remains a conflict. These are stored local RNA channels and follow direct RNA assignment semantics, including writing channels whose UI transform locks are set. They do not promise atomic rollback or evaluated world-space results under parenting, constraints, drivers, animation or delta transforms. Raw Python can implement equivalent checks explicitly; ordinary mutable-name lookup and relative edits do not supply them. Existing generated object wrappers and raw Python access retain their documented liveness limits.
+
 ### Runtime
 
 `blr` calls into a live `bpy` at runtime, so a Blender 5.2 Python environment must be importable. The repository's validated environment builds `bpy` from Blender tag `v5.2.0` against Blender's bundled CPython. The [`Dockerfile`](Dockerfile) performs that multi-stage build (reusing the [`crates/blr_sys/tools/Dockerfile.blr`](crates/blr_sys/tools/Dockerfile.blr) gcc-14 toolchain), then runs the suite against it; see the [Docker](#docker) workflow below for the reproducible setup.
 
 `blr` owns the process-lifetime runtime through an explicit, owner-thread-bound `BlenderSession`.
-The session validates CPython >=3.10 and exactly Blender 5.2.0; it never finalizes or resets Python
-in-process. Start a separate process when a fresh Blender runtime is required.
+The session validates CPython >=3.10 and exactly Blender 5.2.0. This is an activation guard, not
+qualification of every accepted Python version; the source and wheel recipes define the tested
+environments. The session never finalizes or resets Python in-process. Start a separate process
+when a fresh Blender runtime is required.
 
 All sessions in one process share runtime liveness and the current document generation. Activation
 installs persistent `load_pre`, `load_post`, and `load_post_fail` handlers. A load transition makes
@@ -193,6 +465,13 @@ the current document to recover. Do not recursively load documents from raw Blen
 Blender 5.2 can crash before returning, independently of blr. The
 [pure-bpy reproduction](scripts/quarantine/nested_document_load_crash.py) records this unsupported
 raw boundary; callback tracking cannot prevent Blender's native crash.
+
+Fluid Domain evaluation is also quarantined on the pinned Blender 5.2.0 runtime. The
+[pure-bpy reproduction](scripts/quarantine/mantaflow_fluid_crash.py) reports a missing Mantaflow
+`LevelsetGrid.setConst` callback and exits 139 during normal shutdown. The `physics_fluid` live
+test stays quarantined until that reproduction exits normally and the restored test and full live
+suite pass; successful setting assignment alone does not establish working fluid simulation.
+
 Direct `bpy`/`blr_sys` document loads still run the installed handlers and stale existing project
 handles; `BlendProject::attach_current(&session)` can claim the resulting externally advanced
 generation. Other direct state mutation remains outside safe-facade liveness guarantees. Removing
@@ -220,6 +499,24 @@ fresh process. Resource cleanup is at most once; an uncertain free is never retr
 asset import/export, dynamic `bpy` and `bmesh` operators, library loading, context overrides, and
 cleanup failures. As a library, it does not install a subscriber or select an exporter; applications
 remain responsible for choosing a `tracing` subscriber and any metrics/OpenTelemetry layer.
+Failure events use bounded status and category fields instead of formatting Python, adapter,
+cleanup or panic diagnostics. Unknown operator status tokens appear as `<unknown>` in traces.
+Returned errors preserve their detailed diagnostics; applications control any subsequent logging.
+
+Operator adapters retain boxed concrete errors at the `OperatorExecutionError` seam. Conversion to
+the `BlError` facade preserves `BlError` and `pyo3::PyErr` types; other adapter errors become
+`BlError::DependencyError` diagnostic text. Applications that need a custom adapter's concrete type
+must inspect it before that conversion.
+
+`BlError::kind()` provides a bounded public classification. `causes()` traverses nested BLR errors
+in primary-first order, including both branches of `PrimaryAndCleanup` and
+`PrimaryAndValidation`; it excludes the root. Standard `Error::source` follows the primary branch,
+while typed operator outcome failures remain available as `BlError::OperatorOutcome`. Public
+adapter constructors can certify preflight failure or mark attempted dispatch; unclassified
+adapters remain conservative. Classification alone never proves that retry is safe, and
+`PartialMutation { completed_steps: 0, .. }` still permits effects from the failed step. The new
+error variants intentionally affect exhaustive matches in this pre-release API. Diagnostic text
+and tracing are separate from these machine-inspectable results.
 
 ### Example
 
@@ -274,6 +571,113 @@ versions, operating systems or wheel releases. The default source-built environm
 the reference. Neither image is published. Use the existing trusted-local bind options below to
 retain generated assets outside a disposable container.
 
+### Prepare image distribution locally
+
+The first distribution scope retains the qualified `test` stages of both recipes: Blender,
+the matching Python environment, Rust 1.92.0, the copied workspace and its test/build outputs.
+These are Linux/amd64 development images. A smaller runtime image would need separate native
+qualification. Local preparation does not enable image publishing in the release workflow.
+
+`scripts/image_distribution.py prepare` accepts only an existing immutable local image ID,
+`--kind source|wheel`, a safe proposed `--release-tag`, a `--source-root`, a directory of
+supplemental `--materials-dir`, and a new external `--output-dir`. It saves that exact image
+without assigning a registry tag; collects the actual runtime/package inventory, workspace
+source and available notices; and hashes all bundle files. The manifest distinguishes the
+Docker image config ID, archive SHA-256 and unavailable registry manifest digest. The Git SHA
+is a checkout anchor: dirty inputs and the actual copied source bytes are recorded separately.
+Notice aliases may be followed only within the configured notice roots; collected records retain
+their alias and resolved target, and escaping links or cycles remain explicit omissions. Available
+original Cargo archives are checked against the copied lockfile, including their final recorded
+digest, before being included as source
+material. These checks do not certify complete corresponding-source or notice coverage.
+Inventory omissions describe the image collection; supplemental source archives and their coverage
+records are reviewed separately. Supplying an archive does not establish its exact binary build
+mapping or settle redistribution requirements.
+The v-prefixed release tag must produce a valid Docker tag of at most 128 characters after
+the Blender-version and source/wheel suffix is appended; `+` is rejected.
+
+`verify --bundle-dir DIR` checks the complete file inventory, hashes, image config/platform,
+source/material records and archive structure without extracting arbitrary archive paths.
+Inventory payload hashes are verified incrementally; payload bytes are not retained together in
+memory. `inventory.json`, the bundle manifest, Docker inspect output and each Docker/OCI JSON
+metadata entry are limited to 16 MiB; parsed metadata and path indexes remain proportional to the
+number of entries.
+`smoke --bundle-dir DIR` verifies first, loads the tag-free archive into the local Docker
+daemon, asserts its reported image ID and runs `doctor` offline in an isolated container.
+Preparation and verification never log in, pull, push or claim redistribution approval.
+Failed preparation retains its partial output without a completed manifest; existing output
+directories and symlinks are rejected.
+
+Use the local image ID emitted by a successful fresh `test` build. The supplemental directory
+contains reviewed upstream source archives and their provenance; it must be outside the checkout.
+The output directory must not exist. For example, with `BLR_SOURCE_IMAGE_ID` set to that full ID:
+
+```bash
+python3 scripts/image_distribution.py prepare --kind source --image "${BLR_SOURCE_IMAGE_ID:?}" --release-tag v0.2.0 --source-root "${PWD}" --materials-dir /absolute/path/to/image-materials --output-dir /absolute/path/to/new-source-bundle
+python3 scripts/image_distribution.py verify --bundle-dir /absolute/path/to/new-source-bundle
+python3 scripts/image_distribution.py smoke --bundle-dir /absolute/path/to/new-source-bundle
+python3 scripts/image_distribution_fixture_test.py
+```
+
+Repeat with `--kind wheel` and that recipe's image ID into a separate output directory.
+The secretless Rust workflow runs notice/Cargo inventory fixtures and archive failure fixtures.
+The archive fixtures use a fake Docker command and do not replace real archive verification or
+native acceptance.
+
+The review bundle always records `publication_ready: false`. Available license texts and source
+archives are evidence for review, not a completeness certificate. Blender's source definition
+includes the build/install scripts and required non-system components; online distribution
+requires equivalent access to corresponding source. Review that closure for each image, including
+the source recipe's precompiled library bundle and the wheel's independently identified build.
+([Blender license and dependency notices](https://raw.githubusercontent.com/blender/blender/v5.2.0/release/license/license.md))
+Retain exact Python, Rust/Cargo, wheel and OS package notices, with missing material listed in the
+manifest. An upstream URL or a package-name inventory alone is not a supplied source archive.
+
+For the proposed registry `ghcr.io/andrejorsula/blr`, proposed immutable release tags are `v0.2.0-blender5.2.0-source` and `v0.2.0-blender5.2.0-wheel`. After an approved upload, consumer instructions must name the verified registry manifest digest, for example `ghcr.io/andrejorsula/blr@sha256:REGISTRY_MANIFEST_DIGEST`, and use the existing run wrapper. A local image ID or archive hash cannot replace that registry digest. No public pull command is usable until the registry reference exists and passes unauthenticated R10 verification. Once approved and published, set `IMAGE_NAME` to the verified digest-qualified reference and run `env IMAGE_NAME="${BLR_PUBLISHED_IMAGE:?}" BLR_CONTAINER_INTERACTIVE=false .docker/run.bash cargo run --offline --locked -p blr --example doctor`.
+
+### Build the complete docs and showcase
+
+The full documentation artifact includes the public Rust reference and all four variants generated by the
+`procedural_asset`, `geometry_nodes` and `camera_turntable` examples. The Pages workflow collects
+gallery recipes in the qualified Blender 5.2 wheel environment, with a full source SHA and an
+accurate dirty-tree flag. Local recipe generation uses the currently verified Blender 5.2.0
+runtime; see the asset tooling procedure for source-built and wheel setups.
+The orchestrator stops at the first failed recipe, requires each recipe's completion manifest, and
+accepts only a new or empty output root. Its shell fixture uses stand-in commands only to test
+orchestration failure handling; fixture data is never sent to gallery assembly.
+
+In an already qualified Blender/Python environment, generate the inputs and build the site with
+the existing commands:
+
+```bash
+scripts/build_gallery_assets.sh /absolute/path/to/empty-gallery-input
+npm ci --prefix scripts/asset_tools --ignore-scripts --no-audit --no-fund
+npm test --prefix scripts/asset_tools
+env BLR_GALLERY_INPUT=/absolute/path/to/gallery-input CARGO_TARGET_DIR=/absolute/path/to/empty-cargo-target bash scripts/build_docs.sh /absolute/path/to/empty-pages-site
+```
+
+With the qualified local `wheel` image, run the same orchestrator without mounting source into
+Blender. Create an existing host output directory with a writable `tmp` child; replace the source
+SHA, dirty flag and checkout paths with the values from this checkout (`git rev-parse HEAD` and
+whether `git status --short` is empty). The container mounts only the orchestrator file read-only
+and the output directory read-write. These binds are trusted-local access and require the wrapper's
+explicit confirmation. The declared temp directory stays separate from recipe outputs and has the
+output bind's available space.
+
+```bash
+.docker/build.bash wheel --file .docker/Dockerfile.wheel --target test
+mkdir -p /absolute/path/to/blr-gallery-output/tmp
+env BLR_TRUSTED_LOCAL=true BLR_CONTAINER_INTERACTIVE=false .docker/run.bash --trusted-local-confirm I_UNDERSTAND -v /absolute/path/to/blr/scripts/build_gallery_assets.sh:/tmp/build_gallery_assets.sh:ro -v /absolute/path/to/blr-gallery-output:/blr-output:rw -e BLR_REPO_ROOT=/workspace -e BLR_SOURCE_REVISION=FULL_40_OR_64_DIGIT_SHA -e BLR_SOURCE_DIRTY=true_OR_false -e CARGO_TARGET_DIR=/blr-output/cargo-target -e TMPDIR=/blr-output/tmp wheel bash /tmp/build_gallery_assets.sh /blr-output/recipes
+npm ci --prefix scripts/asset_tools --ignore-scripts --no-audit --no-fund
+npm test --prefix scripts/asset_tools
+env BLR_GALLERY_INPUT=/absolute/path/to/blr-gallery-output/recipes CARGO_TARGET_DIR=/absolute/path/to/empty-cargo-target bash scripts/build_docs.sh /absolute/path/to/empty-pages-site
+```
+
+The Pages workflow runs the official-wheel Docker test target without source binds, registry credentials or elevated container options, generates these same current-source recipe outputs, runs the pinned asset-tool tests, and uploads showcase artifacts. A missing gallery fails the build. Manual builds select `site_mode: showcase|full` and default to `showcase`, which uses the existing showcase-only export and omits Rustdoc, Rust source copies and source provenance. Pull requests continue to validate the full export. A manual full-mode deployment request is rejected before building. Showcase deployment retains the public `AndrejOrsula/blr` `main` guard and requires `deploy: true`; preparing an artifact does not authorize deployment. Re-enabling full documentation uploads requires a later reviewed source-release change.
+
+It does not invoke this checkout's full-docs build or relax its source-release safeguards; see [the
+browser demo](#browser-execution-feasibility).
+
 The [Dockerfile](Dockerfile) builds the pinned Blender runtime and runs host and isolated live
 tests. Build and run a trusted local checkout:
 
@@ -281,6 +685,11 @@ tests. Build and run a trusted local checkout:
 .docker/build.bash latest
 env BLR_TRUSTED_LOCAL=true .docker/run.bash --trusted-local-confirm I_UNDERSTAND latest bash
 ```
+
+The live runner starts each ignored case in its own process and applies a 300-second deadline,
+configurable through the positive integer `BLR_LIVE_TEST_TIMEOUT_SECONDS`. Timeout termination has
+a two-second kill grace and preserves failure status. Compilation and test enumeration are outside
+that per-case deadline; the enclosing CI or build deadline still bounds the whole job.
 
 Registry images must be digest-qualified. Local tags and additional host access require
 `BLR_TRUSTED_LOCAL=true` plus a fresh TTY confirmation or the command-scoped option above.
@@ -294,6 +703,9 @@ account, dropped capabilities and `no-new-privileges`. Only `/etc/localtime` is 
 read-only. Extra binds, custom environment values (including `-e NAME`), host namespaces,
 GPU/devices, GUI/X11 and arbitrary Docker options require trusted-local confirmation.
 Docker daemon access is effectively host-root access; mounted data is exposed to container code.
+Owned temporary build targets, Pages recipe containers and GUI authorization files must be removed
+and their absence checked. Cleanup failure makes an otherwise successful command fail; when the
+primary command also fails, its exit status is preserved and cleanup failure is reported separately.
 
 For source mounted read/write, use the [development wrapper](.docker/dev.bash) only with a trusted
 checkout and an existing absolute canonical host directory (no symlink/traversal aliases):
@@ -326,7 +738,7 @@ inputs and output. Normal host tests alone do not prove generated freshness.
 
 This project is in early development: the API is not yet stable and live coverage of the idiomatic hand layer is growing. The reduced generated surface and hand layer have been validated against a live Blender 5.2 `bpy` runtime.
 
-The hand layer currently covers project lifecycle; import/export; `.blend` library linking and appending; dynamic context/app/utils access; BMesh editing; objects, meshes, curves/text, materials, images, scenes and collections; mesh attributes and evaluated geometry; armatures, pose bones, shape keys and vertex groups; modifiers, constraints and physics authoring; and typed geometry/shader/compositor/texture node graphs including bake, closure, simulation and repeat-zone helpers.
+The hand layer currently covers project lifecycle; import/export; `.blend` library linking and appending; dynamic context/app/utils access; BMesh editing; objects, meshes, curves/text, materials, images, scenes and collections; mesh-attribute discovery, typed reads and bulk writes; owned original/evaluated geometry snapshots; camera calibration and Cycles CPU observations; rotation-aware keyframing and observed GLB conversion; armatures, pose bones, shape keys and vertex groups; modifiers, constraints and physics settings; and typed geometry/shader/compositor/texture node graphs including bake, closure, simulation and repeat-zone helpers.
 
 DAE and X3D remain explicit legacy types/variants for source compatibility, but extension-based
 format discovery rejects them immediately because Blender 5.2 removed their operators. Direct use

@@ -50,22 +50,29 @@ pub(crate) fn run_with_checkpoint(
                 -location[1],
                 options.height * 0.5 - location[2],
             ];
-            let rotation: [f64; 3] = py
+            let rotation: [f64; 4] = py
                 .import("mathutils")?
                 .getattr("Vector")?
                 .call1((direction,))?
                 .call_method1("to_track_quat", ("-Z", "Y"))?
-                .call_method0("to_euler")?
                 .extract()?;
             camera.set_location(py, &location)?;
-            camera.set_rotation_euler(py, &rotation)?;
-            let inserted = camera.keyframe_transform(access, Some(frame))?;
-            if !(inserted.location && inserted.rotation_euler && inserted.scale) {
+            camera.bind(py).setattr("rotation_mode", "QUATERNION")?;
+            camera.set_rotation_quaternion(py, &rotation)?;
+            let inserted = camera.keyframe_transform_for_rotation_mode(access, Some(frame))?;
+            if !inserted.all_inserted() {
                 return Err(invalid("camera keyframe insertion returned false"));
             }
             // A camera-aligned sun makes all eight views useful; each rendered pose is keyed.
-            sun.set_rotation_euler(py, &rotation)?;
-            if !sun.insert_keyframe(access, "rotation_euler", Some(frame))? {
+            let light_rotation: [f64; 3] = py
+                .import("mathutils")?
+                .getattr("Quaternion")?
+                .call1((rotation,))?
+                .call_method0("to_euler")?
+                .extract()?;
+            sun.set_rotation_euler(py, &light_rotation)?;
+            let light_inserted = sun.keyframe_transform_for_rotation_mode(access, Some(frame))?;
+            if !light_inserted.all_inserted() {
                 return Err(invalid("light keyframe insertion returned false"));
             }
         }

@@ -4,7 +4,7 @@
 //! and rendering to a file).
 //!
 //! Like the other runtime-proof tests this is `#[ignore]`d because it needs a live embedded `bpy`;
-//! run it with `cargo test -p blr --features python -- --ignored` inside the bpy container.
+//! run `bash scripts/run_live_tests.sh --only render_pipeline` in the bpy container.
 
 #[cfg(test)]
 mod tests {

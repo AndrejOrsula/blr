@@ -15,19 +15,23 @@ pub use context::perf_probe as context_perf_probe;
 mod data;
 mod lifecycle;
 mod modifiers;
+mod snapshot;
 mod transform;
 
 use crate::runtime::SessionAccess;
 use crate::types::armature::BoneSpec;
 use crate::types::nodes::{GeometryNodeTree, NodesModifier};
-use crate::types::objects::mesh_geometry::EvaluatedMesh;
+use crate::types::objects::mesh_geometry::{
+    EvaluatedMesh, MeshCoordinateSpace, MeshSnapshot, MeshSnapshotOptions,
+};
 use crate::{
     enums::{OriginCenter, OriginType},
     result::Result,
 };
 use blr_sys::bpy::types::{
     Bone, Camera, Collection, Constraint, Constraint_type, Depsgraph, Light, Light_type, Material,
-    Modifier, Modifier_type, Object, Object_mode, Object_type, PoseBone, ShapeKey, VertexGroup,
+    Modifier, Modifier_type, Object, Object_mode, Object_rotation_mode, Object_type, PoseBone,
+    ShapeKey, VertexGroup,
 };
 use nalgebra::UnitQuaternion;
 
@@ -75,10 +79,44 @@ impl KeyframeTransformOutcome {
     }
 }
 
+/// Per-channel insertion results for the object's observed active rotation mode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ModeAwareKeyframeTransformOutcome {
+    /// Rotation mode read before any insertion; the method does not change or key this mode.
+    pub rotation_mode: Object_rotation_mode,
+    /// Whether Blender inserted the location keyframe.
+    pub location: bool,
+    /// Whether Blender inserted the rotation keyframe on the path selected by `rotation_mode`.
+    pub rotation: bool,
+    /// Whether Blender inserted the scale keyframe.
+    pub scale: bool,
+}
+
+/// Selects original mesh data or modifier-evaluated geometry for an owned snapshot.
+#[derive(Clone, Copy, Debug)]
+pub enum MeshSnapshotSource<'a> {
+    /// Read the object's original mesh data. World coordinates use the current view layer's
+    /// evaluated object transform, including constraints, after synchronization.
+    Original,
+    /// Update this dependency graph, then copy a scoped evaluated-mesh temporary.
+    Evaluated(&'a Depsgraph),
+}
+
+impl ModeAwareKeyframeTransformOutcome {
+    /// Returns `true` when Blender reported insertion for all three transform channels.
+    #[must_use]
+    pub const fn all_inserted(self) -> bool {
+        self.location && self.rotation && self.scale
+    }
+}
+
 /// Ergonomic extension methods for the generated [`Object`] newtype.
 ///
 /// Bring this trait into scope to call the constructors and transform helpers, e.g.
-/// `use blr::types::ObjectExt;` then `Object::new_mesh(access, [0.0; 3], [0.0; 3])`.
+/// `use blr::types::ObjectExt;` then `Object::new_mesh(access, [0.0; 3], [0.0; 3])`. Operator-backed
+/// object constructors validate finite, Blender-range location and rotation components before
+/// changing interaction mode or dispatching the creation operator; invalid transforms return
+/// [`crate::BlError::ValueError`] without changing Blender context or creating data.
 pub trait ObjectExt: Sized {
     /// Creates a new camera object at the given world-space location and Euler rotation, leaving it active.
     fn new_camera(
@@ -149,9 +187,11 @@ pub trait ObjectExt: Sized {
     /// `new_*` constructor produces) this is a world-space delta; for a parented object `location`
     /// is expressed in the parent's frame, so the delta is applied there, not in world space.
     fn translate(&self, access: SessionAccess<'_, '_>, translation: [f64; 3]) -> Result<()>;
-    /// Adds an XYZ Euler rotation (radians) to this object's current rotation.
+    /// Converts the current rotation to XYZ Euler mode, then adds `rotation` component-wise in
+    /// radians. This is not quaternion composition; use [`Self::rotate_quaternion`] for that.
     fn rotate_euler(&self, access: SessionAccess<'_, '_>, rotation: [f64; 3]) -> Result<()>;
-    /// Composes `rotation` onto this object's current quaternion rotation.
+    /// Composes `rotation` onto this object's current quaternion rotation as `current * rotation`,
+    /// applying the increment in the object's local frame.
     fn rotate_quaternion(
         &self,
         access: SessionAccess<'_, '_>,
@@ -249,6 +289,25 @@ pub trait ObjectExt: Sized {
         f: impl FnOnce(SessionAccess<'_, '_>, &EvaluatedMesh) -> Result<R>,
     ) -> Result<R>;
 
+    /// Copies original or evaluated mesh data into owned buffers in the requested coordinates.
+    ///
+    /// Evaluated sources synchronize the supplied dependency graph before acquiring a temporary;
+    /// original world reads synchronize the current view layer and use its evaluated transform.
+    /// Synchronization invalidates previous evaluated-mesh reservations. Original local reads
+    /// require no graph update. Original meshes in Edit Mode are rejected.
+    ///
+    /// World output rejects nonfinite, non-affine or singular transforms. Normals use normalized
+    /// inverse transpose; reflected geometry preserves index order and sets [`MeshSnapshot::mirrored`].
+    /// Attributes retain their stored coordinates. Evaluated cleanup runs on every read/error path,
+    /// preserving paired errors. No Python handle is retained in a successful result.
+    fn mesh_snapshot(
+        &self,
+        access: SessionAccess<'_, '_>,
+        source: MeshSnapshotSource<'_>,
+        space: MeshCoordinateSpace,
+        options: &MeshSnapshotOptions,
+    ) -> Result<MeshSnapshot>;
+
     /// Parents this object to `parent`. With `keep_transform`, the child's world matrix is copied
     /// before the parent change and restored afterward.
     fn parent_to(
@@ -339,13 +398,32 @@ pub trait ObjectExt: Sized {
     /// is Euler-only: it does not inspect `rotation_mode` or key `rotation_quaternion` and
     /// `rotation_axis_angle`. For those active rotation modes, call [`Self::insert_keyframe`] with
     /// `"rotation_quaternion"` or `"rotation_axis_angle"` explicitly, plus `location` and
-    /// `scale` if those channels are needed. Calls are sequential: an exception returns `Err`,
-    /// but an earlier channel may already have been inserted.
+    /// `scale` if those channels are needed. Calls are sequential: a failure returns
+    /// [`crate::BlError::PartialMutation`] with the number of preceding successful calls and the
+    /// underlying error; the failing insertion may also have changed Blender state.
     fn keyframe_transform(
         &self,
         access: SessionAccess<'_, '_>,
         frame: Option<i32>,
     ) -> Result<KeyframeTransformOutcome>;
+
+    /// Keyframes location, the active rotation representation, then scale without changing mode.
+    ///
+    /// Reads and validates all selected stored values before insertion. Nonfinite components,
+    /// zero quaternions and nonzero-angle rotations with a zero axis are rejected; a zero-angle
+    /// zero-axis rotation is accepted as identity. Valid nonunit values and quaternion signs are
+    /// recorded verbatim. Existing curves on other rotation paths remain unchanged.
+    ///
+    /// `frame` selects the integer insertion destination; it does not evaluate the object at that
+    /// frame. `None` uses the current frame. Blender controls interpolation, with no shortest-path
+    /// quaternion guarantee. Each dispatched insertion invalidates evaluated-mesh reservations.
+    /// A failure is [`crate::BlError::PartialMutation`] with the preceding successful-call count
+    /// and underlying error; earlier keys can remain. A returned `false` is a completed call.
+    fn keyframe_transform_for_rotation_mode(
+        &self,
+        access: SessionAccess<'_, '_>,
+        frame: Option<i32>,
+    ) -> Result<ModeAwareKeyframeTransformOutcome>;
 
     /// Returns this object's [`Camera`] data-block, erroring if the object is not a camera.
     fn camera_data(&self, access: SessionAccess<'_, '_>) -> Result<Camera>;
@@ -371,7 +449,9 @@ pub trait ObjectExt: Sized {
         rotation: [f64; 3],
     ) -> Result<Self>;
 
-    /// Builds this armature's bones in one Edit-Mode session. Names, finite coordinates, lengths,
+    /// Builds this armature's bones in one Edit-Mode session, then exits in `OBJECT` mode when
+    /// `bones` is non-empty. An empty slice is a no-op and preserves the current mode. Names,
+    /// finite coordinates, lengths,
     /// collisions, and the complete parent graph are validated before entering Edit Mode, so a
     /// validation error leaves the armature untouched. Blender writes are still not transactional:
     /// an unexpected runtime failure returns [`crate::BlError::PartialMutation`] with the number of
@@ -563,6 +643,16 @@ impl ObjectExt for Object {
         modifiers::with_evaluated_mesh(self, access, depsgraph, preserve_all_data_layers, f)
     }
 
+    fn mesh_snapshot(
+        &self,
+        access: SessionAccess<'_, '_>,
+        source: MeshSnapshotSource<'_>,
+        space: MeshCoordinateSpace,
+        options: &MeshSnapshotOptions,
+    ) -> Result<MeshSnapshot> {
+        snapshot::mesh_snapshot(self, access, source, space, options)
+    }
+
     fn parent_to(
         &self,
         access: SessionAccess<'_, '_>,
@@ -669,6 +759,14 @@ impl ObjectExt for Object {
         frame: Option<i32>,
     ) -> Result<KeyframeTransformOutcome> {
         animation::keyframe_transform(self, access, frame)
+    }
+
+    fn keyframe_transform_for_rotation_mode(
+        &self,
+        access: SessionAccess<'_, '_>,
+        frame: Option<i32>,
+    ) -> Result<ModeAwareKeyframeTransformOutcome> {
+        animation::keyframe_transform_for_rotation_mode(self, access, frame)
     }
 
     fn camera_data(&self, access: SessionAccess<'_, '_>) -> Result<Camera> {

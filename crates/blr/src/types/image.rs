@@ -6,9 +6,12 @@
 //! arguments so Blender fills its own defaults.
 //!
 //! Pixels are read/written in bulk through `image.pixels.foreach_get`/`foreach_set`. `image.pixels`
-//! is a flat float array (RGBA, row-major, bottom-to-top), so those methods take a *single*
-//! sequence argument (unlike the mesh `data.foreach_set("co", …)`). `size`, `filepath`, `pack`,
-//! `file_format`, `colorspace_settings`, … are the generated
+//! is a flat float buffer in Blender's pixel-buffer order; `ImageExt` passes its components
+//! through without channel or color-space conversion. Its current channel count is available from
+//! [`ImageMethods::channels`](blr_sys::bpy::types::ImageMethods::channels), and the buffer length is
+//! `width * height * channels`. These methods
+//! take a *single* sequence argument (unlike the mesh `data.foreach_set("co", …)`). `size`,
+//! `filepath`, `pack`, `file_format`, `colorspace_settings`, … are the generated
 //! [`ImageMethods`](blr_sys::bpy::types::ImageMethods) (in the prelude).
 //!
 //! # Example
@@ -39,8 +42,8 @@ pub use blr_sys::bpy::types::Image;
 
 /// Ergonomic extension methods for the generated [`Image`] newtype.
 pub trait ImageExt: Sized {
-    /// Creates a blank RGBA image named `name` in `bpy.data.images` (non-alpha/32-bit-float/
-    /// non-data/non-tiled). Float-buffered so [`ImageExt::write_pixels`]/[`ImageExt::read_pixels`]
+    /// Creates a blank image named `name` in `bpy.data.images` (alpha disabled, 32-bit-float,
+    /// non-data, non-tiled). Float-buffered so [`ImageExt::write_pixels`]/[`ImageExt::read_pixels`]
     /// round-trip exactly — Blender's own `float_buffer=False` default is an 8-bit/channel
     /// buffer, which quantizes `foreach_set` values (e.g. `0.5` comes back as `0.50196078...`,
     /// the nearest `n/255`).
@@ -52,17 +55,31 @@ pub trait ImageExt: Sized {
     /// Returns the image named `name`, or `None` if there is none such (`bpy.data.images.get`).
     fn try_from_name(access: SessionAccess<'_, '_>, name: &str) -> Result<Option<Self>>;
 
-    /// Reads the flat pixel buffer (`image.pixels.foreach_get`) — RGBA float, row-major,
-    /// bottom-to-top, length `width * height * channels`.
+    /// Reads the flat float pixel buffer (`image.pixels.foreach_get`) in Blender's pixel-buffer
+    /// order, with the current channel count reported by
+    /// [`ImageMethods::channels`](blr_sys::bpy::types::ImageMethods::channels). No channel or
+    /// color-space conversion is applied by this method.
+    ///
+    /// Copies the complete current buffer and uses temporary Python transfer storage. Callers
+    /// must bound image dimensions and channels for their own memory budget. Fallible Rust
+    /// allocation does not impose a process-memory quota or cover every Python/native allocation.
     fn read_pixels(&self, access: SessionAccess<'_, '_>) -> Result<Vec<f32>>;
 
-    /// Writes the flat pixel buffer (`image.pixels.foreach_set`). `pixels.len()` must equal the
-    /// image's pixel count (`width * height * channels`); a mismatch returns [`BlError::ValueError`].
+    /// Writes the flat float pixel buffer (`image.pixels.foreach_set`) in Blender's pixel-buffer
+    /// order, with the current channel count reported by
+    /// [`ImageMethods::channels`](blr_sys::bpy::types::ImageMethods::channels). Values are passed
+    /// through without channel or color-space conversion. `pixels.len()` must equal the
+    /// current buffer length (`width * height * channels`); a mismatch returns
+    /// [`BlError::ValueError`].
     fn write_pixels(&self, access: SessionAccess<'_, '_>, pixels: &[f32]) -> Result<()>;
 
     // Named save_as/resize (not save/scale) to avoid shadowing the generated ImageMethods::save/scale in the prelude.
-    /// Saves the image to disk at `filepath` (wraps `save` with `save_copy=True`, so this image's
-    /// own source is left intact and it stays usable — e.g. resizable — after saving).
+    /// Saves the image to disk at `filepath` using the image's current `file_format` setting.
+    /// The filename extension does not select the encoding; set
+    /// [`ImageMethods::file_format`](blr_sys::bpy::types::ImageMethods::file_format) before calling
+    /// if a particular format is required. This wraps `save` with `save_copy=True`,
+    /// so this image's own source is left intact and it stays usable — e.g. resizable — after
+    /// saving.
     fn save_as(&self, access: SessionAccess<'_, '_>, filepath: impl AsRef<Path>) -> Result<()>;
 
     // Named save_as/resize (not save/scale) to avoid shadowing the generated ImageMethods::save/scale in the prelude.
