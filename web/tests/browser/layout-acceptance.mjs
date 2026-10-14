@@ -239,11 +239,25 @@ export async function assertSettledPreviewTheme(page, report) {
   try {
     for (const theme of ['light', 'dark']) {
       await setHashTheme(page, theme);
-      const styles = await page.evaluate(async () => {
+      const hasViewer = await page.evaluate(async () => {
         const viewer = document.querySelector('#glb-preview-host model-viewer');
-        if (!viewer) return null;
+        if (!viewer) return false;
         if (viewer.updateComplete) await viewer.updateComplete;
-        await new Promise(requestAnimationFrame);
+        return true;
+      });
+      assert.ok(hasViewer, 'settled GLB preview must exist before theme background checks');
+      await page.waitForFunction(() => {
+        const host = document.querySelector('#preview-host');
+        if (!host) return false;
+        const style = getComputedStyle(host);
+        void style.backgroundColor;
+        void style.color;
+        return !host.getAnimations().some(animation => animation instanceof CSSTransition
+          && ['background-color', 'color'].includes(animation.transitionProperty)
+          && (animation.pending || animation.playState === 'running'));
+      }, undefined, { timeout: 5000, polling: 'raf' });
+      const styles = await page.evaluate(() => {
+        const viewer = document.querySelector('#glb-preview-host model-viewer');
         const style = element => ({
           background: getComputedStyle(element).backgroundColor,
           token: getComputedStyle(element).getPropertyValue('--demo-bg').trim(),
@@ -257,7 +271,6 @@ export async function assertSettledPreviewTheme(page, report) {
           canvases,
         };
       });
-      assert.ok(styles, 'settled GLB preview must exist before theme background checks');
       const expected = theme === 'dark' ? 'rgb(31, 31, 31)' : 'rgb(255, 255, 255)';
       assert.equal(styles.host.background, expected, `${theme} preview frame background must follow the kit token`);
       assert.equal(styles.host.token, theme === 'dark' ? '#1f1f1f' : '#ffffff');

@@ -51,6 +51,7 @@ log="$(realpath -m -- "$log")"
 python3 - "$output_dir" "$log" "$configure_receipt" "$REPO_ROOT" "$source_dir" "$build_dir" <<'PY'
 import json
 from pathlib import Path
+import shlex
 import sys
 
 output, log, receipt_path, checkout, source, build = (Path(value).resolve() for value in sys.argv[1:])
@@ -96,6 +97,37 @@ expect_cache WITH_VULKAN_BACKEND OFF
 expect_cache CMAKE_BUILD_TYPE Release
 grep -Fq -- '--use-port=emdawnwebgpu' "$build_dir/CMakeCache.txt" || { echo 'CMake cache lacks emdawnwebgpu flags' >&2; exit 1; }
 grep -Fq -- '-sERROR_ON_UNDEFINED_SYMBOLS=1' "$build_dir/CMakeCache.txt" || { echo 'strict undefined-symbol check missing from cache' >&2; exit 1; }
+python3 - "$build_dir" "$configure_receipt" <<'PY'
+import json
+from pathlib import Path
+import shlex
+import sys
+
+build = Path(sys.argv[1])
+receipt = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8"))
+dependencies = receipt["dependencies_root_path"]
+mapping = f"-ffile-prefix-map={dependencies}=/blr-shader-dependencies"
+cache_values = {}
+for line in (build / "CMakeCache.txt").read_text(encoding="utf-8").splitlines():
+    key, separator, value = line.partition("=")
+    if separator and key.split(":", 1)[0] in ("CMAKE_C_FLAGS", "CMAKE_CXX_FLAGS"):
+        cache_values[key.split(":", 1)[0]] = shlex.split(value)
+for key in ("CMAKE_C_FLAGS", "CMAKE_CXX_FLAGS"):
+    if mapping not in cache_values.get(key, []):
+        raise SystemExit(f"effective GUI {key} lost shader SDK path remap")
+gpu_flags = build / "source/blender/gpu/CMakeFiles/bf_gpu.dir/flags.make"
+make_flags = {}
+if not gpu_flags.is_file():
+    raise SystemExit(f"effective bf_gpu compile flags are missing: {gpu_flags}")
+for line in gpu_flags.read_text(encoding="utf-8").splitlines():
+    key, separator, value = line.partition("=")
+    if separator and key.strip() in ("C_FLAGS", "CXX_FLAGS"):
+        make_flags[key.strip()] = shlex.split(value)
+if not make_flags.get("CXX_FLAGS") or mapping not in make_flags["CXX_FLAGS"]:
+    raise SystemExit("effective bf_gpu compile flags lost shader SDK path remap")
+if "C_FLAGS" in make_flags and mapping not in make_flags["C_FLAGS"]:
+    raise SystemExit("effective bf_gpu C compile flags lost shader SDK path remap")
+PY
 
 mkdir -p "$(dirname "$output_dir")" "$(dirname "$log")"
 python3 - "$source_dir" "$configure_receipt" "$em_cache" "$TOOLS_DIR/source-content-inventory.py" "$emsdk" <<'PY'
@@ -181,7 +213,8 @@ python3 "$TOOLS_DIR/verify-toolchain.py" --emsdk "$emsdk" --rust-root "$(python3
   --bridge-receipt "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["bridge_receipt"]["path"])' "$configure_receipt")" \
   --bridge-attestation "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["bridge_attestation_path"])' "$configure_receipt")" \
   --profile-preset "$TOOLS_DIR/blender-wasm-gui.cmake" --profile-cache "$build_dir/CMakeCache.txt" \
-  --profile-build-dir "$build_dir" --profile-link-command "$build_dir/source/creator/CMakeFiles/blender.dir/link.txt"
+  --profile-build-dir "$build_dir" --profile-link-command "$build_dir/source/creator/CMakeFiles/blender.dir/link.txt" \
+  --profile-dependencies-root "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["dependencies_root_path"])' "$configure_receipt")"
 # shellcheck source=/dev/null
 source "$emsdk/emsdk_env.sh" >/dev/null
 export EM_CACHE="$em_cache"
@@ -267,6 +300,7 @@ subprocess.run([
     "--profile-preset", str(inventory_tool.with_name("blender-wasm-gui.cmake")),
     "--profile-cache", str(build / "CMakeCache.txt"), "--profile-build-dir", str(build),
     "--profile-link-command", str(build / "source/creator/CMakeFiles/blender.dir/link.txt"),
+    "--profile-dependencies-root", configure_metadata["dependencies_root_path"],
 ], check=True)
 if configure_metadata.get("em_cache") != str(em_cache):
     raise SystemExit("build EM_CACHE differs from configure receipt")

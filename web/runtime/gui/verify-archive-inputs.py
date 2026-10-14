@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Check the final WebGPU link closure against exact shaderc and Tint receipts."""
+
 import argparse
 import hashlib
 import json
+import shlex
 from pathlib import Path
 
 SHADERC_PINS = {
@@ -22,6 +24,10 @@ TINT_PINS = {
 
 def fail(message):
     raise SystemExit(message)
+
+
+def sha(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def records_for(text):
@@ -93,6 +99,33 @@ def main():
             recorded = recorded.get("commit")
         if recorded != revision:
             fail(f"Tint receipt source pin mismatch: {name}")
+    tint_build = tint.get("build", {})
+    effective = tint_build.get("effective_cmake_flags")
+    if not isinstance(effective, dict) or not all(
+        isinstance(effective.get(key), str)
+        for key in ("CMAKE_C_FLAGS", "CMAKE_CXX_FLAGS")
+    ):
+        fail("Tint receipt lacks effective generated CMake C/C++ flags")
+    build_script = Path(__file__).resolve().parent / "dependencies/build.sh"
+    if tint_build.get("build_script_sha256") != sha(build_script):
+        fail("Tint receipt was not produced by the current maintained build.sh")
+    expected_map = f"-ffile-prefix-map={root}=/blr-shader-dependencies"
+    parsed_flags = {
+        key: shlex.split(effective[key]) for key in ("CMAKE_C_FLAGS", "CMAKE_CXX_FLAGS")
+    }
+    for key, flags in parsed_flags.items():
+        if expected_map not in flags:
+            fail(f"Tint receipt effective {key} lacks the dependency-root path map")
+        if "-pthread" not in flags or "-msimd128" not in flags:
+            fail(f"Tint receipt effective {key} changed the pinned Wasm ABI")
+    cxx_flags = parsed_flags["CMAKE_CXX_FLAGS"]
+    if "-fno-exceptions" not in cxx_flags or "-fno-rtti" not in cxx_flags:
+        fail("Tint receipt effective C++ flags changed no-exceptions/no-RTTI ABI")
+    exception_flags = [
+        flag for flag in cxx_flags if flag in ("-fexceptions", "-fno-exceptions")
+    ]
+    if not exception_flags or exception_flags[-1] != "-fno-exceptions":
+        fail("Tint receipt effective C++ flags changed the final exception mode")
     shaderc_paths = records_for(args.shaderc_libraries)
     tint_paths = records_for(args.tint_libraries)
     abseil_paths = records_for(args.abseil_libraries)

@@ -38,7 +38,13 @@ only its uncombined `shaderc` and `shaderc_util` targets, then stages those with
 and `glslang` archives; it does not run the install target that also emits `shaderc_combined`.
 The nine Abseil archives are an explicit ordered list in `pins.json`, not every incidental archive
 created by the broad Tint build. Tint and shaderc use `-pthread -msimd128 -fno-exceptions -fno-rtti`
-as their effective Wasm ABI flags; Tint's
+as their effective Wasm ABI flags. Tint C and C++ compilation also maps the selected dependency
+root to `/blr-shader-dependencies` with a shell-quoted `-ffile-prefix-map`, so roots containing
+spaces, quotes, or backslashes stay one compiler option and assertion macros expanded from headers
+do not retain the private SDK path in `__FILE__`. The Blender GUI consumer applies the same mapping
+to the dependency root for its Tint headers. Each new Tint receipt binds the effective CMake C/C++
+flags and the producing `build.sh` digest, and its verifier checks the path map and ABI flags. Older
+receipts remain historical evidence and must not be relabeled as remapped builds. Tint's
 CMake command includes `-fexceptions` before the final `-fno-exceptions` to match the observed
 configuration ordering. The semantic probe compiles a real GLSL compute source with shaderc,
 checks the SPIR-V magic/word stream, feeds those words to Tint in the same Wasm module, and requires

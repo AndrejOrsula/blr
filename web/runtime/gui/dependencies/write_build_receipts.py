@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Hash and export the ordered unified shader archive closure after its semantic probe."""
+
 import argparse
 import hashlib
 import json
+import shlex
 import subprocess
 from pathlib import Path
 
@@ -52,6 +54,39 @@ def git_diff_hash(path):
     return hashlib.sha256(raw).hexdigest()
 
 
+def effective_tint_cmake_flags(cmake_cache, dependencies_root):
+    if not cmake_cache.is_file():
+        fail(f"Tint CMake cache is missing: {cmake_cache}")
+    cache_values = {}
+    for line in cmake_cache.read_text(encoding="utf-8").splitlines():
+        key, separator, value = line.partition("=")
+        if separator and key.split(":", 1)[0] in ("CMAKE_C_FLAGS", "CMAKE_CXX_FLAGS"):
+            cache_values[key.split(":", 1)[0]] = value
+    if not all(key in cache_values for key in ("CMAKE_C_FLAGS", "CMAKE_CXX_FLAGS")):
+        fail("Tint CMake cache lacks effective C and C++ compiler flags")
+    parsed_flags = {
+        key: shlex.split(cache_values[key])
+        for key in ("CMAKE_C_FLAGS", "CMAKE_CXX_FLAGS")
+    }
+    expected_path_map = (
+        f"-ffile-prefix-map={dependencies_root}=/blr-shader-dependencies"
+    )
+    for key, flags in parsed_flags.items():
+        if expected_path_map not in flags:
+            fail(f"effective Tint {key} lost the shader dependency-root path map")
+        if "-pthread" not in flags or "-msimd128" not in flags:
+            fail(f"effective Tint {key} changed the pinned Wasm ABI flags")
+    cxx_flags = parsed_flags["CMAKE_CXX_FLAGS"]
+    if "-fno-exceptions" not in cxx_flags or "-fno-rtti" not in cxx_flags:
+        fail("effective Tint C++ flags changed the pinned no-exceptions/no-RTTI ABI")
+    exception_flags = [
+        flag for flag in cxx_flags if flag in ("-fexceptions", "-fno-exceptions")
+    ]
+    if not exception_flags or exception_flags[-1] != "-fno-exceptions":
+        fail("effective Tint C++ flags changed the final exception mode")
+    return {key: cache_values[key] for key in ("CMAKE_C_FLAGS", "CMAKE_CXX_FLAGS")}
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", type=Path, required=True)
@@ -98,6 +133,9 @@ def main():
         root / "shaderc-unified/sysroot/lib/libglslang.a",
     ]
     tint_build = root / "tint/deps/build/tint"
+    cmake_cache = tint_build / "CMakeCache.txt"
+    effective_cmake_flags = effective_tint_cmake_flags(cmake_cache, root)
+    build_script_sha256 = sha(recipe / "build.sh")
     tint_archives = list_archives(tint_build / "src/tint", "libtint*.a")
     abseil_archives = [
         tint_build / "third_party/abseil/absl" / relative
@@ -218,6 +256,8 @@ def main():
             "archive_counts": {"tint": 48, "abseil": 9, "spirv": 2},
             "cmake_generator": pins["toolchain"]["generator"],
             "flags": ["-O2", "-pthread", "-msimd128", "-fno-exceptions", "-fno-rtti"],
+            "effective_cmake_flags": effective_cmake_flags,
+            "build_script_sha256": build_script_sha256,
             "main_stack_bytes": pins["wasm_probe"]["main_stack_bytes"],
             "pthread_stack_bytes": pins["wasm_probe"]["pthread_stack_bytes"],
         },

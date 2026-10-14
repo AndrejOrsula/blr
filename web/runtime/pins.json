@@ -58,17 +58,17 @@
     "static": true,
     "pthread_abi": true,
     "system_expat": true,
-    "sysroot_tree_sha256": "a5b7ef4187a94214a77a39542071d231111a5f612788bf712944f5fffd023ccf",
+    "sysroot_tree_sha256": "e5e57b82dcd5dfc2535bda30a15c9d50a0ed474e9c4b6b6946d2a9a760264b66",
     "verified_wasm_inputs": {
-      "libpython3.13.a": "74535d52b39e69ec09888eba3a8b7e2a43375e62387444ab26accb9e48ed32f1",
+      "libpython3.13.a": "e717f06a4e381262811a68fea51c7b6e643e949cfe94dfeeadc95c66e10317a6",
       "libexpat.a": "8c141d09ad48c66e94b83e820e3f9f1b2c427ea3aaa06ea3755d0fe1b03e136b",
       "pyconfig.h": "a121a041c94186f4abbe6bb49c808eef030e1fe0152cf4fa6713d5dc8181140c"
     }
   },
   "runtime_assets": {
     "embed": "--embed-file root@/assets",
-    "manifest_sha256": "d8e983bab21e5b17492f0aa08a59f21ae0e98436c29295c8182c4fdce4f72a6e",
-    "lock_sha256": "990caeb1c2a899b8868020c9c1ae9737e67cd41ea30809043cc5260700b0f659"
+    "manifest_sha256": "91e63bdd96e14646f9ca535edb4b2bcd1ee4798e3208f97884e15aee9f941a5f",
+    "lock_sha256": "63e5fe2c502f08060f7437631b26421e9a4e7c6cfe373208f7e13a378cad3362"
   },
   "dependency_manifest_sha256": "20c72d6fe9c173d9b280e7c504d699c8d8ca50b3ba73e1937de253a670436511",
   "host_tools": {

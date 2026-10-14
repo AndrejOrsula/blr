@@ -75,6 +75,18 @@ The input sequence is:
    C++, link, thread, stack, WebGPU, OffscreenCanvas, export, and legacy MEMFS settings. It also
    requires an allocated `--jobs` and rechecks configured source and input receipts/archive bytes.
 
+The GUI configure recipe passes the exact selected shader `-ffile-prefix-map` as
+`BLR_SHADER_PATH_REMAP_FLAG` in the CMake cache. The Blender creator build-info producer checks that
+value against both effective compiler flag strings and removes only that exact map from its
+diagnostic `BUILD_CFLAGS` and `BUILD_CXXFLAGS` values. Compiler arguments and private build receipts
+retain the remap. Configure and build verification reject a missing, mismatched, duplicate, or
+additional compiler flag, and configure inspects the generated build-info header before recording
+its receipt. Run `python3 buildinfo-path-remap-fixture-test.py <candidate-source>` to exercise the
+actual Blender producer with a shader root containing spaces and quotes plus missing-map and
+mismatch negatives. The maintained offline source gate exercises the configure/build guards through
+`python3 dependencies/path-remap-fixture-test.py --guard-only`; run the producer fixture after a
+fresh source candidate is prepared.
+
 The preset enables `WITH_GHOST_WEB` and `WITH_WEBGPU_BACKEND`; headless, SDL, X11, Wayland,
 OpenGL, and Vulkan are disabled. The GUI source link settings keep pthreads, `PROXY_TO_PTHREAD`,
 16 MiB main and 4 MiB worker stacks, `EXIT_RUNTIME=0`, OffscreenCanvas transfer to `#canvas`,

@@ -81,6 +81,13 @@ web/runtime/acquire-blender-source.sh \
 
 Create a new external sysroot and build its pinned archives, then build CPython with system Expat. Both use at most four jobs. Existing validated sysroots can be supplied instead of rebuilt, but must pass the full verifier.
 
+The [dependency recipes](dependencies/README.md) remap compiler-visible cache paths. The
+[CPython recipe](python/README.md) uses `/assets` as its runtime prefix, installs through a private
+staging directory and normalizes generated configuration paths before copying into the sysroot.
+Its fast fixtures run in the source gate; actual Wasm archive, prefix, import and Blender startup
+checks remain required when qualifying rebuilt inputs. GUI shader producer and consumer remaps
+are described in the separate [shader dependency recipe](gui/dependencies/README.md).
+
 ```sh
 EM_CACHE="$EM_CACHE" web/runtime/build-dependencies.sh \
   --cache-root "$CACHE" --emsdk "$EMSDK" \

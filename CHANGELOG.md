@@ -14,6 +14,9 @@ All notable changes to this project are documented here. The format is based on
   gallery tooling remains available.
 - Browser bridge builds remap private workspace, cache and Rust toolchain paths to stable generic
   prefixes. Artifact qualification scans decompressed runtime bytes as well as text assets.
+- Browser dependency and GUI shader builds remap their source paths, including shader headers
+  compiled by Blender. Cross-built CPython uses the runtime prefix `/assets` and normalizes its
+  generated configuration before packaging. Recipe checks reject missing helpers before building.
 - Operator outcome failures retain their typed domain value through `BlError`. Public error kinds,
   primary-first cause traversal and distinct cleanup/validation pairs support structured recovery;
   custom executors can explicitly certify preflight or mark dispatched failures. Existing Rust
