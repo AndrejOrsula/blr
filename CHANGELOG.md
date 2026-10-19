@@ -180,6 +180,11 @@ All notable changes to this project are documented here. The format is based on
   and armature constructors validate finite Blender-float inputs before mutation or invalidation.
 - Late browser snapshot success or rejection cannot overwrite a newer document's invalidation
   state. Deferred fallback and reset completions also check their owning GUI lifecycle.
+- The live-test triage collector applies the same per-case deadline as the gate and continues
+  after a hung case. Both live runners give each case a private `TMPDIR`, report its wall time and
+  peak RSS, and accept `BLR_LIVE_TEST_JOBS` (default 1) to run single-case processes concurrently
+  with fail-fast draining of in-flight cases. Only a case that reached its deadline is reported as
+  a deadline failure.
 - Live-test cases have a configurable 300-second deadline with owned-process cleanup; compilation
   and enumeration remain outside that per-case deadline. Generator and schema-dump CLIs reject
   unsupported arguments before side effects. Documentation exports require output outside the

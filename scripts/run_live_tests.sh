@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-#
 # Run the `#[ignore]`d live `bpy` integration suite, ONE test per process.
 #
 # Why one process per test: an embedded `bpy` binds to a single OS thread for its
@@ -28,8 +27,21 @@
 #           unfiltered invocation is the gate.
 #   BLR_LIVE_TEST_TIMEOUT_SECONDS sets the per-test deadline (default 300s).
 #           Up-front compilation and test enumeration are outside this deadline.
+#   BLR_LIVE_TEST_JOBS sets how many single-test processes may run at once (default 1,
+#           validated like the deadline). Each process still runs one test with one
+#           Blender and its own private TMPDIR; with N>1 each test's output is printed
+#           as one block when it finishes. Parallel runs share the host's cores: each
+#           Blender sizes its task pool to every hardware thread, so the physics_*
+#           bake tests are the oversubscription watch list (4 is the documented
 #
-# Any non-zero invocation aborts the whole run (and, in Docker, fails the build).
+# Every test prints one `== live result:` line with its outcome, raw status, wall time
+# and peak RSS (see scripts/live_runner.lib.sh; peak RSS reads `unavailable` when
+# PYO3_PYTHON cannot run the stdlib measurement helper).
+#
+# Any non-zero invocation aborts the whole run (and, in Docker, fails the build). With
+# BLR_LIVE_TEST_JOBS>1 no test starts after the first observed failure; tests already
+# in flight finish within their own deadline and are reported, then the run exits with
+# the first failure's raw status.
 set -euo pipefail
 
 # Anchor to the repo root regardless of the caller's CWD.
@@ -38,21 +50,14 @@ cd "${REPO_ROOT}"
 
 # shellcheck source=scripts/live_quarantine.lib.sh
 source "${REPO_ROOT}/scripts/live_quarantine.lib.sh"
+# shellcheck source=scripts/live_runner.lib.sh
+source "${REPO_ROOT}/scripts/live_runner.lib.sh"
 blr_load_quarantine "${REPO_ROOT}" || exit $?
 blr_load_live_baseline "${REPO_ROOT}" || exit $?
 
-# Keep each native test bounded while allowing substantial headroom for slower
-# environments. Compilation and enumeration remain outside this per-test deadline.
-BLR_LIVE_TEST_TIMEOUT_SECONDS="${BLR_LIVE_TEST_TIMEOUT_SECONDS:-300}"
-if ! blr__valid_positive_int64 "${BLR_LIVE_TEST_TIMEOUT_SECONDS}"; then
-  echo "ERROR: BLR_LIVE_TEST_TIMEOUT_SECONDS must be a positive base-10 integer without leading zeroes" >&2
-  exit 2
-fi
-if ! timeout_version="$(timeout --version 2>&1)" \
-  || [[ "${timeout_version}" != *"coreutils"* ]]; then
-  echo "ERROR: the live test runner requires GNU coreutils timeout" >&2
-  exit 127
-fi
+# Validate BLR_LIVE_TEST_TIMEOUT_SECONDS and BLR_LIVE_TEST_JOBS and require GNU timeout
+# before any Cargo invocation; fail-fast mode stops starting tests after a failure.
+blr_live_init true || exit $?
 
 ONLY=()
 while [[ $# -gt 0 ]]; do
@@ -145,17 +150,13 @@ run_bin() {
   RUNNABLE_COUNT=$((RUNNABLE_COUNT + ${#names[@]}))
   echo "== live suite: ${pkg}::${bin} (${#names[@]} ignored test(s), one process per test) =="
   for name in "${names[@]}"; do
-    echo "-- ${bin}::${name}"
-    if timeout --verbose --signal=TERM --kill-after=2s \
-      "${BLR_LIVE_TEST_TIMEOUT_SECONDS}s" \
+    # The shared invocation applies the deadline, private TMPDIR, measurements and
+    # BLR_LIVE_TEST_JOBS scheduling; it returns the first failure's raw status.
+    if blr_live_test "${pkg}" "${bin}" "${name}" -- \
       cargo test --locked -p "${pkg}" --features python "${target[@]}" -- --ignored --exact "${name}"; then
       :
     else
-      local test_status=$?
-      if [[ "${test_status}" -eq 124 || "${test_status}" -eq 137 ]]; then
-        echo "!! live suite: ${pkg}::${bin}::${name} — deadline exceeded after ${BLR_LIVE_TEST_TIMEOUT_SECONDS}s (status ${test_status})" >&2
-      fi
-      return "${test_status}"
+      return $?
     fi
   done
 }
@@ -175,9 +176,9 @@ for path in crates/blr/tests/*.rs; do
   selected "${bin}" || continue
   SELECTED_MATCHED=$((SELECTED_MATCHED + 1))
   if blr_is_quarantined "${bin}"; then
-    run_bin blr "${bin}" true || exit $?
+    run_bin blr "${bin}" true || blr_live_abort $?
   else
-    run_bin blr "${bin}" false || exit $?
+    run_bin blr "${bin}" false || blr_live_abort $?
   fi
 done
 if [[ "${found_any}" != true ]]; then
@@ -189,7 +190,7 @@ fi
 # tests/*.rs discovery above; enumerate the package unit-test target explicitly.
 if selected "lib"; then
   SELECTED_MATCHED=$((SELECTED_MATCHED + 1))
-  run_bin blr lib false || exit $?
+  run_bin blr lib false || blr_live_abort $?
 fi
 
 # blr_sys crate: discover and run every integration-test binary the same way as `blr`
@@ -204,9 +205,9 @@ for path in crates/blr_sys/tests/*.rs; do
   selected "${bin}" || continue
   SELECTED_MATCHED=$((SELECTED_MATCHED + 1))
   if blr_is_quarantined "${bin}"; then
-    run_bin blr_sys "${bin}" true || exit $?
+    run_bin blr_sys "${bin}" true || blr_live_abort $?
   else
-    run_bin blr_sys "${bin}" false || exit $?
+    run_bin blr_sys "${bin}" false || blr_live_abort $?
   fi
 done
 if [[ "${found_any_sys}" != true ]]; then
@@ -216,8 +217,11 @@ fi
 
 if selected "lib"; then
   SELECTED_MATCHED=$((SELECTED_MATCHED + 1))
-  run_bin blr_sys lib false || exit $?
+  run_bin blr_sys lib false || blr_live_abort $?
 fi
+
+# Collect every in-flight test (BLR_LIVE_TEST_JOBS>1) before judging the inventory.
+blr_live_wait_all || exit $?
 
 if [[ ${#ONLY[@]} -gt 0 && ${SELECTED_MATCHED} -eq 0 ]]; then
   echo "ERROR: --only filter (${ONLY[*]}) matched no test binary" >&2

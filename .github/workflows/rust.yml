@@ -57,7 +57,9 @@ jobs:
             --require-hashes --only-binary=:all: \
             --requirement scripts/supply_chain_parser_requirements.txt
       - name: Supply-chain policy
-        run: bash scripts/check_supply_chain.sh
+        run: |
+          bash scripts/check_supply_chain.sh
+          bash scripts/check_supply_chain_fixture_test.sh
       - name: Local image artifact fixtures (without Docker or registry access)
         run: |
           python scripts/image_inventory_fixture_test.py

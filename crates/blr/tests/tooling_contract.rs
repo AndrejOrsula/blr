@@ -42,6 +42,20 @@ fn live_test_deadline_process_contract() {
         }
         panic!("scripts/run_live_tests_timeout_fixture_test.sh is missing from a full checkout");
     }
+    let source = fs::read_to_string(&fixture)
+        .expect("failed to read scripts/run_live_tests_timeout_fixture_test.sh");
+    for needle in [
+        "hang-then-pass",
+        "collect_live_tests.sh",
+        "BLR_LIVE_TEST_JOBS must be a positive base-10 integer without leading zeroes",
+        "FIXTURE_JOBS=2",
+        "outcome=deadline status=137 wall_time=",
+    ] {
+        assert!(
+            source.contains(needle),
+            "live-test deadline fixture lost coverage marker {needle:?}"
+        );
+    }
     let output = Command::new("bash")
         .arg(&fixture)
         .output()

@@ -96,7 +96,12 @@ def write_fixture(
     (git_hooks / "install.bash").write_text(installer, encoding="utf-8")
     scripts = root / "scripts"
     scripts.mkdir()
-    for name in ("package_gate.sh", "run_live_tests.sh", "collect_live_tests.sh"):
+    for name in (
+        "package_gate.sh",
+        "run_live_tests.sh",
+        "collect_live_tests.sh",
+        "live_runner.lib.sh",
+    ):
         (scripts / name).write_text("#!/usr/bin/env bash\n", encoding="utf-8")
     (scripts / "pre_commit_requirements.txt").write_text(
         requirements, encoding="utf-8"
