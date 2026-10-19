@@ -3061,6 +3061,7 @@ class Policy:
             "scripts/package_gate.sh",
             "scripts/run_live_tests.sh",
             "scripts/collect_live_tests.sh",
+            "scripts/live_runner.lib.sh",
         ):
             path = self.root / relative
             if not path.is_file():

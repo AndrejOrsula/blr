@@ -21,6 +21,7 @@ if [[ " $* " == *" --no-run "* ]]; then
 fi
 if [[ " $* " == *" --list "* ]]; then
   [[ -z "${FAKE_CALL_LOG:-}" ]] || printf '%s\n' "$*" >>"${FAKE_CALL_LOG}"
+  [[ -z "${FAKE_LIB_LIST_DELAY:-}" || " $* " != *" --lib "* ]] || sleep "${FAKE_LIB_LIST_DELAY}"
   case "${FAKE_MODE:-one}" in
     empty) exit 0 ;;
     list-failure) exit "${FAKE_LIST_STATUS:-29}" ;;
@@ -31,8 +32,38 @@ if [[ " $* " == *" --list "* ]]; then
   esac
 fi
 [[ -z "${FAKE_CALL_LOG:-}" ]] || printf '%s\n' "$*" >>"${FAKE_CALL_LOG}"
+all_args="$*"
+test_name="${all_args##* --exact }"
+test_name="${test_name%% *}"
+# Attributable per-test output: the runner must keep this line with its own test.
+printf 'fake test output for %s\n' "${test_name}"
+if [[ -n "${FAKE_TMPDIR_LOG:-}" ]]; then
+  printf '%s %s\n' "${test_name}" "${TMPDIR:-}" >>"${FAKE_TMPDIR_LOG}"
+  [[ -d "${TMPDIR:-}" ]] || exit 61
+  : >"${TMPDIR}/written-by-test" || exit 62
+fi
+if [[ -n "${FAKE_RENDEZVOUS:-}" ]]; then
+  # tests::first can only pass while tests::second runs concurrently.
+  if [[ "${test_name}" == tests::second ]]; then
+    : >"${FAKE_RENDEZVOUS}/second.started"
+  elif [[ "${test_name}" == tests::first ]]; then
+    for _ in $(seq 1 100); do
+      [[ -e "${FAKE_RENDEZVOUS}/second.started" ]] && exit 0
+      sleep 0.1
+    done
+    exit 55
+  fi
+fi
+if [[ -n "${FAKE_SLEEP_NAME:-}" && "${test_name}" == "${FAKE_SLEEP_NAME}" ]]; then
+  sleep "${FAKE_SLEEP_SECONDS:-2}"
+fi
+if [[ -n "${FAKE_LATE_FAIL_NAME:-}" && " $* " == *" --exact ${FAKE_LATE_FAIL_NAME} "* ]]; then
+  sleep "${FAKE_LATE_FAIL_DELAY}"
+  exit "${FAKE_LATE_FAIL_STATUS}"
+fi
 if [[ -n "${FAKE_FAIL_NAME:-}" && " $* " == *" --exact ${FAKE_FAIL_NAME} "* ]]; then
-  exit "${FAKE_TEST_STATUS:-37}"
+  [[ -z "${FAKE_FAIL_DELAY:-}" ]] || sleep "${FAKE_FAIL_DELAY}"
+  exit "${FAKE_FAIL_STATUS:-${FAKE_TEST_STATUS:-37}}"
 fi
 exit "${FAKE_TEST_STATUS:-0}"
 EOF
@@ -74,12 +105,25 @@ run_runner_args() {
       FAKE_LIST_STATUS="${FAKE_LIST_STATUS:-29}" \
       FAKE_TEST_STATUS="${FAKE_TEST_STATUS:-0}" \
       FAKE_FAIL_NAME="${FAKE_FAIL_NAME:-}" \
+      FAKE_FAIL_DELAY="${FAKE_FAIL_DELAY:-}" \
+      FAKE_FAIL_STATUS="${FAKE_FAIL_STATUS:-}" \
+      FAKE_LATE_FAIL_NAME="${FAKE_LATE_FAIL_NAME:-}" \
+      FAKE_LATE_FAIL_DELAY="${FAKE_LATE_FAIL_DELAY:-1}" \
+      FAKE_LATE_FAIL_STATUS="${FAKE_LATE_FAIL_STATUS:-41}" \
+      FAKE_LIB_LIST_DELAY="${FAKE_LIB_LIST_DELAY:-}" \
       FAKE_AWK_MODE="${FAKE_AWK_MODE:-}" \
       FAKE_AWK_STATUS="${FAKE_AWK_STATUS:-43}" \
       FAKE_SED_MODE="${FAKE_SED_MODE:-}" \
       FAKE_SED_STATUS="${FAKE_SED_STATUS:-47}" \
       FAKE_CALL_LOG="${FAKE_CALL_LOG:-}" \
+      FAKE_TMPDIR_LOG="${FAKE_TMPDIR_LOG:-}" \
+      FAKE_RENDEZVOUS="${FAKE_RENDEZVOUS:-}" \
+      FAKE_SLEEP_NAME="${FAKE_SLEEP_NAME:-}" \
+      FAKE_SLEEP_SECONDS="${FAKE_SLEEP_SECONDS:-2}" \
       BLR_LIVE_QUARANTINE="${FAKE_QUARANTINE:-}" \
+      BLR_LIVE_TEST_JOBS="${FAKE_JOBS:-1}" \
+      PYO3_PYTHON="${FAKE_PYO3_PYTHON-${PYO3_PYTHON-}}" \
+      TMPDIR="${FAKE_TMPDIR:-${TMPDIR:-/tmp}}" \
       bash "${REPO_ROOT}/scripts/${runner}" "$@" 2>&1
   )"; then
     status=0
@@ -174,30 +218,204 @@ assert_call_once() {
   }
 }
 
-for runner in run_live_tests.sh collect_live_tests.sh; do
-  unfiltered_log="${FIXTURE_ROOT}/${runner}.calls"
-  : >"${unfiltered_log}"
-  FAKE_CALL_LOG="${unfiltered_log}" run_runner_args "${runner}" three 0 >/dev/null
-  for call in \
-    "test --locked -p blr --features python --test smoke -- --ignored --list" \
-    "test --locked -p blr --features python --lib -- --ignored --list" \
-    "test --locked -p blr_sys --features python --test runtime_bpy -- --ignored --list" \
-    "test --locked -p blr_sys --features python --lib -- --ignored --list" \
-    "test --locked -p blr --features python --test smoke -- --ignored --exact tests::first" \
-    "test --locked -p blr --features python --test smoke -- --ignored --exact tests::second" \
-    "test --locked -p blr --features python --test smoke -- --ignored --exact tests::third" \
-    "test --locked -p blr --features python --lib -- --ignored --exact tests::first" \
-    "test --locked -p blr --features python --lib -- --ignored --exact tests::second" \
-    "test --locked -p blr --features python --lib -- --ignored --exact tests::third" \
-    "test --locked -p blr_sys --features python --test runtime_bpy -- --ignored --exact tests::first" \
-    "test --locked -p blr_sys --features python --test runtime_bpy -- --ignored --exact tests::second" \
-    "test --locked -p blr_sys --features python --test runtime_bpy -- --ignored --exact tests::third" \
-    "test --locked -p blr_sys --features python --lib -- --ignored --exact tests::first" \
-    "test --locked -p blr_sys --features python --lib -- --ignored --exact tests::second" \
-    "test --locked -p blr_sys --features python --lib -- --ignored --exact tests::third"; do
-    assert_call_once "${unfiltered_log}" "${call}"
+for jobs in 1 3; do
+  for runner in run_live_tests.sh collect_live_tests.sh; do
+    unfiltered_log="${FIXTURE_ROOT}/${runner}.${jobs}.calls"
+    : >"${unfiltered_log}"
+    # The inventory check does not need the peak-RSS helper (covered below).
+    FAKE_PYO3_PYTHON='' FAKE_JOBS="${jobs}" FAKE_CALL_LOG="${unfiltered_log}" \
+      run_runner_args "${runner}" three 0 >/dev/null
+    for call in \
+      "test --locked -p blr --features python --test smoke -- --ignored --list" \
+      "test --locked -p blr --features python --lib -- --ignored --list" \
+      "test --locked -p blr_sys --features python --test runtime_bpy -- --ignored --list" \
+      "test --locked -p blr_sys --features python --lib -- --ignored --list" \
+      "test --locked -p blr --features python --test smoke -- --ignored --exact tests::first" \
+      "test --locked -p blr --features python --test smoke -- --ignored --exact tests::second" \
+      "test --locked -p blr --features python --test smoke -- --ignored --exact tests::third" \
+      "test --locked -p blr --features python --lib -- --ignored --exact tests::first" \
+      "test --locked -p blr --features python --lib -- --ignored --exact tests::second" \
+      "test --locked -p blr --features python --lib -- --ignored --exact tests::third" \
+      "test --locked -p blr_sys --features python --test runtime_bpy -- --ignored --exact tests::first" \
+      "test --locked -p blr_sys --features python --test runtime_bpy -- --ignored --exact tests::second" \
+      "test --locked -p blr_sys --features python --test runtime_bpy -- --ignored --exact tests::third" \
+      "test --locked -p blr_sys --features python --lib -- --ignored --exact tests::first" \
+      "test --locked -p blr_sys --features python --lib -- --ignored --exact tests::second" \
+      "test --locked -p blr_sys --features python --lib -- --ignored --exact tests::third"; do
+      assert_call_once "${unfiltered_log}" "${call}"
+    done
+    # Every compile, enumeration and single-test process happens exactly once.
+    [[ -z "$(sort "${unfiltered_log}" | uniq -d)" ]] || {
+      echo "${runner} BLR_LIVE_TEST_JOBS=${jobs}: duplicated fake cargo call" >&2
+      exit 1
+    }
   done
 done
+# Concurrency changes neither the invocation inventory nor its exact argv.
+for runner in run_live_tests.sh collect_live_tests.sh; do
+  cmp -s <(sort "${FIXTURE_ROOT}/${runner}.1.calls") <(sort "${FIXTURE_ROOT}/${runner}.3.calls") || {
+    echo "${runner}: BLR_LIVE_TEST_JOBS=3 invoked a different cargo set than BLR_LIVE_TEST_JOBS=1" >&2
+    exit 1
+  }
+done
+
+fixture_fail() {
+  echo "FAIL: $*" >&2
+  exit 1
+}
+
+# Every test reports outcome, raw status, wall time and peak RSS on one result line.
+# Peak RSS needs the stdlib helper under PYO3_PYTHON and degrades to `unavailable`
+# (with a visible note) instead of failing the run when no interpreter can run it.
+rss_python="${PYO3_PYTHON:-}"
+if [[ -z "${rss_python}" ]] || ! "${rss_python}" -I -S -c 'import resource' >/dev/null 2>&1; then
+  rss_python="$(type -P python3)" || rss_python=''
+fi
+if [[ -n "${rss_python}" ]]; then
+  for runner in run_live_tests.sh collect_live_tests.sh; do
+    rss_output="$(FAKE_PYO3_PYTHON="${rss_python}" run_runner "${runner}" one 0)"
+    grep -Eqx -- '== live result: blr::smoke::tests::fixture outcome=passed status=0 wall_time=[0-9]+[.][0-9]s peak_rss=[1-9][0-9]*KiB' <<<"${rss_output}" \
+      || fixture_fail "${runner}: measured result line missing"$'\n'"${rss_output}"
+  done
+  # Model the root image's relocated CPython, which needs PYTHONHOME and so cannot run
+  # in isolated mode: the helper must fall back instead of reporting unavailable. The
+  # fallback's -P needs Python 3.11 or newer (the images ship 3.13).
+  if "${rss_python}" -P -s -S -c 'import resource' >/dev/null 2>&1; then
+    refusing_python="${FIXTURE_ROOT}/isolation-refusing-python"
+    {
+      printf '%s\n' '#!/usr/bin/env bash'
+      # shellcheck disable=SC2016 # literal text of the generated wrapper
+      printf '%s\n' '[[ "${1:-}" != -I ]] || exit 1'
+      printf 'exec %s "$@"\n' "${rss_python@Q}"
+    } >"${refusing_python}"
+    chmod 0755 "${refusing_python}"
+    rss_output="$(FAKE_PYO3_PYTHON="${refusing_python}" run_runner run_live_tests.sh one 0)"
+    grep -Eqx -- '== live result: blr::smoke::tests::fixture outcome=passed status=0 wall_time=[0-9]+[.][0-9]s peak_rss=[1-9][0-9]*KiB' <<<"${rss_output}" \
+      || fixture_fail "non-isolated interpreter fallback did not measure peak RSS"$'\n'"${rss_output}"
+  else
+    echo "SKIP: ${rss_python} has no -P (Python 3.11+ required); the non-isolated fallback was not exercised"
+  fi
+else
+  echo "SKIP: no Python interpreter on this host; measured peak RSS not exercised"
+fi
+for unavailable_python in '' "${FIXTURE_ROOT}/missing-python"; do
+  for runner in run_live_tests.sh collect_live_tests.sh; do
+    rss_output="$(FAKE_PYO3_PYTHON="${unavailable_python}" run_runner "${runner}" one 0)"
+    [[ "${rss_output}" == *'NOTE: per-test peak RSS unavailable ('* ]] \
+      || fixture_fail "${runner}: unavailable peak RSS was not announced"
+    grep -Eqx -- '== live result: blr::smoke::tests::fixture outcome=passed status=0 wall_time=[0-9]+[.][0-9]s peak_rss=unavailable' <<<"${rss_output}" \
+      || fixture_fail "${runner}: unavailable peak RSS did not degrade explicitly"$'\n'"${rss_output}"
+  done
+done
+FAKE_TEST_STATUS=37
+rss_output="$(FAKE_PYO3_PYTHON='' run_runner run_live_tests.sh one 37)"
+[[ "${rss_output}" == *'== live result: blr::smoke::tests::fixture outcome=failed status=37 wall_time='* ]] \
+  || fixture_fail "failed result line missing"
+FAKE_TEST_STATUS=0
+
+# One private TMPDIR per test process, under the runner's TMPDIR, removed afterwards.
+for jobs in 1 3; do
+  for runner in run_live_tests.sh collect_live_tests.sh; do
+    runner_tmp="${FIXTURE_ROOT}/runner-tmp-${runner}-${jobs}"
+    tmpdir_log="${FIXTURE_ROOT}/tmpdirs-${runner}-${jobs}"
+    mkdir "${runner_tmp}"
+    : >"${tmpdir_log}"
+    FAKE_PYO3_PYTHON='' FAKE_JOBS="${jobs}" FAKE_TMPDIR="${runner_tmp}" \
+      FAKE_TMPDIR_LOG="${tmpdir_log}" run_runner "${runner}" three 0 >/dev/null
+    [[ "$(wc -l <"${tmpdir_log}")" -eq 3 ]] || fixture_fail "${runner}: expected three private TMPDIRs"
+    [[ "$(cut -d' ' -f2 "${tmpdir_log}" | sort -u | wc -l)" -eq 3 ]] \
+      || fixture_fail "${runner} BLR_LIVE_TEST_JOBS=${jobs}: private TMPDIRs were shared"
+    while read -r _ private_tmp; do
+      [[ "${private_tmp}" == "${runner_tmp}/blr-live-test."*/tmp ]] \
+        || fixture_fail "${runner}: private TMPDIR ${private_tmp} is not under the runner TMPDIR"
+      [[ ! -e "${private_tmp}" ]] || fixture_fail "${runner}: private TMPDIR ${private_tmp} survived"
+    done <"${tmpdir_log}"
+    [[ -z "$(find "${runner_tmp}" -mindepth 1 -print -quit)" ]] \
+      || fixture_fail "${runner} BLR_LIVE_TEST_JOBS=${jobs}: runner left files in TMPDIR"
+  done
+done
+
+# BLR_LIVE_TEST_JOBS=2 runs two single-test processes at once: tests::first passes
+# only after tests::second has started, so a serial runner cannot pass this.
+for runner in run_live_tests.sh collect_live_tests.sh; do
+  rendezvous="${FIXTURE_ROOT}/rendezvous-${runner}"
+  mkdir "${rendezvous}"
+  concurrent_output="$(FAKE_JOBS=2 FAKE_RENDEZVOUS="${rendezvous}" run_runner "${runner}" two 0)"
+  [[ "${concurrent_output}" == *'outcome=passed status=0'*'outcome=passed status=0'* ]] \
+    || fixture_fail "${runner}: concurrent tests did not both pass"
+done
+
+# Parallel output stays attributable: each test's lines sit inside its own block.
+FAKE_SLEEP_NAME=tests::first
+FAKE_SLEEP_SECONDS=1
+block_output="$(FAKE_JOBS=2 run_runner run_live_tests.sh two 0)"
+unset FAKE_SLEEP_NAME FAKE_SLEEP_SECONDS
+for test_name in tests::first tests::second; do
+  block="${block_output#*"== live output begin: blr::smoke::${test_name} =="$'\n'}"
+  [[ "${block}" != "${block_output}" ]] || fixture_fail "missing output block for ${test_name}"
+  block="${block%%"== live output end: blr::smoke::${test_name} =="*}"
+  [[ "${block}" == "fake test output for ${test_name}"$'\n' ]] \
+    || fixture_fail "output block for ${test_name} is not attributable: ${block@Q}"
+done
+[[ "${block_output}" == *"== live output end: blr::smoke::tests::second =="$'\n'"== live result: blr::smoke::tests::second outcome=passed"*"== live output end: blr::smoke::tests::first =="$'\n'"== live result: blr::smoke::tests::first outcome=passed"* ]] \
+  || fixture_fail "parallel results were not reported in completion order"
+
+# Fail-fast with N>1: tests::first and tests::second start together; after
+# tests::first fails, tests::third never starts; the in-flight tests::second
+# finishes, is reported, and the raw first status is kept.
+failfast_log="${FIXTURE_ROOT}/failfast.calls"
+: >"${failfast_log}"
+FAKE_FAIL_NAME=tests::first
+FAKE_FAIL_DELAY=1
+FAKE_FAIL_STATUS=37
+FAKE_SLEEP_NAME=tests::second
+FAKE_SLEEP_SECONDS=3
+failfast_output="$(FAKE_JOBS=2 FAKE_CALL_LOG="${failfast_log}" run_runner run_live_tests.sh three 37)"
+unset FAKE_FAIL_NAME FAKE_FAIL_DELAY FAKE_FAIL_STATUS FAKE_SLEEP_NAME FAKE_SLEEP_SECONDS
+assert_call_once "${failfast_log}" "test --locked -p blr --features python --test smoke -- --ignored --exact tests::first"
+assert_call_once "${failfast_log}" "test --locked -p blr --features python --test smoke -- --ignored --exact tests::second"
+if grep -Fq -- '--exact tests::third' "${failfast_log}"; then
+  fixture_fail "fail-fast started a test after the first failure"
+fi
+[[ "${failfast_output}" == *'== live result: blr::smoke::tests::first outcome=failed status=37'* ]] \
+  || fixture_fail "first failure was not reported"
+[[ "${failfast_output}" == *'!! live suite: fail-fast after blr::smoke::tests::first (status 37) — no further test starts; 1 in-flight test(s) finish within their deadline and are reported'* ]] \
+  || fixture_fail "fail-fast drain policy was not announced"
+[[ "${failfast_output}" == *'== live result: blr::smoke::tests::second outcome=passed status=0'* ]] \
+  || fixture_fail "in-flight test was not drained and reported"
+[[ "${failfast_output}" != *'all ignored tests passed'* ]] || fixture_fail "fail-fast run claimed success"
+
+# Jobs that both finish while the runner is busy elsewhere (here: a slow enumeration of
+# the next binary) are collected in completion order, not launch order: tests::second
+# fails first (status 42) although tests::first (status 41) was launched first, so the
+# run keeps 42 and reports tests::second first.
+for runner in run_live_tests.sh collect_live_tests.sh; do
+  FAKE_LATE_FAIL_NAME=tests::first
+  FAKE_LATE_FAIL_DELAY=1
+  FAKE_LATE_FAIL_STATUS=41
+  FAKE_FAIL_NAME=tests::second
+  FAKE_FAIL_STATUS=42
+  FAKE_LIB_LIST_DELAY=3
+  order_output="$(FAKE_PYO3_PYTHON='' FAKE_JOBS=2 \
+    run_runner_args "${runner}" two 42 --only smoke --only lib)" \
+    || fixture_fail "${runner}: the first completed failure did not decide the run status"
+  unset FAKE_LATE_FAIL_NAME FAKE_LATE_FAIL_DELAY FAKE_LATE_FAIL_STATUS FAKE_FAIL_NAME \
+    FAKE_FAIL_STATUS FAKE_LIB_LIST_DELAY
+  [[ "${order_output}" == *'== live result: blr::smoke::tests::second outcome=failed status=42'*'== live result: blr::smoke::tests::first outcome=failed status=41'* ]] \
+    || fixture_fail "${runner}: finished jobs were not collected in completion order"$'\n'"${order_output}"
+done
+
+# The collector keeps going with N>1 and summarizes every test.
+FAKE_FAIL_NAME=tests::second
+FAKE_FAIL_STATUS=37
+collector_output="$(FAKE_JOBS=3 run_runner collect_live_tests.sh three 37)"
+unset FAKE_FAIL_NAME FAKE_FAIL_STATUS
+[[ "${collector_output}" == *'LIVE SUMMARY: 2 passed, 1 failed, 0 quarantined test(s)'* ]] \
+  || fixture_fail "parallel collector summary is wrong"
+[[ "${collector_output}" == *'FAILED: blr::smoke::tests::second'* ]] \
+  || fixture_fail "parallel collector lost the failing test"
+[[ "${collector_output}" =~ "blr::smoke"[[:space:]]+"status=failed"[[:space:]]+"discovered=  3 passed=  2 failed=  1" ]] \
+  || fixture_fail "parallel collector category status is wrong"
 
 write_quarantine() {
   local name="$1" body="$2"
@@ -322,3 +540,5 @@ if bash -c 'source "$1"; blr_load_live_baseline "$2"' _ \
   echo 'overflow baseline was accepted' >&2
   exit 1
 fi
+
+echo "live runner fixture passed"

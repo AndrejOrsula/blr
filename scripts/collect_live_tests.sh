@@ -21,7 +21,14 @@
 # Non-aborting triage variant: `run_live_tests.sh` stays the fail-fast gate; this
 # script collects every failure instead of aborting on the first one, so a full
 # triage pass can be done from one run. Its LIVE SUMMARY block reports per-test
-# wall-time and a per-binary category breakdown.
+# wall-time and peak RSS and a per-binary category breakdown.
+#
+# Each test runs through the same shared invocation as the gate
+# (scripts/live_runner.lib.sh): the BLR_LIVE_TEST_TIMEOUT_SECONDS deadline (default
+# 300s), a private TMPDIR per process, a `== live result:` line, and up to
+# BLR_LIVE_TEST_JOBS concurrent single-test processes (default 1). A test that exceeds
+# the deadline is recorded as a deadline failure and triage continues with the next
+# test; the run still exits with the first failure's raw status.
 #
 # Quarantine: binaries listed in scripts/live_quarantine.txt (upstream-broken tests
 # with a documented reason + reproduction) are skipped with a visible note; a stale
@@ -32,7 +39,7 @@
 #           unfiltered run remains the reference triage pass).
 set -uo pipefail
 
-# Bash timestamps, awk arithmetic and printed evidence must share dot decimals.
+# Awk arithmetic and printed evidence must share dot decimals.
 export LC_ALL=C
 
 # Anchor to the repo root regardless of the caller's CWD.
@@ -41,8 +48,14 @@ cd "${REPO_ROOT}" || exit $?
 
 # shellcheck source=scripts/live_quarantine.lib.sh
 source "${REPO_ROOT}/scripts/live_quarantine.lib.sh"
+# shellcheck source=scripts/live_runner.lib.sh
+source "${REPO_ROOT}/scripts/live_runner.lib.sh"
 blr_load_quarantine "${REPO_ROOT}" || exit $?
 blr_load_live_baseline "${REPO_ROOT}" || exit $?
+
+# Same deadline, concurrency and measurement settings as the gate; triage mode never
+# stops starting tests after a failure.
+blr_live_init false || exit $?
 
 ONLY=()
 while [[ $# -gt 0 ]]; do
@@ -81,7 +94,7 @@ FAILED=()
 PASSED=()
 QUARANTINED=()
 FIRST_FAILURE_STATUS=0
-TIMINGS=() # "<seconds> <pkg>::<bin>::<test>" rows for the timing table
+TIMINGS=() # "<seconds> <pkg>::<bin>::<test> <peak_rss>" rows for the timing table
 # Per-binary category aggregation (insertion-ordered via BIN_ORDER).
 declare -A BIN_SEEN=() BIN_PASS=() BIN_FAIL=() BIN_SECS=() BIN_DISCOVERED=() BIN_QUARANTINED=() BIN_STATUS=()
 BIN_ORDER=()
@@ -105,6 +118,53 @@ record_failure() {
   if [[ "${FIRST_FAILURE_STATUS}" -eq 0 ]]; then
     FIRST_FAILURE_STATUS="${status}"
   fi
+}
+
+# Called by scripts/live_runner.lib.sh for every finished test, in completion order.
+blr_live_on_result() {
+  local pkg="$1" bin="$2" name="$3" test_status="$4" outcome="$5" dt="$6" rss="$7"
+  local key="${pkg}::${bin}" label="${pkg}::${bin}::${name}" next_secs timing_status
+  if [[ "${test_status}" -eq 0 ]]; then
+    PASSED+=("${label}")
+    BIN_PASS[${key}]=$((BIN_PASS[${key}] + 1))
+  else
+    if [[ "${outcome}" == deadline ]]; then
+      FAILED+=("${label} (deadline exceeded after ${BLR_LIVE_TEST_TIMEOUT_SECONDS}s)")
+    elif [[ "${outcome}" == failed ]]; then
+      FAILED+=("${label}")
+    else
+      FAILED+=("${label} (${outcome})")
+    fi
+    BIN_FAIL[${key}]=$((BIN_FAIL[${key}] + 1))
+    record_failure "${test_status}"
+  fi
+  if [[ "${dt}" == unavailable && "${test_status}" -ne 0 ]]; then
+    # The failure above already records the missing result; there is no duration.
+    return 0
+  elif [[ ! "${dt}" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
+    echo "!! live suite: ${label} — wall time unavailable" >&2
+    FAILED+=("${label} (timing)")
+    BIN_FAIL[${key}]=$((BIN_FAIL[${key}] + 1))
+    record_failure 1
+    dt=0.0
+  elif next_secs="$(awk -v s="${BIN_SECS[${key}]}" -v d="${dt}" 'BEGIN{printf "%.1f", s + d}')"; then
+    if [[ "${next_secs}" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
+      BIN_SECS[${key}]="${next_secs}"
+    else
+      timing_status=1
+      echo "!! live suite: ${label} — timing helper returned invalid duration" >&2
+      FAILED+=("${label} (timing)")
+      BIN_FAIL[${key}]=$((BIN_FAIL[${key}] + 1))
+      record_failure "${timing_status}"
+    fi
+  else
+    timing_status=$?
+    echo "!! live suite: ${label} — timing helper failed (status ${timing_status})" >&2
+    FAILED+=("${label} (timing)")
+    BIN_FAIL[${key}]=$((BIN_FAIL[${key}] + 1))
+    record_failure "${timing_status}"
+  fi
+  TIMINGS+=("${dt} ${label} ${rss}")
 }
 
 # Run every ignored test in test binary $2 of package $1, one process per test.
@@ -185,63 +245,23 @@ run_bin() {
   fi
   RUNNABLE_COUNT=$((RUNNABLE_COUNT + ${#names[@]}))
   echo "== live suite: ${pkg}::${bin} (${#names[@]} ignored test(s), one process per test) =="
-  local name t0 t1 dt next_secs timing_status timing_failed
+  # Final passed/failed status is assigned after every in-flight test has reported.
+  BIN_STATUS[${key}]=runnable
+  local name invocation_status
   for name in "${names[@]}"; do
-    echo "-- ${bin}::${name}"
-    t0="${EPOCHREALTIME}"
-    if cargo test --locked -p "${pkg}" --features python "${target[@]}" -- --ignored --exact "${name}"; then
-      t1="${EPOCHREALTIME}"
-      PASSED+=("${pkg}::${bin}::${name}")
-      BIN_PASS[${key}]=$((BIN_PASS[${key}] + 1))
+    # The shared invocation applies the deadline, private TMPDIR, measurements and
+    # BLR_LIVE_TEST_JOBS scheduling; blr_live_on_result records each outcome.
+    if blr_live_test "${pkg}" "${bin}" "${name}" -- \
+      cargo test --locked -p "${pkg}" --features python "${target[@]}" -- --ignored --exact "${name}"; then
+      :
     else
-      local test_status=$?
-      t1="${EPOCHREALTIME}"
-      FAILED+=("${pkg}::${bin}::${name}")
+      invocation_status=$?
+      echo "!! live suite: ${pkg}::${bin}::${name} — shared invocation failed (status ${invocation_status})" >&2
+      FAILED+=("${pkg}::${bin}::${name} (invocation)")
       BIN_FAIL[${key}]=$((BIN_FAIL[${key}] + 1))
-      record_failure "${test_status}"
+      record_failure "${invocation_status}"
     fi
-    timing_status=0
-    timing_failed=false
-    if dt="$(awk -v a="${t0}" -v b="${t1}" 'BEGIN{printf "%.1f", b - a}')"; then
-      if [[ ! "${dt}" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
-        timing_status=1
-        timing_failed=true
-      fi
-    else
-      timing_status=$?
-      timing_failed=true
-    fi
-    if [[ "${timing_failed}" == true ]]; then
-      echo "!! live suite: ${pkg}::${bin}::${name} — timing helper failed (status ${timing_status})" >&2
-      FAILED+=("${pkg}::${bin}::${name} (timing)")
-      BIN_FAIL[${key}]=$((BIN_FAIL[${key}] + 1))
-      record_failure "${timing_status}"
-      dt=0.0
-    elif next_secs="$(awk -v s="${BIN_SECS[${key}]}" -v d="${dt}" 'BEGIN{printf "%.1f", s + d}')"; then
-      if [[ "${next_secs}" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
-        BIN_SECS[${key}]="${next_secs}"
-      else
-        timing_status=1
-        echo "!! live suite: ${pkg}::${bin}::${name} — timing helper returned invalid duration" >&2
-        FAILED+=("${pkg}::${bin}::${name} (timing)")
-        BIN_FAIL[${key}]=$((BIN_FAIL[${key}] + 1))
-        record_failure "${timing_status}"
-      fi
-    else
-      timing_status=$?
-      echo "!! live suite: ${pkg}::${bin}::${name} — timing helper failed (status ${timing_status})" >&2
-      FAILED+=("${pkg}::${bin}::${name} (timing)")
-      BIN_FAIL[${key}]=$((BIN_FAIL[${key}] + 1))
-      record_failure "${timing_status}"
-    fi
-    TIMINGS+=("${dt} ${pkg}::${bin}::${name}")
-    echo "   ${bin}::${name} took ${dt}s"
   done
-  if [[ "${BIN_FAIL[${key}]}" -eq 0 ]]; then
-    BIN_STATUS[${key}]=passed
-  else
-    BIN_STATUS[${key}]=failed
-  fi
 }
 
 # Compile every live test binary up front so an empty enumeration below can only
@@ -315,6 +335,18 @@ if selected "lib"; then
   run_bin blr_sys lib false
 fi
 
+# Collect every in-flight test (BLR_LIVE_TEST_JOBS>1), then settle per-binary status.
+blr_live_wait_all
+for key in "${BIN_ORDER[@]}"; do
+  if [[ "${BIN_STATUS[${key}]}" == runnable ]]; then
+    if [[ "${BIN_FAIL[${key}]}" -eq 0 ]]; then
+      BIN_STATUS[${key}]=passed
+    else
+      BIN_STATUS[${key}]=failed
+    fi
+  fi
+done
+
 if [[ ${#ONLY[@]} -gt 0 && ${SELECTED_MATCHED} -eq 0 ]]; then
   echo "ERROR: --only filter (${ONLY[*]}) matched no test binary" >&2
   if [[ "${FIRST_FAILURE_STATUS}" -ne 0 ]]; then
@@ -335,7 +367,7 @@ fi
 
 timing_output=''
 if [[ ${#TIMINGS[@]} -gt 0 ]]; then
-  if timing_output="$(printf '%s\n' "${TIMINGS[@]}" | sort -rn | awk '{printf "  %8.1fs  %s\n", $1, $2}')"; then
+  if timing_output="$(printf '%s\n' "${TIMINGS[@]}" | sort -rn | awk '{printf "  %8.1fs  %s  peak_rss=%s\n", $1, $2, $3}')"; then
     :
   else
     timing_status=$?
@@ -358,7 +390,7 @@ if [[ ${#BIN_ORDER[@]} -gt 0 ]]; then
   done
 fi
 if [[ ${#TIMINGS[@]} -gt 0 ]]; then
-  echo 'LIVE TIMING (per test, wall-clock seconds, slowest first):'
+  echo 'LIVE TIMING (per test, wall-clock seconds and peak RSS, slowest first):'
   [[ -z "${timing_output}" ]] || printf '%s\n' "${timing_output}"
 fi
 for t in "${QUARANTINED[@]:-}"; do

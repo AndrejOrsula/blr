@@ -1018,7 +1018,21 @@ env BLR_TRUSTED_LOCAL=true .docker/run.bash --trusted-local-confirm I_UNDERSTAND
 The live runner starts each ignored case in its own process and applies a 300-second deadline,
 configurable through the positive integer `BLR_LIVE_TEST_TIMEOUT_SECONDS`. Timeout termination has
 a two-second kill grace and preserves failure status. Compilation and test enumeration are outside
-that per-case deadline; the enclosing CI or build deadline still bounds the whole job.
+that per-case deadline; the enclosing CI or build deadline still bounds the whole job. The triage
+collector, `scripts/collect_live_tests.sh`, shares the same per-case invocation and deadline: a
+hung case is recorded as a deadline failure and triage continues.
+
+Each case gets a private `TMPDIR`, removed after it exits, and reports one `== live result:` line
+with its outcome, raw status, wall time and peak resident set size. Peak RSS is measured by a
+standard-library helper run with `PYO3_PYTHON` and reads `unavailable` when that interpreter cannot
+run it. `BLR_LIVE_TEST_JOBS` (positive integer, default 1) runs up to that many single-case
+processes at once, each with its own Blender, and prints each case's output as one block when it
+finishes. After the first failure no further case starts; cases already running finish within
+their deadline and are reported, and the run exits with the status of the failure that finished
+first. Only a case that reached its deadline is a deadline failure; one that exits 124 or 137 on its
+own earlier (an out-of-memory kill is 137) is an ordinary failure with that status. Parallel
+Blender processes compete for cores, so record wall times before raising the value for the
+`physics_*` binaries.
 
 Registry images must be digest-qualified. Local tags and additional host access require
 `BLR_TRUSTED_LOCAL=true` plus a fresh TTY confirmation or the command-scoped option above.

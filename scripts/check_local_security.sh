@@ -409,7 +409,7 @@ for required in \
     'WORKDIR /workspace' \
     "COPY --chown=\${BLR_UID}:\${BLR_GID} Cargo.toml Cargo.lock README.md /workspace/" \
     "COPY --chown=\${BLR_UID}:\${BLR_GID} crates /workspace/crates" \
-    "COPY --chown=\${BLR_UID}:\${BLR_GID} scripts/run_live_tests.sh scripts/collect_live_tests.sh scripts/live_quarantine.lib.sh scripts/live_quarantine.txt scripts/live_test_baseline.txt scripts/live_runner_fixture_test.sh /workspace/scripts/" \
+    "COPY --chown=\${BLR_UID}:\${BLR_GID} scripts/run_live_tests.sh scripts/collect_live_tests.sh scripts/live_quarantine.lib.sh scripts/live_runner.lib.sh scripts/live_quarantine.txt scripts/live_test_baseline.txt scripts/live_runner_fixture_test.sh /workspace/scripts/" \
     "COPY --chown=\${BLR_UID}:\${BLR_GID} scripts/quarantine/mantaflow_fluid_crash.py /workspace/scripts/quarantine/" \
     "install -d -m 1775 -o root -g \"\${BLR_GID}\" /workspace" \
     "RUN printf '%s\\n' 'blr repository metadata excluded marker v1' > /workspace/.blr-repository-meta-excluded" \
