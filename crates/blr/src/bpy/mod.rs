@@ -277,18 +277,113 @@ mod tests {
     use super::*;
     use std::ffi::CString;
 
+    /// Restores this process's `sys.modules['bpy']` binding when dropped.
+    ///
+    /// Same-process fixtures install a fake `bpy` and then do fallible work; restoring through
+    /// this guard keeps an early `?` return or a failed assertion from leaking the fake into later
+    /// tests in the same binary. Callers hold `python_test_lock` for the guard's whole lifetime.
+    struct FakeBpyGuard<'py> {
+        modules: Bound<'py, PyDict>,
+        previous: Option<Bound<'py, PyAny>>,
+    }
+
+    impl<'py> FakeBpyGuard<'py> {
+        fn install(py: Python<'py>, fake_bpy: &Bound<'py, PyAny>) -> Result<Self> {
+            let modules = py
+                .import("sys")?
+                .getattr("modules")?
+                .cast_into::<PyDict>()
+                .map_err(|_| BlError::TypeError("sys.modules was not a dict".to_owned()))?;
+            let previous = modules.get_item("bpy")?;
+            // Arm the guard before installing, so a failed installation still restores.
+            let guard = Self { modules, previous };
+            guard.modules.set_item("bpy", fake_bpy)?;
+            Ok(guard)
+        }
+
+        fn restore(&mut self) -> PyResult<()> {
+            match self.previous.take() {
+                Some(previous) => self.modules.set_item("bpy", previous),
+                None if self.modules.contains("bpy")? => self.modules.del_item("bpy"),
+                None => Ok(()),
+            }
+        }
+    }
+
+    impl Drop for FakeBpyGuard<'_> {
+        fn drop(&mut self) {
+            // A second panic while unwinding would abort the binary and hide the first failure.
+            if let Err(error) = self.restore()
+                && !std::thread::panicking()
+            {
+                panic!("failed to restore sys.modules['bpy']: {error}");
+            }
+        }
+    }
+
+    #[test]
+    fn fake_bpy_guard_restores_the_previous_binding_after_early_errors_and_unwinds() {
+        // Serialize with every other host test that swaps interpreter-global fakes.
+        let _python = crate::utils::test_tracing::python_test_lock();
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            let modules = py
+                .import("sys")?
+                .getattr("modules")?
+                .cast_into::<PyDict>()
+                .map_err(|_| BlError::TypeError("sys.modules was not a dict".to_owned()))?;
+            let original = modules.get_item("bpy")?;
+            let bound_to = |expected: &Bound<'_, PyAny>| -> Result<bool> {
+                Ok(modules
+                    .get_item("bpy")?
+                    .is_some_and(|module| module.is(expected)))
+            };
+            let previous = PyModule::new(py, "previous_bpy")?.into_any();
+            let fake = PyModule::new(py, "fake_bpy")?.into_any();
+            let fails_after_install = || -> Result<()> {
+                let _fake_bpy = FakeBpyGuard::install(py, &fake)?;
+                assert!(bound_to(&fake)?, "the fake must be installed");
+                py.run(c"raise RuntimeError('fixture step failed')", None, None)?;
+                Ok(())
+            };
+
+            let outer = FakeBpyGuard::install(py, &previous)?;
+            assert!(fails_after_install().is_err());
+            assert!(
+                bound_to(&previous)?,
+                "an early error must restore the binding"
+            );
+
+            let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let _fake_bpy = FakeBpyGuard::install(py, &fake).expect("install the fake");
+                panic!("fixture assertion failed");
+            }));
+            assert!(unwound.is_err());
+            assert!(bound_to(&previous)?, "an unwind must restore the binding");
+
+            modules.del_item("bpy")?;
+            assert!(fails_after_install().is_err());
+            assert!(
+                modules.get_item("bpy")?.is_none(),
+                "an absent binding must stay absent"
+            );
+
+            drop(outer);
+            match &original {
+                Some(original) => assert!(bound_to(original)?),
+                None => assert!(modules.get_item("bpy")?.is_none()),
+            }
+            Ok(())
+        })
+        .expect("fake bpy guard test must initialize Python");
+    }
+
     #[test]
     fn ops_call_enforces_fake_bpy_status_sets() {
         // Serialize with every other host test that swaps interpreter-global fakes.
         let _python = crate::utils::test_tracing::python_test_lock();
         Python::initialize();
         let (finished, cancelled, malformed) = Python::attach(|py| -> Result<_> {
-            let sys = py.import("sys")?;
-            let modules_object = sys.getattr("modules")?;
-            let modules = modules_object
-                .cast::<PyDict>()
-                .map_err(|_| BlError::TypeError("sys.modules was not a dict".to_owned()))?;
-            let previous = modules.get_item("bpy")?;
             let globals = PyDict::new(py);
             let code = CString::new(
                 "import types\n\
@@ -307,7 +402,7 @@ fake_bpy.ops.test.failed = failed\n",
             let fake_bpy = globals
                 .get_item("fake_bpy")?
                 .ok_or_else(|| BlError::ValueError("fake bpy module was not created".to_owned()))?;
-            modules.set_item("bpy", fake_bpy)?;
+            let _fake_bpy = FakeBpyGuard::install(py, &fake_bpy)?;
 
             let kwargs = PyDict::new(py);
             let finished = ops_call(py, "test", "finished", &kwargs)
@@ -319,11 +414,6 @@ fake_bpy.ops.test.failed = failed\n",
             let malformed = ops_call(py, "test", "malformed", &kwargs)
                 .map(|_| ())
                 .map_err(|error| error.to_string());
-
-            match previous {
-                Some(previous) => modules.set_item("bpy", previous)?,
-                None => modules.del_item("bpy")?,
-            }
 
             Ok((finished, cancelled, malformed))
         })
@@ -363,12 +453,6 @@ fake_bpy.ops.test.failed = failed\n",
         let _python = python_test_lock();
         Python::initialize();
         Python::attach(|py| -> Result<()> {
-            let sys = py.import("sys")?;
-            let modules_object = sys.getattr("modules")?;
-            let modules = modules_object
-                .cast::<PyDict>()
-                .map_err(|_| BlError::TypeError("sys.modules was not a dict".to_owned()))?;
-            let previous = modules.get_item("bpy")?;
             let globals = PyDict::new(py);
             let code = CString::new(concat!(
                 "import types\n",
@@ -394,7 +478,7 @@ fake_bpy.ops.test.failed = failed\n",
             let fake_bpy = globals
                 .get_item("fake_bpy")?
                 .ok_or_else(|| BlError::ValueError("fake bpy module was not created".to_owned()))?;
-            modules.set_item("bpy", fake_bpy)?;
+            let _fake_bpy = FakeBpyGuard::install(py, &fake_bpy)?;
             let kwargs = PyDict::new(py);
             let reservation =
                 crate::types::objects::mesh_geometry::EvaluatedMeshReservation::reserve(
@@ -480,10 +564,6 @@ fake_bpy.ops.test.failed = failed\n",
             );
 
             drop(reservation);
-            match previous {
-                Some(previous) => modules.set_item("bpy", previous)?,
-                None => modules.del_item("bpy")?,
-            }
             Ok(())
         })
         .expect("operator phase test must initialize Python");
@@ -502,12 +582,6 @@ fake_bpy.ops.test.failed = failed\n",
         let _python = python_test_lock();
         Python::initialize();
         Python::attach(|py| -> Result<()> {
-            let sys = py.import("sys")?;
-            let modules_object = sys.getattr("modules")?;
-            let modules = modules_object
-                .cast::<PyDict>()
-                .map_err(|_| BlError::TypeError("sys.modules was not a dict".to_owned()))?;
-            let previous = modules.get_item("bpy")?;
             let globals = PyDict::new(py);
             let code = CString::new(
                 "import types\n\
@@ -526,7 +600,7 @@ fake_bpy.ops.test.failed = failed\n",
             let fake_bpy = globals
                 .get_item("fake_bpy")?
                 .ok_or_else(|| BlError::ValueError("fake bpy module was not created".to_owned()))?;
-            modules.set_item("bpy", fake_bpy)?;
+            let _fake_bpy = FakeBpyGuard::install(py, &fake_bpy)?;
 
             let kwargs = PyDict::new(py);
 
@@ -622,11 +696,6 @@ fake_bpy.ops.test.failed = failed\n",
             assert_eq!(warns[0].field_keys(), ["statuses", "status", "category"]);
             assert_eq!(warns[0].field("category"), Some("outcome"));
             assert_eq!(warns[0].field("statuses"), Some("[\"CANCELLED\"]"));
-
-            match previous {
-                Some(previous) => modules.set_item("bpy", previous)?,
-                None => modules.del_item("bpy")?,
-            }
             Ok(())
         })
         .expect("ops_call tracing capture test must initialize Python");

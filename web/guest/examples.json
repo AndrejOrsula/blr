@@ -9,8 +9,8 @@
   "compilerTarget": "wasm32-wasip1",
   "authoringLibrary": {
     "file": "libblr.rlib",
-    "bytes": 541440,
-    "sha256": "47d054fca3d5c019bbe261962af05bb975937664fb0b8e97a57c9370222ec02b",
+    "bytes": 541788,
+    "sha256": "d8eb1c45327777d2426f63a312e375314566c69fcfca894550b04e3b88d93fb4",
     "compilerVersion": "rustc 1.83.0-dev",
     "target": "wasm32-wasip1",
     "rustcAssetSha256": "10f06919521c61f177b432ae7fd08cc3d4547efc3b13c2f547560fb53cf05ca6",

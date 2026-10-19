@@ -90,10 +90,15 @@ pub enum MeshPrimitive {
         calc_uvs: bool,
     },
     /// Grid primitive (`mesh.primitive_grid_add`).
+    ///
+    /// Blender creates `(x_subdivisions + 1) * (y_subdivisions + 1)` vertices. Creating the
+    /// primitive (including through a scene recipe) rejects a grid above the 10,000,000-vertex
+    /// grid budget before any Blender state changes, in addition to each count's own
+    /// `1..=10_000_000` range.
     Grid {
-        /// Number of subdivisions along X.
+        /// Number of subdivisions (cells) along X.
         x_subdivisions: u32,
-        /// Number of subdivisions along Y.
+        /// Number of subdivisions (cells) along Y.
         y_subdivisions: u32,
         /// Grid size.
         size: f64,
