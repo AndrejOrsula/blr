@@ -232,6 +232,10 @@ VALID_PARSER_REQUIREMENTS = """\
 PyYAML==6.0.3 \\
     --hash=sha256:0000000000000000000000000000000000000000000000000000000000000000
 """
+VALID_ADVISORY_REQUIREMENTS = """\
+pip-audit==2.10.1 \\
+    --hash=sha256:0000000000000000000000000000000000000000000000000000000000000000
+"""
 
 
 def write_fixture(
@@ -241,6 +245,7 @@ def write_fixture(
     installer: str = VALID_INSTALLER,
     requirements: str = VALID_REQUIREMENTS,
     parser_requirements: str = VALID_PARSER_REQUIREMENTS,
+    advisory_requirements: str = VALID_ADVISORY_REQUIREMENTS,
 ) -> None:
     workflows = root / ".github" / "workflows"
     workflows.mkdir(parents=True)
@@ -268,6 +273,9 @@ def write_fixture(
     )
     (scripts / "supply_chain_parser_requirements.txt").write_text(
         parser_requirements, encoding="utf-8"
+    )
+    (scripts / "advisory_requirements.txt").write_text(
+        advisory_requirements, encoding="utf-8"
     )
 
 
@@ -373,6 +381,7 @@ def rejected(
     installer: str = VALID_INSTALLER,
     requirements: str = VALID_REQUIREMENTS,
     parser_requirements: str = VALID_PARSER_REQUIREMENTS,
+    advisory_requirements: str = VALID_ADVISORY_REQUIREMENTS,
 ) -> None:
     with tempfile.TemporaryDirectory(prefix="blr-supply-chain-") as temporary:
         root = Path(temporary)
@@ -383,6 +392,7 @@ def rejected(
             installer,
             requirements,
             parser_requirements,
+            advisory_requirements,
         )
         status, errors = evaluate(root)
         if status == 0:
@@ -406,6 +416,9 @@ rejected_missing_file(
 rejected_missing_file(
     "missing supply-chain parser requirements",
     "scripts/supply_chain_parser_requirements.txt",
+)
+rejected_missing_file(
+    "missing advisory auditor requirements", "scripts/advisory_requirements.txt"
 )
 
 
@@ -433,6 +446,14 @@ rejected(
 rejected(
     "parser requirement is duplicated",
     parser_requirements=VALID_PARSER_REQUIREMENTS * 2,
+)
+rejected(
+    "advisory auditor requirement is unhashed",
+    advisory_requirements="pip-audit==2.10.1\n",
+)
+rejected(
+    "advisory auditor requirements omit pip-audit",
+    advisory_requirements=VALID_PARSER_REQUIREMENTS,
 )
 rejected(
     "new workflow uses the observed colliding ubuntu-latest label",
@@ -1460,6 +1481,24 @@ jobs:
   check:
     steps:
       - run: ruby -e 'system("cargo test --locked")'
+""",
+)
+rejected(
+    "opaque python Cargo wrapper after a long option",
+    """
+jobs:
+  check:
+    steps:
+      - run: python3 --verbose -c 'import os; os.system("cargo test --locked")'
+""",
+)
+accepted(
+    "long Cargo options after the python feature name",
+    """
+jobs:
+  check:
+    steps:
+      - run: cargo doc --locked -p blr_sys --features python --no-deps --verbose
 """,
 )
 rejected(

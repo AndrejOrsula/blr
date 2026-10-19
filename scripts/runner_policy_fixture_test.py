@@ -15,7 +15,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = (
-    (ROOT / ".github/workflows/rust.yml", 6),
+    (ROOT / ".github/workflows/rust.yml", 7),
     (ROOT / ".github/workflows/docker.yml", 1),
     (ROOT / ".github/workflows/pre-commit.yml", 1),
 )
