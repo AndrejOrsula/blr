@@ -2297,7 +2297,11 @@ mod tests {
             }
 
             let empty = data_class.call1((Vec::<i8>::new(),))?;
-            assert!(foreach_get_bool(empty.as_any(), py, "value", 0)?.is_empty());
+            let empty_values = foreach_get_bool(empty.as_any(), py, "value", 0)?;
+            assert!(
+                empty_values.is_empty(),
+                "an empty attribute must read back no values, got {empty_values:?}"
+            );
             let valid = data_class.call1(([0, 1],))?;
             assert_eq!(
                 foreach_get_bool(valid.as_any(), py, "value", 2)?,

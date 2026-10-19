@@ -133,7 +133,7 @@ fn restore_ops(py: Python<'_>, original_ops: &Bound<'_, PyAny>) -> BlResult<()> 
 
 #[test]
 #[ignore = "requires a Blender runtime"]
-#[expect(
+#[allow(
     clippy::float_cmp,
     reason = "binary-exact mass, margin and threshold values round-trip unchanged through Blender"
 )]

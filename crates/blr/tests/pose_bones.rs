@@ -13,7 +13,7 @@ mod tests {
         clippy::too_many_lines,
         reason = "linear live-Blender scenario reads clearest as one sequence"
     )]
-    #[expect(
+    #[allow(
         clippy::float_cmp,
         reason = "a rejected rotation write must leave the stored values bit-identical"
     )]

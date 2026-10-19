@@ -308,7 +308,7 @@ mod tests {
         cases
     }
 
-    #[expect(
+    #[allow(
         clippy::float_cmp,
         reason = "the fake operator records the exact f64 kwargs it was passed"
     )]

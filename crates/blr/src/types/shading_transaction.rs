@@ -1021,7 +1021,11 @@ mod tests {
             state.links,
             BTreeSet::from([("original-node".to_owned(), "target".to_owned())])
         );
-        assert!(state.rollback_order.is_empty());
+        assert!(
+            state.rollback_order.is_empty(),
+            "no rollback may run, got {:?}",
+            state.rollback_order
+        );
     }
 
     #[test]
@@ -1565,7 +1569,7 @@ def make_node(mode):
         clippy::too_many_lines,
         reason = "one embedded Python fixture drives every material and world failure case"
     )]
-    #[expect(
+    #[allow(
         clippy::float_cmp,
         reason = "fake sockets return stored values unchanged, so exact equality proves restore"
     )]

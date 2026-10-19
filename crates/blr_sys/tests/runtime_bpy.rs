@@ -42,7 +42,7 @@ fn runtime_bpy_typed_reads() {
     });
 }
 
-#[expect(
+#[allow(
     clippy::float_cmp,
     reason = "the factory-startup cube sits exactly at the origin, so exact equality holds"
 )]

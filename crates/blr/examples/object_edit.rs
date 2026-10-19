@@ -358,7 +358,7 @@ mod tests {
     }
 
     #[test]
-    #[expect(
+    #[allow(
         clippy::float_cmp,
         reason = "RNA rounding to f32 precision is exact, so bitwise equality is the contract"
     )]

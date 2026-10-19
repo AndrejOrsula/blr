@@ -546,7 +546,7 @@ mod tests {
 
     #[test]
     #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
-    #[expect(
+    #[allow(
         clippy::float_cmp,
         reason = "a failed write must leave the stored value unchanged, so exact equality is the \
                   contract"

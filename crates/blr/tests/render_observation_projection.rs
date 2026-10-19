@@ -58,7 +58,7 @@ fn add_projection_target(
     Ok(())
 }
 
-#[expect(
+#[allow(
     clippy::float_cmp,
     reason = "the pixel aspect is set from exact literals and read back unchanged"
 )]

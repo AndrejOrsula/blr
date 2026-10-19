@@ -1846,7 +1846,7 @@ mod tests {
         clippy::too_many_lines,
         reason = "boundary checks for every primitive limit read clearest as one table of asserts"
     )]
-    #[expect(
+    #[allow(
         clippy::float_cmp,
         reason = "the constant must equal Blender's f32-rounded limit bit for bit"
     )]

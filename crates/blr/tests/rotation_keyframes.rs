@@ -234,7 +234,7 @@ mod tests {
 
     #[test]
     #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
-    #[expect(
+    #[allow(
         clippy::float_cmp,
         reason = "both objects evaluate identical keys, so Blender must yield identical floats"
     )]

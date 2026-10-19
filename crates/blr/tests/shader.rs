@@ -30,7 +30,7 @@ mod tests {
 
     #[test]
     #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
-    #[expect(
+    #[allow(
         clippy::float_cmp,
         reason = "rollback must restore the exact previously stored socket floats"
     )]

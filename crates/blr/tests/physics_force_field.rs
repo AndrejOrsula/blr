@@ -118,7 +118,7 @@ fn surface_modifier_pointers(object: &Object, py: Python<'_>) -> BlResult<Vec<us
 
 #[test]
 #[ignore = "requires a Blender runtime"]
-#[expect(
+#[allow(
     clippy::float_cmp,
     reason = "f32-representable field values round-trip unchanged through Blender"
 )]
@@ -286,7 +286,7 @@ fn force_field_surface_modifier_round_trip_owns_exact_modifier() {
 
 #[test]
 #[ignore = "requires a Blender runtime"]
-#[expect(
+#[allow(
     clippy::float_cmp,
     reason = "rejected input must leave the stored strength bit-identical"
 )]
@@ -376,7 +376,7 @@ fn force_field_invalid_seed_is_rejected_before_mutation() {
 
 #[test]
 #[ignore = "requires a Blender runtime"]
-#[expect(
+#[allow(
     clippy::float_cmp,
     reason = "rollback must restore the exact prior strength value"
 )]
@@ -488,7 +488,11 @@ fn force_field_surface_rollback_without_replacement_reports_cleanup_error() {
         );
 
         // Truthful partial state: the owned modifier is gone and no replacement was claimed.
-        assert!(surface_modifier_pointers(&object, py)?.is_empty());
+        let remaining = surface_modifier_pointers(&object, py)?;
+        assert!(
+            remaining.is_empty(),
+            "failed rollback must leave no Surface modifier, got {remaining:?}"
+        );
         let retained = object
             .field(py)?
             .ok_or_else(|| BlError::ValueError("force-field settings disappeared".to_owned()))?;
@@ -502,7 +506,11 @@ fn force_field_surface_rollback_without_replacement_reports_cleanup_error() {
         )?;
         assert_eq!(surface_modifier_pointers(&object, py)?.len(), 1);
         object.clear_force_field(access)?;
-        assert!(surface_modifier_pointers(&object, py)?.is_empty());
+        let remaining = surface_modifier_pointers(&object, py)?;
+        assert!(
+            remaining.is_empty(),
+            "clearing the recovered field must remove its Surface modifier, got {remaining:?}"
+        );
         assert!(object.force_field(access)?.is_none());
         Ok(())
     })
@@ -511,7 +519,7 @@ fn force_field_surface_rollback_without_replacement_reports_cleanup_error() {
 
 #[test]
 #[ignore = "requires a Blender runtime"]
-#[expect(
+#[allow(
     clippy::float_cmp,
     reason = "collision transitions must leave the stored field strength unchanged"
 )]

@@ -260,7 +260,7 @@ mod tests {
     }
 
     #[test]
-    #[expect(
+    #[allow(
         clippy::float_cmp,
         reason = "components are copied without arithmetic, so exact equality is the contract"
     )]
@@ -270,7 +270,7 @@ mod tests {
     }
 
     #[test]
-    #[expect(
+    #[allow(
         clippy::float_cmp,
         reason = "identity input and the invalid-input fallback yield exact literal components"
     )]
@@ -345,7 +345,7 @@ mod tests {
     }
 
     #[test]
-    #[expect(
+    #[allow(
         clippy::float_cmp,
         reason = "zero components divided by an infinite norm are exactly zero"
     )]
@@ -403,7 +403,7 @@ mod tests {
         }
 
         #[test]
-        #[expect(
+        #[allow(
             clippy::float_cmp,
             reason = "components are copied without arithmetic, so exact equality is the contract"
         )]

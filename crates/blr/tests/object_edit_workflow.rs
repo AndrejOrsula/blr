@@ -513,7 +513,10 @@ fn failed_setter_attempt_is_partial_and_invalidates_held_evaluated_mesh() -> BlR
             held.positions(session.access(py)?),
             Err(BlError::ValueError(_))
         ));
-        assert!(!positions.is_empty());
+        assert!(
+            !positions.is_empty(),
+            "the evaluated mesh must have exposed positions before invalidation"
+        );
         drop(held);
         Ok(())
     })
@@ -578,7 +581,7 @@ fn invalid_edits_are_rejected_before_context_or_transform_mutation() -> BlResult
 
 #[test]
 #[ignore = "requires live Blender; run this case in its own native test process"]
-#[expect(
+#[allow(
     clippy::float_cmp,
     reason = "f32-representable transform values round-trip unchanged through Blender's RNA storage"
 )]

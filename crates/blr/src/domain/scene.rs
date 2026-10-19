@@ -321,7 +321,7 @@ mod tests {
     }
 
     #[test]
-    #[expect(
+    #[allow(
         clippy::float_cmp,
         reason = "the default color is a stored literal, so exact equality is the contract"
     )]

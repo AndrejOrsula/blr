@@ -398,7 +398,10 @@ fn pixel_budget_preflight_preserves_held_evaluated_mesh() {
             .evaluated_mesh(access, &depsgraph)
             .expect("held evaluated mesh");
         let before = held.positions(access).expect("initial positions");
-        assert!(!before.is_empty());
+        assert!(
+            !before.is_empty(),
+            "the held evaluated cube must expose positions before the failure"
+        );
 
         let error = f
             .scene

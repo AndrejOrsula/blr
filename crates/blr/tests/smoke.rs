@@ -985,7 +985,7 @@ fn ply_importer_exposes_blender_52_options_and_wire_values() {
 }
 
 #[test]
-#[expect(
+#[allow(
     clippy::float_cmp,
     reason = "the binary-exact 2.5 scale converts to a Python float without rounding"
 )]
