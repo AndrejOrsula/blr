@@ -3,8 +3,12 @@
 
 #[cfg(test)]
 mod tests {
-    use blr::Mesh;
+    use blr::blr_sys::bpy::types::{
+        NodeSocketColor, NodeSocketFloat, NodeSocketFloatFactor, ShaderNodeBackground,
+        ShaderNodeBsdfPrincipled,
+    };
     use blr::prelude::*;
+    use blr::{Material, Mesh};
     use pyo3::{intern, prelude::*};
     use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -12,6 +16,33 @@ mod tests {
         Ok(value
             .call_method0(intern!(value.py(), "as_pointer"))?
             .extract()?)
+    }
+
+    /// Holds an evaluated temporary for a fresh cube at `x`, runs `mutate`, and reports whether
+    /// both readback and cleanup of the held temporary refuse the invalidated slot afterwards.
+    fn held_mesh_invalidated_by<T>(
+        py: Python<'_>,
+        access: SessionAccess<'_, '_>,
+        x: f64,
+        mutate: impl FnOnce() -> BlResult<T>,
+    ) -> (BlResult<T>, bool) {
+        let cube =
+            Object::new_mesh_primitive_cube(access, 2.0, true, [x, 0.0, 0.0], [0.0; 3], [1.0; 3])
+                .expect("probe cube");
+        let depsgraph = bpy::evaluated_depsgraph_get(py).expect("depsgraph");
+        let mut held = cube
+            .evaluated_mesh(access, &depsgraph)
+            .expect("held evaluated mesh");
+        let result = mutate();
+        let read_invalidated = matches!(
+            held.positions(access),
+            Err(BlError::ValueError(message)) if message.contains("invalidated")
+        );
+        let close_invalidated = matches!(
+            held.close(access),
+            Err(BlError::ValueError(message)) if message.contains("cleanup is unavailable")
+        );
+        (result, read_invalidated && close_invalidated)
     }
 
     #[test]
@@ -626,6 +657,165 @@ mod tests {
                 Err(BlError::ValueError(message)) if message.contains("invalidated")
             ));
             assert!(transform_held.close(access).is_err());
+        });
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy interpreter; run in the bpy container"]
+    #[allow(
+        clippy::float_cmp,
+        reason = "rollback must restore the exact previously stored socket floats"
+    )]
+    fn held_evaluated_mesh_is_invalidated_by_material_pbr_writes() {
+        Python::initialize();
+        Python::attach(|py| {
+            let session = BlenderSession::from_attached(py).expect("session");
+            let _blend = BlendProject::empty(&session).expect("factory reset");
+            let access = session.access(py).expect("access");
+            let material = Material::new(access, "PBR Reservation Invalidation").expect("material");
+            let bsdf = material
+                .shader_node_tree(access)
+                .expect("material tree")
+                .find_node_of::<ShaderNodeBsdfPrincipled>(access)
+                .expect("Principled BSDF");
+            let base_color = bsdf
+                .input_as::<NodeSocketColor>(access, "Base Color")
+                .expect("Base Color socket");
+            let metallic = bsdf
+                .input_as::<NodeSocketFloatFactor>(access, "Metallic")
+                .expect("Metallic socket");
+            let roughness = bsdf
+                .input_as::<NodeSocketFloatFactor>(access, "Roughness")
+                .expect("Roughness socket");
+            let pbr_values = || {
+                (
+                    base_color.default_value(py).expect("Base Color value"),
+                    metallic.default_value(py).expect("Metallic value"),
+                    roughness.default_value(py).expect("Roughness value"),
+                )
+            };
+
+            let (success, success_invalidated) = held_mesh_invalidated_by(py, access, 0.0, || {
+                material.set_pbr(access, [0.2, 0.4, 0.6, 1.0], 0.25, 0.75)
+            });
+            success.expect("in-range set_pbr");
+            let committed = pbr_values();
+            assert_eq!(committed.1, 0.25, "Metallic round-trip");
+            assert_eq!(committed.2, 0.75, "Roughness round-trip");
+
+            // The first write fails its readback (Blender clamps the negative channel), so only
+            // the Base Color write and its restoration were dispatched.
+            let (first, first_invalidated) = held_mesh_invalidated_by(py, access, 3.0, || {
+                material.set_pbr(access, [-0.5, 0.2, 0.3, 1.0], 0.5, 0.5)
+            });
+            let first = first.expect_err("Blender clamps a negative Base Color channel");
+            assert!(
+                matches!(
+                    first,
+                    BlError::PartialMutation {
+                        operation: "set material PBR",
+                        completed_steps: 0,
+                        ..
+                    }
+                ),
+                "a clamped first write must be a partial mutation: {first:?}"
+            );
+            assert_eq!(pbr_values(), committed, "first-write rollback is exact");
+
+            // A later write fails after Base Color was committed: Blender stores the finite
+            // out-of-f32-range Metallic request as f32::MAX, so readback rejects it and both
+            // sockets are restored.
+            let (later, later_invalidated) = held_mesh_invalidated_by(py, access, 6.0, || {
+                material.set_pbr(access, [0.9, 0.8, 0.7, 1.0], 1e39, 0.5)
+            });
+            let later = later.expect_err("Blender clamps Metallic to the f32 range");
+            assert!(
+                matches!(
+                    later,
+                    BlError::PartialMutation {
+                        operation: "set material PBR",
+                        completed_steps: 1,
+                        ..
+                    }
+                ),
+                "a clamped Metallic write must be a partial mutation: {later:?}"
+            );
+            assert_eq!(pbr_values(), committed, "later-write rollback is exact");
+
+            assert_eq!(
+                (success_invalidated, first_invalidated, later_invalidated),
+                (true, true, true),
+                "successful set_pbr, a failed first write with its restoration and a failed later \
+                 write with its restorations must each invalidate a held reservation"
+            );
+        });
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy interpreter; run in the bpy container"]
+    #[allow(
+        clippy::float_cmp,
+        reason = "rollback must restore the exact previously stored socket floats"
+    )]
+    fn held_evaluated_mesh_is_invalidated_by_world_background_writes() {
+        Python::initialize();
+        Python::attach(|py| {
+            let session = BlenderSession::from_attached(py).expect("session");
+            let _blend = BlendProject::empty(&session).expect("factory reset");
+            let access = session.access(py).expect("access");
+            let world = bpy::context::scene(py)
+                .expect("context scene query")
+                .expect("active scene")
+                .ensure_world(access)
+                .expect("scene world");
+            let background = world
+                .shader_node_tree(access)
+                .expect("world tree")
+                .find_node_of::<ShaderNodeBackground>(access)
+                .expect("Background node");
+            let color = background
+                .input_as::<NodeSocketColor>(access, "Color")
+                .expect("Color socket");
+            let strength = background
+                .input_as::<NodeSocketFloat>(access, "Strength")
+                .expect("Strength socket");
+            let background_values = || {
+                (
+                    color.default_value(py).expect("Color value"),
+                    strength.default_value(py).expect("Strength value"),
+                )
+            };
+
+            let (success, success_invalidated) = held_mesh_invalidated_by(py, access, 0.0, || {
+                world.set_background(access, [0.05, 0.05, 0.08, 1.0], 1.5)
+            });
+            success.expect("in-range set_background");
+            let committed = background_values();
+            assert_eq!(committed.1, 1.5, "Strength round-trip");
+
+            let (failure, failure_invalidated) = held_mesh_invalidated_by(py, access, 3.0, || {
+                world.set_background(access, [-0.5, 0.2, 0.3, 1.0], 1.0)
+            });
+            let failure = failure.expect_err("Blender clamps a negative Color channel");
+            assert!(
+                matches!(
+                    failure,
+                    BlError::PartialMutation {
+                        operation: "set world background",
+                        completed_steps: 0,
+                        ..
+                    }
+                ),
+                "a clamped Color write must be a partial mutation: {failure:?}"
+            );
+            assert_eq!(background_values(), committed, "Color rollback is exact");
+
+            assert_eq!(
+                (success_invalidated, failure_invalidated),
+                (true, true),
+                "successful set_background and a failed write with its restoration must each \
+                 invalidate a held reservation"
+            );
         });
     }
 }

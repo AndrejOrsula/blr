@@ -617,6 +617,12 @@ worktree, not release benchmarks.
 
 ### Fixed
 
+- `MaterialExt::set_pbr` and `WorldExt::set_background` now invalidate outstanding
+  evaluated-mesh reservations after every attempted socket write and restoration, before its
+  readback, matching `set_base_color`. Previously a held `EvaluatedMesh` stayed usable across a
+  PBR or world-background mutation and its rollback. The material and world shader setters now
+  build their socket writes through one helper that performs this invalidation, so it cannot be
+  omitted per socket; `NodeExt::set_input` keeps its own, already invalidating, dispatch path.
 - glTF export now validates Blender 5.2's exact `export_format` tokens ("GLB" and
   "GLTF_SEPARATE") at every dispatch seam instead of guessing an extension for invalid input.
 - ABC, FBX, OBJ, PLY, and STL exporters now reject unknown or case-mismatched public

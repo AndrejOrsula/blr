@@ -509,7 +509,8 @@ Their numeric builder counterparts still enable the option, so the last flag-set
 `MaterialExt::set_base_color` verifies the requested linear RGBA default using the same tolerance
 and exact-socket restoration machinery as `set_pbr`. Blender normalization or a setter/readback
 failure reports partial mutation and attempts restoration; failed restoration retains both errors.
-Each attempted assignment or restoration invalidates evaluated-mesh reservations before readback.
+Each attempted assignment or restoration invalidates evaluated-mesh reservations before readback;
+`set_pbr` and `WorldExt::set_background` apply the same rule to every socket they write or restore.
 An existing link continues to drive the shader. Generic `NodeExt::set_input` retains its assignment
 contract and does not provide this material-specific readback or restoration guarantee.
 

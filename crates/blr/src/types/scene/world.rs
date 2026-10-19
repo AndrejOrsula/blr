@@ -9,15 +9,15 @@ use crate::types::{
     nodes::{NodeExt, NodeTreeExt},
     shading_transaction::{
         ShaderInputWrite, TexturePlan, execute_shader_writes, install_texture,
-        require_shader_readback, validate_shader_inputs,
+        validate_shader_inputs,
     },
 };
 use crate::{error::BlError, result::Result, runtime::SessionAccess};
+use blr_sys::PyObjectBase;
 use blr_sys::bpy::types::{
-    Node, NodeSocketColorMethods, NodeSocketFloatMethods, ShaderNodeBackground, ShaderNodeTree,
-    World, WorldMethods,
+    Node, NodeSocketColor, NodeSocketColorMethods, NodeSocketFloat, NodeSocketFloatMethods,
+    ShaderNodeBackground, ShaderNodeTree, World, WorldMethods,
 };
-use blr_sys::{PyObjectBase, PyTypeMarker};
 use pyo3::prelude::*;
 use std::path::Path;
 
@@ -38,7 +38,9 @@ pub trait WorldExt: Sized {
     /// attempted through the exact RNA sockets and the result reports
     /// [`crate::error::BlError::PartialMutation`]. A successful setter must also read back the
     /// requested value; Blender-side clamping or normalization is reported as a partial
-    /// mutation and triggers restoration.
+    /// mutation and triggers restoration. Each attempted socket write or restoration also
+    /// invalidates outstanding evaluated-mesh reservations before its result or readback is
+    /// handled, matching the material shader setters.
     ///
     /// # Errors
     ///
@@ -100,60 +102,31 @@ impl WorldExt for World {
         let background = self
             .shader_node_tree(access)?
             .find_node_of::<ShaderNodeBackground>(access)?;
-        let color_socket =
-            background.input_as::<blr_sys::bpy::types::NodeSocketColor>(access, "Color")?;
+        let color_socket = background.input_as::<NodeSocketColor>(access, "Color")?;
         let color_previous = color_socket.default_value(py)?;
-        let color_apply = color_socket.clone_ref(py);
-        let color_rollback = color_socket.clone_ref(py);
-
-        let strength_socket =
-            background.input_as::<blr_sys::bpy::types::NodeSocketFloat>(access, "Strength")?;
+        let strength_socket = background.input_as::<NodeSocketFloat>(access, "Strength")?;
         let strength_previous = strength_socket.default_value(py)?;
-        let strength_apply = strength_socket.clone_ref(py);
-        let strength_rollback = strength_socket.clone_ref(py);
 
         execute_shader_writes(
             "set world background",
             [
-                ShaderInputWrite::new(
-                    move || {
-                        color_apply.set_default_value(py, &color)?;
-                        require_shader_readback(
-                            "set world background",
-                            "Color",
-                            &color,
-                            color_apply.default_value(py)?,
-                        )
-                    },
-                    move || {
-                        color_rollback.set_default_value(py, &color_previous)?;
-                        require_shader_readback(
-                            "restore world background",
-                            "Color",
-                            &color_previous,
-                            color_rollback.default_value(py)?,
-                        )
-                    },
+                ShaderInputWrite::socket(
+                    py,
+                    &color_socket,
+                    "set world background",
+                    "restore world background",
+                    "Color",
+                    color,
+                    color_previous,
                 ),
-                ShaderInputWrite::new(
-                    move || {
-                        strength_apply.set_default_value(py, strength)?;
-                        require_shader_readback(
-                            "set world background",
-                            "Strength",
-                            &strength,
-                            strength_apply.default_value(py)?,
-                        )
-                    },
-                    move || {
-                        strength_rollback.set_default_value(py, strength_previous)?;
-                        require_shader_readback(
-                            "restore world background",
-                            "Strength",
-                            &strength_previous,
-                            strength_rollback.default_value(py)?,
-                        )
-                    },
+                ShaderInputWrite::socket(
+                    py,
+                    &strength_socket,
+                    "set world background",
+                    "restore world background",
+                    "Strength",
+                    strength,
+                    strength_previous,
                 ),
             ],
         )
