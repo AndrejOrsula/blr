@@ -6,6 +6,7 @@ import {
   readPinnedAuthoringLibrary, validateAuthoringLibraryEntry, validatePublicArtifactPath, validatePublicSourcePath,
   verifyFile, verifyWasmRlib,
 } from './lib.mjs';
+import { validateLockDemoKit } from './demo-kit.mjs';
 
 const GUI_FILES = ['blender.js', 'blender.wasm', 'blender.wasm.gz'];
 const GUI_COMPRESSION_FIELDS = ['tool', 'node_version', 'zlib_version', 'level', 'mtime', 'command', 'raw_sha256', 'gzip_sha256'];
@@ -169,7 +170,9 @@ async function main() {
     }
   }
   if (sourcePins.size === 0) throw new Error('lock has no pinned maintained source files');
-  process.stdout.write(`${JSON.stringify({ schema: 'blr-web-lock-check-v1', sourceFiles: sourcePins.size, artifactPaths: targets.size + (guiEnabled ? 3 : 0), compilerDownloads: downloads.size, compilerCacheBytes: compilerPins.reduce((sum, pin) => sum + pin.size, 0), guiRuntime: guiEnabled, ok: true }, null, 2)}\n`);
+  // The vendored files were proven against their pins above; this ties those pins to the manifest.
+  const demoKit = validateLockDemoKit(lock);
+  process.stdout.write(`${JSON.stringify({ schema: 'blr-web-lock-check-v1', sourceFiles: sourcePins.size, artifactPaths: targets.size + (guiEnabled ? 3 : 0), compilerDownloads: downloads.size, compilerCacheBytes: compilerPins.reduce((sum, pin) => sum + pin.size, 0), guiRuntime: guiEnabled, demoKitContract: demoKit?.contractVersion ?? null, ok: true }, null, 2)}\n`);
 }
 
 main().catch((error) => { process.stderr.write(`${error.message}\n`); process.exitCode = 1; });

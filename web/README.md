@@ -221,6 +221,16 @@ node web/build/verify-lock.mjs \
   --notices-root web/notices
 ```
 
+The lock also records the demo kit's published contract manifest under `inputs.demoKit`: its URL,
+source commit, SHA-256 and the parsed manifest, whose two-space JSON reproduces the published bytes.
+The lock check fails unless the `demo-kit/theme.js` and `demo-kit/tokens.css` pins equal the
+manifest's sizes and hashes for contract version 1. Comparing the record with the published copy
+needs the network and is report-only:
+
+```bash
+node web/build/demo-kit-manifest.mjs --lock web/assets.lock.json --fetch
+```
+
 Download the compiler inputs only into an explicit cache directory. Each file is pinned by size
 and SHA-256 in the lock:
 

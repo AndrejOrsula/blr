@@ -8,7 +8,8 @@ const HASH = /^[a-f0-9]{64}$/;
 const CODE_PATH = /\.(?:js|html|css)$/i;
 const OPAQUE_VENDOR_WORKERS = 'vendor/model-viewer.min.js';
 const DEMO_KIT_THEME_PATH = 'demo-kit/theme.js';
-// Canonical identities from portfolio-content/static/demo-kit/v1 and static media.
+// Canonical identities from portfolio-content/static/demo-kit/v1 and static media; the lock check
+// also ties theme.js and tokens.css to the manifest recorded in the assets lock (demo-kit.mjs).
 const DEMO_KIT_THEME_SHA256 = 'f4fbec7f0ac721f498451ed395ae8d8d553711e0731e99313b750146879bbc3f';
 const DEMO_KIT_TOKENS_PATH = 'demo-kit/tokens.css';
 const DEMO_KIT_TOKENS_SHA256 = 'ce241c3377d7c6803a9489c1c2b035af7e855caabfdb69a70b0d5bae2688d5d2';

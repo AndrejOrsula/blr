@@ -53,6 +53,25 @@
         "size": 19713,
         "sha256": "5edc14cc118fbe6c06ddd51904e468cf9e743a8b0872f960da74b8f82639bc6a"
       }
+    },
+    "demoKit": {
+      "manifestUrl": "https://andrejorsula.github.io/demo-kit/v1/MANIFEST.json",
+      "sourceRepository": "AndrejOrsula/AndrejOrsula.github.io",
+      "sourceCommit": "e2bd2bc5c96d43cce7cabf0882b1f018ab2baee0",
+      "manifestSha256": "f0d445053b5196d409c118d7a165aef3a775f769b36baabd7a1928eca8482ef6",
+      "manifest": {
+        "contract_version": 1,
+        "files": {
+          "theme.js": {
+            "bytes": 3858,
+            "sha256": "f4fbec7f0ac721f498451ed395ae8d8d553711e0731e99313b750146879bbc3f"
+          },
+          "tokens.css": {
+            "bytes": 4639,
+            "sha256": "ce241c3377d7c6803a9489c1c2b035af7e855caabfdb69a70b0d5bae2688d5d2"
+          }
+        }
+      }
     }
   },
   "cache": {
@@ -176,8 +195,8 @@
     {
       "source": "site:blender-runner.js",
       "target": "blender-runner.js",
-      "size": 14454,
-      "sha256": "2496621a230260d739ea29b243c3bb3f07304c74d9433c8970e4c57ada95bedd"
+      "size": 14597,
+      "sha256": "32a1c3f32f25287f6abb1081bfe726bb0f1dfc8c2395f90065472676fb318d7a"
     },
     {
       "source": "guest:blr_demo.rs",

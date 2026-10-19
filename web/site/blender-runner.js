@@ -100,6 +100,8 @@ function abortError() {
 }
 
 async function waitForIsolation(promise, signal) {
+  // An abort raised before the listener below exists, such as one from `onStatus`, fires no event.
+  if (signal?.aborted) throw abortError();
   let timeoutId = 0;
   let onAbort;
   const waiting = [Promise.resolve(promise)];
