@@ -110,6 +110,21 @@ PEELED_ACTIONS = {
     "codecov/codecov-action": "fb8b3582c8e4def4969c97caa2f19720cb33a72f",
 }
 
+# Action inputs pinned to their fail-closed value: (value, required). download-artifact v8
+# fails on a digest mismatch and unzips ZIP artifacts, and every upload stays a ZIP
+# archive so downloads take that extraction path; an omitted optional input keeps that
+# action default. setup-node v5+ caches npm dependencies automatically once package.json
+# names npm, so pull-request workflows must disable that cache explicitly. Any other
+# spelling, including an expression, is rejected.
+ACTION_INPUT_POLICY = {
+    "actions/download-artifact": {
+        "digest-mismatch": ("error", False),
+        "skip-decompress": ("false", False),
+    },
+    "actions/setup-node": {"package-manager-cache": ("false", True)},
+    "actions/upload-artifact": {"archive": ("true", False)},
+}
+
 RESOLVER_CARGO_COMMANDS = {
     "build",
     "check",
@@ -295,6 +310,27 @@ class Policy:
                 "pre-commit/action is forbidden: install the pinned pre-commit package directly",
             )
         return action
+
+    def action_inputs(self, path: Path, step: MappingNode, action: str) -> None:
+        inputs = self.mapping_value(step, "with")
+        for name, (expected, required) in ACTION_INPUT_POLICY.get(action, {}).items():
+            value = self.mapping_value(inputs, name)
+            if value is None:
+                if required:
+                    self.error(
+                        path,
+                        step.start_mark.line + 1,
+                        f"{action} must set {name}: {expected}",
+                    )
+                continue
+            raw = self.scalar(value)
+            if raw is None or raw.strip() != expected:
+                self.error(
+                    path,
+                    value.start_mark.line + 1,
+                    f"{action} input {name} must keep its fail-closed value "
+                    f"{expected!r}, got {raw!r}",
+                )
 
     def exact_toolchain(self, path: Path, key: ScalarNode, value: Node) -> None:
         line = key.start_mark.line + 1
@@ -1383,6 +1419,8 @@ class Policy:
                     name = key.value
                     if name == "uses":
                         action = self.action(path, lines, key, value)
+                        if action is not None and isinstance(current, MappingNode):
+                            self.action_inputs(path, current, action)
                         if action == "actions/setup-python" and isinstance(
                             current, MappingNode
                         ):

@@ -881,6 +881,35 @@ jobs:
 """,
 )
 
+
+def rejected_for(label: str, workflow: str, needle: str) -> None:
+    with tempfile.TemporaryDirectory(prefix="blr-supply-chain-") as temporary:
+        root = Path(temporary)
+        write_fixture(root, workflow)
+        status, errors = evaluate(root)
+        if status == 0 or not any(needle in error for error in errors):
+            raise AssertionError(f"{label}: expected {needle!r}, got {errors!r}")
+
+
+SETUP_NODE = "actions/setup-node@3456789abcdef0123456789abcdef0123456789a # v7"
+NODE_CACHE_OFF = "          package-manager-cache: false\n"
+node_workflow = VALID_WORKFLOW + (
+    f"      - uses: {SETUP_NODE}\n        with:\n          node-version: 24.21.0\n"
+    + NODE_CACHE_OFF
+)
+accepted("setup-node with the npm cache disabled", node_workflow)
+rejected_for(
+    "setup-node keeps automatic npm caching",
+    node_workflow.replace(NODE_CACHE_OFF, ""),
+    "actions/setup-node must set package-manager-cache: false",
+)
+for value in ("true", "${{ inputs.cache }}"):
+    rejected_for(
+        f"setup-node enables npm caching with {value}",
+        node_workflow.replace(NODE_CACHE_OFF, f"          package-manager-cache: {value}\n"),
+        "input package-manager-cache must keep its fail-closed value",
+    )
+
 # Semantic traversal fixtures: flow maps, quoted keys, aliases, duplicate keys,
 # inline run values, and every commonly missed Python/checkout spelling.
 rejected(

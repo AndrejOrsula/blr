@@ -471,17 +471,23 @@ worktree, not release benchmarks.
   reserving from the iterator's lower size bound. The first invalid recipe restores the original
   recipe and stops consumption. The four browser Rust examples drop their local placement helpers
   and keep byte-identical scene commands.
+
 - `SceneRecipe::iter()` and borrowed/consuming `IntoIterator` implementations support ordinary
   Rust iterator consumers while preserving insertion order and moving owned recipes without clones.
+
 - `MeshSnapshot::polygon_indices()` checks public loop spans and returns double-ended, exact-size,
   fused iteration over borrowed vertex-index slices without allocating per-polygon vectors.
+
 - `GlbObjectDescription::matrix_world_rows()` provides a checked fixed-size row array for the
   existing nalgebra/glam conversion helpers while preserving the public nested-vector field.
+
 - `BoneSpec` implements `PartialEq` for equality-based application configuration and tests.
+
 - `Debug` for `BMesh`, `BmGeom`, `BMeshScope`, `BlenderOperatorExecutor`, `SessionAccess`,
   `NodeItemCollection`, `NodeItemKey`, `EvaluatedMesh` and `TempOverride`. Formatting shows
   only plain Rust state (identities, generations, counts, closed and cleanup flags, or raw
   pointers). It never calls Python `repr` or affects cleanup.
+
 - Project-bound owned object inventories, opaque document/UID selectors and typed unique-name
   selection. Checked absolute local-transform edits validate RNA precision, reject stale expected
   state, verify readback and recognize already-applied targets without another write. The

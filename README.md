@@ -411,8 +411,7 @@ would bake scale into the mesh. Color sets Blender's linear `Object.color` displ
 not create a material. Every native call creates a fresh set; Blender may disambiguate requested
 names. Recipes do not own a persistent scene lease or remove objects when dropped.
 
-`SceneRecipe` works with ordinary iterator-based Rust code: `recipe.iter()` and `for mesh in
-&recipe` borrow meshes, while `recipe.into_iter()` moves them out without cloning. Both forms
+`SceneRecipe` works with ordinary iterator-based Rust code: `recipe.iter()` and `for mesh in &recipe` borrow meshes, while `recipe.into_iter()` moves them out without cloning. Both forms
 preserve insertion order and provide double-ended, exact-size, fused iterators. Mutable iteration
 is not exposed because changing names or values could bypass the recipe's validation.
 
