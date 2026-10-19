@@ -19,7 +19,12 @@ mod tests {
     use blr::{
         GeometryNodeTree, NodeSocketBool, NodeSocketFloat, NodeSocketGeometry, NodeSocketVector,
     };
-    use pyo3::{exceptions::PyValueError, intern, prelude::*, types::PyDict};
+    use pyo3::{
+        exceptions::{PyIndexError, PyValueError},
+        intern,
+        prelude::*,
+        types::PyDict,
+    };
 
     struct FailingPyConversion;
 
@@ -179,7 +184,17 @@ mod tests {
         operation: impl FnOnce() -> BlResult<T>,
         after: impl FnOnce() -> BlResult<(NodeTreeState, usize)>,
     ) -> BlResult<()> {
-        assert!(operation().is_err(), "{label} must fail");
+        let Err(error) = operation() else {
+            panic!("{label} must fail");
+        };
+        // `collection[usize::MAX]` is rejected by Python before the removal transaction starts.
+        assert!(
+            Python::attach(|py| matches!(
+                &error,
+                BlError::PyError(python) if python.is_instance_of::<PyIndexError>(py)
+            )),
+            "{label} must fail with the out-of-range IndexError before mutation: {error:?}"
+        );
         assert_eq!(after()?, before, "{label} changed state");
         Ok(())
     }

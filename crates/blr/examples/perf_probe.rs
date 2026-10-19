@@ -4697,8 +4697,11 @@ mod probe {
             perf06::invalidate_node(11, 22, 33).expect("held node invalidation must succeed");
             assert_eq!(perf06::generation_of(&first), 1);
             assert_eq!(perf06::generation_of(&second), 1);
+            // Node invalidation also retires the cell, because Blender may hand the removed node's
+            // address to a replacement: reacquisition replaces the entry with a fresh cell.
             let after_invalidation = perf06::acquire_held(11, 22, 33, 0);
-            assert_eq!(perf06::generation_of(&after_invalidation), 1);
+            assert_eq!(perf06::generation_of(&after_invalidation), 0);
+            assert_eq!(perf06::generation_of(&first), 1);
             assert_eq!(perf06::map_len(), 1);
             drop(after_invalidation);
             drop(second);

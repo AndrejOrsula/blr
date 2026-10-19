@@ -4,7 +4,10 @@
 //! workflow. These tests intentionally inspect only repository-owned package metadata and the
 //! package gate; they are excluded from the private release archive.
 
-use std::{fs, path::PathBuf, process::Command};
+mod common;
+
+use common::{assert_fixture_passed, read, repo_root};
+use std::{fs, process::Command};
 
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
@@ -24,19 +27,6 @@ mod blr_build_script;
 )]
 #[path = "../../blr_sys/build.rs"]
 mod blr_sys_build_script;
-
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
-        .expect("repository root above crates/blr")
-}
-
-fn read(relative: &str) -> String {
-    let path = repo_root().join(relative);
-    fs::read_to_string(&path)
-        .unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()))
-}
 
 const DOCKER_META_MARKER: &str = ".blr-repository-meta-excluded";
 const DOCKER_META_MARKER_CONTENT: &[u8] = b"blr repository metadata excluded marker v1\n";
@@ -299,12 +289,10 @@ fn package_gate_fixture_contract_is_executable() {
         .arg(&fixture)
         .output()
         .expect("failed to spawn package gate fixture");
-    assert!(
-        output.status.success(),
-        "package gate fixture failed ({}):\n--- stdout ---\n{}--- stderr ---\n{}",
-        output.status,
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr),
+    assert_fixture_passed(
+        &output,
+        "scripts/package_gate_fixture_test.sh",
+        "package gate fixture: PASS — executable, discovery, staging, consumer, lock-pin and cleanup cases passed",
     );
 }
 
@@ -422,11 +410,9 @@ fn release_artifact_fixture_contract_is_executable() {
         .arg(&fixture)
         .output()
         .expect("failed to spawn release artifact fixture");
-    assert!(
-        output.status.success(),
-        "release artifact fixture failed ({}):\n--- stdout ---\n{}--- stderr ---\n{}",
-        output.status,
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr),
+    assert_fixture_passed(
+        &output,
+        "scripts/release_artifact_fixture_test.sh",
+        "release artifact fixture: PASS — artifact metadata/extraction, cleanup absence, and adversarial verification cases passed",
     );
 }

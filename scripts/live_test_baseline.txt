@@ -3,4 +3,12 @@
 # This is a count, not a second test inventory. New ignored tests increase the
 # observed count naturally. Removing tests or adding a quarantine requires a
 # reviewed change to this baseline and its evidence.
-MIN_RUNNABLE_TESTS=127
+#
+# Reviewed 2026-10-19 from the runner's own enumeration with Rust 1.99.1:
+# `cargo test --locked -p <blr|blr_sys> --features python <--test <bin>|--lib>
+# -- --ignored --list` over 84 targets (every top-level crates/*/tests/*.rs file
+# and both lib targets). 59 targets list 248 ignored tests: 247 runnable and 1 in
+# quarantined physics_fluid; 25 targets list none. The 248 `#[ignore` attribute
+# lines match that total; other textual `#[ignore` matches are documentation.
+# The bound is the full runnable count, so any removal must update it here.
+MIN_RUNNABLE_TESTS=247

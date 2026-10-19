@@ -38,6 +38,15 @@
 //! collateral additions or removals are reported as uncertain mutation.
 //! Different collections have independent generations.
 //!
+//! Removing a node through [`NodeTreeExt::remove_node`](super::NodeTreeExt::remove_node) retires
+//! every collection generation issued for it before Blender frees the node, even when the removal
+//! then fails. Blender 5.2 reuses a freed node's address for the next node of the same type in the
+//! same tree, and nodes carry no `session_uid`, so a retained [`NodeItemCollection`] or
+//! [`NodeItemKey`] of the removed node would otherwise re-acquire the replacement by pointer and
+//! witness. Retired collections and keys fail in Rust before Python access; a collection fetched
+//! from the replacement node starts a fresh generation. Nodes removed outside the safe facade
+//! (raw Python, operators or undo) are not retired.
+//!
 //! Generated item wrappers remain available through the explicit [`blr_sys`] raw
 //! tier only. The hand-layer exports intentionally do not re-export their generated methods.
 
@@ -49,7 +58,7 @@ use crate::{
 };
 use pyo3::{intern, prelude::*};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 /// Socket type of a bundle/closure/simulation/repeat item — the shared vocabulary for all eleven
@@ -529,11 +538,22 @@ struct CollectionIdentity {
 #[derive(Debug, Default)]
 struct CollectionGeneration {
     current: AtomicU64,
+    /// Set once, before the safe facade removes the owning node. A retired cell is never reissued
+    /// for a later lookup: Blender can reuse the removed node's address for a replacement node.
+    retired: AtomicBool,
 }
 
 impl CollectionGeneration {
     fn current(&self) -> u64 {
         self.current.load(Ordering::Acquire)
+    }
+
+    fn is_retired(&self) -> bool {
+        self.retired.load(Ordering::Acquire)
+    }
+
+    fn retire(&self) {
+        self.retired.store(true, Ordering::Release);
     }
 
     fn bump(&self) -> Result<u64> {
@@ -564,10 +584,16 @@ fn collection_generation(identity: &CollectionIdentity) -> Arc<CollectionGenerat
     let mut generations = generations
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some(generation) = generations.get(identity).and_then(Weak::upgrade) {
+    if let Some(generation) = generations.get(identity).and_then(Weak::upgrade)
+        && !generation.is_retired()
+    {
         return generation;
     }
 
+    // A retired hit belongs to a removed node whose address may now locate a replacement. Treat
+    // it as a miss: the insert below replaces the entry, while handles of the removed node keep
+    // their retired cell.
+    //
     // Reclaim entries whose collections are gone. Without this the map keeps one entry per distinct
     // (document epoch, tree UID, node locator, attribute) pair for the process lifetime. Dropping
     // them is safe: every live key retains its Arc state, and a later identity miss starts a fresh
@@ -586,6 +612,29 @@ pub(crate) fn clear_document_cache() {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clear();
+    }
+}
+
+/// Seeds a real lookup and returns its post-transition behavioral assertion.
+/// Caller must run in an isolated test process.
+#[cfg(test)]
+pub(crate) fn document_cache_probe_for_test() -> impl FnOnce() {
+    let identity = CollectionIdentity {
+        node: NodeIdentity {
+            epoch: 1,
+            owner_session_uid: 34,
+            node_pointer: 34,
+        },
+        attribute: CollectionAttribute::State,
+    };
+    let old = collection_generation(&identity);
+    old.bump().expect("seed generation");
+    assert!(Arc::ptr_eq(&old, &collection_generation(&identity)));
+    move || {
+        let fresh = collection_generation(&identity);
+        assert!(!Arc::ptr_eq(&old, &fresh));
+        assert_eq!(fresh.current(), 0);
+        assert_eq!(old.current(), 1, "clearing does not mutate a retained Arc");
     }
 }
 
@@ -780,7 +829,8 @@ pub mod perf_probe {
     }
 }
 
-/// Invalidates all item collections belonging to `node` before the node is removed from Blender.
+/// Invalidates and retires all item collections belonging to `node` before the node is removed
+/// from Blender. Retirement is permanent for the issued cells; see the module validity notes.
 pub(crate) fn invalidate_node_generations(identity: &NodeIdentity) -> Result<()> {
     let Some(generations) = COLLECTION_GENERATIONS.get() else {
         return Ok(());
@@ -793,11 +843,20 @@ pub(crate) fn invalidate_node_generations(identity: &NodeIdentity) -> Result<()>
             && let Some(generation) = generation.upgrade()
         {
             // Invalidation is deliberately conservative and happens before Python removal.
-            // An overflow is returned without invoking Blender.
+            // Retire first so an overflow, which is returned without invoking Blender, still
+            // leaves no reusable cell for the removed node.
+            generation.retire();
             generation.bump()?;
         }
     }
     Ok(())
+}
+
+fn retired_node_error(handle: &str) -> BlError {
+    BlError::ValueError(format!(
+        "{handle} belongs to a node removed through the safe facade; fetch the collection again \
+         from a live node"
+    ))
 }
 
 fn capture_node_identity<'py>(
@@ -959,6 +1018,10 @@ impl NodeItemCollection {
                 actual_epoch: Some(epoch),
             });
         }
+        // Rust-only, like the epoch check: the node may have been freed and its address reused.
+        if self.generation.is_retired() {
+            return Err(retired_node_error("node item collection"));
+        }
         let tree = self.owner_tree.bind(py);
         let tree_session_uid: i64 = tree.getattr(intern!(py, "session_uid"))?.extract()?;
         if tree_session_uid != self.collection_identity.node.owner_session_uid {
@@ -980,9 +1043,11 @@ impl NodeItemCollection {
     /// # Errors
     ///
     /// Returns [`BlError::StaleDocument`] if no document is ready or it changed since the
-    /// collection was captured, [`BlError::ValueError`] if the owner tree identity changed or the
-    /// node is no longer a member of it, and [`BlError::TypeError`] if the live node no longer has
-    /// this collection's RNA type. Python errors from reading the collection are propagated.
+    /// collection was captured, [`BlError::ValueError`] if the node was removed through
+    /// [`NodeTreeExt::remove_node`](super::NodeTreeExt::remove_node), the owner tree identity
+    /// changed, or the node is no longer a member of it, and [`BlError::TypeError`] if the live
+    /// node no longer has this collection's RNA type. Python errors from reading the collection
+    /// are propagated.
     pub fn len(&self, access: SessionAccess<'_, '_>) -> Result<usize> {
         let py = access.raw_python();
         Ok(self.collection(py)?.len()?)
@@ -993,9 +1058,11 @@ impl NodeItemCollection {
     /// # Errors
     ///
     /// Returns [`BlError::StaleDocument`] if no document is ready or it changed since the
-    /// collection was captured, [`BlError::ValueError`] if the owner tree identity changed or the
-    /// node is no longer a member of it, and [`BlError::TypeError`] if the live node no longer has
-    /// this collection's RNA type. Python errors from reading the collection are propagated.
+    /// collection was captured, [`BlError::ValueError`] if the node was removed through
+    /// [`NodeTreeExt::remove_node`](super::NodeTreeExt::remove_node), the owner tree identity
+    /// changed, or the node is no longer a member of it, and [`BlError::TypeError`] if the live
+    /// node no longer has this collection's RNA type. Python errors from reading the collection
+    /// are propagated.
     pub fn get(&self, access: SessionAccess<'_, '_>, index: usize) -> Result<Option<NodeItemKey>> {
         let py = access.raw_python();
         if index >= self.len(access)? {
@@ -1197,6 +1264,10 @@ impl NodeItemKey {
             return Err(BlError::ValueError(
                 "node item key belongs to a different collection".into(),
             ));
+        }
+        // Checked before the map lookup, which would otherwise replace the retired entry.
+        if self.state.is_retired() {
+            return Err(retired_node_error("node item key"));
         }
 
         let current_state = collection_generation(collection_identity);
@@ -3052,6 +3123,65 @@ collection = FakeItems()
 
         assert_eq!(bundle_generation.current(), 1);
         assert_eq!(input_generation.current(), 1);
+    }
+
+    #[test]
+    fn node_removal_retires_issued_cells_and_reissues_fresh_generations() {
+        if !run_in_fresh_test_process(
+            "types::nodes::items::tests::node_removal_retires_issued_cells_and_reissues_fresh_generations",
+            "BLR_NODE_ITEM_NODE_RETIREMENT_CHILD",
+        ) {
+            return;
+        }
+
+        // Blender reuses a removed node's address for a same-type replacement in the same tree,
+        // so the replacement's collections share every component of the removed node's identity.
+        let node = NodeIdentity {
+            epoch: 94,
+            owner_session_uid: 95,
+            node_pointer: 96,
+        };
+        let identity = CollectionIdentity {
+            node: node.clone(),
+            attribute: CollectionAttribute::Bundle,
+        };
+        let removed = collection_generation(&identity);
+        let unrelated = collection_generation(&CollectionIdentity {
+            node: NodeIdentity {
+                node_pointer: 97,
+                ..node.clone()
+            },
+            attribute: CollectionAttribute::Bundle,
+        });
+        assert!(Arc::ptr_eq(&removed, &collection_generation(&identity)));
+
+        invalidate_node_generations(&node).unwrap();
+        assert!(removed.is_retired());
+        assert_eq!(removed.current(), 1);
+        assert!(!unrelated.is_retired());
+        assert_eq!(unrelated.current(), 0);
+
+        // Repeated invalidation before a reissue still reaches the retired cell.
+        invalidate_node_generations(&node).unwrap();
+        assert_eq!(removed.current(), 2);
+
+        let replacement = collection_generation(&identity);
+        assert!(!Arc::ptr_eq(&removed, &replacement));
+        assert!(!replacement.is_retired());
+        assert_eq!(replacement.current(), 0);
+        assert!(Arc::ptr_eq(&replacement, &collection_generation(&identity)));
+        assert!(
+            removed.is_retired(),
+            "reissue must not revive the removed node's cell"
+        );
+
+        invalidate_node_generations(&node).unwrap();
+        assert!(replacement.is_retired());
+        assert_eq!(
+            removed.current(),
+            2,
+            "a replaced cell is no longer in the map"
+        );
     }
 
     #[cfg(target_pointer_width = "64")]

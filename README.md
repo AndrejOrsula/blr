@@ -803,6 +803,18 @@ occurred, do not treat the initial epoch or a late `load_post` as proof; keep th
 until a subsequent load initiated through this API completes its callbacks. The initial activation
 epoch is session-owned, and `attach_current` rejects it as an ordinary ready document.
 
+Document caches are cleared through an explicit ordered fan-out: temporary override state,
+deferred object-mode contexts, evaluated-mesh slots, node-item generation lookups, then tracked
+Surface-modifier ownership. The process runtime, owner thread and unique reservation counters
+survive document transitions. Clearing a lookup does not itself free Blender resources or revoke
+an independently retained node-generation value; epoch checks reject old document handles.
+Before override managers are released, uncertain context cleanup makes the runtime terminal.
+Managers are released outside the registry borrow, so destructor re-entry observes invalidation.
+The remaining caches hold Rust identities only and clear without Python calls. Evaluated slots
+are removed after a successful owned clear or at a document lifecycle boundary. Graph invalidation
+and cleanup failure both leave a blocking tombstone; reservation age and wrapper destruction do
+not prove that an uncertain native temporary has been released.
+
 Temporary context overrides close in LIFO order. Out-of-order explicit close rejects without
 consuming the guard; out-of-order Drop defers cleanup. Close every override before safe document
 replacement. Uncertain cleanup, or external document replacement with a live override, requires a

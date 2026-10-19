@@ -13,9 +13,10 @@ use std::{fs, path::Path};
 fn node_recipe_rejects_output_collisions_before_startup() -> BlResult<()> {
     let root = tempfile::tempdir()?;
     fs::write(root.path().join("keep"), "user data")?;
-    for output in [root.path().to_owned(), root.path().join("keep/child")] {
+    for (output, kind) in workflow_support::colliding_outputs(root.path()) {
         let options = recipe::Options::parse(workflow_support::args(&output))?.expect("options");
-        assert!(recipe::run(&options).is_err());
+        let error = recipe::run(&options).expect_err("a colliding output must be rejected");
+        workflow_support::assert_output_rejected(&error, &output, kind);
     }
     assert_eq!(fs::read_to_string(root.path().join("keep"))?, "user data");
     assert_eq!(fs::read_dir(root.path())?.count(), 1);
@@ -38,7 +39,10 @@ fn verify(output: &Path, gltf: bool, height: f64) -> BlResult<()> {
         let failure: BlResult<()> = object.with_evaluated_mesh(access, &graph, false, |_, _| {
             Err(BlError::ValueError("reader failed".into()))
         });
-        assert!(failure.is_err());
+        assert!(
+            matches!(&failure, Err(BlError::ValueError(message)) if message == "reader failed"),
+            "the reader's own error must be returned unchanged after cleanup: {failure:?}"
+        );
         object.with_evaluated_mesh(access, &graph, false, |access, mesh| {
             let points = mesh.positions(access)?;
             if !gltf {
@@ -98,7 +102,9 @@ fn nodes_workflow_evaluates_reopens_and_exports_both_variants() -> BlResult<()> 
                     fs::create_dir(directory.join("preview.png"))?;
                     Ok(())
                 });
-                assert!(failure.is_err());
+                workflow_support::assert_render_to_directory_failed(
+                    &failure.expect_err("rendering onto a directory must fail"),
+                );
                 assert!(output.join("low/asset.glb").is_file());
                 assert!(!output.join("low/manifest.json").exists());
                 assert!(!output.join("manifest.json").exists());

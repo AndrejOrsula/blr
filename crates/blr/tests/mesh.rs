@@ -4,8 +4,11 @@
 //! assert both the returned [`BlError`] shape and the Blender-side datablock/geometry state after
 //! each operation.
 
+mod common;
+
 #[cfg(test)]
 mod tests {
+    use crate::common::rna_pointer;
     use blr::prelude::*;
     use blr::{Collection, Mesh};
     use pyo3::{intern, prelude::*, types::PyDict};
@@ -15,12 +18,6 @@ mod tests {
     struct ContextSnapshot {
         selected: HashSet<usize>,
         active: Option<usize>,
-    }
-
-    fn rna_pointer(value: &Bound<'_, PyAny>) -> BlResult<usize> {
-        Ok(value
-            .call_method0(intern!(value.py(), "as_pointer"))?
-            .extract()?)
     }
 
     fn context_snapshot(py: Python<'_>) -> BlResult<ContextSnapshot> {

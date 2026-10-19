@@ -634,6 +634,17 @@ worktree, not release benchmarks.
 
 ### Fixed
 
+- `ViewLayerExt::new`, `new_copy` and `new_empty` now register removal of every layer the
+  operator added before rejecting a delta of more than one layer. Previously every added layer
+  stayed in the scene and only the active layer was restored, behind a paired count/order cleanup
+  error; successful removal now leaves a plain `BlError::PartialMutation`. An unreadable delta
+  still restores the active layer and pairs the unverified count/order as a cleanup failure.
+- `NodeTreeExt::remove_node` now retires every `NodeItemCollection` and `NodeItemKey` issued for
+  the node before calling Blender. Blender 5.2 reuses a removed node's address for the next node of
+  the same type in the same tree, so a retained collection previously re-acquired the replacement
+  and issued fresh keys for its items. Retired handles return `BlError::ValueError` before Python
+  access, including after a failed removal; fetch the collection again from a live node. Removal
+  outside the safe facade remains outside this guarantee.
 - `MaterialExt::set_pbr` and `WorldExt::set_background` now invalidate outstanding
   evaluated-mesh reservations after every attempted socket write and restoration, before its
   readback, matching `set_base_color`. Previously a held `EvaluatedMesh` stayed usable across a

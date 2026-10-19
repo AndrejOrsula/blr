@@ -4,8 +4,11 @@
 //! `#[ignore]`d because it needs a live embedded `bpy`; run with
 //! `bash scripts/run_live_tests.sh --only compositor` in the bpy container.
 
+mod common;
+
 #[cfg(test)]
 mod tests {
+    use crate::common::rna_pointer;
     use blr::CompositorNodeTree;
     use blr::blr_sys::bpy::types::{
         CompositorNodeBlur, CompositorNodeGroup, CompositorNodeRLayers, NodeGroupOutput,
@@ -13,10 +16,6 @@ mod tests {
     };
     use blr::prelude::*;
     use pyo3::{intern, prelude::*};
-
-    fn rna_pointer(py: Python<'_>, value: &Bound<'_, PyAny>) -> BlResult<usize> {
-        Ok(value.call_method0(intern!(py, "as_pointer"))?.extract()?)
-    }
 
     #[test]
     #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
@@ -46,9 +45,8 @@ mod tests {
             // ensure_compositor creates and assigns a CompositorNodeTree.
             let comp = scene.ensure_compositor(access, "Comp")?;
             assert_eq!(node_groups.len()?, initial_node_group_count + 1);
-            let comp_pointer = rna_pointer(py, comp.bind(py).as_any())?;
+            let comp_pointer = rna_pointer(comp.bind(py).as_any())?;
             let assigned_pointer = rna_pointer(
-                py,
                 scene
                     .bind(py)
                     .getattr(intern!(py, "compositing_node_group"))?
@@ -75,7 +73,7 @@ mod tests {
             // ensure_compositor is idempotent (returns the existing group, does not replace it).
             let again = scene.ensure_compositor(access, "Other")?;
             assert_eq!(node_groups.len()?, initial_node_group_count + 1);
-            assert_eq!(rna_pointer(py, again.bind(py).as_any())?, comp_pointer);
+            assert_eq!(rna_pointer(again.bind(py).as_any())?, comp_pointer);
             let again_name: String = again.bind(py).getattr(intern!(py, "name"))?.extract()?;
             assert_eq!(
                 again_name, "Comp",

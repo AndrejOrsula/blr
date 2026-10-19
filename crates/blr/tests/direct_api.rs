@@ -4,8 +4,11 @@
 //! These tests are `#[ignore]`d because they need the embedded Blender `bpy` runtime. The live
 //! runners discover this file and execute each ignored test in its own process.
 
+mod common;
+
 #[cfg(test)]
 mod tests {
+    use crate::common::rna_pointer;
     use blr::ViewLayer;
     use blr::bpy::RenderSettingsMethods;
     use blr::prelude::*;
@@ -41,10 +44,6 @@ mod tests {
             .getattr(intern!(py, "bl_rna"))?
             .getattr(intern!(py, "identifier"))?
             .extract()?)
-    }
-
-    fn rna_pointer(py: Python<'_>, value: &Bound<'_, PyAny>) -> BlResult<usize> {
-        Ok(value.call_method0(intern!(py, "as_pointer"))?.extract()?)
     }
 
     #[test]
@@ -234,7 +233,7 @@ mod tests {
                 .view_layers(py)?
                 .iter(py)?
                 .into_iter()
-                .map(|layer| rna_pointer(py, layer.bind(py).as_any()))
+                .map(|layer| rna_pointer(layer.bind(py).as_any()))
                 .collect::<BlResult<Vec<_>>>()?;
             base.set_use_pass_z(py, true)?;
 
@@ -245,7 +244,7 @@ mod tests {
                 .view_layers(py)?
                 .iter(py)?
                 .into_iter()
-                .map(|layer| rna_pointer(py, layer.bind(py).as_any()))
+                .map(|layer| rna_pointer(layer.bind(py).as_any()))
                 .collect::<BlResult<Vec<_>>>()?;
             assert_eq!(after_copy_pointers.len(), initial_layers + 1);
             assert_eq!(
@@ -264,8 +263,8 @@ mod tests {
                 "COPY should leave the copied layer active"
             );
             assert_eq!(
-                rna_pointer(py, active_after_copy.bind(py).as_any())?,
-                rna_pointer(py, copied.bind(py).as_any())?,
+                rna_pointer(active_after_copy.bind(py).as_any())?,
+                rna_pointer(copied.bind(py).as_any())?,
                 "COPY context handoff must retain the returned RNA layer"
             );
 
@@ -274,7 +273,7 @@ mod tests {
                 .view_layers(py)?
                 .iter(py)?
                 .into_iter()
-                .map(|layer| rna_pointer(py, layer.bind(py).as_any()))
+                .map(|layer| rna_pointer(layer.bind(py).as_any()))
                 .collect::<BlResult<Vec<_>>>()?;
             assert_eq!(after_empty_pointers.len(), initial_layers + 2);
             assert_eq!(
@@ -284,12 +283,12 @@ mod tests {
             );
             assert_eq!(
                 after_empty_pointers[initial_pointers.len()],
-                rna_pointer(py, copied.bind(py).as_any())?,
+                rna_pointer(copied.bind(py).as_any())?,
                 "EMPTY must append after the existing copied layer"
             );
             assert_eq!(
                 after_empty_pointers[initial_pointers.len() + 1],
-                rna_pointer(py, empty.bind(py).as_any())?,
+                rna_pointer(empty.bind(py).as_any())?,
                 "EMPTY must return the appended layer identity"
             );
             assert!(
@@ -303,8 +302,8 @@ mod tests {
                 "EMPTY should leave the empty layer active"
             );
             assert_eq!(
-                rna_pointer(py, active_after_empty.bind(py).as_any())?,
-                rna_pointer(py, empty.bind(py).as_any())?,
+                rna_pointer(active_after_empty.bind(py).as_any())?,
+                rna_pointer(empty.bind(py).as_any())?,
                 "EMPTY context handoff must retain the returned RNA layer"
             );
 

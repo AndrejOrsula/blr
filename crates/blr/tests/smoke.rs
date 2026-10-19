@@ -19,7 +19,7 @@ use blr::{
         BlendImport, BlendImporter, DaeImporter, ObjImporter, PlyImporter, SvgImporter, X3dImporter,
     },
     prelude::*,
-    runtime::{OperatorExecutionError, OperatorResult},
+    runtime::OperatorExecutionError,
     types::Mesh,
 };
 use nalgebra::UnitQuaternion;
@@ -27,31 +27,9 @@ use pyo3::prelude::*;
 use std::{path::PathBuf, process::Command};
 use tempfile::tempdir;
 
-struct RecordingOperatorExecutor {
-    requests: Vec<OperatorRequest>,
-    outcome: OperatorOutcome,
-    error: Option<OperatorExecutionError>,
-}
+mod common;
 
-impl Default for RecordingOperatorExecutor {
-    fn default() -> Self {
-        Self {
-            requests: Vec::new(),
-            outcome: OperatorOutcome::finished(),
-            error: None,
-        }
-    }
-}
-
-impl OperatorExecutor for RecordingOperatorExecutor {
-    fn execute(&mut self, request: &OperatorRequest) -> OperatorResult<OperatorOutcome> {
-        self.requests.push(request.clone());
-        if let Some(error) = self.error.take() {
-            return Err(error);
-        }
-        Ok(self.outcome.clone())
-    }
-}
+use common::RecordingOperatorExecutor;
 
 fn assert_valid_export<E: BlendExport>(exporter: &E, extension: &str) {
     let mut executor = RecordingOperatorExecutor::default();
@@ -612,10 +590,9 @@ fn import_rejects_cancelled_recorded_outcome() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("model.obj");
     std::fs::write(&path, b"# host-only cancellation test").unwrap();
-    let mut executor = RecordingOperatorExecutor {
-        outcome: OperatorOutcome::from_statuses(["CANCELLED"]).unwrap(),
-        ..RecordingOperatorExecutor::default()
-    };
+    let mut executor = RecordingOperatorExecutor::returning(
+        OperatorOutcome::from_statuses(["CANCELLED"]).unwrap(),
+    );
 
     let error = ObjImporter::default()
         .import_with(&mut executor, &path)
@@ -626,10 +603,9 @@ fn import_rejects_cancelled_recorded_outcome() {
 #[test]
 fn export_rejects_cancelled_recorded_outcome_and_returns_no_success_path() {
     let dir = tempdir().unwrap();
-    let mut executor = RecordingOperatorExecutor {
-        outcome: OperatorOutcome::from_statuses(["CANCELLED"]).unwrap(),
-        ..RecordingOperatorExecutor::default()
-    };
+    let mut executor = RecordingOperatorExecutor::returning(
+        OperatorOutcome::from_statuses(["CANCELLED"]).unwrap(),
+    );
 
     let path = dir.path().join("cancelled.obj");
     let error = ObjExporter::default()
@@ -686,12 +662,9 @@ fn recording_adapter_errors_reach_import_facade_without_stringification() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("model.obj");
     std::fs::write(&path, b"host-only adapter error test").unwrap();
-    let mut executor = RecordingOperatorExecutor {
-        error: Some(OperatorExecutionError::Adapter(Box::new(
-            BlError::ValueError("preserved adapter value".to_owned()),
-        ))),
-        ..RecordingOperatorExecutor::default()
-    };
+    let mut executor = RecordingOperatorExecutor::failing(OperatorExecutionError::Adapter(
+        Box::new(BlError::ValueError("preserved adapter value".to_owned())),
+    ));
 
     let error = ObjImporter::default()
         .import_with(&mut executor, &path)

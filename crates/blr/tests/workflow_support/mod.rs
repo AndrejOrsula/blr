@@ -1,10 +1,11 @@
 use blr::{
-    BlResult, BlenderSession,
-    pyo3::{prelude::*, types::PyDict},
+    BlError, BlResult, BlenderSession,
+    pyo3::{exceptions::PyRuntimeError, prelude::*, types::PyDict},
 };
 use std::{
     ffi::{CStr, OsString},
-    path::Path,
+    io,
+    path::{Path, PathBuf},
     process::Command,
 };
 
@@ -20,6 +21,57 @@ pub fn args(output: &Path) -> [OsString; 6] {
         "--resolution".into(),
         "64".into(),
     ]
+}
+
+/// Output paths a recipe must refuse before startup, each with the filesystem error that proves
+/// the refusal came from creating the output directory: the directory already exists, or a
+/// parent component is a regular file.
+pub fn colliding_outputs(root: &Path) -> [(PathBuf, io::ErrorKind); 2] {
+    [
+        (root.to_owned(), io::ErrorKind::AlreadyExists),
+        (root.join("keep/child"), io::ErrorKind::NotADirectory),
+    ]
+}
+
+/// Asserts that a recipe rejected `output` with exactly the expected I/O error.
+pub fn assert_output_rejected(error: &BlError, output: &Path, kind: io::ErrorKind) {
+    assert!(
+        matches!(error, BlError::IoError(source) if source.kind() == kind),
+        "{} must be rejected with an {kind:?} I/O error, got {error:?}",
+        output.display(),
+    );
+}
+
+/// Asserts that a render onto an existing directory failed inside Blender's render operator.
+///
+/// The filepath assignment is the one confirmed step of `render to file`; the render operator
+/// then raised after dispatch, so its Python error stays wrapped as an attempted mutation.
+pub fn assert_render_to_directory_failed(error: &BlError) {
+    let BlError::PartialMutation {
+        operation: "render to file",
+        completed_steps: 1,
+        source,
+    } = error
+    else {
+        panic!("expected a partial `render to file` after its filepath step, got {error:?}");
+    };
+    let BlError::PartialMutation {
+        operation: "Blender operator",
+        completed_steps: 0,
+        source,
+    } = source.as_ref()
+    else {
+        panic!("expected the render operator dispatch to fail, got {source:?}");
+    };
+    let BlError::PyError(python) = source.as_ref() else {
+        panic!("expected the render operator to raise a Python error, got {source:?}");
+    };
+    Python::attach(|py| {
+        assert!(
+            python.is_instance_of::<PyRuntimeError>(py),
+            "expected Blender's render operator RuntimeError, got {python:?}"
+        );
+    });
 }
 
 pub fn child(test: &str, phase: &str, output: &Path) -> BlResult<()> {

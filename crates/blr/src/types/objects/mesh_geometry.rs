@@ -344,6 +344,31 @@ pub(crate) fn clear_document_cache() {
     }
 }
 
+/// Seeds live and uncertain slots and returns their post-transition assertions.
+/// Caller must run in an isolated test process; the synthetic identities never enter Python.
+#[cfg(test)]
+pub(crate) fn document_cache_probe_for_test() -> impl FnOnce() {
+    let old = EvaluatedMeshReservation::reserve(1, 34, 34).expect("live slot");
+    drop(EvaluatedMeshReservation::reserve(1, 35, 35).expect("uncertain slot"));
+    assert!(old.is_active());
+    assert!(matches!(EvaluatedMeshReservation::reserve(1, 35, 35),
+        Err(BlError::ValueError(message)) if message.contains("uncertain")));
+    move || {
+        assert!(!old.is_active());
+        // Reuse the exact old key to distinguish clearing from mere epoch separation.
+        let fresh = EvaluatedMeshReservation::reserve(1, 34, 34).expect("cleared live slot");
+        drop(old);
+        assert!(
+            fresh.is_active(),
+            "old token must not poison its replacement"
+        );
+        fresh.release();
+        EvaluatedMeshReservation::reserve(1, 35, 35)
+            .expect("cleared uncertain slot")
+            .release();
+    }
+}
+
 /// Poisons every outstanding evaluated temporary in the current process.
 ///
 /// Blender's collection/object links and unlinks, mode transitions, modifier-stack changes,
