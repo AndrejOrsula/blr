@@ -10,16 +10,16 @@ use crate::types::{
     nodes::{NodeExt, NodeTreeExt},
     shading_transaction::{
         ShaderInputWrite, TexturePlan, execute_shader_writes, install_borrowed_base_color_image,
-        install_texture, require_shader_readback, validate_shader_inputs,
+        install_texture, validate_shader_inputs,
     },
 };
 use crate::utils::{pyx::rna_pointer, transaction};
 use crate::{error::BlError, result::Result};
+use blr_sys::PyObjectBase;
 use blr_sys::bpy::types::{
-    Image, MaterialMethods, Node, NodeSocketColor, NodeSocketColorMethods,
+    Image, MaterialMethods, Node, NodeSocketColor, NodeSocketColorMethods, NodeSocketFloatFactor,
     NodeSocketFloatFactorMethods, ShaderNodeBsdfPrincipled, ShaderNodeTree,
 };
-use blr_sys::{PyObjectBase, PyTypeMarker};
 use pyo3::{intern, prelude::*, types::PyDict};
 use std::path::Path;
 
@@ -152,7 +152,9 @@ pub trait MaterialExt: Sized {
     /// attempted through the exact RNA sockets and the result reports
     /// [`crate::error::BlError::PartialMutation`]. A successful setter must also read back the
     /// requested value; Blender-side clamping or normalization is reported as a partial
-    /// mutation and triggers restoration.
+    /// mutation and triggers restoration. Each attempted socket write or restoration also
+    /// invalidates outstanding evaluated-mesh reservations before its result or readback is
+    /// handled.
     ///
     /// # Errors
     ///
@@ -306,34 +308,17 @@ impl MaterialExt for Material {
             .find_node_of::<ShaderNodeBsdfPrincipled>(access)?;
         let socket = bsdf.input_as::<NodeSocketColor>(access, "Base Color")?;
         let previous = socket.default_value(py)?;
-        let apply = socket.clone_ref(py);
-        let rollback = socket.clone_ref(py);
 
         execute_shader_writes(
             "set material Base Color",
-            [ShaderInputWrite::new(
-                move || {
-                    crate::types::objects::mesh_geometry::invalidate_after_dispatch(
-                        apply.set_default_value(py, &rgba),
-                    )?;
-                    require_shader_readback(
-                        "set material Base Color",
-                        "Base Color",
-                        &rgba,
-                        apply.default_value(py)?,
-                    )
-                },
-                move || {
-                    crate::types::objects::mesh_geometry::invalidate_after_dispatch(
-                        rollback.set_default_value(py, &previous),
-                    )?;
-                    require_shader_readback(
-                        "restore material Base Color",
-                        "Base Color",
-                        &previous,
-                        rollback.default_value(py)?,
-                    )
-                },
+            [ShaderInputWrite::socket(
+                py,
+                &socket,
+                "set material Base Color",
+                "restore material Base Color",
+                "Base Color",
+                rgba,
+                previous,
             )],
         )
     }
@@ -359,83 +344,40 @@ impl MaterialExt for Material {
             .find_node_of::<ShaderNodeBsdfPrincipled>(access)?;
         let base_socket = bsdf.input_as::<NodeSocketColor>(access, "Base Color")?;
         let base_previous = base_socket.default_value(py)?;
-        let base_apply = base_socket.clone_ref(py);
-        let base_rollback = base_socket.clone_ref(py);
-
-        let metallic_socket =
-            bsdf.input_as::<blr_sys::bpy::types::NodeSocketFloatFactor>(access, "Metallic")?;
+        let metallic_socket = bsdf.input_as::<NodeSocketFloatFactor>(access, "Metallic")?;
         let metallic_previous = metallic_socket.default_value(py)?;
-        let metallic_apply = metallic_socket.clone_ref(py);
-        let metallic_rollback = metallic_socket.clone_ref(py);
-
-        let roughness_socket =
-            bsdf.input_as::<blr_sys::bpy::types::NodeSocketFloatFactor>(access, "Roughness")?;
+        let roughness_socket = bsdf.input_as::<NodeSocketFloatFactor>(access, "Roughness")?;
         let roughness_previous = roughness_socket.default_value(py)?;
-        let roughness_apply = roughness_socket.clone_ref(py);
-        let roughness_rollback = roughness_socket.clone_ref(py);
 
         execute_shader_writes(
             "set material PBR",
             [
-                ShaderInputWrite::new(
-                    move || {
-                        base_apply.set_default_value(py, &base_color)?;
-                        require_shader_readback(
-                            "set material PBR",
-                            "Base Color",
-                            &base_color,
-                            base_apply.default_value(py)?,
-                        )
-                    },
-                    move || {
-                        base_rollback.set_default_value(py, &base_previous)?;
-                        require_shader_readback(
-                            "restore material PBR",
-                            "Base Color",
-                            &base_previous,
-                            base_rollback.default_value(py)?,
-                        )
-                    },
+                ShaderInputWrite::socket(
+                    py,
+                    &base_socket,
+                    "set material PBR",
+                    "restore material PBR",
+                    "Base Color",
+                    base_color,
+                    base_previous,
                 ),
-                ShaderInputWrite::new(
-                    move || {
-                        metallic_apply.set_default_value(py, metallic)?;
-                        require_shader_readback(
-                            "set material PBR",
-                            "Metallic",
-                            &metallic,
-                            metallic_apply.default_value(py)?,
-                        )
-                    },
-                    move || {
-                        metallic_rollback.set_default_value(py, metallic_previous)?;
-                        require_shader_readback(
-                            "restore material PBR",
-                            "Metallic",
-                            &metallic_previous,
-                            metallic_rollback.default_value(py)?,
-                        )
-                    },
+                ShaderInputWrite::socket(
+                    py,
+                    &metallic_socket,
+                    "set material PBR",
+                    "restore material PBR",
+                    "Metallic",
+                    metallic,
+                    metallic_previous,
                 ),
-                ShaderInputWrite::new(
-                    move || {
-                        roughness_apply.set_default_value(py, roughness)?;
-                        require_shader_readback(
-                            "set material PBR",
-                            "Roughness",
-                            &roughness,
-                            roughness_apply.default_value(py)?,
-                        )
-                    },
-                    move || {
-                        roughness_rollback.set_default_value(py, roughness_previous)?;
-                        require_shader_readback(
-                            "restore material PBR",
-                            "Roughness",
-                            &roughness_previous,
-                            roughness_rollback.default_value(py)?,
-                        )
-                    },
+                ShaderInputWrite::socket(
+                    py,
+                    &roughness_socket,
+                    "set material PBR",
+                    "restore material PBR",
+                    "Roughness",
+                    roughness,
+                    roughness_previous,
                 ),
             ],
         )

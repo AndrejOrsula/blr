@@ -290,7 +290,7 @@ impl EvaluatedMeshReservation {
         })
     }
 
-    fn is_active(&self) -> bool {
+    pub(crate) fn is_active(&self) -> bool {
         let slots = lock_evaluated_mesh_slots();
         matches!(
             slots.get(&self.key),
