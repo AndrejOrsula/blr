@@ -7,8 +7,8 @@
 
 #[cfg(test)]
 mod tests {
+    use blr::Collection;
     use blr::prelude::*;
-    use blr::{Collection, Object, Object_mode};
     use pyo3::{intern, prelude::*};
     use std::collections::HashSet;
     use tempfile::tempdir;
@@ -65,7 +65,7 @@ mod tests {
 
             // Per-view-layer exclusion toggles — assert the LayerCollection.exclude flag actually
             // changes (not just "no panic").
-            let view_layer = blr::bpy::context::view_layer(py)?.expect("context view layer");
+            let view_layer = bpy::context::view_layer(py)?.expect("context view layer");
             // Walk to the Props LayerCollection so we can read back its `exclude` flag.
             let vl_root = view_layer
                 .bind(py)
@@ -135,7 +135,7 @@ mod tests {
 
             let cube =
                 Object::new_mesh_primitive_cube(access, 1.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
-            let depsgraph = blr::bpy::evaluated_depsgraph_get(py)?;
+            let depsgraph = bpy::evaluated_depsgraph_get(py)?;
             let mut held = cube.evaluated_mesh(access, &depsgraph)?;
 
             let instance = Object::new_collection_instance(access, &collection, [2.0, 0.0, 0.0])?;
@@ -420,7 +420,7 @@ mod tests {
             a.link_child(access, &shared)?;
             b.link_child(access, &shared)?;
 
-            let view_layer = blr::bpy::context::view_layer(py)?.expect("context view layer");
+            let view_layer = bpy::context::view_layer(py)?.expect("context view layer");
             // Re-walk from the view layer on every read: setting `.exclude` resyncs the tree, so a
             // freshly fetched wrapper is the robust way to read a specific instance's flag back.
             let read_exclude = |parent: &str| -> BlResult<bool> {
@@ -462,6 +462,10 @@ mod tests {
 
     #[test]
     #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "linear live-Blender exclusion scenario reads clearest as one sequence"
+    )]
     fn collection_exclusion_discards_deferred_mode_context() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
@@ -601,7 +605,7 @@ mod tests {
             let props = Collection::new(access, "TypedProps")?;
             props.link_to_scene(access)?;
 
-            let view_layer = blr::bpy::context::view_layer(py)?.expect("context view layer");
+            let view_layer = bpy::context::view_layer(py)?.expect("context view layer");
             let root = view_layer.layer_collection(py)?;
             let children = root.children(py)?;
             let n = children.len(py)?;

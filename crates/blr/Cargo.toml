@@ -7,7 +7,7 @@ description.workspace = true
 edition.workspace = true
 keywords.workspace = true
 license.workspace = true
-readme.workspace = true
+readme = "README.md"
 repository.workspace = true
 homepage.workspace = true
 documentation = "https://docs.rs/blr"
@@ -31,7 +31,6 @@ exclude = [
 
 [dependencies]
 blr_sys = { path = "../blr_sys", version = "0.1.0", features = ["python"] }
-builder_derive_more = { workspace = true }
 derive_builder = { workspace = true }
 exr = { version = "1.74.2", default-features = false }
 glam = { version = "0.33", optional = true }

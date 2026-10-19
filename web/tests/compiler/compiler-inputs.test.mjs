@@ -2,16 +2,30 @@ import assert from "node:assert/strict";
 import { webcrypto } from "node:crypto";
 import test from "node:test";
 import { clearExampleInputCacheForTest, loadExampleInputs } from "../../site/compiler-inputs.js";
+import { compileRust } from "../../site/compiler.js";
 
 const hex = (bytes) => Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 
+const library = new TextEncoder().encode("verified blr rlib fixture");
+const librarySha256 = "dd7ff488e1bb56c93f3a306da22271ce2cbf5e31849356756de6fc630fa163e8";
+const authoringLibrary = {
+  file: "libblr.rlib",
+  bytes: library.byteLength,
+  sha256: librarySha256,
+  compilerVersion: "rustc 1.83.0-dev",
+  target: "wasm32-wasip1",
+  rustcAssetSha256: "10f06919521c61f177b432ae7fd08cc3d4547efc3b13c2f547560fb53cf05ca6",
+  sysrootAssetSha256: "bf29ba33cbf6267c10a1c1838edfff76d19750287159adfa08ab308db922bfdb",
+};
+
 function examplesManifest(helperSha256) {
   return {
-    schema: "blr-rust-demo-examples-v1",
+    schema: "blr-rust-demo-examples-v2",
     compilerTarget: "wasm32-wasip1",
     helperModule: "blr_demo.rs",
     helperSha256,
-    examples: [{ id: "cube", source: "fn main() {}" }],
+    authoringLibrary: { ...authoringLibrary },
+    examples: [{ id: "cube", source: "pub fn scene() {}", rustEntryPoint: "scene" }],
   };
 }
 
@@ -19,9 +33,13 @@ async function sha256(bytes) {
   return hex(new Uint8Array(await webcrypto.subtle.digest("SHA-256", bytes)));
 }
 
+test("Rust compiler rejects guessed entrypoints before loading compiler assets", async () => {
+  await assert.rejects(compileRust("fn main() {}", { entryPoint: "guess" }), /entrypoint must be 'main' or 'scene'/);
+});
+
 function helperRequest(url) {
   const requestUrl = new URL(url);
-  assert.equal(requestUrl.pathname.endsWith("/blr_demo.rs"), true);
+  assert.equal(requestUrl.pathname.endsWith("/blr_demo.rs") || requestUrl.pathname.endsWith("/libblr.rlib"), true);
   return requestUrl;
 }
 
@@ -31,19 +49,22 @@ test("example manifest and helper are fetched once, verified, and reused from me
   const helper = new TextEncoder().encode("pub fn helper() {}\n");
   const helperSha256 = hex(new Uint8Array(await webcrypto.subtle.digest("SHA-256", helper)));
   const manifest = {
-    schema: "blr-rust-demo-examples-v1",
+    schema: "blr-rust-demo-examples-v2",
     compilerTarget: "wasm32-wasip1",
     helperModule: "blr_demo.rs",
     helperSha256,
+    authoringLibrary: { ...authoringLibrary },
     examples: [{
       id: "cube",
-      source: "fn main() {}",
+      source: "pub fn scene() {}",
+      rustEntryPoint: "scene",
       pythonSource: "import bpy",
       languages: ["rust", "python"],
     }],
   };
   let fetches = 0;
   const helperRequests = [];
+  const libraryRequests = [];
   clearExampleInputCacheForTest();
   globalThis.fetch = async (url, options = {}) => {
     fetches += 1;
@@ -55,26 +76,36 @@ test("example manifest and helper are fetched once, verified, and reused from me
       helperRequests.push({ url: requestUrl, cache: options.cache });
       return new Response(helper);
     }
+    if (requestUrl.pathname.endsWith("/libblr.rlib")) {
+      libraryRequests.push({ url: requestUrl, cache: options.cache });
+      return new Response(library);
+    }
     throw new Error(`unexpected request: ${url}`);
   };
   try {
     const loaded = await loadExampleInputs({ onProgress: (event) => events.push(event) });
     assert.equal(loaded.helperText, "pub fn helper() {}\n");
+    assert.deepEqual(loaded.library, library);
+    assert.equal(loaded.librarySha256, librarySha256);
     assert.equal(loaded.examples[0].pythonSource, "import bpy");
     assert.deepEqual(loaded.examples[0].languages, ["rust", "python"]);
     assert.equal(helperRequests.length, 1);
     assert.equal(helperRequests[0].url.searchParams.get("v"), helperSha256);
     assert.equal(helperRequests[0].cache, "force-cache");
+    assert.equal(libraryRequests.length, 1);
+    assert.equal(libraryRequests[0].url.searchParams.get("v"), librarySha256);
+    assert.equal(libraryRequests[0].cache, "force-cache");
     assert.equal(events.some((event) => event.phase === "verify" && event.asset === "blr-helper" && event.state === "complete"), true);
     assert.equal(events.some((event) => event.phase === "fetch" && event.asset === "blr-helper" && event.state === "complete"), true);
-    assert.equal(fetches, 2);
+    assert.equal(fetches, 3);
 
     const cachedEvents = [];
     assert.equal(await loadExampleInputs({ onProgress: (event) => cachedEvents.push(event) }), loaded);
-    assert.equal(fetches, 2);
+    assert.equal(fetches, 3);
     assert.deepEqual(cachedEvents.map(({ asset, state, source }) => [asset, state, source]), [
       ["examples-manifest", "complete", "memory-cache"],
       ["blr-helper", "complete", "memory-cache"],
+      ["blr-library", "complete", "memory-cache"],
     ]);
 
     const controller = new AbortController();
@@ -87,7 +118,7 @@ test("example manifest and helper are fetched once, verified, and reused from me
       },
     }), { name: "AbortError" });
     assert.deepEqual(abortedEvents.map((event) => event.asset), ["examples-manifest"]);
-    assert.equal(fetches, 2);
+    assert.equal(fetches, 3);
   } finally {
     clearExampleInputCacheForTest();
     globalThis.fetch = previousFetch;
@@ -100,18 +131,19 @@ test("helper pin mismatch is a verification error and never enters the memory ca
   const helper = new TextEncoder().encode("untrusted helper");
   const helperRequests = [];
   const manifest = {
-    schema: "blr-rust-demo-examples-v1",
+    schema: "blr-rust-demo-examples-v2",
     compilerTarget: "wasm32-wasip1",
     helperModule: "blr_demo.rs",
     helperSha256: "0".repeat(64),
-    examples: [{ id: "cube", source: "fn main() {}" }],
+    authoringLibrary: { ...authoringLibrary },
+    examples: [{ id: "cube", source: "pub fn scene() {}", rustEntryPoint: "scene" }],
   };
   clearExampleInputCacheForTest();
   globalThis.fetch = async (url, options = {}) => {
     const requestUrl = new URL(url);
     if (requestUrl.pathname.endsWith("/examples.json")) return new Response(JSON.stringify(manifest));
     helperRequests.push({ url: requestUrl, cache: options.cache });
-    return new Response(helper);
+    return requestUrl.pathname.endsWith("/libblr.rlib") ? new Response(library) : new Response(helper);
   };
   try {
     await assert.rejects(loadExampleInputs({ onProgress: (event) => events.push(event) }), /does not match/);
@@ -122,6 +154,36 @@ test("helper pin mismatch is a verification error and never enters the memory ca
     assert.deepEqual(verification.map((event) => event.state), ["start", "error"]);
     assert.equal(events.some((event) => event.asset === "blr-helper" && event.phase === "verify" && event.state === "error"), true);
     assert.equal(events.some((event) => event.asset === "blr-helper" && event.phase === "fetch" && event.state === "complete"), false);
+  } finally {
+    clearExampleInputCacheForTest();
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test("authoring library size and compiler identity are rejected before fetching assets", async (t) => {
+  const previousFetch = globalThis.fetch;
+  const helper = new TextEncoder().encode("valid helper");
+  const validManifest = examplesManifest(await sha256(helper));
+  clearExampleInputCacheForTest();
+  try {
+    for (const scenario of ["oversized", "compiler-identity", "sysroot-identity"]) {
+      await t.test(scenario, async () => {
+        const manifest = structuredClone(validManifest);
+        if (scenario === "oversized") manifest.authoringLibrary.bytes = 16 * 1024 * 1024 + 1;
+        if (scenario === "compiler-identity") manifest.authoringLibrary.rustcAssetSha256 = "0".repeat(64);
+        if (scenario === "sysroot-identity") manifest.authoringLibrary.sysrootAssetSha256 = "0".repeat(64);
+        const assetRequests = [];
+        clearExampleInputCacheForTest();
+        globalThis.fetch = async (url) => {
+          const requestUrl = new URL(url);
+          assetRequests.push(requestUrl.pathname);
+          return requestUrl.pathname.endsWith("/examples.json")
+            ? new Response(JSON.stringify(manifest)) : new Response(library);
+        };
+        await assert.rejects(loadExampleInputs(), /unsupported schema/);
+        assert.deepEqual(assetRequests, [new URL("../../site/examples.json", import.meta.url).pathname]);
+      });
+    }
   } finally {
     clearExampleInputCacheForTest();
     globalThis.fetch = previousFetch;
@@ -143,6 +205,7 @@ test("digest URL avoids a stale unversioned cached helper", async () => {
     const requestUrl = new URL(url);
     requestOrder.push({ path: requestUrl.pathname, cache: options.cache });
     if (requestUrl.pathname.endsWith("/examples.json")) return new Response(JSON.stringify(manifest));
+    if (requestUrl.pathname.endsWith("/libblr.rlib")) return new Response(library);
     const helperUrl = helperRequest(requestUrl);
     helperRequests.push({ url: helperUrl, cache: options.cache });
     if (!helperUrl.search) {
@@ -159,8 +222,8 @@ test("digest URL avoids a stale unversioned cached helper", async () => {
     assert.deepEqual(helperRequests.map(({ url, cache: cacheMode }) => [url.search, cacheMode]), [
       [`?v=${helperSha256}`, "force-cache"],
     ]);
-    assert.deepEqual(requestOrder.map(({ path, cache: cacheMode }) => [path.endsWith("/examples.json") ? "manifest" : "helper", cacheMode]), [
-      ["manifest", "no-store"], ["helper", "force-cache"],
+    assert.deepEqual(requestOrder.map(({ path, cache: cacheMode }) => [path.endsWith("/examples.json") ? "manifest" : path.endsWith("/libblr.rlib") ? "library" : "helper", cacheMode]), [
+      ["manifest", "no-store"], ["helper", "force-cache"], ["library", "force-cache"],
     ]);
     assert.deepEqual(cache.get(bareHelperUrl.pathname), oldCachedHelper);
     assert.notEqual(await sha256(cache.get(bareHelperUrl.pathname)), helperSha256,
@@ -184,6 +247,7 @@ test("one cache reload recovers a wrong versioned body and reports one verificat
   globalThis.fetch = async (url, options = {}) => {
     const requestUrl = new URL(url);
     if (requestUrl.pathname.endsWith("/examples.json")) return new Response(JSON.stringify(manifest));
+    if (requestUrl.pathname.endsWith("/libblr.rlib")) return new Response(library);
     helperRequests.push({ url: helperRequest(requestUrl), cache: options.cache });
     return new Response(options.cache === "reload" ? helper : staleHelper);
   };
@@ -221,6 +285,7 @@ test("persistent versioned mismatch fails closed and a later manual retry reload
       manifestRequests += 1;
       return new Response(JSON.stringify(manifest));
     }
+    if (requestUrl.pathname.endsWith("/libblr.rlib")) return new Response(library);
     helperRequests.push({ url: helperRequest(requestUrl), cache: options.cache });
     return new Response(serveCurrent ? helper : staleHelper);
   };
@@ -242,6 +307,126 @@ test("persistent versioned mismatch fails closed and a later manual retry reload
   }
 });
 
+test("authoring library digest mismatch gets one versioned reload and never caches unverified bytes", async () => {
+  const previousFetch = globalThis.fetch;
+  const helper = new TextEncoder().encode("valid helper");
+  const helperSha256 = await sha256(helper);
+  const staleLibrary = library.slice();
+  staleLibrary[0] ^= 0xff;
+  const manifest = examplesManifest(helperSha256);
+  let serveCurrent = false;
+  const libraryRequests = [];
+  const events = [];
+  clearExampleInputCacheForTest();
+  globalThis.fetch = async (url, options = {}) => {
+    const requestUrl = new URL(url);
+    if (requestUrl.pathname.endsWith("/examples.json")) return new Response(JSON.stringify(manifest));
+    if (requestUrl.pathname.endsWith("/libblr.rlib")) {
+      libraryRequests.push({ url: requestUrl, cache: options.cache });
+      return new Response(serveCurrent ? library : staleLibrary);
+    }
+    return new Response(helper);
+  };
+  try {
+    await assert.rejects(loadExampleInputs({ onProgress: (event) => events.push(event) }), /does not match/);
+    assert.deepEqual(libraryRequests.map(({ cache }) => cache), ["force-cache", "reload"]);
+    assert.equal(libraryRequests[0].url.href, libraryRequests[1].url.href);
+    assert.deepEqual(events.filter((event) => event.asset === "blr-library" && event.phase === "verify").map(({ state }) => state), [
+      "start", "error",
+    ]);
+
+    serveCurrent = true;
+    const loaded = await loadExampleInputs();
+    assert.deepEqual(loaded.library, library);
+    assert.equal(libraryRequests.length, 3);
+    assert.deepEqual(libraryRequests.slice(2).map(({ cache }) => cache), ["force-cache"]);
+  } finally {
+    clearExampleInputCacheForTest();
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test("authoring library size mismatch fails without cache reload", async () => {
+  const previousFetch = globalThis.fetch;
+  const helper = new TextEncoder().encode("valid helper");
+  const manifest = examplesManifest(await sha256(helper));
+  let libraryRequests = 0;
+  clearExampleInputCacheForTest();
+  globalThis.fetch = async (url) => {
+    const requestUrl = new URL(url);
+    if (requestUrl.pathname.endsWith("/examples.json")) return new Response(JSON.stringify(manifest));
+    if (requestUrl.pathname.endsWith("/libblr.rlib")) {
+      libraryRequests += 1;
+      return new Response(new Uint8Array(library.byteLength - 1));
+    }
+    return new Response(helper);
+  };
+  try {
+    await assert.rejects(loadExampleInputs(), /size .* does not match the manifest size/);
+    assert.equal(libraryRequests, 1);
+  } finally {
+    clearExampleInputCacheForTest();
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test("abort during authoring library hashing skips reload and does not cache the input", async () => {
+  const previousFetch = globalThis.fetch;
+  const previousCrypto = Object.getOwnPropertyDescriptor(globalThis, "crypto");
+  const helper = new TextEncoder().encode("valid helper");
+  const manifest = examplesManifest(await sha256(helper));
+  const controller = new AbortController();
+  const events = [];
+  let digestCount = 0;
+  let libraryRequests = 0;
+  let digestFinished;
+  const digestFinishedPromise = new Promise((resolve) => { digestFinished = resolve; });
+  clearExampleInputCacheForTest();
+  try {
+    globalThis.fetch = async (url) => {
+      const requestUrl = new URL(url);
+      if (requestUrl.pathname.endsWith("/examples.json")) return new Response(JSON.stringify(manifest));
+      if (requestUrl.pathname.endsWith("/libblr.rlib")) {
+        libraryRequests += 1;
+        return new Response(library);
+      }
+      return new Response(helper);
+    };
+    Object.defineProperty(globalThis, "crypto", {
+      configurable: true,
+      value: { subtle: { digest(algorithm, bytes) {
+        digestCount += 1;
+        if (digestCount === 2) controller.abort();
+        const operation = webcrypto.subtle.digest(algorithm, bytes);
+        return digestCount === 2 ? operation.finally(digestFinished) : operation;
+      } } },
+    });
+    await assert.rejects(loadExampleInputs({ signal: controller.signal, onProgress: (event) => events.push(event) }), { name: "AbortError" });
+    await digestFinishedPromise;
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(libraryRequests, 1);
+    assert.deepEqual(events.filter((event) => event.asset === "blr-library" && event.phase === "verify").map(({ state }) => state), [
+      "start", "cancelled",
+    ]);
+    if (previousCrypto) Object.defineProperty(globalThis, "crypto", previousCrypto);
+    else delete globalThis.crypto;
+    globalThis.fetch = async (url) => {
+      const requestUrl = new URL(url);
+      if (requestUrl.pathname.endsWith("/examples.json")) return new Response(JSON.stringify(manifest));
+      if (requestUrl.pathname.endsWith("/libblr.rlib")) return new Response(library);
+      return new Response(helper);
+    };
+    const loaded = await loadExampleInputs();
+    assert.deepEqual(loaded.library, library);
+    assert.equal(libraryRequests, 1);
+  } finally {
+    clearExampleInputCacheForTest();
+    globalThis.fetch = previousFetch;
+    if (previousCrypto) Object.defineProperty(globalThis, "crypto", previousCrypto);
+    else delete globalThis.crypto;
+  }
+});
+
 test("helper network, HTTP, size, retry, and UTF-8 failures stay bounded", async (t) => {
   const previousFetch = globalThis.fetch;
   clearExampleInputCacheForTest();
@@ -259,6 +444,7 @@ test("helper network, HTTP, size, retry, and UTF-8 failures stay bounded", async
         globalThis.fetch = async (url, options = {}) => {
           const requestUrl = new URL(url);
           if (requestUrl.pathname.endsWith("/examples.json")) return new Response(JSON.stringify(manifest));
+          if (requestUrl.pathname.endsWith("/libblr.rlib")) return new Response(library);
           helperRequest(requestUrl);
           helperRequests += 1;
           if (scenario === "network" || (scenario === "retry-network" && options.cache === "reload")) {
@@ -304,6 +490,7 @@ test("abort during helper hashing skips reload and allows a later manual retry",
     globalThis.fetch = async (url) => {
       const requestUrl = new URL(url);
       if (requestUrl.pathname.endsWith("/examples.json")) return new Response(JSON.stringify(manifest));
+      if (requestUrl.pathname.endsWith("/libblr.rlib")) return new Response(library);
       helperRequest(requestUrl);
       helperRequests += 1;
       return new Response(helper);
@@ -326,7 +513,8 @@ test("abort during helper hashing skips reload and allows a later manual retry",
     else delete globalThis.crypto;
     globalThis.fetch = async (url) => {
       const requestUrl = new URL(url);
-      return requestUrl.pathname.endsWith("/examples.json") ? new Response(JSON.stringify(manifest)) : new Response(helper);
+      return requestUrl.pathname.endsWith("/examples.json") ? new Response(JSON.stringify(manifest))
+        : requestUrl.pathname.endsWith("/libblr.rlib") ? new Response(library) : new Response(helper);
     };
     const loaded = await loadExampleInputs();
     assert.equal(loaded.helperSha256, helperSha256);
@@ -352,6 +540,7 @@ test("abort during the reload request emits one terminal cancellation and permit
     globalThis.fetch = async (url, options = {}) => {
       const requestUrl = new URL(url);
       if (requestUrl.pathname.endsWith("/examples.json")) return new Response(JSON.stringify(manifest));
+      if (requestUrl.pathname.endsWith("/libblr.rlib")) return new Response(library);
       helperRequest(requestUrl);
       helperRequests += 1;
       return new Response(options.cache === "reload" ? helper : staleHelper);
@@ -369,7 +558,8 @@ test("abort during the reload request emits one terminal cancellation and permit
     ]);
     globalThis.fetch = async (url) => {
       const requestUrl = new URL(url);
-      return requestUrl.pathname.endsWith("/examples.json") ? new Response(JSON.stringify(manifest)) : new Response(helper);
+      return requestUrl.pathname.endsWith("/examples.json") ? new Response(JSON.stringify(manifest))
+        : requestUrl.pathname.endsWith("/libblr.rlib") ? new Response(library) : new Response(helper);
     };
     const loaded = await loadExampleInputs();
     assert.equal(loaded.helperSha256, helperSha256);

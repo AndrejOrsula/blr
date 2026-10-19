@@ -12,7 +12,7 @@ mod tests {
     use blr::prelude::*;
     use pyo3::{Python, intern, prelude::PyAnyMethods};
 
-    fn new_mesh<'py>(py: Python<'py>, name: &str) -> BlResult<Mesh> {
+    fn new_mesh(py: Python<'_>, name: &str) -> BlResult<Mesh> {
         Ok(py
             .import(intern!(py, "bpy"))?
             .getattr(intern!(py, "data"))?
@@ -54,7 +54,7 @@ mod tests {
             .collect()
     }
 
-    fn assert_numeric_preflight(result: BlResult<impl Sized>, operation: &str) {
+    fn assert_numeric_preflight(result: &BlResult<impl Sized>, operation: &str) {
         assert!(
             matches!(result, Err(BlError::ValueError(_))),
             "{operation} must reject invalid numeric input before dispatch"
@@ -77,13 +77,15 @@ mod tests {
                 .extract()?;
 
             // Build a unit quad: four corners, one face.
-            let mut bm = BMesh::new(access)?;
-            let v0 = bm.add_vert(access, [0.0, 0.0, 0.0])?;
-            let v1 = bm.add_vert(access, [1.0, 0.0, 0.0])?;
-            let v2 = bm.add_vert(access, [1.0, 1.0, 0.0])?;
-            let v3 = bm.add_vert(access, [0.0, 1.0, 0.0])?;
-            bm.add_face(access, &[v0, v1, v2, v3])?;
-            bm.to_mesh(access, &mesh)?;
+            let v0 = BMesh::new(access)?.with(access, |access, bm| -> BlResult<_> {
+                let v0 = bm.add_vert(access, [0.0, 0.0, 0.0])?;
+                let v1 = bm.add_vert(access, [1.0, 0.0, 0.0])?;
+                let v2 = bm.add_vert(access, [1.0, 1.0, 0.0])?;
+                let v3 = bm.add_vert(access, [0.0, 1.0, 0.0])?;
+                bm.add_face(access, &[v0, v1, v2, v3])?;
+                bm.to_mesh(access, &mesh)?;
+                Ok(v0)
+            })?;
 
             // Assert the written geometry via dynamic `len()` on the mesh collections.
             let bound = mesh.bind(py);
@@ -92,10 +94,14 @@ mod tests {
             assert_eq!(n_verts, 4, "quad should have 4 vertices");
             assert_eq!(n_polys, 1, "quad should have 1 polygon");
 
+            let populated_counts = BMesh::from_mesh(access, &mesh)?
+                .with(access, |access, bm| bmesh_counts(bm, access))?;
+            assert_eq!(populated_counts, (4, 4, 1));
+
             // Never-panic guarantee: a foreign BmVert must return BlError::ValueError, not panic.
             // `v0` belongs to `bm`; used against the distinct `bm2` it fails the owner-id check in
             // `resolve` (never a bounds- or use-after-free hazard). The stale-after-op case is
-            // covered by `bmesh_stale_vert_rejected`.
+            // covered by `bmesh_stale_vert_rejected`. The token remains inert after scoped cleanup.
             let mut bm2 = BMesh::new(access)?;
             let foreign = bm2.add_edge(access, v0, v0);
             assert!(
@@ -104,7 +110,6 @@ mod tests {
             );
 
             bm2.close(access)?;
-            bm.close(access)?;
             Ok(())
         })
     }
@@ -136,6 +141,38 @@ mod tests {
                 matches!(closed_op, Err(BlError::ValueError(_))),
                 "operator after close must fail before Python object access, got {closed_op:?}"
             );
+            Ok(())
+        })
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
+    fn bmesh_add_vert_rejects_invalid_coords_without_state_loss() -> BlResult<()> {
+        let session = BlenderSession::initialize()?;
+        session.with_python(|access| -> BlResult<()> {
+            let mut bm = BMesh::new(access)?;
+            let v0 = bm.add_vert(access, [0.0, 0.0, 0.0])?;
+            let v1 = bm.add_vert(access, [1.0, 0.0, 0.0])?;
+            let snapshot = bm.all_verts(access)?;
+            let initial_counts = bmesh_counts(&bm, access)?;
+
+            for coordinate in [
+                [f64::NAN, 0.0, 0.0],
+                [f64::INFINITY, 0.0, 0.0],
+                [f64::NEG_INFINITY, 0.0, 0.0],
+                [f64::MAX, 0.0, 0.0],
+                [-f64::MAX, 0.0, 0.0],
+            ] {
+                assert_numeric_preflight(&bm.add_vert(access, coordinate), "add_vert");
+                assert_eq!(bmesh_counts(&bm, access)?, initial_counts);
+            }
+
+            // The original vertex tokens still resolve, and the captured geometry remains
+            // accepted by operators after every rejected coordinate.
+            bm.add_edge(access, v0, v1)?;
+            bm.translate(access, [0.0, 0.0, 0.0], &snapshot)?;
+            assert_eq!(bmesh_counts(&bm, access)?, (2, 1, 0));
+            bm.close(access)?;
             Ok(())
         })
     }
@@ -218,6 +255,10 @@ mod tests {
 
     #[test]
     #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
+    #[expect(
+        clippy::float_cmp,
+        reason = "a 0.25 translation of these quad coordinates is exact in f32 and f64"
+    )]
     fn bmesh_numeric_preflight_preserves_geometry() -> BlResult<()> {
         let session = BlenderSession::initialize()?;
         session.with_python(|access| -> BlResult<()> {
@@ -240,39 +281,39 @@ mod tests {
             // Invalid floating-point values must be rejected before the operator can touch native
             // BMesh elements or stale any geometry snapshots.
             assert_numeric_preflight(
-                bm.translate(access, [f64::NAN, 0.0, 0.0], &verts),
+                &bm.translate(access, [f64::NAN, 0.0, 0.0], &verts),
                 "translate NaN",
             );
             assert_numeric_preflight(
-                bm.translate(access, [f64::from(f32::MAX) * 2.0, 0.0, 0.0], &verts),
+                &bm.translate(access, [f64::from(f32::MAX) * 2.0, 0.0, 0.0], &verts),
                 "translate f32 overflow",
             );
             assert_numeric_preflight(
-                bm.bevel(access, &edges, f64::INFINITY, 1, Affect::Edges),
+                &bm.bevel(access, &edges, f64::INFINITY, 1, Affect::Edges),
                 "bevel infinity",
             );
             assert_numeric_preflight(
-                bm.bevel(access, &edges, f64::from(f32::MAX) * 2.0, 1, Affect::Edges),
+                &bm.bevel(access, &edges, f64::from(f32::MAX) * 2.0, 1, Affect::Edges),
                 "bevel f32 overflow",
             );
             assert_numeric_preflight(
-                bm.inset_faces(access, &faces, f64::INFINITY, 0.0),
+                &bm.inset_faces(access, &faces, f64::INFINITY, 0.0),
                 "inset thickness infinity",
             );
             assert_numeric_preflight(
-                bm.inset_faces(access, &faces, 0.0, f64::from(f32::MAX) * 2.0),
+                &bm.inset_faces(access, &faces, 0.0, f64::from(f32::MAX) * 2.0),
                 "inset depth f32 overflow",
             );
             assert_numeric_preflight(
-                bm.remove_doubles(access, &verts, f64::NAN),
+                &bm.remove_doubles(access, &verts, f64::NAN),
                 "remove_doubles NaN",
             );
             assert_numeric_preflight(
-                bm.remove_doubles(access, &verts, f64::from(f32::MAX) * 2.0),
+                &bm.remove_doubles(access, &verts, f64::from(f32::MAX) * 2.0),
                 "remove_doubles f32 overflow",
             );
             assert_numeric_preflight(
-                bm.spin(
+                &bm.spin(
                     access,
                     &verts,
                     [f64::NAN, 0.0, 0.0],
@@ -284,7 +325,7 @@ mod tests {
                 "spin center NaN",
             );
             assert_numeric_preflight(
-                bm.spin(
+                &bm.spin(
                     access,
                     &verts,
                     [0.0, 0.0, 0.0],
@@ -296,7 +337,7 @@ mod tests {
                 "spin axis infinity",
             );
             assert_numeric_preflight(
-                bm.spin(
+                &bm.spin(
                     access,
                     &verts,
                     [0.0, 0.0, 0.0],

@@ -2,6 +2,37 @@ import assert from 'node:assert/strict';
 
 const PINNED_COMPILER = 'rustc 1.83.0-dev';
 
+export function assertSuccessfulRunToolchainEvidence(label, language, diagnostics, pythonVersion) {
+  if (language === 'rust') {
+    const compilerLine = diagnostics.split('\n').findLast(line => line.startsWith('[compile] Success'));
+    assert.ok(compilerLine, `${label}: compile success must expose the actual compiler version`);
+    assert.match(compilerLine, new RegExp(PINNED_COMPILER.replaceAll('.', '\\.')),
+      `${label}: must report the pinned compiler implementation/version`);
+    return { language, compilerLine };
+  }
+  assert.equal(language, 'python', `${label}: successful run must identify Rust or Python`);
+  assert.match(pythonVersion || '', /^3\.13\./,
+    `${label}: Python run must report Blender's embedded Python runtime`);
+  return { language, pythonVersion };
+}
+
+export async function waitForInjectedFailureRunCapture(injection, getCapture, timeoutMs = 5000) {
+  assert.ok(Number.isSafeInteger(timeoutMs) && timeoutMs > 0, 'injected failure capture timeout must be positive');
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() <= deadline) {
+    const capture = getCapture();
+    assert.ok(capture && capture.startRequestId === injection.captureStartRequestId,
+      'injected failure must remain attached to its exact active app run capture');
+    if (Number.isSafeInteger(capture.runId)) {
+      assert.equal(injection.expectedRunId, capture.runId,
+        'injected failure must carry the exact captured app run ID before release');
+      return capture.runId;
+    }
+    await new Promise(resolve => setTimeout(resolve, 5));
+  }
+  throw new Error('injected failure was not released because its exact app run ID was not captured');
+}
+
 export function assertRustFixtureDiagnostics(label, stage, diagnostics, expectedMessage, compileEvidence = {}) {
   assert.match(diagnostics, expectedMessage, `${label}: expected fixture-specific error`);
   if (stage === 'compile-failure') {
@@ -260,12 +291,15 @@ export function expectCompletedPinnedInputAbort(record, proof) {
 export function buildCompletedPrepareInputProof(record, { requests, fetchEvents, readerEvents, readyEvents, expectedInputs }) {
   if (record?.failure !== 'net::ERR_ABORTED' || record.runId != null || record.captureStartRequestId != null) return null;
   const entries = Object.entries(expectedInputs || {});
-  if (entries.length !== 2 || !entries.some(([, input]) => input.url === record.url)) return null;
+  const requiredAssets = ['examples-manifest', 'blr-helper', 'blr-library'];
+  if (entries.length !== requiredAssets.length || requiredAssets.some(asset => !expectedInputs?.[asset])
+    || entries.some(([asset]) => !requiredAssets.includes(asset))
+    || !entries.some(([, input]) => input.url === record.url)) return null;
   const matchesIdentity = item => item.frameId === record.frameId && item.documentGeneration === record.documentGeneration;
   const proofs = [];
   for (const [asset, input] of entries) {
     if (!Number.isSafeInteger(input.size) || !input.url) return null;
-    if (asset === 'blr-helper' && new URL(input.url).searchParams.get('v') !== input.sha256) return null;
+    if (asset !== 'examples-manifest' && new URL(input.url).searchParams.get('v') !== input.sha256) return null;
     const candidates = requests.filter(item => item.url === input.url && item.method === 'GET'
       && item.resourceType === 'fetch' && matchesIdentity(item) && item.runId == null && item.captureStartRequestId == null);
     if (candidates.length !== 1 || candidates[0].responseStatus !== 200 || candidates[0].fromServiceWorker !== true) return null;
@@ -281,12 +315,12 @@ export function buildCompletedPrepareInputProof(record, { requests, fetchEvents,
     if (responses.length !== 1 || observedFetches.some(item => item.event === 'rejected') || completed.length !== 1
       || readers.some(item => item.event === 'read-error' || item.event === 'reader-cancel')) return null;
     proofs.push({ asset, requestId: candidates[0].requestId, url: input.url, fetchId, bytesRead: completed[0].bytesRead,
-      expectedBytes: input.size, helperSha256: asset === 'blr-helper' ? input.sha256 : null,
+      expectedBytes: input.size, sha256: asset === 'examples-manifest' ? null : input.sha256,
       eofEventSequence: completed[0].eventSequence });
   }
   const requestIds = proofs.map(item => item.requestId);
   const fetchIds = proofs.map(item => item.fetchId);
-  if (new Set(requestIds).size !== 2 || new Set(fetchIds).size !== 2
+  if (new Set(requestIds).size !== requiredAssets.length || new Set(fetchIds).size !== requiredAssets.length
     || !requestIds.includes(record.requestId)) return null;
   const lastEof = Math.max(...proofs.map(item => item.eofEventSequence));
   const ready = readyEvents.filter(item => item.frameId === record.frameId && item.documentGeneration === record.documentGeneration
@@ -301,16 +335,18 @@ export function expectCompletedPrepareInputAbort(record, proof) {
   assert.equal(record.failure, 'net::ERR_ABORTED', 'prepare-input proof applies only to an observed abort');
   assert.equal(record.expectedAbort, undefined, 'prepare-input proof cannot replace a separately recorded cause');
   assert.equal(proof?.kind, 'completed-prepare-input', 'prepare-input proof must name its consumer stage');
-  assert.ok(Array.isArray(proof?.requestIds) && proof.requestIds.includes(record.requestId) && proof.requestIds.length === 2,
-    'prepare-input proof must include exactly both manifest/helper Requests');
+  assert.ok(Array.isArray(proof?.requestIds) && proof.requestIds.includes(record.requestId) && proof.requestIds.length === 3,
+    'prepare-input proof must include exactly the manifest, helper and authoring-library Requests');
   assert.equal(proof?.frameId, record.frameId, 'prepare-input proof must bind the exact frame');
   assert.equal(proof?.documentGeneration, record.documentGeneration, 'prepare-input proof must bind the exact document');
   assert.equal(proof?.successfulPrepare, true, 'same document must finish prepare and become ready');
   assert.ok(proof.inputs.some(input => input.asset === 'examples-manifest' && input.bytesRead === input.expectedBytes),
     'prepare must consume the exact manifest body');
-  assert.ok(proof.inputs.some(input => input.asset === 'blr-helper' && input.bytesRead === input.expectedBytes
-    && input.helperSha256 === new URL(input.url).searchParams.get('v')),
-  'prepare must consume the exact helper version validated against the manifest digest');
+  for (const asset of ['blr-helper', 'blr-library']) {
+    assert.ok(proof.inputs.some(input => input.asset === asset && input.bytesRead === input.expectedBytes
+      && input.sha256 === new URL(input.url).searchParams.get('v')),
+    `prepare must consume the exact ${asset} version validated against the manifest digest`);
+  }
   record.expectedAbort = { ...proof };
 }
 
@@ -537,8 +573,8 @@ export function assertRequestFailure(record) {
     assert.equal(record.url, cause.url, `request ${record.requestId} has another prepare input URL`);
     assert.equal(record.frameId, cause.frameId, `request ${record.requestId} belongs to another prepare frame`);
     assert.equal(record.documentGeneration, cause.documentGeneration, `request ${record.requestId} belongs to another prepare document`);
-    assert.ok(Array.isArray(cause.requestIds) && cause.requestIds.includes(record.requestId) && cause.requestIds.length === 2,
-      `request ${record.requestId} lacks the exact manifest/helper request group`);
+    assert.ok(Array.isArray(cause.requestIds) && cause.requestIds.includes(record.requestId) && cause.requestIds.length === 3,
+      `request ${record.requestId} lacks the exact manifest/helper/library request group`);
     assert.equal(cause.successfulPrepare, true, `request ${record.requestId} lacks same-document prepare readiness`);
   } else if (cause.kind === 'completed-decoder-worker') {
     assert.equal(record.url, cause.url, `request ${record.requestId} has another decoder URL`);

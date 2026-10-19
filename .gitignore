@@ -4,6 +4,11 @@ target/
 **/*.pdb
 **/.cargo/config.toml
 !.cargo/config.toml
+# The container dev flow mounts the checkout as /workspace with CARGO_HOME=/workspace/.cargo
+# and HOME=/workspace/.home; both are machine-local caches.
+/.cargo/*
+!/.cargo/config.toml
+/.home/
 
 ## Python
 **/__pycache__/
@@ -16,6 +21,11 @@ target/
 ## Asset validation tools
 scripts/asset_tools/node_modules/
 web/build/node_modules/
+# No root package.json exists; a stray `npm` run at the root writes an empty lockfile.
+/package-lock.json
+
+## Private GUI source freezes keep receipts; build outputs (logs) stay external
+web/runtime/gui/private-source/*/logs/
 
 ## Shared Objects
 **/*.so

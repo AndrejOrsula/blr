@@ -121,11 +121,14 @@ pub trait PoseBoneExt: Sized {
     /// Sets this pose bone's rotation from `rotation` — switches `rotation_mode` to `QUATERNION`,
     /// then sets `rotation_quaternion`.
     ///
-    /// Each dispatched assignment invalidates evaluated-mesh reservations. A failure is reported
-    /// as [`BlError::PartialMutation`] with the count of preceding successful assignments and
-    /// the original Python error; earlier values remain assigned and are not rolled back.
+    /// Each dispatched assignment invalidates evaluated-mesh reservations.
+    ///
+    /// # Errors
+    ///
     /// Non-finite components or a non-finite or zero quaternion norm return [`BlError::ValueError`]
-    /// before either assignment is dispatched.
+    /// before either assignment is dispatched. A failed assignment is reported as
+    /// [`BlError::PartialMutation`] with the count of preceding successful assignments and the
+    /// original Python error; earlier values remain assigned and are not rolled back.
     fn set_rotation(
         &self,
         access: SessionAccess<'_, '_>,
@@ -134,9 +137,14 @@ pub trait PoseBoneExt: Sized {
 
     /// This pose bone's current rotation as a quaternion, read from whichever representation is live
     /// for its `rotation_mode`: `rotation_quaternion` (QUATERNION), `rotation_axis_angle`
-    /// (AXIS_ANGLE), or `rotation_euler` (XYZ Euler). A bone in one of the five non-XYZ Euler orders
-    /// yields [`BlError::ValueError`] (read `rotation_euler` directly for that order). Invalid
-    /// quaternion or axis-angle components also yield [`BlError::ValueError`].
+    /// (`AXIS_ANGLE`), or `rotation_euler` (XYZ Euler).
+    ///
+    /// # Errors
+    ///
+    /// A bone in one of the five non-XYZ Euler orders yields [`BlError::ValueError`] (read
+    /// `rotation_euler` directly for that order). Invalid quaternion or axis-angle components also
+    /// yield [`BlError::ValueError`]. Python exceptions from reading `rotation_mode` or the live
+    /// rotation property are propagated.
     fn rotation(&self, access: SessionAccess<'_, '_>) -> Result<UnitQuaternion<f64>>;
 }
 

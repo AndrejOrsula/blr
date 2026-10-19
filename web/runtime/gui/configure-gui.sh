@@ -191,6 +191,7 @@ if inventory.get("inventory_sha256") != draft.get("inventory_sha256") or invento
 PY
 # shellcheck source=/dev/null
 source "$emsdk/emsdk_env.sh" >/dev/null
+export EM_CONFIG="$emsdk/.emscripten"
 export EM_CACHE="$em_cache"
 [[ "$(realpath -e -- "$(em-config CACHE)")" = "$em_cache" ]] || { echo 'effective Emscripten cache is not the isolated GUI cache' >&2; exit 1; }
 [[ "$(emcc --version | head -n 1)" = 'emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) 6.0.1 (25e4e8d6550d392ba9e0c2936bce7cf41ee47cc0)' ]] || { echo 'expected pinned Emscripten 6.0.1' >&2; exit 1; }

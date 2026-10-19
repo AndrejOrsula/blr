@@ -14,9 +14,21 @@ use pyo3::{intern, prelude::*, types::PyDict};
 use crate::{
     result::Result,
     runtime::SessionAccess,
-    types::nodes::NodeTreeExt,
+    types::nodes::{NodeExt, NodeTreeExt},
     utils::{pyx::rna_pointer, transaction},
 };
+
+pub(crate) fn validate_shader_inputs(values: &[f64]) -> Result<()> {
+    use crate::error::BlError;
+
+    if values.iter().all(|value| value.is_finite()) {
+        Ok(())
+    } else {
+        Err(BlError::ValueError(
+            "shader input values must be finite".to_owned(),
+        ))
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum TexturePlan {
@@ -178,6 +190,10 @@ fn image_load_error(
 /// datablock before reporting the exception. A single pointer in the post-call collection that
 /// was absent before the call is the only fallback ownership proof when no raw return object is
 /// available. Ambiguous deltas are never removed.
+#[expect(
+    clippy::too_many_lines,
+    reason = "each load outcome needs its own exact-ownership proof and cleanup branch"
+)]
 fn load_image_with_ownership<'py, I>(
     images: &Bound<'py, PyAny>,
     path: &str,
@@ -189,7 +205,7 @@ fn load_image_with_ownership<'py, I>(
     kwargs.set_item(intern!(py, "check_existing"), false)?;
     let loaded = images
         .call_method(intern!(py, "load"), (path,), Some(&kwargs))
-        .map(|loaded| loaded.unbind());
+        .map(Bound::unbind);
     let after = snapshot_images(images);
 
     let loaded = match loaded {
@@ -322,6 +338,7 @@ trait TextureMutationBackend {
     fn bind_image(&self, node: &Self::Node, image: &Self::Image) -> Result<()>;
     fn link(&self, from: &Self::Node, output: &str, to: &Self::Node, input: &str) -> Result<()>;
     fn target(&self) -> Self::Node;
+    fn preflight_target_input(&self, input: &str) -> Result<()>;
 }
 
 fn execute_texture_plan<'a, B>(backend: &'a B, path: &str, plan: TexturePlan) -> Result<()>
@@ -370,6 +387,32 @@ where
                 backend.link(&primary, "Color", &target, plan.target_input())
             })?;
         }
+        Ok(())
+    })
+}
+
+fn execute_borrowed_base_color<'a, B>(backend: &'a B, image: &B::Image) -> Result<()>
+where
+    B: TextureMutationBackend,
+    B::Image: 'a,
+    B::Node: 'a,
+{
+    backend.preflight_target_input(TexturePlan::BaseColor.target_input())?;
+    transaction::run("install borrowed shader image", |runner| {
+        let node = runner.non_restorable_step(|| backend.add_node(TextureNodeKind::Image))?;
+        let rollback_node = backend.clone_node(&node);
+        runner.register_rollback(move || backend.remove_node(&rollback_node));
+        runner.non_restorable_step(|| backend.bind_image(&node, image))?;
+
+        let target = backend.target();
+        runner.non_restorable_step(|| {
+            backend.link(
+                &node,
+                "Color",
+                &target,
+                TexturePlan::BaseColor.target_input(),
+            )
+        })?;
         Ok(())
     })
 }
@@ -487,6 +530,10 @@ impl TextureMutationBackend for BlenderTextureBackend<'_, '_, '_> {
     fn target(&self) -> Self::Node {
         self.target.clone_ref(self.access.raw_python())
     }
+
+    fn preflight_target_input(&self, input: &str) -> Result<()> {
+        self.target.input(self.access, input).map(|_| ())
+    }
 }
 
 /// One shader-input write with its exact inverse.
@@ -537,6 +584,14 @@ pub(crate) trait ShaderReadbackValue {
     fn matches(expected: &Self, actual: &Self) -> bool;
 }
 
+#[expect(
+    clippy::float_cmp,
+    reason = "exact equality with the request or its f32 storage rounding is the contract"
+)]
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "narrowing to f32 reproduces Blender's 32-bit scalar storage"
+)]
 fn shader_scalar_readback_matches(expected: f64, actual: f64) -> bool {
     expected.is_finite()
         && actual.is_finite()
@@ -558,6 +613,10 @@ impl ShaderReadbackValue for [f64; 4] {
     }
 }
 
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "material.rs and world.rs pass fresh socket readbacks by value"
+)]
 pub(crate) fn require_shader_readback<T>(
     operation: &'static str,
     socket: &'static str,
@@ -599,12 +658,25 @@ pub(crate) fn install_texture(
     )
 }
 
+pub(crate) fn install_borrowed_base_color_image(
+    access: SessionAccess<'_, '_>,
+    tree: &ShaderNodeTree,
+    target: Node,
+    image: &Image,
+) -> Result<()> {
+    execute_borrowed_base_color(
+        &BlenderTextureBackend {
+            access,
+            tree,
+            target,
+        },
+        image,
+    )
+}
+
 #[cfg(test)]
 mod tests {
-    use std::{
-        cell::RefCell,
-        collections::{BTreeMap, BTreeSet},
-    };
+    use std::{cell::RefCell, collections::BTreeSet};
 
     use crate::error::BlError;
     use blr_sys::bpy::types::{
@@ -613,6 +685,24 @@ mod tests {
     };
 
     use super::*;
+
+    #[test]
+    fn shader_input_preflight_rejects_every_nonfinite_component_only() {
+        let finite_values = [0.0, -0.5, 1.5, f64::MAX];
+        validate_shader_inputs(&finite_values)
+            .expect("finite values, including out-of-range values, remain accepted");
+
+        for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            for component in 0..6 {
+                let mut values = [0.25; 6];
+                values[component] = invalid;
+                assert!(
+                    matches!(validate_shader_inputs(&values), Err(BlError::ValueError(_))),
+                    "component {component} accepted {invalid}"
+                );
+            }
+        }
+    }
 
     #[derive(Default)]
     struct RecordingState {
@@ -624,6 +714,7 @@ mod tests {
         fail_at: Option<usize>,
         fail_rollbacks: BTreeSet<String>,
         rollback_order: Vec<String>,
+        reject_target_input: bool,
     }
 
     #[derive(Default)]
@@ -734,6 +825,16 @@ mod tests {
 
         fn target(&self) -> Self::Node {
             "target".to_owned()
+        }
+
+        fn preflight_target_input(&self, _input: &str) -> Result<()> {
+            if self.state.borrow().reject_target_input {
+                Err(BlError::ValueError(
+                    "target input is unavailable".to_owned(),
+                ))
+            } else {
+                Ok(())
+            }
         }
     }
 
@@ -862,6 +963,68 @@ mod tests {
     }
 
     #[test]
+    fn borrowed_base_color_failures_preserve_image_and_previous_graph() {
+        for fail_at in 0..3 {
+            let backend = RecordingBackend {
+                state: RefCell::new(RecordingState {
+                    images: BTreeSet::from(["borrowed-image".to_owned()]),
+                    nodes: BTreeSet::from(["original-node".to_owned()]),
+                    links: BTreeSet::from([("original-node".to_owned(), "target".to_owned())]),
+                    fail_at: Some(fail_at),
+                    ..RecordingState::default()
+                }),
+            };
+
+            let error = execute_borrowed_base_color(&backend, &"borrowed-image".to_owned())
+                .expect_err("injected borrowed-image graph failure must fail");
+            assert!(matches!(error, BlError::PartialMutation { .. }));
+            let state = backend.state.borrow();
+            assert_eq!(state.images, BTreeSet::from(["borrowed-image".to_owned()]));
+            assert_eq!(state.nodes, BTreeSet::from(["original-node".to_owned()]));
+            assert_eq!(
+                state.links,
+                BTreeSet::from([("original-node".to_owned(), "target".to_owned())])
+            );
+            assert_eq!(
+                state.rollback_order,
+                if fail_at == 0 {
+                    vec![]
+                } else {
+                    vec!["node:image".to_owned()]
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn borrowed_base_color_preflight_failure_preserves_evaluated_work_boundary() {
+        let backend = RecordingBackend {
+            state: RefCell::new(RecordingState {
+                images: BTreeSet::from(["borrowed-image".to_owned()]),
+                nodes: BTreeSet::from(["original-node".to_owned()]),
+                links: BTreeSet::from([("original-node".to_owned(), "target".to_owned())]),
+                reject_target_input: true,
+                ..RecordingState::default()
+            }),
+        };
+
+        let error = execute_borrowed_base_color(&backend, &"borrowed-image".to_owned())
+            .expect_err("missing target input must fail before graph mutation");
+        assert!(
+            matches!(error, BlError::ValueError(message) if message == "target input is unavailable")
+        );
+        let state = backend.state.borrow();
+        assert_eq!(state.attempt, 0, "preflight must not dispatch a write");
+        assert_eq!(state.images, BTreeSet::from(["borrowed-image".to_owned()]));
+        assert_eq!(state.nodes, BTreeSet::from(["original-node".to_owned()]));
+        assert_eq!(
+            state.links,
+            BTreeSet::from([("original-node".to_owned(), "target".to_owned())])
+        );
+        assert!(state.rollback_order.is_empty());
+    }
+
+    #[test]
     fn preexisting_data_map_failure_is_partial_after_load() {
         let backend = RecordingBackend {
             state: RefCell::new(RecordingState {
@@ -892,6 +1055,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one embedded Python fixture drives every image-load uncertainty case"
+    )]
     fn image_load_uncertainty_cleans_only_a_unique_new_pointer() {
         use pyo3::types::PyDict;
         use std::ffi::CString;
@@ -901,7 +1068,7 @@ mod tests {
         Python::attach(|py| -> Result<()> {
             let globals = PyDict::new(py);
             let code = CString::new(
-                r#"class Image:
+                r"class Image:
     def __init__(self, name, pointer):
         self.name = name
         self.pointer = pointer
@@ -977,7 +1144,7 @@ class Images:
 
 def make_images(mode):
     return Images(mode)
-"#,
+",
             )
             .expect("fake image source has no interior NUL");
             py.run(code.as_c_str(), Some(&globals), None)?;
@@ -1206,7 +1373,7 @@ def make_images(mode):
         Python::attach(|py| -> Result<()> {
             let globals = PyDict::new(py);
             let code = CString::new(
-                r#"class Colorspace:
+                r"class Colorspace:
     def __init__(self, mode):
         self.mode = mode
         self._name = 'sRGB'
@@ -1246,7 +1413,7 @@ def make_image(mode):
 
 def make_node(mode):
     return Node(mode)
-"#,
+",
             )
             .expect("fake texture setter source has no interior NUL");
             py.run(code.as_c_str(), Some(&globals), None)?;
@@ -1294,6 +1461,10 @@ def make_node(mode):
     }
 
     #[test]
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "the f32 narrowing models Blender's 32-bit scalar storage"
+    )]
     fn shader_readback_postcondition_accepts_exact_float_storage_rounding() {
         let expected_scalar = 0.7_f64;
         let actual_scalar = f64::from(expected_scalar as f32);
@@ -1316,49 +1487,49 @@ def make_node(mode):
         .expect("each color component's exact f32 storage representation is valid");
     }
 
-    trait FakeShaderSocket: blr_sys::PyTypeMarker {
+    trait FakeShaderSocket: PyTypeMarker {
         type Value: std::fmt::Debug;
 
-        fn read(&self, py: Python<'_>) -> pyo3::PyResult<Self::Value>;
-        fn write(&self, py: Python<'_>, value: &Self::Value) -> pyo3::PyResult<()>;
+        fn read(&self, py: Python<'_>) -> PyResult<Self::Value>;
+        fn write(&self, py: Python<'_>, value: &Self::Value) -> PyResult<()>;
 
         fn clone_socket(&self, py: Python<'_>) -> Self {
             self.clone_ref(py)
         }
     }
 
-    impl FakeShaderSocket for blr_sys::bpy::types::NodeSocketColor {
+    impl FakeShaderSocket for NodeSocketColor {
         type Value = [f64; 4];
 
-        fn read(&self, py: Python<'_>) -> pyo3::PyResult<Self::Value> {
+        fn read(&self, py: Python<'_>) -> PyResult<Self::Value> {
             self.default_value(py)
         }
 
-        fn write(&self, py: Python<'_>, value: &Self::Value) -> pyo3::PyResult<()> {
+        fn write(&self, py: Python<'_>, value: &Self::Value) -> PyResult<()> {
             self.set_default_value(py, value)
         }
     }
 
-    impl FakeShaderSocket for blr_sys::bpy::types::NodeSocketFloatFactor {
+    impl FakeShaderSocket for NodeSocketFloatFactor {
         type Value = f64;
 
-        fn read(&self, py: Python<'_>) -> pyo3::PyResult<Self::Value> {
+        fn read(&self, py: Python<'_>) -> PyResult<Self::Value> {
             self.default_value(py)
         }
 
-        fn write(&self, py: Python<'_>, value: &Self::Value) -> pyo3::PyResult<()> {
+        fn write(&self, py: Python<'_>, value: &Self::Value) -> PyResult<()> {
             self.set_default_value(py, *value)
         }
     }
 
-    impl FakeShaderSocket for blr_sys::bpy::types::NodeSocketFloat {
+    impl FakeShaderSocket for NodeSocketFloat {
         type Value = f64;
 
-        fn read(&self, py: Python<'_>) -> pyo3::PyResult<Self::Value> {
+        fn read(&self, py: Python<'_>) -> PyResult<Self::Value> {
             self.default_value(py)
         }
 
-        fn write(&self, py: Python<'_>, value: &Self::Value) -> pyo3::PyResult<()> {
+        fn write(&self, py: Python<'_>, value: &Self::Value) -> PyResult<()> {
             self.set_default_value(py, *value)
         }
     }
@@ -1390,6 +1561,14 @@ def make_node(mode):
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one embedded Python fixture drives every material and world failure case"
+    )]
+    #[expect(
+        clippy::float_cmp,
+        reason = "fake sockets return stored values unchanged, so exact equality proves restore"
+    )]
     fn fake_python_socket_setters_restore_each_material_and_world_failure() {
         use pyo3::types::PyDict;
         use std::ffi::CString;
@@ -1406,7 +1585,7 @@ def make_node(mode):
             let previous_bpy_types = modules.get_item("bpy.types")?;
             let globals = PyDict::new(py);
             let code = CString::new(
-                r#"import sys, types
+                r"import sys, types
 class Controller:
     def __init__(self, fail_at, fail_restore, clamp, silent_restore):
         self.calls = 0
@@ -1469,7 +1648,7 @@ fake_types.NodeSocketFloat = FloatSocket
 fake_bpy.types = fake_types
 sys.modules['bpy'] = fake_bpy
 sys.modules['bpy.types'] = fake_types
-"#,
+",
             )
             .expect("fake socket source has no interior NUL");
             py.run(code.as_c_str(), Some(&globals), None)?;

@@ -9,9 +9,10 @@ import {
   createPreviewModuleUrlMatcher,
   selectPreviewModuleConsoleErrors,
   selectPreviewModuleResponses,
+  selectPreviewModuleResponsesForPhase,
 } from './preview-module.mjs';
-import { assertSettledPreviewTheme, runLayoutAcceptance } from './layout-acceptance.mjs';
-import { assertRequestFailure, assertRustFixtureDiagnostics, buildCompletedDecoderWorkerProof, buildCompletedPinnedInputProof, buildCompletedPrepareInputProof, buildCompletedRuntimeAssetProof, closeRuntimeCancellationIntent, consumeInjectedFailureToken, createRuntimeCancellationIntent, expectAbortedRequest, expectCompletedDecoderWorkerAbort, expectCompletedPinnedInputAbort, expectCompletedPrepareInputAbort, expectCompletedRuntimeAssetAbort, expectRuntimeCancellationRequest, recordRequestLifecycle } from './acceptance-oracles.mjs';
+import { assertSettledPreviewTheme, runLayoutAcceptance, runPortableDraftAcceptance } from './layout-acceptance.mjs';
+import { assertRequestFailure, assertSuccessfulRunToolchainEvidence, assertRustFixtureDiagnostics, buildCompletedDecoderWorkerProof, buildCompletedPinnedInputProof, buildCompletedPrepareInputProof, buildCompletedRuntimeAssetProof, closeRuntimeCancellationIntent, consumeInjectedFailureToken, createRuntimeCancellationIntent, expectAbortedRequest, expectCompletedDecoderWorkerAbort, expectCompletedPinnedInputAbort, expectCompletedPrepareInputAbort, expectCompletedRuntimeAssetAbort, expectRuntimeCancellationRequest, recordRequestLifecycle, waitForInjectedFailureRunCapture } from './acceptance-oracles.mjs';
 
 const base = process.env.ACCEPTANCE_BASE_URL || 'http://127.0.0.1:4173/blr/';
 const livePages = process.env.ACCEPTANCE_SCRIPT === 'live-pages';
@@ -52,13 +53,30 @@ for (const asset of compilerManifestFile.assets || []) {
 }
 assert.equal(pinnedInputReadSizes.size, 3, 'artifact must pin the manifest, compiler, and sysroot body sizes');
 const sourceRoot = '/source';
-assert.equal(examplesFile.schema, 'blr-rust-demo-examples-v1');
+assert.equal(examplesFile.schema, 'blr-rust-demo-examples-v2');
 assert.equal(examplesFile.helperModule, 'blr_demo.rs');
 assert.equal(examplesFile.compilerTarget, 'wasm32-wasip1');
 const helperSha256 = crypto.createHash('sha256').update(await fs.readFile(path.join(sourceRoot, 'blr_demo.rs'))).digest('hex');
+const authoringLibrary = examplesFile.authoringLibrary;
+assert.ok(authoringLibrary && authoringLibrary.file === 'libblr.rlib');
+assert.ok(Number.isSafeInteger(authoringLibrary.bytes) && authoringLibrary.bytes > 0);
+assert.match(authoringLibrary.sha256 || '', /^[a-f0-9]{64}$/);
+assert.equal(authoringLibrary.compilerVersion, 'rustc 1.83.0-dev');
+assert.equal(authoringLibrary.target, examplesFile.compilerTarget);
+const libraryBytes = await fs.readFile(path.join(sourceRoot, authoringLibrary.file));
+assert.equal(libraryBytes.byteLength, authoringLibrary.bytes, 'authoring library size must match the examples manifest');
+assert.equal(crypto.createHash('sha256').update(libraryBytes).digest('hex'), authoringLibrary.sha256,
+  'authoring library must match the examples manifest digest');
+assert.deepEqual(authoringLibrary, {
+  ...authoringLibrary,
+  rustcAssetSha256: compilerManifestFile.assets.find(asset => asset.file === 'compiler/assets/rustc_opt.wasm.br')?.sha256,
+  sysrootAssetSha256: compilerManifestFile.assets.find(asset => asset.file === 'compiler/assets/wasm32-wasip1.tar.br')?.sha256,
+}, 'authoring library must name the exact compiler and sysroot assets');
 const prepareInputSizes = {
   'examples-manifest': { url: new URL('examples.json', base).href, size: (await fs.stat('/artifact/examples.json')).size },
   'blr-helper': { url: new URL(`blr_demo.rs?v=${helperSha256}`, base).href, size: (await fs.stat('/artifact/blr_demo.rs')).size, sha256: helperSha256 },
+  'blr-library': { url: new URL(`${authoringLibrary.file}?v=${authoringLibrary.sha256}`, base).href,
+    size: authoringLibrary.bytes, sha256: authoringLibrary.sha256 },
 };
 assert.equal(examplesFile.helperSha256, helperSha256, 'assembled helper digest must match the checked-in source');
 assert.equal(crypto.createHash('sha256').update(await fs.readFile('/artifact/blr_demo.rs')).digest('hex'), helperSha256, 'assembled helper module must match the source digest');
@@ -66,8 +84,10 @@ assert.deepEqual(examplesFile.examples.map(({ id }) => id), ['tower', 'orbiting_
 for (const example of examplesFile.examples) {
   assert.match(example.id, /^[a-z][a-z0-9_]{0,63}$/);
   assert.equal(example.source, await fs.readFile(path.join(sourceRoot, 'examples', `${example.id}.rs`), 'utf8'), `${example.id} manifest source must match its Rust file`);
-  assert.ok(/^mod blr_demo;/m.test(example.source) || /\bblr::Scene::new\(\)/.test(example.source),
-    `${example.id} must use a maintained Rust scene entry point`);
+  assert.equal(example.rustEntryPoint, 'scene', `${example.id} must default to the shared scene-function entrypoint`);
+  assert.match(example.source, /^pub fn scene\s*\(/m, `${example.id} must export the shared scene function`);
+  assert.equal(example.pythonSource, await fs.readFile(path.join(sourceRoot, 'examples', `${example.id}.py`), 'utf8'),
+    `${example.id} Python parity source must match its maintained file`);
 }
 const browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage', '--remote-debugging-port=0'] });
 const waitFor = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
@@ -102,11 +122,17 @@ const rawCdp = new WebSocket(cdpVersion.webSocketDebuggerUrl);
 await new Promise((resolve, reject) => { rawCdp.addEventListener('open', resolve, { once: true }); rawCdp.addEventListener('error', reject, { once: true }); });
 const report = {
   mode: livePages ? 'public-pages-live-smoke' : 'headerless-localhost', base, examples: [], requests: [], responses: [], console: [],
-  pageErrors: [], frameEvents: [], workers: [], blockedExternalRequests: [], phases: [], compilerVersions: [], expectedInjectedFailures: [],
+  pageErrors: [], frameEvents: [], workers: [], blockedExternalRequests: [], phases: [], compilerVersions: [], pythonRuns: [], expectedInjectedFailures: [],
   viewports: { desktop: { width: 1365, height: 900 }, mobile: { width: 390, height: 844 } },
   browser: 'pinned Playwright image; headless Chromium; software/browser rendering',
   browserImage: 'mcr.microsoft.com/playwright@sha256:bc6ab0d6d44ff4826e4cb8c1e6d801e185bfc42bb0753f8e2a30efc70db054c7',
-  examplesManifest: { schema: examplesFile.schema, helperSha256: examplesFile.helperSha256, ids: examplesFile.examples.map(example => example.id), filesMatchManifest: true },
+  examplesManifest: {
+    schema: examplesFile.schema, helperSha256: examplesFile.helperSha256,
+    authoringLibrary: { file: authoringLibrary.file, bytes: authoringLibrary.bytes, sha256: authoringLibrary.sha256,
+      compilerVersion: authoringLibrary.compilerVersion, target: authoringLibrary.target,
+      rustcAssetSha256: authoringLibrary.rustcAssetSha256, sysrootAssetSha256: authoringLibrary.sysrootAssetSha256 },
+    ids: examplesFile.examples.map(example => example.id), filesMatchManifest: true,
+  },
   fetchSignalEvents: [], readerCancelEvents: [], readyEvents: [], completedPinnedInputReads: [], completedPrepareInputReads: [],
   decoderWorkers: [], decoderWorkerTargets: [],
 };
@@ -123,7 +149,7 @@ await context.addInitScript(() => {
   window.__blrRuntimeEvents = [];
   let nextFetchId = 1;
   let nextReaderId = 1;
-  const isPinnedInputUrl = url => /\/(?:compiler\/cache-manifest\.json|compiler\/assets\/(?:rustc_opt\.wasm\.br|wasm32-wasip1\.tar\.br)|examples\.json|blr_demo\.rs)(?:[?#]|$)/.test(url);
+  const isPinnedInputUrl = url => /\/(?:compiler\/cache-manifest\.json|compiler\/assets\/(?:rustc_opt\.wasm\.br|wasm32-wasip1\.tar\.br)|examples\.json|blr_demo\.rs|libblr\.rlib)(?:[?#]|$)/.test(url);
   const isRuntimeManifestUrl = url => { try { return new URL(url).pathname.endsWith('/runtime/manifest.json'); } catch { return false; } };
   const nativeFetch = window.fetch;
   window.fetch = function (...args) {
@@ -576,7 +602,9 @@ async function runToTerminal(timeout = 300000) {
   return page.locator('#phase').innerText();
 }
 
-async function runCurrentSource(label, expectedState = 'Complete', timeout = 300000, triggerRun = () => page.locator('#run-button').click()) {
+async function runCurrentSource(label, expectedState = 'Complete', timeout = 300000, triggerRun = () => page.locator('#run-button').click(), selectedLanguage = 'rust') {
+  assert.equal(await page.locator('#language-select').inputValue(), selectedLanguage,
+    `${label}: selected language must match the run contract`);
   const eventOffset = await page.evaluate(() => window.__blrRuntimeEvents.length);
   const capture = await beginRunCapture();
   await triggerRun();
@@ -605,10 +633,9 @@ async function runCurrentSource(label, expectedState = 'Complete', timeout = 300
   }
   const diagnostics = diagnosticsBeforeResult;
   if (expectedState === 'Complete') {
-    const compilerLine = diagnostics.split('\n').findLast(line => line.startsWith('[compile] Success'));
-    assert.ok(compilerLine, `${label}: compile success must expose the actual compiler version`);
-    assert.match(compilerLine, /rustc 1\.83\.0-dev/, `${label}: must report the pinned compiler implementation/version`);
-    report.compilerVersions.push({ label, line: compilerLine });
+    const evidence = assertSuccessfulRunToolchainEvidence(label, selectedLanguage, diagnostics, resultEvent.identity?.python_version);
+    if (selectedLanguage === 'rust') report.compilerVersions.push({ label, line: evidence.compilerLine });
+    else report.pythonRuns.push({ label, pythonVersion: evidence.pythonVersion, blenderVersion: resultEvent.identity?.blender_version });
   }
   report.phases.push({ name: label, runId, frameId: capture.frameId, documentGeneration: capture.documentGeneration, state, diagnostics: diagnostics.slice(-8000), runtimeEvents: events });
   return state;
@@ -650,10 +677,27 @@ async function setSource(source) {
   await page.locator('#source-editor').fill(source);
 }
 
+async function selectEditor({ exampleId, language = 'rust', entryPoint }) {
+  await page.locator('#example-select').selectOption(exampleId);
+  if (await page.locator('#language-select').inputValue() !== language) {
+    await page.locator('#language-select').selectOption(language);
+  }
+  if (language === 'rust' && entryPoint) {
+    await page.locator('#entrypoint-select').selectOption(entryPoint);
+    assert.equal(await page.locator('#entrypoint-select').inputValue(), entryPoint,
+      'Rust entrypoint selector must retain the requested execution mode');
+  }
+  return page.locator('#source-editor').inputValue();
+}
+
 async function runInjectedRustFixture(label, source, stage, expectedMessage, timeout = 300000) {
   const runtimeOffset = await page.evaluate(() => window.__blrRuntimeEvents.length);
   const runtimeRequestCount = report.requests.filter(item => /\/runtime\//.test(new URL(item.url).pathname)).length;
   const guestWorkersBefore = await page.evaluate(() => window.__blrAcceptanceWorkers.filter(worker => /\/compiler\/guest\/worker\.js(?:$|[?#])/.test(worker.script || '')).length);
+  if (await page.locator('#language-select').inputValue() !== 'rust') {
+    await page.locator('#language-select').selectOption('rust');
+  }
+  await page.locator('#entrypoint-select').selectOption('main');
   await setSource(source);
   await runCurrentSource(label, 'Run failed', timeout);
   const diagnostics = await page.locator('#diagnostics').innerText();
@@ -669,7 +713,7 @@ async function runInjectedRustFixture(label, source, stage, expectedMessage, tim
   assertRustFixtureDiagnostics(label, stage, diagnostics, expectedMessage, { ...compileEvidence, pinnedCompilerVersion, runtimeRequestDelta, guestWorkerDelta });
   const laterEvents = await page.evaluate(offset => window.__blrRuntimeEvents.slice(offset), runtimeOffset);
   assert.equal(laterEvents.some(event => event.type === 'result'), false, `${label}: invalid guest output must not produce a scene result`);
-  const rejectedBeforeBlender = ['compiler-syntax-error', 'guest-panic', 'guest-no-scene-output', 'guest-output-limit', 'guest-memory-limit', 'guest-filesystem-denied', 'fixture-nonfinite-command-json', 'fixture-out-of-bounds-command', 'fixture-unknown-command-field', 'fixture-duplicate-command-field'].includes(label);
+  const rejectedBeforeBlender = ['compiler-syntax-error', 'guest-panic', 'guest-no-scene-output', 'guest-output-limit', 'guest-memory-limit', 'guest-filesystem-denied', 'fixture-nonfinite-command-json', 'fixture-out-of-bounds-command', 'fixture-unknown-command-field', 'fixture-duplicate-command-field', 'fixture-cone-minimum-feature'].includes(label);
   if (rejectedBeforeBlender) assert.equal(runtimeRequestDelta, 0, `${label}: rejected Rust output must not start Blender or request runtime assets`);
   return { diagnostics, runtimeEvents: laterEvents, runtimeRequests: runtimeRequestDelta, guestWorkers: guestWorkerDelta, rejectedBeforeBlender, expectedStage: stage };
 }
@@ -718,6 +762,7 @@ try {
   assert.equal(first.headers()['cross-origin-embedder-policy'], undefined, 'server must not provide COEP');
   await waitReady();
   await runLayoutAcceptance({ page, out, report });
+  await runPortableDraftAcceptance({ page, out, report, examples: examplesFile.examples });
   await selectHeadlessGlbMode();
   await page.screenshot({ path: path.join(out, 'desktop-ready.png'), fullPage: true });
   const earlyLargeAssets = report.requests.filter(item => {
@@ -813,6 +858,7 @@ try {
       const injection = { kind: 'compiler-manifest-http-503', url: request.url(), status: 503, token: crypto.randomUUID(), consumed: false, ...injectedFailureScope() };
       injectedFailureTokens.push(injection);
       report.expectedInjectedFailures.push({ ...injection, consoleMessage: 'Chromium emits one expected failed-resource console error for the injected 503.' });
+      await waitForInjectedFailureRunCapture(injection, () => activeRunCapture);
       return route.fulfill({ status: 503, contentType: 'text/plain', headers: { 'x-blr-acceptance-failure-token': injection.token }, body: 'acceptance injected transient compiler manifest failure' });
     }
     return route.continue();
@@ -887,19 +933,75 @@ try {
 
   assert.equal(examplesFile.examples.length, 4, 'four maintained Rust examples must be available');
   const expectedObjectCounts = { tower: 9, orbiting_ring: 10, mixed_primitives: 7, procedural_heightfield: 64 };
-  for (const example of examplesFile.examples) {
-    await page.locator('#example-select').selectOption(example.id);
-    const source = await page.locator('#source-editor').inputValue();
-    assert.match(source, /\bfn main\s*\(/, `${example.id} must load as a Rust program`);
-    await runCurrentSource(`example-${example.id}`);
-    const stats = await page.evaluate(() => Object.fromEntries(['objects', 'vertices', 'triangles', 'version'].map(name => [name, document.querySelector(`#stat-${name}`).textContent.trim()])));
-    assert.equal(Number(stats.objects), expectedObjectCounts[example.id], `${example.id} must return its expected Blender object inventory`);
-    assert.ok(Number(stats.vertices) > 0 && Number(stats.triangles) > 0, `${example.id} must return Blender geometry`);
+  const executionSchedule = [
+    [['tower', 'rust'], ['orbiting_ring', 'python'], ['mixed_primitives', 'rust'], ['procedural_heightfield', 'python'],
+      ['tower', 'python'], ['orbiting_ring', 'rust'], ['mixed_primitives', 'python'], ['procedural_heightfield', 'rust']],
+    [['procedural_heightfield', 'python'], ['mixed_primitives', 'rust'], ['orbiting_ring', 'python'], ['tower', 'rust'],
+      ['procedural_heightfield', 'rust'], ['mixed_primitives', 'python'], ['orbiting_ring', 'rust'], ['tower', 'python']],
+  ];
+  const runsByExample = Object.fromEntries(examplesFile.examples.map(example => [example.id, { rust: [], python: [] }]));
+  const sceneSummary = async (id, language, round) => {
+    const phase = report.phases.at(-1);
+    assert.ok(phase?.runtimeEvents, `${id} ${language} round ${round}: runtime result must be captured`);
+    const event = phase.runtimeEvents.findLast(item => item.type === 'result' && item.channel === 'blr-scene-v1');
+    assert.ok(event?.scene?.objects?.length, `${id} ${language} round ${round}: Blender must return scene objects`);
+    const stats = await page.evaluate(() => Object.fromEntries(['objects', 'vertices', 'triangles', 'version'].map(name => [name,
+      document.querySelector(`#stat-${name}`)?.textContent.trim()])));
+    assert.equal(Number(stats.objects), expectedObjectCounts[id], `${id} ${language}: Blender object count must match the maintained example`);
+    assert.ok(Number(stats.vertices) > 0 && Number(stats.triangles) > 0, `${id} ${language}: Blender must return geometry`);
     assert.match(stats.version, /^5\.2\.0\b/, 'scene identity must report Blender 5.2.0');
-    await page.waitForSelector('#glb-preview-host model-viewer', { timeout: 30000 });
-    report.examples.push({ id: example.id, title: example.title, stats });
-    if (example.id === 'procedural_heightfield') assert.equal(Number(stats.objects), 64, 'heightfield must exercise 64-object boundary');
+    assert.equal(event.scene.objects.length, expectedObjectCounts[id], `${id} ${language}: result event must preserve expected object inventory`);
+    const roundNumber = value => Number(value.toFixed(5));
+    const objects = event.scene.objects.map(object => {
+      const bounds = [0, 1, 2].map(axis => {
+        const values = object.positions.map(position => position[axis]);
+        return [roundNumber(Math.min(...values)), roundNumber(Math.max(...values))];
+      });
+      return {
+        name: object.name,
+        color: object.color.map(roundNumber),
+        vertices: object.positions.length,
+        triangles: object.triangles.length,
+        bounds,
+      };
+    }).sort((left, right) => left.name.localeCompare(right.name));
+    return { id, language, round, entryPoint: language === 'rust' ? await page.locator('#entrypoint-select').inputValue() : null, stats, objects };
+  };
+  for (const [roundIndex, schedule] of executionSchedule.entries()) {
+    for (const [exampleId, language] of schedule) {
+      const example = examplesFile.examples.find(item => item.id === exampleId);
+      const source = await selectEditor({ exampleId, language, entryPoint: language === 'rust' ? 'scene' : undefined });
+      assert.equal(source, language === 'rust' ? example.source : example.pythonSource,
+        `${exampleId} ${language}: fresh editor must load the exact maintained source`);
+      if (language === 'rust') {
+        assert.match(source, /^pub fn scene\(/m, `${exampleId}: shared scene source must remain unchanged in the editor`);
+      } else {
+        assert.equal(await page.locator('#entrypoint-control').isHidden(), true, 'Python mode must hide the Rust entrypoint control');
+      }
+      const label = `example-${exampleId}-${language}-round-${roundIndex + 1}`;
+      await runCurrentSource(label, 'Complete', 300000, undefined, language);
+      await page.waitForSelector('#glb-preview-host model-viewer', { timeout: 30000 });
+      const result = await sceneSummary(exampleId, language, roundIndex + 1);
+      runsByExample[exampleId][language].push(result);
+      assert.deepEqual(runsByExample[exampleId][language].at(-1).objects,
+        runsByExample[exampleId][language][0].objects,
+        `${exampleId} ${language}: repeated arbitrary-order runs must produce the same Blender geometry`);
+    }
   }
+  report.languageRuns = executionSchedule.flat().map(([id, language], index) => ({ id, language, run: index + 1 }));
+  report.examples = examplesFile.examples.map(example => {
+    const rust = runsByExample[example.id].rust;
+    const python = runsByExample[example.id].python;
+    assert.equal(rust.length, 2, `${example.id}: Rust must run twice`);
+    assert.equal(python.length, 2, `${example.id}: Python must run twice`);
+    assert.deepEqual(rust[0].objects, python[0].objects,
+      `${example.id}: Rust shared recipe and Python equivalent must produce matching Blender scene geometry and object colors`);
+    assert.deepEqual(rust[1].objects, python[1].objects,
+      `${example.id}: repeated Rust and Python scenes must remain equivalent in the second order`);
+    return { id: example.id, title: example.title, rust, python, parity: true };
+  });
+  report.phases.push({ name: 'four-examples-two-languages-arbitrary-order-repeat', runs: report.languageRuns.length,
+    perLanguagePerExample: 2, blenderParity: true });
 
   report.guestPolicyFixtures = await page.evaluate(async () => {
     const { inspectWasm } = await import('/blr/compiler/guest/wasm-policy.js');
@@ -952,8 +1054,8 @@ try {
     assert.match(fixture.runError, new RegExp(fixture.expected), `${fixture.name}: runner must reject before starting a guest`);
   }
 
-  await page.locator('#example-select').selectOption(examplesFile.examples[0].id);
-  const baseSource = await page.locator('#source-editor').inputValue();
+  await selectEditor({ exampleId: examplesFile.examples[0].id, language: 'rust', entryPoint: 'main' });
+  const baseSource = 'fn main() {\n    let mut scene = blr::Scene::new();\n    scene.add(blr::Object::cube("legacy cancellation baseline", 1.0)).expect("valid cube");\n    scene.emit().expect("emit scene");\n}';
   const infiniteGuest = 'fn main() { loop { std::hint::spin_loop(); } }';
   const guestWorkersBeforeCancel = await page.evaluate(() => window.__blrAcceptanceWorkers.length);
   await setSource(infiniteGuest);
@@ -991,7 +1093,7 @@ try {
   assert.notEqual(panicFixture, baseSource);
   report.guestPanicFixture = await runInjectedRustFixture('guest-panic', panicFixture, 'guest-failure', /acceptance guest panic/i);
   await page.locator('#reset-button').click();
-  const missingSceneFixture = baseSource.replace(/scene\.emit\(\)\.expect\("emit scene"\);/, '');
+  const missingSceneFixture = baseSource.replace(/scene\.emit\(\)\.expect\([^)]*\);/, '');
   assert.notEqual(missingSceneFixture, baseSource);
   report.noSceneFixture = await runInjectedRustFixture('guest-no-scene-output', missingSceneFixture, 'scene-output-failure', /Expected exactly one BLR_SCENE_COMMANDS/i);
   await page.locator('#reset-button').click();
@@ -1009,10 +1111,37 @@ try {
   report.unknownFieldFixture = await runInjectedRustFixture('fixture-unknown-command-field', unknownFieldFixture, 'bridge-validation-failure', /unsupported scene command field/i);
   const duplicateFieldFixture = 'fn main() { println!("{}", r#"BLR_SCENE_COMMANDS {"schema":"blr-scene-commands-v1","objects":[{"kind":"cube","name":"first","name":"duplicate","size":1.0}]}"#); }';
   report.duplicateFieldFixture = await runInjectedRustFixture('fixture-duplicate-command-field', duplicateFieldFixture, 'bridge-validation-failure', /scene commands contain a duplicate JSON object field/i);
+  const tinyConeFixture = 'fn main() { println!("{}", r#"BLR_SCENE_COMMANDS {"schema":"blr-scene-commands-v1","objects":[{"kind":"cone","name":"tiny-top","radius1":1.0,"depth":2.0,"radius2":0.00001}]}"#); }';
+  report.coneMinimumFeatureFixture = await runInjectedRustFixture('fixture-cone-minimum-feature', tinyConeFixture,
+    'bridge-validation-failure', /effective minimum primitive feature must be at least 0\.0001 world units/i);
   const filesystemFixture = 'fn main() { let _ = std::fs::read_to_string("/etc/passwd"); }';
   report.filesystemFixture = await runInjectedRustFixture('guest-filesystem-denied', filesystemFixture, 'guest-policy-failure', /unsupported import wasi_snapshot_preview1\.path_open/i);
   await page.locator('#reset-button').click();
   await runCurrentSource('retry-after-guest-failures');
+
+  const invalidSceneSource = 'pub fn scene() -> Result<blr::domain::SceneRecipe, blr::domain::RecipeError> { let = ; }';
+  await page.locator('#entrypoint-select').selectOption('scene');
+  await setSource(invalidSceneSource);
+  const runtimeRequestsBeforeInvalidScene = report.requests.filter(item => /\/runtime\//.test(new URL(item.url).pathname)).length;
+  await runCurrentSource('invalid-scene-function-source', 'Run failed');
+  const invalidSceneDiagnostics = await page.locator('#diagnostics').innerText();
+  const invalidSceneCompile = await page.locator('#stage-compile').evaluate(element => ({
+    state: element.dataset.state, label: element.getAttribute('aria-label') || '',
+  }));
+  assertRustFixtureDiagnostics('invalid scene function source', 'compile-failure', invalidSceneDiagnostics,
+    /expected one of|expected identifier|expected pattern/i, invalidSceneCompile);
+  assert.equal(await page.locator('#source-editor').inputValue(), invalidSceneSource,
+    'failed scene-function source must remain editable and unchanged');
+  assert.doesNotMatch(invalidSceneDiagnostics, /unresolved import|can't find crate|no method named `submit`/i,
+    'scene source failure must not be confused with a missing or mismatched authoring helper');
+  const invalidSceneRuntimeRequests = report.requests.filter(item => /\/runtime\//.test(new URL(item.url).pathname)).length;
+  assert.equal(invalidSceneRuntimeRequests, runtimeRequestsBeforeInvalidScene,
+    'invalid scene-function source must fail before requesting Blender runtime assets');
+  report.invalidSceneSource = { preserved: true, entryPoint: 'scene', compile: invalidSceneCompile,
+    runtimeRequests: invalidSceneRuntimeRequests - runtimeRequestsBeforeInvalidScene };
+  await page.locator('#reset-button').click();
+  assert.equal(await page.locator('#entrypoint-select').inputValue(), 'scene',
+    'Reset must restore the manifest scene-function entrypoint');
 
   const blenderRunCapture = await beginRunCapture();
   await page.locator('#run-button').click();
@@ -1056,7 +1185,7 @@ try {
   await runCurrentSource('retry-after-blender-cancel');
 
   const firstExample = examplesFile.examples[0];
-  await page.locator('#example-select').selectOption(firstExample.id);
+  await selectEditor({ exampleId: firstExample.id, language: 'rust', entryPoint: 'scene' });
   const sourceBefore = await page.locator('#source-editor').inputValue();
   await runCurrentSource('original-source-actual-rust-blender');
   const baselineGlb = await saveSceneDownload('original-scene.glb');
@@ -1070,7 +1199,11 @@ try {
   assert.deepEqual(await page.evaluate(() => ({ executed: window.__blrXss === 1, injectedElement: !!document.querySelector('img[src="x"]') })), { executed: false, injectedElement: false });
   report.sourceInjectionFixture = { glb: injectionGlb, domStayedLiteral: true };
   const sourceAfter = sourceBefore.replace('foundation', 'foundation revised').replace('0.35', '0.85');
-  const isolatedGuestSource = sourceAfter.replace('fn main() {', 'fn main() {\n    eprintln!("BLR_GUEST_NO_PREOPENS=1");');
+  const isolatedGuestSource = sourceAfter.replace(
+    /(pub\s+fn\s+scene\s*\([^)]*\)\s*->[^{}]+\{)/,
+    '$1\n    eprintln!("BLR_GUEST_NO_PREOPENS=1");',
+  );
+  assert.notEqual(isolatedGuestSource, sourceAfter, 'edited shared function must accept an in-function guest policy probe');
   assert.notEqual(isolatedGuestSource, sourceBefore, 'editable source mutation must apply');
   await page.locator('#source-editor').fill(isolatedGuestSource);
   await runCurrentSource('edited-source-actual-rust-blender');
@@ -1146,6 +1279,86 @@ try {
   await page.locator('#source-editor').focus();
   await runCurrentSource('keyboard-control-enter-run', 'Complete', 300000, () => page.keyboard.press('Control+Enter'));
 
+  const legacyRootSource = 'fn main() {\n    let mut scene = blr::Scene::new();\n    scene.add(blr::Object::cube("legacy root cube", 1.25)).expect("valid cube");\n    scene.emit().expect("emit scene");\n}';
+  await page.evaluate(source => {
+    localStorage.removeItem('blr-playground-rust-draft-v2:tower');
+    localStorage.setItem('blr-playground-draft-v1:tower', source);
+    // The application saves on pagehide; remove that v2 write after its listener so reload exercises v1 migration.
+    window.addEventListener('pagehide', () => localStorage.removeItem('blr-playground-rust-draft-v2:tower'), { once: true });
+  }, legacyRootSource);
+  expectPendingMainFrameSuperseded();
+  await reloadPage('legacy-root-draft-migration');
+  await waitReady();
+  await selectHeadlessGlbMode();
+  const migratedRootSource = await selectEditor({ exampleId: 'tower', language: 'rust' });
+  assert.equal(migratedRootSource, legacyRootSource, 'legacy raw Rust drafts must migrate without rewriting source');
+  assert.equal(await page.locator('#entrypoint-select').inputValue(), 'main',
+    'legacy raw Rust drafts must migrate as full main programs');
+  const migratedRootDraft = await page.evaluate(() => JSON.parse(localStorage.getItem('blr-playground-rust-draft-v2:tower')));
+  assert.deepEqual(migratedRootDraft, { schema: 'blr-rust-draft-v2', source: legacyRootSource, entryPoint: 'main' });
+  await runCurrentSource('legacy-blr-scene-object-main');
+  const legacyRootStats = await page.evaluate(() => document.querySelector('#stat-objects').textContent.trim());
+  assert.equal(Number(legacyRootStats), 1, 'legacy blr::Scene/Object full program must run through the explicit main mode');
+  await page.locator('#reset-button').click();
+  assert.equal(await page.locator('#source-editor').inputValue(), examplesFile.examples.find(example => example.id === 'tower').source,
+    'Rust reset must restore the manifest scene function after legacy migration');
+  assert.equal(await page.locator('#entrypoint-select').inputValue(), 'scene',
+    'Rust reset must restore the manifest scene-function entrypoint');
+  const rootDraftKeysAfterReset = await page.evaluate(() => ({
+    current: localStorage.getItem('blr-playground-rust-draft-v2:tower'),
+    legacy: localStorage.getItem('blr-playground-draft-v1:tower'),
+  }));
+  assert.deepEqual(rootDraftKeysAfterReset, { current: null, legacy: null }, 'reset must remove migrated Rust draft records');
+
+  const legacyModuleSource = 'mod blr_demo;\n\nfn main() {\n    let mut scene = blr_demo::Scene::new();\n    scene.add(blr_demo::Object::cube("legacy helper cube", 1.5)).expect("valid cube");\n    scene.emit().expect("emit scene");\n}';
+  await selectEditor({ exampleId: 'orbiting_ring', language: 'rust', entryPoint: 'main' });
+  await setSource(legacyModuleSource);
+  const ringRustDraftKey = 'blr-playground-rust-draft-v2:orbiting_ring';
+  await page.waitForFunction(key => {
+    try { const value = JSON.parse(localStorage.getItem(key)); return value?.source?.includes('mod blr_demo;') && value.entryPoint === 'main'; }
+    catch { return false; }
+  }, ringRustDraftKey);
+  await runCurrentSource('legacy-mod-blr-demo-main');
+  const legacyModuleStats = await page.evaluate(() => document.querySelector('#stat-objects').textContent.trim());
+  assert.equal(Number(legacyModuleStats), 1, 'legacy mod blr_demo full program must run through the explicit main mode');
+  await page.locator('#language-select').selectOption('python');
+  assert.equal(await page.locator('#entrypoint-control').isHidden(), true, 'Python mode must hide Rust entrypoint selection');
+  const pythonBeforeDraft = await page.locator('#source-editor').inputValue();
+  assert.equal(pythonBeforeDraft, examplesFile.examples.find(example => example.id === 'orbiting_ring').pythonSource,
+    'Python must load its own maintained source alongside a Rust full-program draft');
+  const pythonDraft = `${pythonBeforeDraft}\n# acceptance-only Python draft\n`;
+  await setSource(pythonDraft);
+  const pythonDraftKey = 'blr-playground-python-draft-v1:orbiting_ring';
+  await page.waitForFunction(key => localStorage.getItem(key)?.includes('acceptance-only Python draft'), pythonDraftKey);
+  await page.locator('#language-select').selectOption('rust');
+  assert.equal(await page.locator('#entrypoint-select').inputValue(), 'main', 'switching languages must restore the Rust entrypoint mode');
+  assert.equal(await page.locator('#source-editor').inputValue(), legacyModuleSource, 'switching languages must restore the independent Rust draft');
+  await page.locator('#language-select').selectOption('python');
+  assert.equal(await page.locator('#source-editor').inputValue(), pythonDraft, 'switching back must restore the independent Python draft');
+  await page.locator('#reset-button').click();
+  assert.equal(await page.locator('#source-editor').inputValue(), pythonBeforeDraft, 'Python reset must restore its manifest source');
+  assert.equal(await page.evaluate(key => localStorage.getItem(key), pythonDraftKey), null, 'Python reset must clear its language-specific draft');
+  await page.locator('#language-select').selectOption('rust');
+  assert.equal(await page.locator('#source-editor').inputValue(), legacyModuleSource, 'Python reset must leave the Rust draft intact');
+  await reloadPage('legacy-module-draft-reload');
+  await waitReady();
+  await selectHeadlessGlbMode();
+  const persistedModuleSource = await selectEditor({ exampleId: 'orbiting_ring', language: 'rust' });
+  assert.equal(persistedModuleSource, legacyModuleSource, 'Rust v2 draft must persist across document reload');
+  assert.equal(await page.locator('#entrypoint-select').inputValue(), 'main', 'Rust v2 entrypoint must persist across document reload');
+  await runCurrentSource('legacy-mod-blr-demo-draft-reload');
+  await page.locator('#reset-button').click();
+  assert.equal(await page.locator('#source-editor').inputValue(), examplesFile.examples.find(example => example.id === 'orbiting_ring').source);
+  assert.equal(await page.locator('#entrypoint-select').inputValue(), 'scene');
+  report.draftCompatibility = {
+    rawLegacyMigratedAsMain: true,
+    directBlrSceneObjectRun: true,
+    legacyModuleRunAndReload: true,
+    resetRestoredManifestSourceAndEntrypoint: true,
+    pythonRustDraftsIsolated: true,
+  };
+  report.phases.push({ name: 'explicit-entrypoint-legacy-draft-migration-reset-language-switch', ...report.draftCompatibility });
+
   await page.setViewportSize(report.viewports.mobile);
   const mobileViewer = page.locator('#glb-preview-host model-viewer');
   await mobileViewer.scrollIntoViewIfNeeded();
@@ -1181,7 +1394,12 @@ try {
   assert.equal(previewFailureTokens.length, 1, 'the preview failure route must issue one unique response token');
   assert.equal(previewFailureTokens[0].consumed, true, 'the outer page Request must receive the unique preview failure token');
   assert.ok(Number.isSafeInteger(previewFailureTokens[0].pageRequestId), 'the preview failure token must bind one exact outer page Request');
-  const expectedViewerRecoveryResponses = selectPreviewModuleResponses(report.responses, isExpectedPreviewModuleUrl, 200);
+  const previewRecoveryPhase = report.phases.find(item => item.name === 'retry-after-compiler-manifest-503' && item.state === 'Complete');
+  assert.ok(previewRecoveryPhase && report.phases.some(item => item.name === 'retry-after-compiler-manifest-503' && item.recovered),
+    'the successful post-failure run and recovery outcome must be recorded');
+  const expectedViewerRecoveryResponses = selectPreviewModuleResponsesForPhase(
+    report.responses, report.requests, isExpectedPreviewModuleUrl, 200, previewRecoveryPhase,
+  );
   assert.equal(expectedViewerRecoveryResponses.length, 1, 'the injected preview module failure must recover with one matching successful response');
   assert.ok(report.previewLoadFailure?.bytes > 100 && /^[a-f0-9]{64}$/.test(report.previewLoadFailure?.sha256 || ''), 'preview failure fallback must retain a nonempty, hashed GLB download');
   assert.ok(report.previewLoadFailure?.names?.length > 0 && report.previewLoadFailure?.vertices > 0 && report.previewLoadFailure?.triangles > 0, 'preview failure fallback GLB must contain usable scene geometry');

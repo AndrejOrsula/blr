@@ -52,31 +52,37 @@ impl Default for FluidDomainSpec {
 
 impl FluidDomainSpec {
     /// Gas (smoke/fire) or Liquid.
+    #[must_use]
     pub fn domain_type(mut self, v: FluidDomainSettings_domain_type) -> Self {
         self.domain_type = v;
         self
     }
     /// Base resolution divisions.
+    #[must_use]
     pub fn resolution_max(mut self, v: i64) -> Self {
         self.resolution_max = v;
         self
     }
     /// Shrink the domain to the simulation bounds.
+    #[must_use]
     pub fn use_adaptive_domain(mut self, on: bool) -> Self {
         self.use_adaptive_domain = on;
         self
     }
     /// Enable the noise (upres) pass.
+    #[must_use]
     pub fn use_noise(mut self, on: bool) -> Self {
         self.use_noise = on;
         self
     }
     /// Cache strategy.
+    #[must_use]
     pub fn cache_type(mut self, v: FluidDomainSettings_cache_type) -> Self {
         self.cache_type = v;
         self
     }
     /// Simulation time scale.
+    #[must_use]
     pub fn time_scale(mut self, v: f64) -> Self {
         self.time_scale = v;
         self
@@ -112,26 +118,31 @@ impl Default for FluidFlowSpec {
 
 impl FluidFlowSpec {
     /// Smoke, Fire, Both, or Liquid.
+    #[must_use]
     pub fn flow_type(mut self, v: FluidFlowSettings_flow_type) -> Self {
         self.flow_type = v;
         self
     }
     /// Inflow, Outflow, or Geometry.
+    #[must_use]
     pub fn flow_behavior(mut self, v: FluidFlowSettings_flow_behavior) -> Self {
         self.flow_behavior = v;
         self
     }
     /// Whether the flow is emitting.
+    #[must_use]
     pub fn use_inflow(mut self, on: bool) -> Self {
         self.use_inflow = on;
         self
     }
     /// Emission surface distance.
+    #[must_use]
     pub fn surface_distance(mut self, v: f64) -> Self {
         self.surface_distance = v;
         self
     }
     /// Sub-frame sampling.
+    #[must_use]
     pub fn subframes(mut self, v: i64) -> Self {
         self.subframes = v;
         self
@@ -164,21 +175,25 @@ impl Default for FluidEffectorSpec {
 
 impl FluidEffectorSpec {
     /// Collision or Guide.
+    #[must_use]
     pub fn effector_type(mut self, v: FluidEffectorSettings_effector_type) -> Self {
         self.effector_type = v;
         self
     }
     /// Effector surface distance.
+    #[must_use]
     pub fn surface_distance(mut self, v: f64) -> Self {
         self.surface_distance = v;
         self
     }
     /// Whether the effector is active.
+    #[must_use]
     pub fn use_effector(mut self, on: bool) -> Self {
         self.use_effector = on;
         self
     }
     /// Treat the mesh as a closed plane.
+    #[must_use]
     pub fn use_plane_init(mut self, on: bool) -> Self {
         self.use_plane_init = on;
         self
@@ -284,14 +299,14 @@ fn snapshot_fluid(fluid: &FluidModifier, access: SessionAccess<'_, '_>) -> Resul
                 use_plane_init: settings.use_plane_init(py)?,
             })
         }
-        other => Ok(FluidSnapshot::Other(other)),
+        other @ FluidModifier_fluid_type::None => Ok(FluidSnapshot::Other(other)),
     }
 }
 
 fn restore_fluid(
     fluid: &FluidModifier,
     access: SessionAccess<'_, '_>,
-    snapshot: FluidSnapshot,
+    snapshot: &FluidSnapshot,
 ) -> Result<()> {
     let py = access.raw_python();
     match snapshot {
@@ -308,18 +323,18 @@ fn restore_fluid(
                 BlError::ValueError("could not restore DOMAIN fluid settings".to_owned())
             })?;
             let mut result = settings
-                .set_domain_type(py, &domain_type)
+                .set_domain_type(py, domain_type)
                 .map_err(Into::into);
             for step in [
                 settings
-                    .set_resolution_max(py, resolution_max)
+                    .set_resolution_max(py, *resolution_max)
                     .map_err(Into::into),
                 settings
-                    .set_use_adaptive_domain(py, use_adaptive_domain)
+                    .set_use_adaptive_domain(py, *use_adaptive_domain)
                     .map_err(Into::into),
-                settings.set_use_noise(py, use_noise).map_err(Into::into),
-                settings.set_cache_type(py, &cache_type).map_err(Into::into),
-                settings.set_time_scale(py, time_scale).map_err(Into::into),
+                settings.set_use_noise(py, *use_noise).map_err(Into::into),
+                settings.set_cache_type(py, cache_type).map_err(Into::into),
+                settings.set_time_scale(py, *time_scale).map_err(Into::into),
             ] {
                 result = finish_with_cleanup(result, step);
             }
@@ -336,16 +351,16 @@ fn restore_fluid(
             let settings = fluid.flow_settings(py)?.ok_or_else(|| {
                 BlError::ValueError("could not restore FLOW fluid settings".to_owned())
             })?;
-            let mut result = settings.set_flow_type(py, &flow_type).map_err(Into::into);
+            let mut result = settings.set_flow_type(py, flow_type).map_err(Into::into);
             for step in [
                 settings
-                    .set_flow_behavior(py, &flow_behavior)
+                    .set_flow_behavior(py, flow_behavior)
                     .map_err(Into::into),
-                settings.set_use_inflow(py, use_inflow).map_err(Into::into),
+                settings.set_use_inflow(py, *use_inflow).map_err(Into::into),
                 settings
-                    .set_surface_distance(py, surface_distance)
+                    .set_surface_distance(py, *surface_distance)
                     .map_err(Into::into),
-                settings.set_subframes(py, subframes).map_err(Into::into),
+                settings.set_subframes(py, *subframes).map_err(Into::into),
             ] {
                 result = finish_with_cleanup(result, step);
             }
@@ -362,17 +377,17 @@ fn restore_fluid(
                 BlError::ValueError("could not restore EFFECTOR fluid settings".to_owned())
             })?;
             let mut result = settings
-                .set_effector_type(py, &effector_type)
+                .set_effector_type(py, effector_type)
                 .map_err(Into::into);
             for step in [
                 settings
-                    .set_surface_distance(py, surface_distance)
+                    .set_surface_distance(py, *surface_distance)
                     .map_err(Into::into),
                 settings
-                    .set_use_effector(py, use_effector)
+                    .set_use_effector(py, *use_effector)
                     .map_err(Into::into),
                 settings
-                    .set_use_plane_init(py, use_plane_init)
+                    .set_use_plane_init(py, *use_plane_init)
                     .map_err(Into::into),
             ] {
                 result = finish_with_cleanup(result, step);
@@ -380,7 +395,7 @@ fn restore_fluid(
             result
         }
         FluidSnapshot::Other(kind) => {
-            fluid.set_fluid_type(py, &kind)?;
+            fluid.set_fluid_type(py, kind)?;
             Ok(())
         }
     }
@@ -548,7 +563,7 @@ pub(crate) fn enable_fluid_domain(
             let rollback = fluid.clone_ref(py);
             return configure_existing(
                 "configure existing fluid domain",
-                move || restore_fluid(&rollback, access, snapshot),
+                move || restore_fluid(&rollback, access, &snapshot),
                 |runner| configure_domain(runner, &fluid, access, spec, false),
             );
         }
@@ -588,7 +603,7 @@ pub(crate) fn enable_fluid_flow(
             let rollback = fluid.clone_ref(py);
             return configure_existing(
                 "configure existing fluid flow",
-                move || restore_fluid(&rollback, access, snapshot),
+                move || restore_fluid(&rollback, access, &snapshot),
                 |runner| configure_flow(runner, &fluid, access, spec, false),
             );
         }
@@ -626,7 +641,7 @@ pub(crate) fn enable_fluid_effector(
             let rollback = fluid.clone_ref(py);
             return configure_existing(
                 "configure existing fluid effector",
-                move || restore_fluid(&rollback, access, snapshot),
+                move || restore_fluid(&rollback, access, &snapshot),
                 |runner| configure_effector(runner, &fluid, access, spec, false),
             );
         }

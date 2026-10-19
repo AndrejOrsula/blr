@@ -20,15 +20,23 @@ pub use blr_sys::bpy::types::{Camera, Camera_type, CameraMethods};
 pub trait CameraExt: Sized {
     /// Sets `clip_start`, then `clip_end`.
     ///
-    /// Each dispatched assignment invalidates evaluated-mesh reservations. A failure is reported
-    /// as [`crate::BlError::PartialMutation`] with the count of preceding successful assignments
-    /// and the original Python error; earlier values remain assigned and are not rolled back.
+    /// Each dispatched assignment invalidates evaluated-mesh reservations.
+    ///
+    /// # Errors
+    ///
+    /// A failure is reported as [`crate::BlError::PartialMutation`] with the count of preceding
+    /// successful assignments and the original Python error; earlier values remain assigned and
+    /// are not rolled back.
     fn set_clip(&self, access: SessionAccess<'_, '_>, start: f64, end: f64) -> Result<()>;
     /// Sets `sensor_width`, then `sensor_height`, in millimetres.
     ///
-    /// Each dispatched assignment invalidates evaluated-mesh reservations. A failure is reported
-    /// as [`crate::BlError::PartialMutation`] with the count of preceding successful assignments
-    /// and the original Python error; earlier values remain assigned and are not rolled back.
+    /// Each dispatched assignment invalidates evaluated-mesh reservations.
+    ///
+    /// # Errors
+    ///
+    /// A failure is reported as [`crate::BlError::PartialMutation`] with the count of preceding
+    /// successful assignments and the original Python error; earlier values remain assigned and
+    /// are not rolled back.
     fn set_sensor(&self, access: SessionAccess<'_, '_>, width: f64, height: f64) -> Result<()>;
 }
 
@@ -162,6 +170,22 @@ impl CameraCalibration {
     /// sheared camera bases are rejected. A basis is treated as sheared when the absolute dot
     /// product of any pair of normalized columns exceeds `1e-6`. Camera scale is removed column
     /// by column.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] before the update if `scene` is not the current context
+    /// scene, `object` is not a camera linked into it, the scaled render dimensions overflow or
+    /// are zero, a render border is enabled, the pixel aspect is not positive and finite, or the
+    /// subframe is not finite. After the update it returns [`BlError::ValueError`] for an invalid
+    /// clip interval, nonfinite lens or shift, a malformed or degenerate view frame, a
+    /// non-perspective, non-orthographic camera type, or a nonfinite, non-affine, singular or
+    /// sheared world matrix, and [`BlError::StaleDocument`] if the document changed during the
+    /// update. Document-epoch lookup failures and Python errors from reads, `view_layer.update()`
+    /// and `view_frame` are propagated.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "validation must run in this order around the single view-layer update"
+    )]
     pub fn from_object(
         access: SessionAccess<'_, '_>,
         object: &Object,
@@ -364,6 +388,14 @@ impl CameraCalibration {
     /// finite affine camera transform with a unit orthogonal basis before projecting.
     /// The transform may include translation or reflection. Other calibration metadata is not
     /// used by this method.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] if the dimensions are zero, the clip interval is not
+    /// positive, finite and increasing, a projection scale is not positive and finite, the
+    /// principal point is not finite, `world_to_camera` is not a finite affine transform with a
+    /// unit orthogonal basis, `world` is not finite, a perspective point is not in front of the
+    /// camera, or the projected depth or pixel is not finite. No Python is called.
     pub fn project_world_point(&self, world: [f64; 3]) -> Result<CameraProjectedPoint> {
         if self.width == 0 || self.height == 0 {
             return Err(BlError::ValueError(
@@ -675,6 +707,10 @@ mod calibration_tests {
     use super::*;
 
     #[test]
+    #[expect(
+        clippy::float_cmp,
+        reason = "unit-normalized columns and the negated translation are exact in binary floats"
+    )]
     fn transform_scale_normalization_avoids_overflow_and_underflow() {
         let matrix = [
             [1e300, 0.0, 0.0, 7.0],
@@ -692,6 +728,10 @@ mod calibration_tests {
     }
 
     #[test]
+    #[expect(
+        clippy::float_cmp,
+        reason = "an axis-aligned column normalizes to exactly -1.0, so equality is the contract"
+    )]
     fn transform_scale_normalization_preserves_reflections_and_rejects_shear() {
         let reflection = [
             [-2.0, 0.0, 0.0, 0.0],

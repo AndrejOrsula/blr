@@ -51,7 +51,13 @@ fn ctx_attr<'py>(
 macro_rules! ctx_opt {
     ($fn:ident, $ty:ty, $key:literal) => {
         #[doc = concat!("`bpy.context.", $key, "` as `Option<", stringify!($ty), ">` (absent -> `None`).")]
-        pub fn $fn(py: Python) -> Result<Option<$ty>> {
+        ///
+        /// # Errors
+        ///
+        /// Propagates the Python error if `bpy` cannot be imported, if reading the member raises
+        /// anything other than `AttributeError`, or if the value cannot be extracted as the
+        /// expected element type.
+        pub fn $fn(py: Python<'_>) -> Result<Option<$ty>> {
             match ctx_attr(py, intern!(py, $key))? {
                 Some(value) => Ok(Some(value.extract::<$ty>()?)),
                 None => Ok(None),
@@ -64,7 +70,13 @@ macro_rules! ctx_opt {
 macro_rules! ctx_vec {
     ($fn:ident, $ty:ty, $key:literal) => {
         #[doc = concat!("`bpy.context.", $key, "` as `Vec<", stringify!($ty), ">` (absent -> empty).")]
-        pub fn $fn(py: Python) -> Result<Vec<$ty>> {
+        ///
+        /// # Errors
+        ///
+        /// Propagates the Python error if `bpy` cannot be imported, if reading the member raises
+        /// anything other than `AttributeError`, if the value is not iterable, or if an item cannot
+        /// be extracted as the expected element type.
+        pub fn $fn(py: Python<'_>) -> Result<Vec<$ty>> {
             match ctx_attr(py, intern!(py, $key))? {
                 Some(value) => {
                     let mut out = Vec::new();
@@ -83,6 +95,11 @@ macro_rules! ctx_vec {
 macro_rules! ctx_stub {
     ($fn:ident, $key:literal) => {
         #[doc = concat!("`bpy.context.", $key, "` as a raw `Bound<PyAny>` (polymorphic type; absent -> `None`).")]
+        ///
+        /// # Errors
+        ///
+        /// Propagates the Python error if `bpy` cannot be imported or if reading the member raises
+        /// anything other than `AttributeError`.
         pub fn $fn(py: Python<'_>) -> Result<Option<Bound<'_, PyAny>>> {
             ctx_attr(py, intern!(py, $key))
         }

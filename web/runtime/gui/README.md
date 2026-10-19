@@ -29,10 +29,11 @@ output and log paths must also be disjoint from every source, toolchain, cache, 
 and receipt input. The
 source acquisition cache uses `.blr-gui-cache-v1`; the Emscripten cache must be a separate writable
 copy of the pinned SDK cache. Do not point `EM_CACHE` at the shared SDK cache. Both configure and
-build source `emsdk_env.sh` first, set `EM_CACHE` afterward, then assert that `em-config CACHE`
-resolves to the private cache. Reconfigure in place only when the prior GUI configure receipt
-proves this recipe owns that same build and source path. The recipe does not clean or remove any
-directory.
+build source `emsdk_env.sh` first, then explicitly select that SDK's `.emscripten` through
+`EM_CONFIG` and set `EM_CACHE` to the private cache. They assert that `em-config CACHE` resolves to
+that cache before compiler work. The pinned SDK remains read-only. Reconfigure in place only when
+the prior GUI configure receipt proves this recipe owns that same build and source path. The recipe
+does not clean or remove any directory.
 
 The input sequence is:
 

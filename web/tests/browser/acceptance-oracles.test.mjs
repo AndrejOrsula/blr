@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { assertRequestFailure, assertRustFixtureDiagnostics, buildCompletedDecoderWorkerProof, buildCompletedPinnedInputProof, buildCompletedPrepareInputProof, buildCompletedRuntimeAssetProof, closeRuntimeCancellationIntent, consumeInjectedFailureToken, createRuntimeCancellationIntent, expectAbortedRequest, expectCompletedDecoderWorkerAbort, expectCompletedPinnedInputAbort, expectCompletedPrepareInputAbort, expectCompletedRuntimeAssetAbort, expectRuntimeCancellationRequest, recordRequestLifecycle } from './acceptance-oracles.mjs';
+import { assertRequestFailure, assertSuccessfulRunToolchainEvidence, assertRustFixtureDiagnostics, buildCompletedDecoderWorkerProof, buildCompletedPinnedInputProof, buildCompletedPrepareInputProof, buildCompletedRuntimeAssetProof, closeRuntimeCancellationIntent, consumeInjectedFailureToken, createRuntimeCancellationIntent, expectAbortedRequest, expectCompletedDecoderWorkerAbort, expectCompletedPinnedInputAbort, expectCompletedPrepareInputAbort, expectCompletedRuntimeAssetAbort, expectRuntimeCancellationRequest, recordRequestLifecycle, waitForInjectedFailureRunCapture } from './acceptance-oracles.mjs';
 
 const compileFailure = '[stderr] error: this file contains an unclosed delimiter\n[error] Rust compilation failed with exit code 1. See diagnostics above.';
 const guestFailure = '[compile] Success · rustc 1.83.0-dev\n[guest boundary] {"termination":"error"}\n[error] Rust guest run failed with exit code 1. See diagnostics above.';
@@ -14,6 +14,32 @@ const guestFailureEvidence = { state: 'complete', label: 'Rust compile: Rust com
 const guestPolicyEvidence = { ...guestFailureEvidence, guestWorkerDelta: 0 };
 const sceneOutputEvidence = { state: 'error', label: 'Rust compile: Scene-command output was invalid', pinnedCompilerVersion: 'rustc 1.83.0-dev' };
 const bridgeValidationEvidence = { state: 'complete', label: 'Rust compile: Rust rustc 1.83.0-dev succeeded', pinnedCompilerVersion: 'rustc 1.83.0-dev', runtimeRequestDelta: 0 };
+
+test('successful run toolchain oracle requires Rust compiler or Python runtime evidence by language', () => {
+  assert.deepEqual(assertSuccessfulRunToolchainEvidence('Rust', 'rust', '[compile] Success · rustc 1.83.0-dev', null), {
+    language: 'rust', compilerLine: '[compile] Success · rustc 1.83.0-dev',
+  });
+  assert.throws(() => assertSuccessfulRunToolchainEvidence('Rust missing compiler', 'rust', '', null), /compile success must expose/);
+  assert.throws(() => assertSuccessfulRunToolchainEvidence('Rust wrong compiler', 'rust', '[compile] Success · rustc 1.82.0', null), /pinned compiler/);
+  assert.deepEqual(assertSuccessfulRunToolchainEvidence('Python', 'python', '', '3.13.7'), {
+    language: 'python', pythonVersion: '3.13.7',
+  });
+  assert.throws(() => assertSuccessfulRunToolchainEvidence('Python missing runtime', 'python', '', null), /embedded Python runtime/);
+});
+
+test('injected failure waits for the exact captured run ID before release', async () => {
+  const injection = { captureStartRequestId: 12, expectedRunId: null };
+  const capture = { startRequestId: 12, runId: null };
+  const pending = waitForInjectedFailureRunCapture(injection, () => capture, 100);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  capture.runId = 34;
+  injection.expectedRunId = 34;
+  assert.equal(await pending, 34);
+  await assert.rejects(waitForInjectedFailureRunCapture(injection, () => ({ startRequestId: 13, runId: 35 }), 100),
+    /exact active app run capture/);
+  await assert.rejects(waitForInjectedFailureRunCapture({ captureStartRequestId: 13, expectedRunId: null },
+    () => ({ startRequestId: 13, runId: null }), 10), /not captured/);
+});
 
 test('fixture oracle requires each fixture failure at its claimed phase', () => {
   assert.doesNotThrow(() => assertRustFixtureDiagnostics('syntax', 'compile-failure', compileFailure, /unclosed delimiter/i, compileFailureEvidence));
@@ -233,15 +259,18 @@ test('completed pinned-input proof builder rejects ambiguous and incomplete requ
   assert.equal(buildCompletedPinnedInputProof({ ...record, expectedAbort: { kind: 'run-cancel' } }, evidence), null);
 });
 
-test('startup abort proof requires exact manifest/helper EOF and same-document ready', () => {
+test('startup abort proof requires exact manifest/helper/library EOF and same-document ready', () => {
   const sha256 = 'a'.repeat(64);
+  const librarySha256 = 'b'.repeat(64);
   const expectedInputs = {
     'examples-manifest': { url: 'http://local/blr/examples.json', size: 13503 },
     'blr-helper': { url: `http://local/blr/blr_demo.rs?v=${sha256}`, size: 15626, sha256 },
+    'blr-library': { url: `http://local/blr/libblr.rlib?v=${librarySha256}`, size: 23456, sha256: librarySha256 },
   };
   const manifest = { requestId: 71, url: expectedInputs['examples-manifest'].url, method: 'GET', resourceType: 'fetch', frameId: 1, documentGeneration: 4, runId: null, captureStartRequestId: null, responseStatus: 200, fromServiceWorker: true, failure: 'net::ERR_ABORTED' };
   const helper = { ...manifest, requestId: 72, url: expectedInputs['blr-helper'].url, failure: undefined };
-  const requests = [manifest, helper];
+  const library = { ...manifest, requestId: 73, url: expectedInputs['blr-library'].url, failure: undefined };
+  const requests = [manifest, helper, library];
   const fetchEvents = [];
   const readerEvents = [];
   for (const [index, input] of Object.values(expectedInputs).entries()) {
@@ -250,13 +279,13 @@ test('startup abort proof requires exact manifest/helper EOF and same-document r
     fetchEvents.push({ ...identity, event: 'start', eventSequence: 1 + index * 4 }, { ...identity, event: 'response', status: 200, signalAborted: false, eventSequence: 2 + index * 4 });
     readerEvents.push({ ...identity, event: 'read-complete', bytesRead: input.size, signalAborted: false, eventSequence: 3 + index * 4 });
   }
-  const readyEvents = [{ frameId: 1, documentGeneration: 4, ready: true, eventSequence: 10, requestCount: 72 }];
+  const readyEvents = [{ frameId: 1, documentGeneration: 4, ready: true, eventSequence: 14, requestCount: 73 }];
   const evidence = { requests, fetchEvents, readerEvents, readyEvents, expectedInputs };
   const proof = buildCompletedPrepareInputProof(manifest, evidence);
   assert.ok(proof);
   assert.doesNotThrow(() => expectCompletedPrepareInputAbort({ ...manifest }, proof));
   const rejects = change => assert.equal(buildCompletedPrepareInputProof(manifest, change(evidence)), null);
-  rejects(value => ({ ...value, requests: [...value.requests, { ...manifest, requestId: 73 }] }));
+  rejects(value => ({ ...value, requests: [...value.requests, { ...manifest, requestId: 74 }] }));
   rejects(value => ({ ...value, requests: value.requests.filter(item => item.requestId !== 72) }));
   rejects(value => ({ ...value, fetchEvents: [...value.fetchEvents, { ...value.fetchEvents[0], fetchId: 3 }] }));
   rejects(value => ({ ...value, readerEvents: value.readerEvents.map(event => event.url === expectedInputs['blr-helper'].url ? { ...event, bytesRead: 15625 } : event) }));
@@ -264,7 +293,8 @@ test('startup abort proof requires exact manifest/helper EOF and same-document r
   rejects(value => ({ ...value, fetchEvents: value.fetchEvents.map(event => event.url === expectedInputs['blr-helper'].url ? { ...event, signalAborted: true } : event) }));
   rejects(value => ({ ...value, readyEvents: [{ ...readyEvents[0], eventSequence: 6 }] }));
   rejects(value => ({ ...value, readyEvents: [{ ...readyEvents[0], documentGeneration: 3 }] }));
-  rejects(value => ({ ...value, expectedInputs: { ...expectedInputs, 'blr-helper': { ...expectedInputs['blr-helper'], sha256: 'b'.repeat(64) } } }));
+  rejects(value => ({ ...value, expectedInputs: { ...expectedInputs, 'blr-library': { ...expectedInputs['blr-library'], sha256: 'c'.repeat(64) } } }));
+  rejects(value => ({ ...value, expectedInputs: { ...expectedInputs, 'blr-library': undefined } }));
 });
 
 test('decoder Worker proof binds the complete two-request and two-consumer set', () => {

@@ -146,15 +146,13 @@ fn diagnose() -> Report {
             report.errors.push(("session.error", error.to_string()));
             // The main thread just attempted initialization and still owns this fresh process.
             // Raw diagnostic inspection cannot certify a session or retry its activation.
-            match Python::try_attach(|py| inspect_runtime(py, &mut report)) {
-                Some(result) => result,
-                None => {
-                    report
-                        .fields
-                        .push(("python.metadata", "interpreter unavailable".to_owned()));
-                    return report;
-                }
-            }
+            let Some(result) = Python::try_attach(|py| inspect_runtime(py, &mut report)) else {
+                report
+                    .fields
+                    .push(("python.metadata", "interpreter unavailable".to_owned()));
+                return report;
+            };
+            result
         }
     };
     if let Err(error) = metadata {

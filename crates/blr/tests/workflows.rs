@@ -1,6 +1,9 @@
 //! Executable recipe regressions. Each native phase gets a fresh Blender process.
 
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "this target uses only part of the included example, never its `main`"
+)]
 #[path = "../examples/procedural_asset.rs"]
 mod procedural_asset;
 
@@ -74,6 +77,10 @@ fn asset_output_collision_preserves_existing_content_before_runtime_startup() ->
     Ok(())
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the fresh-process asset checks are one embedded Python verification script"
+)]
 fn verify_saved_asset(output: &Path, gltf: bool) -> BlResult<()> {
     let session = BlenderSession::initialize()?;
     let _project = if gltf {
@@ -85,7 +92,7 @@ fn verify_saved_asset(output: &Path, gltf: bool) -> BlResult<()> {
     };
     session.with_python(|access| {
         let py = access.raw_python();
-        let globals = blr::pyo3::types::PyDict::new(py);
+        let globals = pyo3::types::PyDict::new(py);
         globals.set_item("bpy", py.import("bpy")?)?;
         globals.set_item("root", output.to_str().expect("test path is UTF-8"))?;
         globals.set_item("gltf", gltf)?;
@@ -130,11 +137,31 @@ texture = textures[0].image
 assert texture is not None and tuple(texture.size) == (64,64)
 assert texture.packed_file is not None, 'asset requires an external texture'
 assert len(set(round(v, 3) for v in texture.pixels[:])) >= 4
-assert any(link.from_node == textures[0] and link.to_socket.name == 'Base Color'
-           for link in mesh.materials[0].node_tree.links)
+links = mesh.materials[0].node_tree.links
+assert any(link.from_node.as_pointer() == textures[0].as_pointer()
+           and link.to_socket.name == 'Base Color' for link in links), [
+    (link.from_node.name, link.from_node.as_pointer(), link.to_socket.name,
+     textures[0].as_pointer()) for link in links
+]
 
 if not gltf:
     scene = bpy.context.scene
+    # The generated image must be the material's image; loading checker.png again would leave a
+    # second image datablock in the saved scene. The external file is hidden in this phase, so the
+    # decoded pixels also prove that packing preserved the image through the .blend roundtrip.
+    asset_images = [image for image in bpy.data.images if image.name != 'Render Result']
+    assert len(asset_images) == 1, [image.name for image in asset_images]
+    assert texture.name == 'CheckerSource', texture.name
+    assert texture.is_float
+    assert texture.colorspace_settings.name == 'Linear Rec.709'
+    encoded = bpy.data.images.load(str(root / 'checker.png.hidden'), check_existing=False)
+    assert encoded.colorspace_settings.name == 'sRGB'
+    png_pixels = list(encoded.pixels)
+    packed_pixels = list(texture.pixels)
+    assert len(png_pixels) == len(packed_pixels) == 64*64*4
+    max_png_delta = max(abs(a-b) for a,b in zip(packed_pixels, png_pixels))
+    assert max_png_delta <= 2e-5, max_png_delta
+    bpy.data.images.remove(encoded)
     assert scene.render.filepath == '//preview.png', scene.render.filepath
     assert texture.filepath == '//checker.png', texture.filepath
     assert scene.render.engine == 'CYCLES'
@@ -218,6 +245,15 @@ fn asset_workflow_reopens_and_roundtrips_in_fresh_processes() -> BlResult<()> {
             .env(PHASE, phase)
             .env(OUTPUT, phase_output)
             .output()?;
+        if phase == "create" {
+            let stdout = String::from_utf8_lossy(&child.stdout);
+            let stderr = String::from_utf8_lossy(&child.stderr);
+            assert!(
+                !stdout.contains("ERROR: Image \"\" not available. Keeping packed image")
+                    && !stderr.contains("ERROR: Image \"\" not available. Keeping packed image"),
+                "Blender emitted the packed-image lookup diagnostic during shutdown:\n{stdout}{stderr}"
+            );
+        }
         native_child::assert_passed(
             &child,
             "asset_workflow_reopens_and_roundtrips_in_fresh_processes",

@@ -16,6 +16,7 @@ pub mod object;
 pub mod physics;
 pub mod pose_bone;
 pub mod primitives;
+pub mod scene_recipe;
 pub mod shape_key;
 pub mod vertex_group;
 
@@ -75,6 +76,9 @@ pub use physics::{
     ObjectPhysicsExt, ParticleSpec, RigidBodyConstraintSpec, RigidBodySpec, SoftBodySpec,
 };
 pub use pose_bone::PoseBoneExt;
-pub use primitives::{MeshPrimitivesExt, ObjectPrimitivesExt};
+pub use primitives::{
+    MeshPrimitive, MeshPrimitivesExt, ObjectPrimitivesExt, PrimitiveFill, PrimitivePlacement,
+    TorusRadii,
+};
 pub use shape_key::ShapeKeyExt;
 pub use vertex_group::{VertexGroupAssign, VertexGroupExt};

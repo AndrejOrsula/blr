@@ -2,13 +2,13 @@
 
 #[cfg(test)]
 mod tests {
+    use blr::Collection;
     use blr::prelude::*;
-    use blr::{Collection, Object};
     use pyo3::{intern, prelude::*};
     use std::collections::HashSet;
 
     fn context_state(py: Python<'_>) -> BlResult<(Option<i64>, HashSet<i64>, Option<String>)> {
-        let active_object = blr::bpy::context_manifest::active_object(py)?;
+        let active_object = bpy::context_manifest::active_object(py)?;
         let active = active_object
             .as_ref()
             .map(|object| object.session_uid(py))
@@ -23,7 +23,7 @@ mod tests {
                     .map_err(BlError::from)
             })
             .transpose()?;
-        let selected = blr::bpy::context_manifest::selected_objects(py)?
+        let selected = bpy::context_manifest::selected_objects(py)?
             .iter()
             .map(|object| object.session_uid(py).map_err(Into::into))
             .collect::<BlResult<HashSet<_>>>()?;
@@ -41,7 +41,7 @@ mod tests {
             let cube =
                 Object::new_mesh_primitive_cube(access, 1.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
             cube.set_active(access)?;
-            let depsgraph = blr::bpy::evaluated_depsgraph_get(py)?;
+            let depsgraph = bpy::evaluated_depsgraph_get(py)?;
             let mut held = cube.evaluated_mesh(access, &depsgraph)?;
 
             let bpy = py.import(intern!(py, "bpy"))?;
@@ -126,6 +126,10 @@ mod tests {
 
     #[test]
     #[ignore = "requires a live bpy interpreter; run in the bpy container"]
+    #[expect(
+        clippy::float_cmp,
+        reason = "the requested coordinates are exact in f32, so Blender stores them unchanged"
+    )]
     fn valid_data_constructor_transforms_still_create_named_objects() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {

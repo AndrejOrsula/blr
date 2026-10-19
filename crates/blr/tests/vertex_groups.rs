@@ -4,7 +4,6 @@
 #[cfg(test)]
 mod tests {
     use blr::prelude::*;
-    use blr::{BlError, Object};
     use pyo3::{intern, prelude::*};
 
     #[test]
@@ -78,7 +77,44 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires a live bpy interpreter; run in the bpy container"]
+    fn vertex_group_assignment_rejects_non_finite_and_keeps_blender_clamping() {
+        Python::initialize();
+        Python::attach(|py| {
+            let session = BlenderSession::from_attached(py).expect("session");
+            let _blend = BlendProject::empty(&session).expect("factory reset");
+            let access = session.access(py).expect("access");
+            let cube =
+                Object::new_mesh_primitive_cube(access, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])
+                    .expect("cube");
+            let group = cube.add_vertex_group(access, "Weights").expect("group");
+
+            let nan = group.assign(access, &[0], f64::NAN, VertexGroupAssign::Replace);
+            assert!(
+                matches!(nan, Err(BlError::ValueError(_))),
+                "NaN must fail before Blender dispatch: {nan:?}"
+            );
+            assert_eq!(
+                group.vertex_weight(access, 0).expect("unassigned weight"),
+                None
+            );
+
+            group
+                .assign(access, &[0], 2.0, VertexGroupAssign::Replace)
+                .expect("finite weight remains accepted for Blender clamping");
+            assert!(matches!(
+                group.vertex_weight(access, 0).expect("clamped weight"),
+                Some(weight) if (weight - 1.0).abs() < 1e-6
+            ));
+        });
+    }
+
+    #[test]
     #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "linear live-Blender scenario rejects a foreign handle in each group operation"
+    )]
     fn foreign_vertex_group_handle_is_rejected_without_mutating_owner() {
         Python::initialize();
         Python::attach(|py| {
@@ -208,7 +244,7 @@ mod tests {
                 .vertex_weight(access, 0)
                 .expect_err("a removed group must not look absent");
             assert!(
-                matches!(error, blr::BlError::PyError(error) if error.is_instance_of::<pyo3::exceptions::PyReferenceError>(py))
+                matches!(error, BlError::PyError(error) if error.is_instance_of::<pyo3::exceptions::PyReferenceError>(py))
             );
         });
     }

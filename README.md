@@ -24,6 +24,9 @@ Documentation map: this README owns application-facing runtime and API contracts
 
 Crate-root reexports also include public dependency types used in signatures. For example,
 `blr::bpy_version` returns `blr::BlResult<blr::semver::Version>`.
+`blr::derive_builder::UninitializedFieldError` names the payload exposed by
+`BlError::BuilderUninitializedFieldError`; applications do not need a separately version-matched
+`derive_builder` dependency to name, construct or inspect that error.
 
 `BlendProject::save` preserves an existing case-insensitive `.blend` suffix byte-for-byte. A lone
 filename exactly `.blend` (case-insensitively) is also preserved byte-for-byte, even though Rust
@@ -104,11 +107,14 @@ probe alone does not prove Rust embedding, rendering or the live test suite.
 The native Blender 5.2.0 matrix remains the supported environment. Browser workflows are experimental.
 
 The demo opens directly into the code editor and scene preview. Four runnable examples are
-available in both languages, with independent saved drafts. Its interface follows the portfolio's
-demo-kit v1 in light and dark themes: it opens dark unless the embedding page, a `#light`/`#dark`
-fragment or the visitor's saved choice says otherwise, and a header toggle switches and saves the
-scheme as the portfolio's switcher does. The Blender editor keeps Blender's own dark interface in
-both schemes.
+available in both languages, with independent saved drafts. Download draft saves the selected
+source, example, language and Rust entrypoint in a portable JSON file. Load draft file validates it
+before replacing its target draft, asks before overwriting different edited content, and opens that
+draft without executing it. Draft files use the same 256 KiB UTF-8 source limit as the editor. Its
+interface follows the portfolio's demo-kit v1 in light and dark themes: it opens dark unless the
+embedding page, a `#light`/`#dark` fragment or the visitor's saved choice says otherwise, and a
+header toggle switches and saves the scheme as the portfolio's switcher does. The Blender editor
+keeps Blender's own dark interface in both schemes.
 
 The playground offers a persistent Blender 5.2 workspace and a headless GLB workflow. It starts
 with GLB selected while an isolated check requests a real WebGPU adapter and device. If that check
@@ -120,12 +126,20 @@ decoding, unpacking, initialization, compilation and execution are separate phas
 when work cannot be measured. Reused memory-cached assets are identified, and progress clears on a
 terminal result or cancellation.
 
-Rust examples compile to `wasm32-wasip1` and may use `blr::` through an automatically supplied,
-standard-library-only helper crate. The browser compiles bundled `blr_demo.rs` separately as that
-crate and links the user's unchanged source, preserving line numbers and existing drafts. The helper
-has the same bounded scene-command interface: six primitive kinds, transforms and tint metadata, up
-to 64 objects. Existing programs that include the helper module remain compatible. This does not
-compile the private native `blr` crate or accept arbitrary Cargo dependencies. The maintained
+Rust examples build `blr::domain::SceneRecipe` values with the same primitive, placement and mesh
+recipe types used by native applications. Each example exports a `scene()` function that compiles
+unchanged against native `blr` and the browser adapter. The browser links a privately built,
+hash-verified `libblr.rlib` with the pinned `wasm32-wasip1` compiler; shared implementation source
+is excluded from the public artifact. A separate runner submits the recipe to the existing bounded
+bridge: six primitive kinds, transforms and object display colors, up to 64 objects. Unsupported
+native primitive options report an error instead of silently changing the recipe. The full native
+runtime API and arbitrary Cargo dependencies are unavailable in the WASI guest.
+
+The Rust entrypoint control selects a scene function or a full program. Existing raw saved drafts
+retain their full-program behavior, including both `blr::Scene`/`blr::Object` legacy calls and
+`mod blr_demo;`. New drafts retain source and entrypoint together; reset restores the selected
+example. Native instantiation creates fresh objects, while browser replacement belongs to the
+runtime's existing generated-object lease. The maintained
 examples pair Rust and Python versions, with separate per-example, per-language drafts. Python
 executes real `bpy` code in Blender in both preview workflows; it is trusted code with access to the
 current Blender process, not a WASI sandbox.
@@ -217,28 +231,292 @@ the example serializes them into one portable inspection artifact.
 - **`python`** *(compatibility marker)* — accepted for existing build commands, but changes no
   dependencies: Blender/Python support is an unconditional runtime requirement.
 
-Exporters validate public string-backed enum options against Blender 5.2's exact, case-sensitive
-RNA tokens before request dispatch. This covers glTF's `export_format` (`"GLB"` or
-`"GLTF_SEPARATE"`), USD modes, ABC triangulation and evaluation modes, FBX scale/object/smoothing/
-color/armature/path/batch modes, OBJ evaluation/path modes, PLY color mode, and STL evaluation
-mode. Invalid values return `BlError::ValueError`; typed axis enums continue to constrain their
-own wire tokens.
+Active validated finite file-operator choices use enums in configuration fields and builders, with
+the original Blender RNA tokens emitted at dispatch. This includes Alembic triangulation, USD
+material/texture modes, scene evaluation, dependency-graph evaluation, FBX scale/object/smoothing/
+color/armature/path/batch modes, OBJ and STL evaluation/path modes, and glTF format, image, material,
+animation, lighting, shading, bone-heuristic, UI-tab, vertex-color and negative-frame modes. Scene
+evaluation (`RENDER`/`VIEWPORT`) and dependency-graph evaluation
+(`DAG_EVAL_RENDER`/`DAG_EVAL_VIEWPORT`) are distinct types. FBX `object_types` is a
+`HashSet<FbxObjectType>`. The shared `VertexColorMode`
+covers FBX and PLY; `PlyImportColors` remains a type alias for source compatibility. Enum parsing
+from external text uses exact, case-sensitive Blender tokens via `FromStr`; invalid tokens return
+`BlError::ValueError`. Free-form values such as paths, names and USD path masks remain strings.
+Legacy DAE and X3D configuration fields remain outside this typed-option migration.
 
-Importers apply the same pre-dispatch validation contract to documented string-backed enum
-options: builders and `operator_request` reject invalid tokens before Blender invocation.
-Direct public struct construction follows the same request-time validation path.
+The concise variant names are `FbxApplyScaleMode::{None, Units, Custom, All}` and
+`UsdTextureImportMode::{None, Pack, Copy}`. The latter is distinct from the USD export texture
+mode because import and export use different Blender tokens and behavior.
+
+For example, `GltfExporter::builder().export_format(GltfFormat::Glb).build()?` selects binary
+glTF, while `FbxExporter::default().object_types` can be composed as a normal set of
+`FbxObjectType` values. Rust defaults remain as before, including glTF bone heuristics and STL
+evaluation choices where they differ from Blender's RNA defaults.
+
+## Idiomatic API migration
+
+Project import/export and observed GLB calls borrow reusable configurations:
+
+```rust,no_run
+use blr::export::GltfExporter;
+use blr::import::{BlendImport, PlyImporter};
+use blr::{BlendProject, BlResult};
+use std::path::Path;
+
+fn transfer(project: &BlendProject, input: &Path, output: &Path) -> BlResult<()> {
+    let importer = PlyImporter::default();
+    let exporter = GltfExporter::default();
+    project.import(&importer, input)?;
+    let _request = importer.operator_request(input)?;
+    let _output = project.export(&exporter, output)?;
+    Ok(())
+}
+```
+
+`BlendImport` and `BlendExport` methods, `BlendImporter`/`BlendExporter` forwarding, and observed
+GLB calls also borrow their configuration. Custom trait implementations use `&self`; callers add
+`&` where an earlier by-value configuration argument was used. `operator_request` validates and
+returns an owned, wire-neutral `OperatorRequest`, so callers can inspect dispatch without creating
+an executor. `OperatorValue` accepts its stored numeric widths directly through `From<i64>`,
+`From<u64>` and `From<f64>`; these conversions preserve the values without narrowing.
+
+The finite import/export options described above are enum-typed in direct struct literals and
+builders. Parse external text at the input boundary and handle `BlError` there; request
+serialization continues to emit Blender's canonical tokens. For example, use `GltfFormat::Glb`
+instead of `"GLB".to_owned()` and `VertexColorMode::Linear` instead of
+`"LINEAR".to_owned()`. A parse from external text can use `let format: GltfFormat = token.parse()?;`.
+
+Object lookup now has `ObjectExt::try_from_name`, which returns `Ok(None)` for an absent name while
+preserving Python lookup and extraction failures as errors. `ObjectExt::from_name` retains its
+missing-name error. `SceneExt::try_world` checks the current world without creating one;
+`ensure_world` remains the explicit create-if-absent operation.
+
+Repeat and closure zone creation is implemented for `GeometryNodeTree`, `ShaderNodeTree` and the
+base `NodeTree` handle. Simulation zones are implemented for `GeometryNodeTree` and base
+`NodeTree`. The base handle retains runtime node creation, pairing checks and rollback for
+dynamically typed library handles. Generic helpers should require the corresponding
+`NodeTreeRepeatExt`, `NodeTreeClosureExt` or `NodeTreeSimulationExt` bound instead of assuming every
+node-tree family supports every zone. Known unsupported concrete families are rejected by the type
+system.
+
+The hand layer remains the recommended application API. `blr::prelude::*` intentionally includes
+selected generated method traits for safe access to handles returned by that layer. Direct use of
+generated bindings, PyO3 or dynamic `bpy` helpers belongs to the explicit raw tier (`blr::raw`) and
+carries the raw-tier lifetime and safety limits described above. Existing reexports remain
+compatibility paths.
+
+`BlendImporter` and `BlendExporter` implement `Clone` and `Debug`, like their concrete format
+configurations. Application job/configuration structs can derive those traits while retaining
+the selected format and its settings. Import them from `blr::import` and `blr::export`.
+
+`ObjectPrimitivesExt::new_mesh_primitive` and `MeshPrimitivesExt::add_primitive` take a
+`MeshPrimitive` with named shape parameters and a `PrimitivePlacement`. All ten primitive kinds are
+supported. Placement defaults to zero location, zero XYZ Euler rotation and unit scale; these are
+crate convenience defaults. Torus accepts only unit placement scale because its operator has no
+scale argument; other scales fail before mode changes.
+
+Shape-specific constructors and appenders remain available. Their circle, cylinder and cone fill
+parameters now take `PrimitiveFill`, while their torus methods take `TorusRadii` instead of a
+string mode and four radius arguments. Migrate those arguments to the typed values; the other
+shape-specific signatures are unchanged.
+
+Library append/link methods borrow string-like names directly. This accepts either a slice of
+owned `String`s or string literals without building a second vector:
+
+```rust,no_run
+use blr::BlendProject;
+
+fn append_assets(project: &BlendProject, names: &[&str]) -> blr::BlResult<()> {
+    let objects = project.append_objects("assets.blend", names)?;
+    let _materials = project.append_materials("assets.blend", &[String::from("Paint")])?;
+    assert_eq!(objects.len(), names.len());
+    Ok(())
+}
+```
+
+An empty generic slice needs its element type, for example `&[] as &[&str]`.
+
+`BMesh::with` consumes the handle and passes a borrowed `BMeshScope` editing view to its callback.
+The view forwards checked BMesh operations without exposing a mutable owner reference, so the
+callback cannot replace or return the owner that `with` must close. Cleanup is checked on every
+normal return; callback and cleanup errors remain paired, and a panic resumes after best-effort
+cleanup. There is no automatic mesh writeback; call `to_mesh` explicitly inside the callback:
+
+```rust,no_run
+use blr::blr_sys::bpy::types::Mesh;
+use blr::{BMesh, BlResult, SessionAccess};
+
+fn add_vertex(access: SessionAccess<'_, '_>, mesh: &Mesh) -> BlResult<()> {
+    BMesh::new(access)?.with(access, |access, bm| {
+        bm.add_vert(access, [0.0, 0.0, 0.0])?;
+        bm.to_mesh(access, mesh)
+    })
+}
+```
+
+Object translation, Euler rotation and resize check the computed setter values against Blender's
+finite `f32` range before assignment. Euler overflow is rejected before changing rotation mode.
+Inputs must be finite, but a finite translation or Euler increment, or resize factor, outside the
+`f32` range is accepted when the resulting value fits. Quaternion composition also checks its
+final components before mutation.
+
+Optional `NodeTreeExt::try_find_node` and `try_find_node_of` return `Ok(None)` when no node matches
+while preserving Python-access and downcast errors. `OperatorArguments` implements borrowed and
+owned iteration plus `Extend` and `FromIterator`; replacing a key keeps its original position and
+uses the last value.
+
+`blr::domain::{SceneRecipe, MeshRecipe}` describes a set of meshes without Blender handles or
+runtime ownership. It reuses `MeshPrimitive`, `PrimitivePlacement`, `PrimitiveFill` and `TorusRadii`;
+their earlier `types` and convenience paths remain aliases to the same types. Build a recipe in
+ordinary Rust, then instantiate it with an owner-checked session capability:
+
+```rust,no_run
+use blr::domain::{MeshPrimitive, MeshRecipe, RecipeError, SceneRecipe};
+use blr::{BlenderSession, BlendProject};
+
+fn scene() -> Result<SceneRecipe, RecipeError> {
+    let cube = MeshPrimitive::Cube { size: 1.0, calc_uvs: true };
+    let mut scene = SceneRecipe::new();
+    scene
+        .add(MeshRecipe::new("Base", cube).with_scale([2.0, 2.0, 0.2]))?
+        .try_extend((0..3).map(|step| {
+            MeshRecipe::new(format!("Step {step}"), cube)
+                .with_location([0.0, 0.0, 0.5 + f64::from(step)])
+                .with_color([0.2, 0.6, 0.9, 1.0])
+        }))?;
+    Ok(scene)
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let recipe = scene()?;
+    let session = BlenderSession::initialize()?;
+    let project = BlendProject::empty(&session)?;
+    let objects = session.with_python(|access| recipe.instantiate(access))?;
+    assert_eq!(objects.len(), 4);
+    project.save("recipe.blend")?;
+    Ok(())
+}
+```
+
+`with_location`, `with_rotation` and `with_scale` set one placement component and keep the others;
+`with_placement` replaces all three. `add` returns the recipe for chaining. `try_extend` adds many
+recipes with the same checks, reserving from the iterator's size hint; on the first invalid recipe
+it restores the original recipe and leaves the remaining input unconsumed.
+
+Adding an entry checks common name, placement and color invariants. Native instantiation checks
+all primitive operator inputs before creation; the browser adapter applies its additional supported
+option and resource limits. Recipes create primitives with unit operator scale and assign their
+object scale afterward, matching Python and the browser even when a direct primitive operator
+would bake scale into the mesh. Color sets Blender's linear `Object.color` display metadata and does
+not create a material. Every native call creates a fresh set; Blender may disambiguate requested
+names. Recipes do not own a persistent scene lease or remove objects when dropped.
+
+`SceneRecipe` works with ordinary iterator-based Rust code: `recipe.iter()` and `for mesh in
+&recipe` borrow meshes, while `recipe.into_iter()` moves them out without cloning. Both forms
+preserve insertion order and provide double-ended, exact-size, fused iterators. Mutable iteration
+is not exposed because changing names or values could bypass the recipe's validation.
+
+NURBS construction uses named options shared by the weighted and unweighted methods:
+
+```rust,no_run
+use blr::{Curve, CurveExt, NurbsOptions, SessionAccess};
+
+fn add_path(curve: &Curve, access: SessionAccess<'_, '_>, points: &[[f64; 3]]) -> blr::BlResult<()> {
+    curve.add_nurbs_spline(access, points, NurbsOptions {
+        order: 3,
+        cyclic: false,
+        endpoint: true,
+    })?;
+    Ok(())
+}
+```
+
+Migration: replace the final `order, cyclic, endpoint` arguments of `add_nurbs_spline` and
+`add_nurbs_spline_with_weights` with `NurbsOptions { order, cyclic, endpoint }`. The options have no
+`Default`; choose all three settings explicitly. Point slices remain borrowed, and weighted points
+retain their fourth coordinate. Curve points, Bezier handles, NURBS weights and bone head/tail/roll
+values must be finite and within `[-f32::MAX, f32::MAX]` before spline allocation or Edit Mode.
+
+`Scene::current(access)` returns the optional `bpy.context.scene` through `SceneExt`.
+`scene.active_camera(access)` returns its assigned render camera, and
+`scene.set_active_camera(access, Some(&camera))` borrows a camera object; `None` clears the
+assignment. The setter rejects non-camera objects before mutation and does not require the camera
+to belong to that scene. It checks exact identity after assignment and attempts exact restoration
+on a dispatched failure or mismatched readback, preserving partial-mutation and paired cleanup
+errors. These generated handles retain the existing document-lifetime limits; obtaining one does
+not create an additional document lease.
 
 Object `rotate_euler` uses XYZ component-wise addition in radians, converting the active rotation
 representation to XYZ first. `rotate_quaternion` converts the active rotation representation to
-a quaternion before composing `current * rotation` (a local-frame increment).
-Translation, rotation and resize reject nonfinite input or computed values before assignment.
+a quaternion before composing `current * rotation` (a local-frame increment). Translation, Euler
+rotation, quaternion composition and resize reject computed values outside Blender's finite `f32`
+range before assignment; Euler rejection precedes a rotation-mode change. Finite translation deltas
+and Euler increments plus resize factors may exceed the range when the computed setter value fits.
 Changing the rotation representation and then assigning its value remains sequential; a dispatched
 failure reports the preceding successful assignments through `BlError::PartialMutation`.
 `NodeExt::set_input_at` provides the
 same unlinked-default write as `set_input`, selected by index for duplicate socket names. Both
 setters preserve evaluated-mesh reservations on lookup/conversion preflight errors and invalidate
-them when a Python assignment is dispatched. BMesh topology invalidation releases its obsolete
+them when a Python assignment is dispatched. A dispatched setter error is `PartialMutation` with
+the original cause; zero confirmed writes does not prove that the failed assignment had no effect.
+Typed node creation and typed socket APIs require the corresponding generated node/socket traits;
+unrelated RNA types are rejected at compile time. Tree-family compatibility still depends on Blender.
+`input_at_as::<SocketType>(access, index)` provides typed lookup for duplicate socket names with the
+same type check as `input_as`. `tree.group_interface(access)` returns its optional node interface
+through `NodeTreeExt`, preserving the generated getter's absence and error behavior.
+BMesh topology invalidation releases its obsolete
 vertex-wrapper cache while generation checks continue to reject old tokens before Python access.
+`BMesh::add_vert` rejects nonfinite and Blender-float-overflow coordinates before insertion,
+preserving existing tokens and snapshots on rejection.
+`BMesh::to_mesh` resolves the method before write dispatch: lookup failures preserve evaluated-mesh
+reservations, while attempted writes invalidate them on success or failure. A failed call returns
+`PartialMutation` with zero confirmed steps and the original error; it does not promise rollback.
+Raw `math::axis_angle_from` scales finite nonzero axes before normalization to avoid overflow or
+underflow. Its documented raw behavior for zero/nonfinite inputs remains unchanged.
+
+Supported physics specs expose pure `validate()` methods, repeated at the mutation boundary even
+for direct public struct construction. Force-field, particle, rigid-body, rigid-body constraint,
+cloth, collision and soft-body specs reject nonfinite or Blender-float-overflow values and integers
+outside Blender's signed 32-bit representation before modifying state. Existing hard-range clamping
+and defaults remain Blender's responsibility. Dynamic failures still use the existing rollback and
+partial-mutation contracts. Fluid remains subject to its separate quarantine.
+`ForceFieldSpec::use_max_distance`, `RigidBodySpec::use_margin` and
+`RigidBodyConstraintSpec::use_breaking` toggle their flags while retaining the configured number.
+Their numeric builder counterparts still enable the option, so the last flag-setting call wins.
+
+`MaterialExt::set_base_color` verifies the requested linear RGBA default using the same tolerance
+and exact-socket restoration machinery as `set_pbr`. Blender normalization or a setter/readback
+failure reports partial mutation and attempts restoration; failed restoration retains both errors.
+Each attempted assignment or restoration invalidates evaluated-mesh reservations before readback.
+An existing link continues to drive the shader. Generic `NodeExt::set_input` retains its assignment
+contract and does not provide this material-specific readback or restoration guarantee.
+
+Materials can also borrow an image that the application already created or loaded:
+
+```rust,no_run
+use blr::{BlResult, Image, ImageExt, Material, MaterialExt, SessionAccess};
+
+fn textured_material(access: SessionAccess<'_, '_>, image: &Image) -> BlResult<Material> {
+    let material = Material::new(access, "Textured")?;
+    material.set_base_color_image(access, image)?;
+    image.pack_into_blend(access)?;
+    Ok(material)
+}
+```
+
+`set_base_color_image` adds an image texture node connected to the first Principled BSDF. It uses
+the same image datablock, without loading a copy or changing its colorspace. The caller keeps
+ownership; graph failure attempts removal of the new node and never removes the borrowed image.
+Existing node-link limits apply, so an occupied Base Color input is not silently replaced.
+The path-based texture helpers retain their separate loading and ownership contracts.
+
+`pack_into_blend` calls Blender's no-argument image packing operation, attaching data for a later
+project save. It does not write a `.blend` file. Access/method-lookup errors precede dispatch;
+an attempted-call error reports possible partial mutation with the original cause and no rollback
+promise. Generated `ImageMethods::pack` remains available for explicit raw arguments. The
+procedural recipe binds and packs its generated image directly while still writing `checker.png`.
+For a later metadata-only path change, use generated `ImageMethods::set_filepath_raw`; the ordinary
+filepath setter refreshes image data. The recipe uses the metadata-only setter for `//checker.png`.
 
 Color attribute writes use scene-linear `[red, green, blue, alpha]` values in vertex order for
 `POINT` and loop order for `CORNER`; they do not convert sRGB. Image pixel methods pass through
@@ -247,6 +525,8 @@ Blender's float buffer and current channel count. `ImageExt::save_as` uses the i
 the encoder. Pixel-write staging uses fallible Rust allocation and reports reservation failure
 before Blender mutation; this does not promise recovery from every Python or native allocation
 failure. `ObjectExt::add_bones` finishes in Object mode after its Edit-mode session.
+Owned `BoneSpec` values implement `PartialEq`, so application bone plans can be compared using
+ordinary collection equality; their floating-point fields retain Rust's usual partial equality.
 Pixel reads copy the complete current buffer, including temporary Python transfer storage. Callers
 must bound image dimensions and channel counts for their own memory budget; fallible Rust allocation
 does not impose a total process-memory limit.
@@ -255,6 +535,15 @@ The paired camera clip/sensor setters and pose-bone rotation setter perform sequ
 assignments. They invalidate evaluated-mesh reservations after assignment dispatch. A dispatched
 failure reports `BlError::PartialMutation` with the number of preceding successful assignments
 and the original error; values already assigned remain visible, with no atomic rollback promise.
+
+### Mesh replacement
+
+`MeshExt::replace_geometry` borrows vertex, edge and face slices and returns `Result<()>`.
+It replaces geometry on the existing mesh datablock; callers retain their input buffers. Pure
+input and receiver checks precede the replacement boundary. Once replacement starts, evaluated
+reservations are invalidated and failures report partial mutation. Diagnostics use the receiver's
+actual name. The legacy `from_data` method retains its owned inputs, caller-provided diagnostic
+label and returned clone of the receiver.
 
 ### Owned mesh reads
 
@@ -275,6 +564,12 @@ polygon loop ranges. Normals are optional and explicitly vertex, corner, both or
 named attributes are opt-in and retain request order; duplicate or missing names are errors.
 `preserve_all_data_layers` is an explicit evaluated-mesh option, false by default. Counts,
 allocation arithmetic, source lengths and topology relationships are checked before returning.
+
+`MeshSnapshot::polygon_indices()` returns a checked iterator over borrowed `&[u32]` slices from
+the snapshot's loop-vertex buffer, avoiding per-polygon vector allocation. It preserves polygon
+order and supports double-ended, exact-size, fused iteration. Because snapshot fields are public,
+the helper checks all loop spans before returning an iterator, including overflow and out-of-bounds
+ranges after edits. It does not revalidate vertex references or the rest of the mesh topology.
 
 World output uses finite affine transforms, rejects singular transforms, applies the inverse
 transpose to requested normals and normalizes nonzero results. Zero normals remain zero. A
@@ -378,6 +673,11 @@ that Blender serialized an object. Import diffs exact object identities within t
 returns descriptions of newly created objects, never reusable RNA pointers. Reports describe
 observations and do not certify conversion fidelity from operator success.
 
+`GlbObjectDescription::matrix_world_rows()` checks the public nested vector's 4×4 shape and returns
+`[[f64; 4]; 4]` rows without heap allocation. Pass these rows to `math::mat4_from_rows` or the
+optional `math::glam_conv::dmat4_from_rows` helper. The accessor preserves all numeric values,
+including non-finite ones; it validates shape rather than imposing a new matrix validity policy.
+
 With the pinned exporter, Y-up maps `(x, y, z)` to `(x, z, -y)` and export ignores scene
 `scale_length`; import applies its inverse to convert glTF metres into scene units. Reports retain
 that scale and policy explicitly. The opt-in export method rejects existing destinations and
@@ -385,14 +685,19 @@ non-GLB options before dispatch; collision checking is not an atomic no-overwrit
 Neither observed method promises rollback. Imports retain Blender's created objects and resulting
 selection; the wrappers do not deliberately alter visibility or selection around export. A typed
 failure retains the underlying error and a partial report of files, created objects and final
-selection that could be observed. Failed observations remain errors, not empty successful reports.
+selection that could be observed. `GlbConversionError::stage` distinguishes `Preflight`, `Operation`,
+`Observation` and `DocumentValidation` failures. `Observation` means the operation returned success
+but subsequent inspection failed; `Operation` alone does not prove whether dispatch occurred.
+No stage certifies that retry is safe. Imported objects are distinguished using stable RNA pointers
+and session UIDs, independently of Python-wrapper allocation. Failed observations remain errors,
+not empty successful reports.
 Native roundtrip fixtures and an independent GLB validator check supported geometry, UV, material,
 texture and animation semantics separately.
 
 ### Checked object editing
 
 `BlendProject::inventory_objects` returns owned snapshots of the current scene or whole document.
-Choose a limit in `1..=4096`; `complete=false` marks a truncated inventory. Its typed
+Choose a limit in `1..=4096`; `is_complete() == false` marks a truncated inventory. Its typed
 `select_unique_name` result distinguishes a unique match, absence, ambiguity and incomplete
 information. Opaque `ObjectSelector`s combine the document epoch and Blender's object session UID.
 Current-scene selectors also retain the scene identity. Names are metadata: renaming preserves a
@@ -400,6 +705,12 @@ selector, while deletion and same-name recreation cannot rebind it. Document rep
 stale before object access. `inspect_object` reacquires the identity instead of retaining an RNA
 wrapper. Reacquisition scans the chosen collection to establish uniqueness or absence; its cost is
 proportional to that collection, independently of the inventory allocation limit.
+
+Captured inventory fields are private so callers cannot fabricate completeness or alter the
+entries used by `select_unique_name`. Read them through `scope()`, `objects()` and `is_complete()`,
+or consume the inventory with `into_objects()` for editable detached snapshots. These accessors
+replace direct field access in the pre-release API. Uniqueness describes the captured collection;
+it does not freeze Blender state after capture.
 
 `ObjectTransform::validated()` checks a proposed transform without Blender and returns the
 canonical `f32`-precision channels widened to `f64`. It rejects nonfinite or unrepresentable values
@@ -474,6 +785,14 @@ consuming the guard; out-of-order Drop defers cleanup. Close every override befo
 replacement. Uncertain cleanup, or external document replacement with a live override, requires a
 fresh process. Resource cleanup is at most once; an uncertain free is never retried.
 
+`TempOverride::with(access, &overrides, |access| ...)` closes its override on normal return,
+preserving both body and cleanup errors when both fail. Close nested guards before returning from
+the callback. Panics continue unwinding with the existing best-effort destructor cleanup; the
+helper does not roll back callback effects or prevent raw handles from escaping. Keep explicit
+`new`/`close` for workflows that need to combine cleanup with their own mutation report.
+`bpy_thread_id` and `is_current_thread_bpy_safe` report the reserved process owner and thread
+compatibility, not successful Python or Blender activation.
+
 ### Observability
 
 `blr` emits structured [`tracing`](https://docs.rs/tracing) spans and events for project lifecycle,
@@ -492,8 +811,11 @@ must inspect it before that conversion.
 `BlError::kind()` provides a bounded public classification. `causes()` traverses nested BLR errors
 in primary-first order, including both branches of `PrimaryAndCleanup` and
 `PrimaryAndValidation`; it excludes the root. Standard `Error::source` follows the primary branch,
-while typed operator outcome failures remain available as `BlError::OperatorOutcome`. Public
-adapter constructors can certify preflight failure or mark attempted dispatch; unclassified
+while typed operator outcome failures remain available as `BlError::OperatorOutcome`. Import/export
+helpers preserve that typed cause both when an executor returns an error and when
+it returns a status set rejected by the finished-status policy. `clear_modifiers` reports the
+number of preceding successful removals when a later removal fails, retaining the inner failure.
+Public adapter constructors can certify preflight failure or mark attempted dispatch; unclassified
 adapters remain conservative. Classification alone never proves that retry is safe, and
 `PartialMutation { completed_steps: 0, .. }` still permits effects from the failed step. The new
 error variants intentionally affect exhaustive matches in this pre-release API. Diagnostic text
@@ -516,7 +838,11 @@ fn main() -> BlResult<()> {
     session.with_python(|access| {
         let py = access.raw_python();
         // Safe hand-layer operations require the owner-checked session capability.
-        let cube = Object::new_mesh_primitive_cube(access, 1.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
+        let cube = Object::new_mesh_primitive(
+            access,
+            MeshPrimitive::Cube { size: 1.0, calc_uvs: true },
+            PrimitivePlacement::default(),
+        )?;
         let _light = Object::new_light(access, Light_type::Point, [0.0, 0.0, 5.0], [0.0; 3])?;
 
         // Transform through the typed math layer.
@@ -529,7 +855,7 @@ fn main() -> BlResult<()> {
     })?;
 
     // Project lifecycle operations enter the owner-checked session internally.
-    project.export(GltfExporter::default(), "scene.glb")?;
+    project.export(&GltfExporter::default(), "scene.glb")?;
     project.save("scene.blend")?;
     Ok(())
 }

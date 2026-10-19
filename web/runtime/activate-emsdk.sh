@@ -42,6 +42,7 @@ blr_activate_emsdk() {
     echo 'failed to activate the selected Emscripten SDK' >&2
     return 1
   }
+  export EM_CONFIG="$emsdk/.emscripten"
   export EM_CACHE="$effective_cache"
 
   actual_cache="$(em-config CACHE)" || {

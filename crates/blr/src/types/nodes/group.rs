@@ -15,7 +15,7 @@ use blr_sys::bpy::types::{
     NodeTree, ShaderNodeGroup, ShaderNodeGroupMethods,
 };
 use blr_sys::{PyObjectBase, PyTypeMarker};
-use pyo3::{intern, prelude::*};
+use pyo3::{intern, prelude::*, types::PyIterator};
 use std::collections::HashSet;
 
 use crate::{error::BlError, result::Result, runtime::SessionAccess, utils::transaction};
@@ -75,13 +75,12 @@ fn verify_group_assignment_identity(
 }
 
 fn restore_group_assignment(
-    py: Python<'_>,
-    group: &Py<PyAny>,
+    group: &Bound<'_, PyAny>,
     previous: Option<&Py<PyAny>>,
     previous_identity: Option<&TreeIdentity>,
     requested_identity: &TreeIdentity,
 ) -> Result<()> {
-    let group = group.bind(py);
+    let py = group.py();
     let actual = group_assignment_identity(group)?;
     if actual.as_ref() == previous_identity {
         return Ok(());
@@ -163,12 +162,9 @@ where
         expected_group_identifier,
         expected_tree_identifier,
     )?;
-    let rollback_group = group.clone().unbind();
-    let rollback_previous = previous
-        .as_ref()
-        .map(|previous| previous.clone_ref(group.py()));
-    let rollback_previous_identity = previous_identity.clone();
-    let rollback_requested_identity = requested_identity.clone();
+    let rollback_previous = previous.as_ref();
+    let rollback_previous_identity = previous_identity.as_ref();
+    let rollback_requested_identity = &requested_identity;
 
     transaction::run(GROUP_ASSIGNMENT_OPERATION, |runner| {
         let dispatch = || crate::types::objects::mesh_geometry::invalidate_after_dispatch(set());
@@ -176,11 +172,10 @@ where
             Ok(()) => {
                 runner.register_rollback(move || {
                     restore_group_assignment(
-                        group.py(),
-                        &rollback_group,
-                        rollback_previous.as_ref(),
-                        rollback_previous_identity.as_ref(),
-                        &rollback_requested_identity,
+                        group,
+                        rollback_previous,
+                        rollback_previous_identity,
+                        rollback_requested_identity,
                     )
                 });
                 match verify_group_assignment_identity(group, Some(&requested_identity)) {
@@ -205,11 +200,10 @@ where
                     Ok(false) => {
                         runner.register_rollback(move || {
                             restore_group_assignment(
-                                group.py(),
-                                &rollback_group,
-                                rollback_previous.as_ref(),
-                                rollback_previous_identity.as_ref(),
-                                &rollback_requested_identity,
+                                group,
+                                rollback_previous,
+                                rollback_previous_identity,
+                                rollback_requested_identity,
                             )
                         });
                         Err(BlError::PartialMutation {
@@ -221,11 +215,10 @@ where
                     Err(observation) => {
                         runner.register_rollback(move || {
                             restore_group_assignment(
-                                group.py(),
-                                &rollback_group,
-                                rollback_previous.as_ref(),
-                                rollback_previous_identity.as_ref(),
-                                &rollback_requested_identity,
+                                group,
+                                rollback_previous,
+                                rollback_previous_identity,
+                                rollback_requested_identity,
                             )
                         });
                         Err(BlError::PartialMutation {
@@ -243,18 +236,22 @@ where
     })
 }
 
-fn tree_references(
-    tree: &Bound<'_, PyAny>,
-    target_identity: (u64, i64),
-    visited: &mut HashSet<(u64, i64)>,
-) -> Result<bool> {
-    let py = tree.py();
-    let (pointer, session_uid, _) = tree_identity(tree)?;
-    let identity = (pointer, session_uid);
-    if !visited.insert(identity) {
-        return Ok(false);
-    }
-    for node in tree.getattr(intern!(py, "nodes"))?.try_iter()? {
+/// Returns whether any group nested below `root` uses the tree identified by `target_identity`.
+///
+/// Explicit iterator frames replace recursion, so deep acyclic nesting cannot exhaust the Rust
+/// stack. Each tree's nodes are still iterated lazily and in order, and a nested tree is entered
+/// as soon as its node has been inspected, exactly as a recursive walk would. Trees already
+/// visited by identity are not entered again.
+fn tree_references(root: &Bound<'_, PyAny>, target_identity: (u64, i64)) -> Result<bool> {
+    let py = root.py();
+    let mut visited = HashSet::new();
+    let mut frames = Vec::new();
+    enter_tree(root, &mut visited, &mut frames)?;
+    while let Some(nodes) = frames.last_mut() {
+        let Some(node) = nodes.next() else {
+            frames.pop();
+            continue;
+        };
         let node = node?;
         if !node.hasattr(intern!(py, "node_tree"))? {
             continue;
@@ -264,13 +261,25 @@ fn tree_references(
             continue;
         }
         let (nested_pointer, nested_uid, _) = tree_identity(&nested)?;
-        if (nested_pointer, nested_uid) == target_identity
-            || tree_references(&nested, target_identity, visited)?
-        {
+        if (nested_pointer, nested_uid) == target_identity {
             return Ok(true);
         }
+        enter_tree(&nested, &mut visited, &mut frames)?;
     }
     Ok(false)
+}
+
+/// Pushes a node iterator for `tree` unless a tree with the same identity was already entered.
+fn enter_tree<'py>(
+    tree: &Bound<'py, PyAny>,
+    visited: &mut HashSet<(u64, i64)>,
+    frames: &mut Vec<Bound<'py, PyIterator>>,
+) -> Result<()> {
+    let (pointer, session_uid, _) = tree_identity(tree)?;
+    if visited.insert((pointer, session_uid)) {
+        frames.push(tree.getattr(intern!(tree.py(), "nodes"))?.try_iter()?);
+    }
+    Ok(())
 }
 
 pub(crate) fn reject_recursive_assignment(
@@ -284,7 +293,7 @@ pub(crate) fn reject_recursive_assignment(
             "cannot assign a node tree to itself".to_string(),
         ));
     }
-    if tree_references(sub, (parent_pointer, parent_uid), &mut HashSet::new())? {
+    if tree_references(sub, (parent_pointer, parent_uid))? {
         return Err(BlError::ValueError(
             "cannot assign a node tree that recursively references the parent tree".to_string(),
         ));
@@ -332,12 +341,20 @@ pub trait NodeGroupInstance: PyTypeMarker {
     type Tree: AsRef<NodeTree> + PyTypeMarker;
     /// Assigns the family-typed sub-group `tree` to this instance (the family-specific generated
     /// `set_node_tree`). Takes `&Self::Tree` so a wrong-family tree is a compile-time type error.
+    /// Every dispatched setter invalidates evaluated-mesh reservations; success requires an exact
+    /// RNA identity readback.
+    ///
+    /// # Errors
+    ///
     /// The owning tree, target family, recursive references, and prior assignment are validated
-    /// before dispatch. Every dispatched setter invalidates evaluated-mesh reservations; success
-    /// requires an exact RNA identity readback. If Blender reports an error after changing the
-    /// assignment, or a readback is unavailable or mismatched, the result is a structural
-    /// [`BlError::PartialMutation`] and a guarded exact restoration is attempted. A restoration
-    /// failure is retained as [`BlError::PrimaryAndCleanup`].
+    /// before dispatch: [`BlError::TypeError`] if this node, its owning tree, or `tree` has an
+    /// unexpected RNA type, and [`BlError::ValueError`] if this node has no owning tree or `tree`
+    /// is, or recursively references, the owning tree. Python errors from these reads are
+    /// propagated. A setter error that leaves the prior assignment intact is returned unchanged.
+    /// If Blender reports an error after changing the assignment, or a readback is unavailable or
+    /// mismatched, the result is a structural [`BlError::PartialMutation`] and a guarded exact
+    /// restoration is attempted. A restoration failure is retained as
+    /// [`BlError::PrimaryAndCleanup`].
     fn assign_node_tree(&self, access: SessionAccess<'_, '_>, tree: &Self::Tree) -> Result<()>;
 }
 
@@ -400,8 +417,6 @@ impl NodeGroupInstance for CompositorNodeGroup {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::error::BlError;
-    use crate::utils::transaction;
     use std::{cell::RefCell, rc::Rc};
 
     #[derive(Debug, Default, PartialEq, Eq)]
@@ -474,11 +489,15 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one embedded Python fixture drives every assignment failure case in sequence"
+    )]
     fn direct_group_assignment_failure_matrix_is_truthful_and_restores_exact_state() -> Result<()> {
         let _python = crate::utils::test_tracing::python_test_lock();
         Python::initialize();
         Python::attach(|py| -> Result<()> {
-            let module = pyo3::types::PyModule::from_code(
+            let module = PyModule::from_code(
                 py,
                 c"from types import SimpleNamespace
 
@@ -646,5 +665,146 @@ def make_case(mode, old_present=True):
             assert!(group.getattr(intern!(py, "node_tree"))?.is_none());
             Ok(())
         })
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the embedded Python fixture and its ordered traversal-log checks form one sequence"
+    )]
+    fn tree_reference_walk_is_iterative_lazy_and_ordered() {
+        const CHILD: &str = "BLR_NODE_GROUP_REFERENCE_WALK_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            crate::utils::test_child::run_exact_child(
+                "types::nodes::group::tests::tree_reference_walk_is_iterative_lazy_and_ordered",
+                CHILD,
+                "1",
+            );
+            return;
+        }
+
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            let globals = pyo3::types::PyDict::new(py);
+            let source = std::ffi::CString::new(
+                r"log = []
+class Rna:
+    identifier = 'GeometryNodeTree'
+class Nodes:
+    def __init__(self, pointer, nodes):
+        self.pointer = pointer
+        self.nodes = iter(nodes)
+        self.index = 0
+    def __iter__(self):
+        return self
+    def __next__(self):
+        try:
+            node = next(self.nodes)
+        except StopIteration:
+            log.append(('end', self.pointer))
+            raise
+        log.append(('next', self.pointer, self.index))
+        self.index += 1
+        return node
+class Tree:
+    bl_rna = Rna()
+    def __init__(self, pointer, nodes=()):
+        self.pointer = pointer
+        self.session_uid = pointer
+        self.children = list(nodes)
+    def as_pointer(self):
+        return self.pointer
+    @property
+    def nodes(self):
+        log.append(('nodes', self.pointer))
+        return Nodes(self.pointer, self.children)
+class Group:
+    def __init__(self, tree):
+        self.node_tree = tree
+class Plain:
+    pass
+class Broken:
+    @property
+    def node_tree(self):
+        raise RuntimeError('broken node')
+
+target = Tree(99)
+inner = Tree(2, [Plain(), Group(None)])
+ordered = Tree(1, [Group(inner), Group(target), Group(Tree(3))])
+shared = Tree(4)
+diamond = Tree(1, [Group(Tree(2, [Group(shared)])), Group(Tree(3, [Group(shared)]))])
+broken = Tree(5, [Broken()])
+deep = Tree(0)
+for pointer in range(1, 100_000):
+    deep = Tree(pointer, [Group(deep)])
+",
+            )
+            .expect("fake node-group source has no interior NUL");
+            py.run(source.as_c_str(), Some(&globals), None)?;
+            let get = |name: &str| -> Result<Bound<'_, PyAny>> {
+                globals.get_item(name)?.ok_or_else(|| {
+                    BlError::ValueError(format!("fake node-group global {name} is missing"))
+                })
+            };
+            let log = get("log")?;
+            let entries = || -> Result<Vec<String>> {
+                let entries = log
+                    .try_iter()?
+                    .map(|entry| Ok(entry?.str()?.to_string()))
+                    .collect::<Result<Vec<_>>>()?;
+                log.call_method0("clear")?;
+                Ok(entries)
+            };
+
+            assert!(tree_references(&get("ordered")?, (99, 99))?);
+            assert_eq!(
+                entries()?,
+                [
+                    "('nodes', 1)",
+                    "('next', 1, 0)",
+                    "('nodes', 2)",
+                    "('next', 2, 0)",
+                    "('next', 2, 1)",
+                    "('end', 2)",
+                    "('next', 1, 1)",
+                ],
+                "nested trees are entered in node order and the first match stops iteration"
+            );
+
+            assert!(!tree_references(&get("diamond")?, (99, 99))?);
+            let entered = entries()?
+                .into_iter()
+                .filter(|entry| entry.starts_with("('nodes'"))
+                .collect::<Vec<_>>();
+            assert_eq!(
+                entered,
+                [
+                    "('nodes', 1)",
+                    "('nodes', 2)",
+                    "('nodes', 4)",
+                    "('nodes', 3)"
+                ],
+                "a shared tree is entered once"
+            );
+
+            let error = tree_references(&get("broken")?, (99, 99))
+                .expect_err("node inspection errors must propagate");
+            assert!(error.to_string().contains("broken node"), "{error}");
+            entries()?;
+
+            let deep = get("deep")?;
+            assert!(tree_references(&deep, (0, 0))?);
+            assert!(!tree_references(&deep, (u64::MAX, -1))?);
+            assert_eq!(
+                entries()?
+                    .iter()
+                    .filter(|entry| entry.starts_with("('nodes'"))
+                    .count(),
+                199_999,
+                "both deep walks enter every nested tree"
+            );
+            Ok(())
+        })
+        .expect("node-group reference walk fixture");
     }
 }

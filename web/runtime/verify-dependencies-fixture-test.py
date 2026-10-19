@@ -4,6 +4,8 @@
 import hashlib
 import importlib.util
 import json
+import os
+import sys
 import tempfile
 from pathlib import Path
 
@@ -23,8 +25,64 @@ def rejected(action, expected: str) -> None:
         raise AssertionError(f"expected rejection containing {expected!r}")
 
 
+def write_fake_emcc(path: Path, stdout: str, exit_code: int = 0) -> None:
+    path.write_text(
+        f"#!{sys.executable}\n"
+        "import json, os, sys\n"
+        "if os.environ.get('BLR_FIXTURE_EMCC_ENV'):\n"
+        "    open(os.environ['BLR_FIXTURE_EMCC_ENV'], 'w').write(json.dumps({'EM_CONFIG': os.environ.get('EM_CONFIG')}))\n"
+        "sys.stderr.write('cache sanity diagnostic\\n')\n"
+        f"sys.stdout.write({stdout!r})\n"
+        f"sys.exit({exit_code})\n",
+        encoding="utf-8",
+    )
+    path.chmod(0o700)
+
+
 with tempfile.TemporaryDirectory(prefix="blr-runtime-verifier-fixture-") as temporary:
     base = Path(temporary)
+
+    expected_emcc = (
+        "emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) 6.0.1"
+    )
+    fake_emcc = base / "emcc"
+    selected_config = base / ".emscripten"
+    selected_config.touch()
+    observed_environment = base / "emcc-environment.json"
+    previous_config = os.environ.get("EM_CONFIG")
+    previous_observed = os.environ.get("BLR_FIXTURE_EMCC_ENV")
+    write_fake_emcc(fake_emcc, expected_emcc + "\n")
+    os.environ["BLR_FIXTURE_EMCC_ENV"] = str(observed_environment)
+    os.environ["EM_CONFIG"] = str(base / "wrong-config")
+    verifier.require_emcc_version(fake_emcc, "6.0.1", selected_config)
+    assert json.loads(observed_environment.read_text(encoding="utf-8")) == {
+        "EM_CONFIG": str(selected_config)
+    }
+    assert os.environ["EM_CONFIG"] == str(base / "wrong-config")
+    write_fake_emcc(fake_emcc, "emcc (wrong version)\n")
+    rejected(
+        lambda: verifier.require_emcc_version(fake_emcc, "6.0.1", selected_config),
+        "Emscripten compiler version mismatch",
+    )
+    write_fake_emcc(fake_emcc, "")
+    rejected(
+        lambda: verifier.require_emcc_version(fake_emcc, "6.0.1", selected_config),
+        "Emscripten compiler version mismatch",
+    )
+    write_fake_emcc(fake_emcc, expected_emcc + "\n", exit_code=7)
+    rejected(
+        lambda: verifier.require_emcc_version(fake_emcc, "6.0.1", selected_config),
+        "command failed",
+    )
+    if previous_config is None:
+        os.environ.pop("EM_CONFIG", None)
+    else:
+        os.environ["EM_CONFIG"] = previous_config
+    if previous_observed is None:
+        os.environ.pop("BLR_FIXTURE_EMCC_ENV", None)
+    else:
+        os.environ["BLR_FIXTURE_EMCC_ENV"] = previous_observed
+
     assets = base / "bundle" / "root"
     assets.mkdir(parents=True)
     payload = b"fixture only; not a Blender runtime"

@@ -1,6 +1,6 @@
 //! Live particle-system round-trip (`#[ignore]`: needs a bpy runtime).
 use blr::prelude::*;
-use pyo3::{intern, prelude::*, types::PyAnyMethods, types::PyDict};
+use pyo3::{intern, prelude::*, types::PyDict};
 use std::ffi::CString;
 
 fn rna_pointer(value: &Bound<'_, PyAny>) -> BlResult<usize> {
@@ -9,11 +9,11 @@ fn rna_pointer(value: &Bound<'_, PyAny>) -> BlResult<usize> {
         .extract()?)
 }
 
-fn install_failing_particle_ops<'py>(
-    py: Python<'py>,
+fn install_failing_particle_ops(
+    py: Python<'_>,
     mutate_add: bool,
     fail_remove: bool,
-) -> BlResult<Bound<'py, PyAny>> {
+) -> BlResult<Bound<'_, PyAny>> {
     let bpy = py.import(intern!(py, "bpy"))?;
     let original_ops = bpy.getattr(intern!(py, "ops"))?;
     let globals = PyDict::new(py);
@@ -89,6 +89,29 @@ fn particles_round_trip() {
         );
         assert!(cube.particle_system(access, "Sparks").unwrap().is_none());
     });
+}
+
+#[test]
+#[ignore = "requires a Blender runtime"]
+fn invalid_particle_numbers_fail_before_particle_creation() {
+    Python::initialize();
+    Python::attach(|py| -> BlResult<()> {
+        let session = BlenderSession::from_attached(py)?;
+        let access = session.access(py)?;
+        let object = Object::new_empty(access, [0.0; 3], [0.0; 3])?;
+
+        let error = object
+            .add_particle_system(
+                access,
+                "InvalidParticles",
+                &ParticleSpec::default().count(i64::MAX),
+            )
+            .expect_err("invalid particle count must fail during preflight");
+        assert!(matches!(error, BlError::ValueError(_)));
+        assert!(object.particle_systems(py)?.iter(py)?.is_empty());
+        Ok(())
+    })
+    .expect("particle numeric preflight proof must complete");
 }
 
 #[test]

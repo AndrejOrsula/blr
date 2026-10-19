@@ -37,7 +37,7 @@ use std::{
 use blr::{
     BlError,
     domain::{OperatorArguments, OperatorId, OperatorValue},
-    enums::{AxisEnum, DirectionXYZ, PlyImportColors},
+    enums::{AxisEnum, DirectionXYZ, FbxObjectType, PlyImportColors},
     export::{
         AbcExporter, BlendExport, DaeExporter, FbxExporter, GltfExporter, ObjExporter, PlyExporter,
         StlExporter, UsdExporter, X3dExporter,
@@ -90,22 +90,6 @@ const EXTENSION_GLOB_EXCEPTIONS: &[(&str, &str)] = &[
 /// schema-valid. (Enum arguments whose `enum_items` are empty in the dump are dynamic
 /// callback enums with no pinned evidence; they are skipped and counted, not excepted.)
 const ENUM_TOKEN_EXCEPTIONS: &[(&str, &str, &str)] = &[];
-
-const GLTF_LIGHTING_TOKENS: &[&str] = &["SPEC", "COMPAT", "RAW"];
-const GLTF_UI_TOKENS: &[&str] = &["GENERAL", "MESHES", "OBJECTS", "ANIMATION"];
-const GLTF_IMAGE_TOKENS: &[&str] = &["AUTO", "JPEG", "WEBP", "NONE"];
-const GLTF_MATERIAL_TOKENS: &[&str] = &["EXPORT", "PLACEHOLDER", "VIEWPORT", "NONE"];
-const GLTF_VERTEX_COLOR_TOKENS: &[&str] = &["MATERIAL", "ACTIVE", "NAME", "NONE"];
-const GLTF_ANIMATION_TOKENS: &[&str] = &[
-    "ACTIONS",
-    "ACTIVE_ACTIONS",
-    "BROADCAST",
-    "NLA_TRACKS",
-    "SCENE",
-];
-const GLTF_NEGATIVE_FRAME_TOKENS: &[&str] = &["SLIDE", "CROP"];
-const USD_EVALUATION_TOKENS: &[&str] = &["RENDER", "VIEWPORT"];
-const USD_TEXTURE_TOKENS: &[&str] = &["KEEP", "PRESERVE", "NEW"];
 
 /// PLY's `ImportHelper` base contributes these file-browser arguments to the RNA signature.
 /// They remain intentionally uncurated: `operator_request` supplies `filepath`, while the
@@ -219,7 +203,7 @@ fn schema_path() -> PathBuf {
 /// The interpreter that runs [`PROJECTOR`].
 ///
 /// `PYO3_PYTHON` first, because the Blender container deliberately ships no `python3` on `PATH` —
-/// it embeds Blender's bundled CPython at `/opt/python` and points `PYO3_PYTHON` at it, so a
+/// it embeds Blender's bundled `CPython` at `/opt/python` and points `PYO3_PYTHON` at it, so a
 /// hardcoded `python3` cannot spawn there and every projection-backed gate dies inside the image.
 /// The projector only needs stdlib `json` and `ast`, so any 3.x satisfies it; `python3` remains the
 /// fallback for ordinary host runs.
@@ -227,6 +211,10 @@ fn python_interpreter() -> std::ffi::OsString {
     std::env::var_os("PYO3_PYTHON").unwrap_or_else(|| std::ffi::OsString::from("python3"))
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one initializer spawns the projector, parses every tag and applies vacuity floors"
+)]
 fn projection() -> &'static Projection {
     static PROJECTION: OnceLock<Projection> = OnceLock::new();
     PROJECTION.get_or_init(|| {
@@ -249,8 +237,8 @@ fn projection() -> &'static Projection {
             .output()
             .unwrap_or_else(|error| {
                 panic!(
-                    "failed to spawn {:?} to project the pinned RNA schema: {error}",
-                    python_interpreter()
+                    "failed to spawn `{}` to project the pinned RNA schema: {error}",
+                    Path::new(&python_interpreter()).display()
                 )
             });
         assert!(
@@ -426,7 +414,7 @@ struct TypedCtxArgs {
 }
 
 impl syn::parse::Parse for TypedCtxArgs {
-    fn parse(input: syn::parse::ParseStream) -> syn::Result<Self> {
+    fn parse(input: syn::parse::ParseStream<'_>) -> syn::Result<Self> {
         Ok(Self {
             _fn_name: input.parse()?,
             _comma1: input.parse()?,
@@ -447,7 +435,7 @@ struct StubCtxArgs {
 }
 
 impl syn::parse::Parse for StubCtxArgs {
-    fn parse(input: syn::parse::ParseStream) -> syn::Result<Self> {
+    fn parse(input: syn::parse::ParseStream<'_>) -> syn::Result<Self> {
         Ok(Self {
             _fn_name: input.parse()?,
             _comma: input.parse()?,
@@ -544,8 +532,7 @@ fn trait_impl_types(rel: &str, trait_name: &str) -> BTreeSet<String> {
         if path
             .segments
             .last()
-            .map(|segment| segment.ident == trait_name)
-            != Some(true)
+            .is_none_or(|segment| segment.ident != trait_name)
         {
             continue;
         }
@@ -647,6 +634,10 @@ fn context_manifest_matches_pinned_schema() {
 /// Import/export operator parity: every curated operator identity, argument key, and baked
 /// value must be valid against the pinned schema's operator inventory.
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one gate walks every curated operator, argument and baked value"
+)]
 fn import_export_operators_match_pinned_schema() {
     let projection = projection();
     let mut violations = Vec::new();
@@ -702,7 +693,7 @@ fn import_export_operators_match_pinned_schema() {
             ));
         }
 
-        for (key, value) in io.arguments.iter() {
+        for (key, value) in &io.arguments {
             let Some(arg) = schema_args.get(key) else {
                 violations.push(format!(
                     "{}: `{dotted}` has no argument `{key}` in the pinned schema (stale \
@@ -804,6 +795,10 @@ fn schema_default_value(arg: &ArgInfo) -> OperatorValue {
 /// implementation curates exactly seven semantic controls. The complete 31-key schema partition,
 /// semantic defaults, wire names, and enum token sets are checked against pinned Blender 5.2 RNA.
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the full 31-key PLY schema partition is checked in one table-driven gate"
+)]
 fn ply_importer_matches_pinned_blender_52_options() {
     let projection = projection();
     let io = curated_io()
@@ -927,231 +922,362 @@ fn ply_importer_matches_pinned_blender_52_options() {
     }
 }
 
-/// glTF and USD keep their enum-valued public fields as strings for compatibility with the
-/// hand-written operator configs. Pin the complete token sets to RNA and exercise both builder
-/// validation and the direct struct-literal request path so stale values cannot reach Blender.
-#[test]
-fn gltf_and_usd_enum_strings_match_pinned_schema_and_validate() {
-    let projection = projection();
-    let contracts = [
-        (
-            "export_scene.gltf",
-            "export_import_convert_lighting_mode",
-            GLTF_LIGHTING_TOKENS,
-        ),
-        ("export_scene.gltf", "ui_tab", GLTF_UI_TOKENS),
-        (
-            "export_scene.gltf",
-            "export_image_format",
-            GLTF_IMAGE_TOKENS,
-        ),
-        (
-            "export_scene.gltf",
-            "export_materials",
-            GLTF_MATERIAL_TOKENS,
-        ),
-        (
-            "export_scene.gltf",
-            "export_vertex_color",
-            GLTF_VERTEX_COLOR_TOKENS,
-        ),
-        (
-            "export_scene.gltf",
-            "export_animation_mode",
-            GLTF_ANIMATION_TOKENS,
-        ),
-        (
-            "export_scene.gltf",
-            "export_negative_frame",
-            GLTF_NEGATIVE_FRAME_TOKENS,
-        ),
-        ("wm.usd_export", "evaluation_mode", USD_EVALUATION_TOKENS),
-        ("wm.usd_export", "export_textures_mode", USD_TEXTURE_TOKENS),
-    ];
+struct EnumFieldContract {
+    operator: &'static str,
+    argument: &'static str,
+    tokens: &'static [&'static str],
+    rust_default: &'static str,
+}
 
-    for (operator, argument, expected_tokens) in contracts {
-        let actual = &projection.args[operator][argument].tokens;
-        let expected_tokens: BTreeSet<String> = expected_tokens
+/// Every scalar option with pinned enum items has an explicit schema-checked token contract and
+/// a wire-default assertion. The 26 newly typed fields and four prior item-backed fields are
+/// listed here. The fifth prior field, glTF container selection, is separately covered as a
+/// callback enum with no pinned items, as required by the projector's dynamic-enum policy.
+const ENUM_FIELD_CONTRACTS: &[EnumFieldContract] = &[
+    EnumFieldContract {
+        operator: "import_scene.fbx",
+        argument: "colors_type",
+        tokens: &["NONE", "SRGB", "LINEAR"],
+        rust_default: "SRGB",
+    },
+    EnumFieldContract {
+        operator: "export_scene.fbx",
+        argument: "colors_type",
+        tokens: &["NONE", "SRGB", "LINEAR"],
+        rust_default: "SRGB",
+    },
+    EnumFieldContract {
+        operator: "wm.ply_import",
+        argument: "import_colors",
+        tokens: &["NONE", "SRGB", "LINEAR"],
+        rust_default: "SRGB",
+    },
+    EnumFieldContract {
+        operator: "wm.ply_export",
+        argument: "export_colors",
+        tokens: &["NONE", "SRGB", "LINEAR"],
+        rust_default: "SRGB",
+    },
+    EnumFieldContract {
+        operator: "import_scene.gltf",
+        argument: "export_import_convert_lighting_mode",
+        tokens: &["SPEC", "COMPAT", "RAW"],
+        rust_default: "SPEC",
+    },
+    EnumFieldContract {
+        operator: "export_scene.gltf",
+        argument: "export_import_convert_lighting_mode",
+        tokens: &["SPEC", "COMPAT", "RAW"],
+        rust_default: "SPEC",
+    },
+    EnumFieldContract {
+        operator: "import_scene.gltf",
+        argument: "import_shading",
+        tokens: &["NORMALS", "FLAT", "SMOOTH"],
+        rust_default: "NORMALS",
+    },
+    EnumFieldContract {
+        operator: "import_scene.gltf",
+        argument: "bone_heuristic",
+        tokens: &["BLENDER", "TEMPERANCE", "FORTUNE"],
+        rust_default: "TEMPERANCE",
+    },
+    EnumFieldContract {
+        operator: "wm.usd_import",
+        argument: "mtl_name_collision_mode",
+        tokens: &["MAKE_UNIQUE", "REFERENCE_EXISTING"],
+        rust_default: "MAKE_UNIQUE",
+    },
+    EnumFieldContract {
+        operator: "wm.usd_import",
+        argument: "import_textures_mode",
+        tokens: &["IMPORT_NONE", "IMPORT_PACK", "IMPORT_COPY"],
+        rust_default: "IMPORT_PACK",
+    },
+    EnumFieldContract {
+        operator: "wm.usd_import",
+        argument: "tex_name_collision_mode",
+        tokens: &["USE_EXISTING", "OVERWRITE"],
+        rust_default: "USE_EXISTING",
+    },
+    EnumFieldContract {
+        operator: "wm.alembic_export",
+        argument: "quad_method",
+        tokens: &[
+            "BEAUTY",
+            "FIXED",
+            "FIXED_ALTERNATE",
+            "SHORTEST_DIAGONAL",
+            "LONGEST_DIAGONAL",
+        ],
+        rust_default: "SHORTEST_DIAGONAL",
+    },
+    EnumFieldContract {
+        operator: "wm.alembic_export",
+        argument: "ngon_method",
+        tokens: &["BEAUTY", "CLIP"],
+        rust_default: "BEAUTY",
+    },
+    EnumFieldContract {
+        operator: "wm.alembic_export",
+        argument: "evaluation_mode",
+        tokens: &["RENDER", "VIEWPORT"],
+        rust_default: "RENDER",
+    },
+    EnumFieldContract {
+        operator: "wm.usd_export",
+        argument: "evaluation_mode",
+        tokens: &["RENDER", "VIEWPORT"],
+        rust_default: "RENDER",
+    },
+    EnumFieldContract {
+        operator: "export_scene.fbx",
+        argument: "apply_scale_options",
+        tokens: &[
+            "FBX_SCALE_NONE",
+            "FBX_SCALE_UNITS",
+            "FBX_SCALE_CUSTOM",
+            "FBX_SCALE_ALL",
+        ],
+        rust_default: "FBX_SCALE_NONE",
+    },
+    EnumFieldContract {
+        operator: "export_scene.fbx",
+        argument: "mesh_smooth_type",
+        tokens: &["OFF", "FACE", "EDGE", "SMOOTH_GROUP"],
+        rust_default: "OFF",
+    },
+    EnumFieldContract {
+        operator: "export_scene.fbx",
+        argument: "armature_nodetype",
+        tokens: &["NULL", "ROOT", "LIMBNODE"],
+        rust_default: "NULL",
+    },
+    EnumFieldContract {
+        operator: "export_scene.fbx",
+        argument: "path_mode",
+        tokens: &["AUTO", "ABSOLUTE", "RELATIVE", "MATCH", "STRIP", "COPY"],
+        rust_default: "AUTO",
+    },
+    EnumFieldContract {
+        operator: "wm.obj_export",
+        argument: "path_mode",
+        tokens: &["AUTO", "ABSOLUTE", "RELATIVE", "MATCH", "STRIP", "COPY"],
+        rust_default: "AUTO",
+    },
+    EnumFieldContract {
+        operator: "export_scene.fbx",
+        argument: "batch_mode",
+        tokens: &[
+            "OFF",
+            "SCENE",
+            "COLLECTION",
+            "SCENE_COLLECTION",
+            "ACTIVE_SCENE_COLLECTION",
+        ],
+        rust_default: "OFF",
+    },
+    EnumFieldContract {
+        operator: "export_scene.gltf",
+        argument: "ui_tab",
+        tokens: &["GENERAL", "MESHES", "OBJECTS", "ANIMATION"],
+        rust_default: "GENERAL",
+    },
+    EnumFieldContract {
+        operator: "export_scene.gltf",
+        argument: "export_image_format",
+        tokens: &["AUTO", "JPEG", "WEBP", "NONE"],
+        rust_default: "AUTO",
+    },
+    EnumFieldContract {
+        operator: "export_scene.gltf",
+        argument: "export_materials",
+        tokens: &["EXPORT", "PLACEHOLDER", "VIEWPORT", "NONE"],
+        rust_default: "EXPORT",
+    },
+    EnumFieldContract {
+        operator: "export_scene.gltf",
+        argument: "export_vertex_color",
+        tokens: &["MATERIAL", "ACTIVE", "NAME", "NONE"],
+        rust_default: "MATERIAL",
+    },
+    EnumFieldContract {
+        operator: "export_scene.gltf",
+        argument: "export_animation_mode",
+        tokens: &[
+            "ACTIONS",
+            "ACTIVE_ACTIONS",
+            "BROADCAST",
+            "NLA_TRACKS",
+            "SCENE",
+        ],
+        rust_default: "ACTIONS",
+    },
+    EnumFieldContract {
+        operator: "export_scene.gltf",
+        argument: "export_negative_frame",
+        tokens: &["SLIDE", "CROP"],
+        rust_default: "SLIDE",
+    },
+    EnumFieldContract {
+        operator: "wm.obj_export",
+        argument: "export_eval_mode",
+        tokens: &["DAG_EVAL_RENDER", "DAG_EVAL_VIEWPORT"],
+        rust_default: "DAG_EVAL_VIEWPORT",
+    },
+    EnumFieldContract {
+        operator: "wm.stl_export",
+        argument: "evaluation_mode",
+        tokens: &["DAG_EVAL_RENDER", "DAG_EVAL_VIEWPORT"],
+        rust_default: "DAG_EVAL_VIEWPORT",
+    },
+    EnumFieldContract {
+        operator: "wm.usd_export",
+        argument: "export_textures_mode",
+        tokens: &["KEEP", "PRESERVE", "NEW"],
+        rust_default: "NEW",
+    },
+];
+
+/// Pin every typed scalar field and the FBX enum flag set to RNA. Rust defaults remain policy:
+/// this checks their emitted wire values are valid and stable, not equal to Blender defaults.
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one gate pins every typed scalar field and enum flag set to RNA"
+)]
+fn typed_import_export_enum_fields_match_pinned_schema() {
+    let projection = projection();
+    assert_eq!(
+        ENUM_FIELD_CONTRACTS.len(),
+        30,
+        "all RNA-backed scalar enum fields included"
+    );
+    let io_by_operator: BTreeMap<String, CuratedIo> = curated_io()
+        .into_iter()
+        .filter_map(|io| {
+            let key = io
+                .operator
+                .as_ref()
+                .ok()
+                .map(|id| format!("{}.{}", id.module(), id.name()))?;
+            Some((key, io))
+        })
+        .collect();
+
+    let mut seen_fields = BTreeSet::new();
+    for contract in ENUM_FIELD_CONTRACTS {
+        assert!(
+            seen_fields.insert((contract.operator, contract.argument)),
+            "duplicate scalar enum field contract for {}.{}",
+            contract.operator,
+            contract.argument
+        );
+        let schema_arg = &projection.args[contract.operator][contract.argument];
+        assert_eq!(
+            schema_arg.ty, "enum",
+            "RNA type for {}.{}",
+            contract.operator, contract.argument
+        );
+        assert!(
+            !schema_arg.is_flag,
+            "{}.{}` is scalar",
+            contract.operator, contract.argument
+        );
+        let actual = &schema_arg.tokens;
+        let expected_tokens: BTreeSet<String> = contract
+            .tokens
             .iter()
             .map(|token| (*token).to_owned())
             .collect();
         assert_eq!(
             actual, &expected_tokens,
-            "pinned schema tokens for {operator}.{argument}"
+            "pinned schema tokens for {}.{}",
+            contract.operator, contract.argument
+        );
+        assert!(
+            expected_tokens.contains(contract.rust_default),
+            "Rust default for {}.{} must be a schema token",
+            contract.operator,
+            contract.argument
+        );
+        let arguments = &io_by_operator[contract.operator].arguments;
+        assert_eq!(
+            arguments.get(contract.argument),
+            Some(&OperatorValue::String(contract.rust_default.to_owned())),
+            "wire default for {}.{}",
+            contract.operator,
+            contract.argument
         );
     }
-
-    let gltf_defaults = GltfExporter::default().operator_arguments();
     assert_eq!(
-        gltf_defaults.get("export_import_convert_lighting_mode"),
-        Some(&OperatorValue::String("SPEC".to_owned()))
-    );
-    assert_eq!(
-        gltf_defaults.get("ui_tab"),
-        Some(&OperatorValue::String("GENERAL".to_owned()))
-    );
-    assert_eq!(
-        gltf_defaults.get("export_image_format"),
-        Some(&OperatorValue::String("AUTO".to_owned()))
-    );
-    assert_eq!(
-        gltf_defaults.get("export_materials"),
-        Some(&OperatorValue::String("EXPORT".to_owned()))
-    );
-    assert_eq!(
-        gltf_defaults.get("export_vertex_color"),
-        Some(&OperatorValue::String("MATERIAL".to_owned()))
-    );
-    assert_eq!(
-        gltf_defaults.get("export_animation_mode"),
-        Some(&OperatorValue::String("ACTIONS".to_owned()))
-    );
-    assert_eq!(
-        gltf_defaults.get("export_negative_frame"),
-        Some(&OperatorValue::String("SLIDE".to_owned()))
-    );
-    let usd_defaults = UsdExporter::default().operator_arguments();
-    assert_eq!(
-        usd_defaults.get("evaluation_mode"),
-        Some(&OperatorValue::String("RENDER".to_owned()))
-    );
-    assert_eq!(
-        usd_defaults.get("export_textures_mode"),
-        Some(&OperatorValue::String("NEW".to_owned()))
+        seen_fields.len(),
+        30,
+        "all RNA-backed scalar fields are unique"
     );
 
-    for token in GLTF_LIGHTING_TOKENS.iter().copied() {
-        assert!(
-            GltfExporter::builder()
-                .export_import_convert_lighting_mode(token)
-                .build()
-                .is_ok(),
-            "glTF lighting token {token} must build"
-        );
-    }
-    for token in GLTF_UI_TOKENS.iter().copied() {
-        assert!(
-            GltfExporter::builder().ui_tab(token).build().is_ok(),
-            "glTF UI token {token} must build"
-        );
-    }
-    for token in GLTF_IMAGE_TOKENS.iter().copied() {
-        assert!(
-            GltfExporter::builder()
-                .export_image_format(token)
-                .build()
-                .is_ok(),
-            "glTF image token {token} must build"
-        );
-    }
-    for token in GLTF_MATERIAL_TOKENS.iter().copied() {
-        assert!(
-            GltfExporter::builder()
-                .export_materials(token)
-                .build()
-                .is_ok(),
-            "glTF material token {token} must build"
-        );
-    }
-    for token in GLTF_VERTEX_COLOR_TOKENS.iter().copied() {
-        assert!(
-            GltfExporter::builder()
-                .export_vertex_color(token)
-                .build()
-                .is_ok(),
-            "glTF vertex-color token {token} must build"
-        );
-    }
-    for token in GLTF_ANIMATION_TOKENS.iter().copied() {
-        assert!(
-            GltfExporter::builder()
-                .export_animation_mode(token)
-                .build()
-                .is_ok(),
-            "glTF animation token {token} must build"
-        );
-    }
-    for token in ["SLIDE", "CROP"] {
-        assert!(
-            GltfExporter::builder()
-                .export_negative_frame(token)
-                .build()
-                .is_ok(),
-            "glTF negative-frame token {token} must build"
-        );
-    }
-    for token in ["RENDER", "VIEWPORT"] {
-        assert!(
-            UsdExporter::builder()
-                .evaluation_mode(token)
-                .build()
-                .is_ok(),
-            "USD evaluation token {token} must build"
-        );
-    }
-    for token in ["KEEP", "PRESERVE", "NEW"] {
-        assert!(
-            UsdExporter::builder()
-                .export_textures_mode(token)
-                .build()
-                .is_ok(),
-            "USD texture token {token} must build"
-        );
-    }
+    let dynamic_format = &projection.args["export_scene.gltf"]["export_format"];
+    assert_eq!(dynamic_format.ty, "enum");
+    assert!(!dynamic_format.is_flag);
+    assert!(
+        dynamic_format.tokens.is_empty(),
+        "export_format is a callback enum without pinned items"
+    );
+    assert_eq!(
+        io_by_operator["export_scene.gltf"]
+            .arguments
+            .get("export_format"),
+        Some(&OperatorValue::String("GLB".to_owned())),
+        "typed glTF format default wire value"
+    );
 
-    for token in ["PNG", "CLIP"] {
-        let image_or_negative = if token == "PNG" {
-            GltfExporter {
-                export_image_format: token.to_owned(),
-                ..GltfExporter::default()
-            }
-            .operator_request("scene.glb")
-        } else {
-            GltfExporter {
-                export_negative_frame: token.to_owned(),
-                ..GltfExporter::default()
-            }
-            .operator_request("scene.glb")
-        };
-        assert!(
-            image_or_negative.is_err(),
-            "stale glTF token {token} must be rejected before dispatch"
-        );
-    }
-    for token in ["COPY", "REFERENCE"] {
-        let request = UsdExporter {
-            export_textures_mode: token.to_owned(),
-            ..UsdExporter::default()
-        }
-        .operator_request("scene.usd");
-        assert!(
-            request.is_err(),
-            "stale USD texture token {token} must be rejected before dispatch"
-        );
-    }
+    let flag = &projection.args["export_scene.fbx"]["object_types"];
+    assert_eq!(flag.ty, "enum");
     assert!(
-        GltfExporter::builder()
-            .export_image_format("PNG")
-            .build()
-            .is_err()
+        flag.is_flag,
+        "FBX object_types must remain an enum flag set"
     );
-    assert!(
-        GltfExporter::builder()
-            .export_negative_frame("CLIP")
-            .build()
-            .is_err()
+    let expected_flag: BTreeSet<String> = ["EMPTY", "CAMERA", "LIGHT", "ARMATURE", "MESH", "OTHER"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(
+        flag.tokens, expected_flag,
+        "FBX object type schema membership"
     );
-    assert!(
-        UsdExporter::builder()
-            .export_textures_mode("COPY")
-            .build()
-            .is_err()
+    let typed_flag: BTreeSet<String> = [
+        FbxObjectType::Empty,
+        FbxObjectType::Camera,
+        FbxObjectType::Light,
+        FbxObjectType::Armature,
+        FbxObjectType::Mesh,
+        FbxObjectType::Other,
+    ]
+    .into_iter()
+    .map(|item| item.to_string())
+    .collect();
+    assert_eq!(
+        typed_flag, expected_flag,
+        "Rust FBX flag variants cover RNA"
     );
-    assert!(
-        UsdExporter::builder()
-            .export_textures_mode("REFERENCE")
-            .build()
-            .is_err()
+    let schema_default: BTreeSet<String> = flag
+        .default_str
+        .trim_start_matches('{')
+        .trim_end_matches('}')
+        .split(',')
+        .map(|token| token.trim().trim_matches('\'').to_owned())
+        .collect();
+    assert_eq!(
+        schema_default, expected_flag,
+        "FBX schema default membership"
+    );
+    let expected_flag_wire: std::collections::HashSet<String> = expected_flag.into_iter().collect();
+    assert_eq!(
+        io_by_operator["export_scene.fbx"]
+            .arguments
+            .get("object_types"),
+        Some(&OperatorValue::StringSet(expected_flag_wire)),
+        "FBX default object type set"
     );
 }
 

@@ -7,6 +7,12 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ORIGINAL_PATH="${PATH}"
+LOCK_PYTHON="${PYO3_PYTHON:-}"
+if [[ -z "${LOCK_PYTHON}" ]] || ! "${LOCK_PYTHON}" -c \
+  'import sys, tomllib; sys.exit(0 if sys.version_info >= (3, 11) else 1)' >/dev/null 2>&1; then
+  echo 'package gate fixture requires PYO3_PYTHON with Python 3.11+ and tomllib' >&2
+  exit 1
+fi
 FIXTURE_ROOT="$(mktemp -d -t blr-package-gate-fixture.XXXXXX)"
 trap 'rm -rf -- "${FIXTURE_ROOT}"' EXIT
 
@@ -27,6 +33,32 @@ elif [[ "${1:-}" == --config ]]; then
   printf 'R' >>"${FAKE_CARGO_LOG}"
 else
   printf 'B' >>"${FAKE_CARGO_LOG}"
+fi
+
+if [[ " $* " == *'consumer app/Cargo.toml'* ]]; then
+  printf '%s\n' "$*" >>"${FAKE_CONSUMER_LOG}"
+  if [[ "${FAKE_CONSUMER_FAIL_FEATURES:-}" != '' \
+    && " $* " == *" ${FAKE_CONSUMER_FAIL_FEATURES} "* ]]; then
+    echo 'injected standalone consumer failure' >&2
+    exit 23
+  fi
+  if [[ "${FAKE_CONSUMER_FAIL_TEST_FEATURES:-}" != '' \
+    && " $* " == *' test '* \
+    && " $* " == *" ${FAKE_CONSUMER_FAIL_TEST_FEATURES} "* ]]; then
+    echo 'injected standalone consumer test failure' >&2
+    exit 24
+  fi
+  if [[ " $* " == *' run '* && "${FAKE_CONSUMER_NO_MARKER:-0}" != 1 ]]; then
+    printf 'BLR_DOWNSTREAM_CONSUMER_PASS\n'
+  fi
+  if [[ " $* " == *' test '* && "${FAKE_CONSUMER_NO_TEST_RESULT:-0}" != 1 ]]; then
+    printf 'test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n'
+  fi
+fi
+
+if [[ " $* " == *' metadata '* ]]; then
+  printf '{"packages":[{"name":"blr","version":"0.2.0","source":null},{"name":"blr_sys","version":"0.1.0","source":null},{"name":"pinned","version":"1.0.0","source":"registry+https://github.com/rust-lang/crates.io-index"}]}\n'
+  echo 'benign Cargo metadata diagnostic' >&2
 fi
 
 if ((is_package)); then
@@ -90,12 +122,13 @@ exec /usr/bin/find "$@"
 EOF
 chmod 0755 "${FAKE_BIN}/find"
 
-cat >"${FAKE_BIN}/tar" <<'EOF'
+cat >"${FAKE_BIN}/tar" <<'FAKE_TAR_EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 
 printf 'x' >>"${FAKE_TAR_LOG}"
 if [[ "${1:-}" == -xzf ]]; then
+  archive="${2}"
   extraction_dir=''
   for ((index = 1; index < $#; index++)); do
     argument="${!index}"
@@ -106,11 +139,38 @@ if [[ "${1:-}" == -xzf ]]; then
     fi
   done
   [[ -n "${extraction_dir}" ]]
-  mkdir -p "${extraction_dir}/blr_sys-fixture root
+  root="${extraction_dir}/blr_sys-fixture root
 line"
+  mkdir -p "${root}"
+  if [[ "${archive}" == *blr_sys* ]]; then
+    crate=blr_sys
+    version=0.1.0
+  else
+    crate=blr
+    version=0.2.0
+  fi
+  cat >"${root}/Cargo.toml" <<EOF
+[package]
+name = "${crate}"
+version = "${version}"
+edition = "2024"
+EOF
+  cat >"${root}/Cargo.lock" <<EOF
+version = 4
+
+[[package]]
+name = "${crate}"
+version = "${version}"
+
+[[package]]
+name = "pinned"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+EOF
 fi
 exit "${FAKE_TAR_STATUS}"
-EOF
+FAKE_TAR_EOF
 chmod 0755 "${FAKE_BIN}/tar"
 
 cat >"${FAKE_BIN}/rm" <<'EOF'
@@ -238,6 +298,7 @@ run_gate() {
   local cargo_log="${FIXTURE_ROOT}/${label}.cargo"
   local find_count="${FIXTURE_ROOT}/${label}.find"
   local tar_log="${FIXTURE_ROOT}/${label}.tar"
+  local consumer_log="${FIXTURE_ROOT}/${label}.consumer"
   local output_file="${FIXTURE_ROOT}/${label}.output"
   local status
 
@@ -246,6 +307,11 @@ run_gate() {
     FAKE_ARCHIVE_PATH="${FAKE_ARCHIVE_PATH}" \
     FAKE_ARCHIVE_DYNAMIC="${FAKE_ARCHIVE_DYNAMIC:-0}" \
     FAKE_CARGO_LOG="${cargo_log}" \
+    FAKE_CONSUMER_LOG="${consumer_log}" \
+    FAKE_CONSUMER_FAIL_FEATURES="${FAKE_CONSUMER_FAIL_FEATURES:-}" \
+    FAKE_CONSUMER_FAIL_TEST_FEATURES="${FAKE_CONSUMER_FAIL_TEST_FEATURES:-}" \
+    FAKE_CONSUMER_NO_MARKER="${FAKE_CONSUMER_NO_MARKER:-0}" \
+    FAKE_CONSUMER_NO_TEST_RESULT="${FAKE_CONSUMER_NO_TEST_RESULT:-0}" \
     FAKE_FORBIDDEN_LOG="${FIXTURE_ROOT}/forbidden-cargo" \
     FAKE_FIND_COUNT="${find_count}" \
     FAKE_FIND_FAILURE_CALL="${FAKE_FIND_FAILURE_CALL}" \
@@ -272,6 +338,191 @@ run_gate() {
     return 1
   fi
 }
+
+consumer_target="${FIXTURE_ROOT}/standalone consumer target"
+mkdir -p "${consumer_target}"
+FAKE_ARCHIVE_PATH="${consumer_target}/package/fixture.crate"
+FAKE_ARCHIVE_DYNAMIC=1
+FAKE_FIND_FAILURE_CALL=99
+FAKE_FIND_OUTPUT_PATH=''
+FAKE_FIND_STATUS=0
+FAKE_TAR_STATUS=0
+FAKE_RM_FAIL_SUFFIX=''
+run_gate standalone-consumer 0 "${consumer_target}"
+consumer_log="${FIXTURE_ROOT}/standalone-consumer.consumer"
+[[ -f "${consumer_log}" ]] || {
+  echo 'standalone consumer never invoked Cargo' >&2
+  cat "${FIXTURE_ROOT}/standalone-consumer.output" >&2
+  exit 1
+}
+for features in --no-default-features --all-features; do
+  [[ "$(<"${consumer_log}")" == *"run --locked ${features}"* ]] || {
+    echo "standalone consumer omitted locked ${features} run" >&2
+    cat "${consumer_log}" >&2
+    exit 1
+  }
+  [[ "$(<"${consumer_log}")" == *"test --locked ${features}"* ]] || {
+    echo "standalone consumer omitted locked ${features} tests" >&2
+    cat "${consumer_log}" >&2
+    exit 1
+  }
+done
+grep -Fc 'BLR_DOWNSTREAM_CONSUMER_PASS' \
+  "${FIXTURE_ROOT}/standalone-consumer.output" | grep -Fxq '2' || {
+  echo 'standalone consumer did not emit its completion marker for both feature runs' >&2
+  cat "${FIXTURE_ROOT}/standalone-consumer.output" >&2
+  exit 1
+}
+grep -Fq 'package gate: PASS' "${FIXTURE_ROOT}/standalone-consumer.output" || {
+  echo 'successful standalone consumer did not produce the package PASS marker' >&2
+  cat "${FIXTURE_ROOT}/standalone-consumer.output" >&2
+  exit 1
+}
+echo 'standalone consumer: PASS — both locked feature builds reached fake Cargo'
+grep -Fq 'benign Cargo metadata diagnostic' "${FIXTURE_ROOT}/standalone-consumer.output" || {
+  echo 'metadata diagnostic was not displayed separately from valid JSON stdout' >&2
+  cat "${FIXTURE_ROOT}/standalone-consumer.output" >&2
+  exit 1
+}
+
+failed_consumer_target="${FIXTURE_ROOT}/failed consumer target"
+mkdir -p "${failed_consumer_target}"
+FAKE_CONSUMER_FAIL_FEATURES=--all-features
+run_gate consumer-failed-build 23 "${failed_consumer_target}"
+unset FAKE_CONSUMER_FAIL_FEATURES
+grep -Fq 'injected standalone consumer failure' "${FIXTURE_ROOT}/consumer-failed-build.output" || {
+  echo 'consumer failure fixture did not reach its injected Cargo failure' >&2
+  cat "${FIXTURE_ROOT}/consumer-failed-build.output" >&2
+  exit 1
+}
+if grep -Fq 'package gate: PASS' "${FIXTURE_ROOT}/consumer-failed-build.output"; then
+  echo 'failed standalone consumer was followed by the package PASS marker' >&2
+  exit 1
+fi
+echo 'consumer failure propagation: PASS — failed build rejected the package gate without PASS'
+
+failed_test_target="${FIXTURE_ROOT}/failed consumer test target"
+mkdir -p "${failed_test_target}"
+FAKE_CONSUMER_FAIL_TEST_FEATURES=--all-features
+run_gate consumer-failed-test 24 "${failed_test_target}"
+unset FAKE_CONSUMER_FAIL_TEST_FEATURES
+grep -Fq 'injected standalone consumer test failure' \
+  "${FIXTURE_ROOT}/consumer-failed-test.output" || {
+  echo 'consumer test failure fixture did not reach its injected Cargo failure' >&2
+  cat "${FIXTURE_ROOT}/consumer-failed-test.output" >&2
+  exit 1
+}
+if grep -Fq 'package gate: PASS' "${FIXTURE_ROOT}/consumer-failed-test.output"; then
+  echo 'failed standalone consumer tests were followed by the package PASS marker' >&2
+  exit 1
+fi
+echo 'consumer test failure propagation: PASS — test exit 24 rejected the package gate'
+
+marker_target="${FIXTURE_ROOT}/consumer no marker target"
+mkdir -p "${marker_target}"
+FAKE_CONSUMER_NO_MARKER=1
+run_gate consumer-no-marker 1 "${marker_target}"
+unset FAKE_CONSUMER_NO_MARKER
+grep -Fq 'without BLR_DOWNSTREAM_CONSUMER_PASS' "${FIXTURE_ROOT}/consumer-no-marker.output" || {
+  echo 'consumer exit-0 without its completion marker was not rejected' >&2
+  cat "${FIXTURE_ROOT}/consumer-no-marker.output" >&2
+  exit 1
+}
+if grep -Fq 'package gate: PASS' "${FIXTURE_ROOT}/consumer-no-marker.output"; then
+  echo 'consumer without a completion marker was followed by the package PASS marker' >&2
+  exit 1
+fi
+echo 'consumer completion marker: PASS — successful no-op command rejected without marker'
+
+test_result_target="${FIXTURE_ROOT}/consumer no test result target"
+mkdir -p "${test_result_target}"
+FAKE_CONSUMER_NO_TEST_RESULT=1
+run_gate consumer-no-test-result 1 "${test_result_target}"
+unset FAKE_CONSUMER_NO_TEST_RESULT
+grep -Fq 'without a passing test result' "${FIXTURE_ROOT}/consumer-no-test-result.output" || {
+  echo 'consumer test exit-0 without test completion evidence was not rejected' >&2
+  cat "${FIXTURE_ROOT}/consumer-no-test-result.output" >&2
+  exit 1
+}
+echo 'consumer test completion: PASS — successful no-op test command rejected'
+
+# Existing registry and git pins must survive offline lock expansion. Exercise missing, altered,
+# and malformed lockfiles as independent fail-closed fixtures.
+seed_lock="${FIXTURE_ROOT}/consumer-lock-seed.lock"
+cat >"${seed_lock}" <<'EOF'
+version = 4
+
+[[package]]
+name = "pinned"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+EOF
+missing_lock="${FIXTURE_ROOT}/consumer-lock-missing-pin.lock"
+cat >"${missing_lock}" <<'EOF'
+version = 4
+
+[[package]]
+name = "unseeded"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+EOF
+empty_metadata="${FIXTURE_ROOT}/consumer-lock-empty-metadata.json"
+printf '{"packages":[]}\n' >"${empty_metadata}"
+metadata="${FIXTURE_ROOT}/consumer-lock-metadata.json"
+printf '{"packages":[{"name":"blr","version":"0.2.0","source":null},{"name":"blr_sys","version":"0.1.0","source":null},{"name":"pinned","version":"1.0.0","source":"registry+https://github.com/rust-lang/crates.io-index"}]}\n' >"${metadata}"
+if "${LOCK_PYTHON}" "${REPO_ROOT}/scripts/package_gate_consumer/check_lock.py" \
+  "${seed_lock}" "${missing_lock}" "${metadata}" "${metadata}" \
+  >"${FIXTURE_ROOT}/consumer-lock-missing-pin.output" 2>&1; then
+  echo 'consumer lock accepted a missing registry pin' >&2
+  exit 1
+fi
+changed_lock="${FIXTURE_ROOT}/consumer-lock-changed-checksum.lock"
+sed 's/aaaa/baaa/' "${seed_lock}" >"${changed_lock}"
+if "${LOCK_PYTHON}" "${REPO_ROOT}/scripts/package_gate_consumer/check_lock.py" \
+  "${seed_lock}" "${changed_lock}" "${metadata}" "${metadata}" \
+  >"${FIXTURE_ROOT}/consumer-lock-changed-checksum.output" 2>&1; then
+  echo 'consumer lock accepted a changed checksum' >&2
+  exit 1
+fi
+missing_checksum_lock="${FIXTURE_ROOT}/consumer-lock-missing-checksum.lock"
+sed '/^checksum = /d' "${seed_lock}" >"${missing_checksum_lock}"
+if "${LOCK_PYTHON}" "${REPO_ROOT}/scripts/package_gate_consumer/check_lock.py" \
+  "${seed_lock}" "${missing_checksum_lock}" "${metadata}" "${metadata}" \
+  >"${FIXTURE_ROOT}/consumer-lock-missing-checksum.output" 2>&1; then
+  echo 'consumer lock accepted a missing registry checksum' >&2
+  exit 1
+fi
+invalid_lock="${FIXTURE_ROOT}/consumer-lock-invalid-toml.lock"
+printf '[[package]\n' >"${invalid_lock}"
+if "${LOCK_PYTHON}" "${REPO_ROOT}/scripts/package_gate_consumer/check_lock.py" \
+  "${seed_lock}" "${invalid_lock}" "${metadata}" "${metadata}" \
+  >"${FIXTURE_ROOT}/consumer-lock-invalid-toml.output" 2>&1; then
+  echo 'consumer lock inspection accepted invalid TOML' >&2
+  exit 1
+fi
+if "${LOCK_PYTHON}" "${REPO_ROOT}/scripts/package_gate_consumer/check_lock.py" \
+  "${seed_lock}" "${seed_lock}" "${empty_metadata}" "${metadata}" \
+  >"${FIXTURE_ROOT}/consumer-lock-empty-metadata.output" 2>&1; then
+  echo 'consumer lock accepted empty metadata package lists' >&2
+  exit 1
+fi
+if "${LOCK_PYTHON}" "${REPO_ROOT}/scripts/package_gate_consumer/check_lock.py" \
+  "${seed_lock}" "${seed_lock}" "${metadata}" "${empty_metadata}" \
+  >"${FIXTURE_ROOT}/consumer-lock-no-external.output" 2>&1; then
+  echo 'consumer lock accepted metadata without external package coverage' >&2
+  exit 1
+fi
+missing_local_metadata="${FIXTURE_ROOT}/consumer-lock-missing-local.json"
+printf '{"packages":[{"name":"pinned","version":"1.0.0","source":"registry+https://github.com/rust-lang/crates.io-index"}]}\n' >"${missing_local_metadata}"
+if "${LOCK_PYTHON}" "${REPO_ROOT}/scripts/package_gate_consumer/check_lock.py" \
+  "${seed_lock}" "${seed_lock}" "${missing_local_metadata}" "${metadata}" \
+  >"${FIXTURE_ROOT}/consumer-lock-missing-local.output" 2>&1; then
+  echo 'consumer lock accepted metadata missing local blr packages' >&2
+  exit 1
+fi
+echo 'consumer lock pin guards: PASS — empty/malformed metadata, missing local packages, pins, and checksums rejected'
 
 # An ambient CARGO executable override must be rejected before any package
 # command, even when a safe cargo is available on PATH.

@@ -1,11 +1,9 @@
 //! Native projection-to-pass pixel oracles. Run each ignored test in a fresh Blender process.
 
 use blr::{
-    BlendProject, BlenderSession,
     observation::{ObservationPasses, RenderObservationOptions},
     prelude::*,
     pyo3::{intern, prelude::*},
-    result::BlResult,
     types::scene::Scene,
 };
 
@@ -17,7 +15,7 @@ fn prepare_cpu_scene(py: Python<'_>) -> BlResult<(BlenderSession, BlendProject, 
     let session = BlenderSession::from_attached(py)?;
     let access = session.access(py)?;
     let project = BlendProject::empty(&session)?;
-    let scene = blr::bpy::context::scene(py)?.expect("current scene");
+    let scene = bpy::context::scene(py)?.expect("current scene");
     scene.set_render_engine(access, "CYCLES")?;
     scene.set_render_resolution(access, WIDTH, HEIGHT)?;
 
@@ -60,6 +58,10 @@ fn add_projection_target(
     Ok(())
 }
 
+#[expect(
+    clippy::float_cmp,
+    reason = "the pixel aspect is set from exact literals and read back unchanged"
+)]
 fn projection_pixel_matches_passes(camera_type: &str) -> BlResult<()> {
     Python::initialize();
     Python::attach(|py| -> BlResult<()> {
@@ -93,7 +95,17 @@ fn projection_pixel_matches_passes(camera_type: &str) -> BlResult<()> {
             projected.inside_image && projected.inside_clip,
             "{projected:?}"
         );
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "`inside_image` is asserted, so the rounded pixel is a small unsigned index"
+        )]
         let x = projected.pixel[0].round() as usize;
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "`inside_image` is asserted, so the rounded pixel is a small unsigned index"
+        )]
         let y = projected.pixel[1].round() as usize;
         let indices = observation
             .object_indices
@@ -137,6 +149,10 @@ fn shifted_orthographic_projection_matches_rendered_index_and_depth_pixels() -> 
 
 #[test]
 #[ignore = "requires Blender 5.2.0 Cycles CPU; run in an isolated native test process"]
+#[expect(
+    clippy::float_cmp,
+    reason = "Blender fills empty-scene passes with exact documented background constants"
+)]
 fn empty_scene_returns_documented_background_pass_values() -> BlResult<()> {
     Python::initialize();
     Python::attach(|py| -> BlResult<()> {

@@ -13,6 +13,11 @@ use pyo3::{
     types::{PyDict, PyDictMethods},
 };
 
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "the f32 narrowing is the representability probe: out-of-range values become \
+              infinite and are rejected"
+)]
 fn validate_blender_float(value: f64, name: &str) -> Result<()> {
     if !value.is_finite() || !(value as f32).is_finite() {
         return Err(BlError::ValueError(format!(
@@ -22,7 +27,7 @@ fn validate_blender_float(value: f64, name: &str) -> Result<()> {
     Ok(())
 }
 
-fn validate_blender_vector(value: [f64; 3], name: &str) -> Result<()> {
+pub(super) fn validate_blender_vector(value: [f64; 3], name: &str) -> Result<()> {
     for component in value {
         validate_blender_float(component, name)?;
     }
@@ -129,6 +134,14 @@ impl NgonMethod {
 impl BMesh {
     /// Extrudes the faces in `geom` (`extrude_face_region(geom=geom.faces)`), returning the created
     /// geometry (new faces, edges, verts). Non-face elements in `geom` are ignored.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] if `access` does not match this bmesh's session and owner
+    /// thread, the bmesh is closed, or `geom` belongs to another bmesh or is stale. Python errors
+    /// from resolving `bmesh.ops.extrude_face_region` are propagated; once the operator has been
+    /// invoked, any failure (including a result that is not a dict) is wrapped in
+    /// [`BlError::PartialMutation`] because the mesh may already have changed.
     pub fn extrude_faces(
         &mut self,
         access: SessionAccess<'_, '_>,
@@ -143,6 +156,14 @@ impl BMesh {
     /// Subdivides the edges in `geom` with `cuts` cuts per edge
     /// (`subdivide_edges(edges=geom.edges, cuts=cuts, use_grid_fill=True)`), returning the affected
     /// geometry. Non-edge elements in `geom` are ignored.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] if `access` does not match this bmesh's session and owner
+    /// thread, the bmesh is closed, or `geom` belongs to another bmesh or is stale. Python errors
+    /// from resolving `bmesh.ops.subdivide_edges` are propagated; once the operator has been
+    /// invoked, any failure (including a result that is not a dict) is wrapped in
+    /// [`BlError::PartialMutation`] because the mesh may already have changed.
     pub fn subdivide_edges(
         &mut self,
         access: SessionAccess<'_, '_>,
@@ -160,6 +181,15 @@ impl BMesh {
     /// Bevels the elements in `geom` — its edges or its verts per `affect`
     /// (`bevel(geom=…, offset=offset, segments=segments, affect=…)`), returning the created
     /// geometry.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] if `offset` is not finite or not representable as a Blender
+    /// float, `access` does not match this bmesh's session and owner thread, the bmesh is closed,
+    /// or `geom` belongs to another bmesh or is stale. Python errors from resolving
+    /// `bmesh.ops.bevel` are propagated; once the operator has been invoked, any failure (including
+    /// a result that is not a dict) is wrapped in [`BlError::PartialMutation`] because the mesh may
+    /// already have changed.
     pub fn bevel(
         &mut self,
         access: SessionAccess<'_, '_>,
@@ -187,6 +217,15 @@ impl BMesh {
     /// faces. Non-face elements in `geom` are ignored. Insetting a region with no boundary (e.g.
     /// every face of a closed mesh) creates no geometry and returns an empty [`BmGeom`] — check
     /// [`BmGeom::is_empty`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] if `thickness` or `depth` is not finite or not representable
+    /// as a Blender float, `access` does not match this bmesh's session and owner thread, the bmesh
+    /// is closed, or `geom` belongs to another bmesh or is stale. Python errors from resolving
+    /// `bmesh.ops.inset_region` are propagated; once the operator has been invoked, any failure
+    /// (including a result that is not a dict) is wrapped in [`BlError::PartialMutation`] because
+    /// the mesh may already have changed.
     pub fn inset_faces(
         &mut self,
         access: SessionAccess<'_, '_>,
@@ -206,6 +245,14 @@ impl BMesh {
 
     /// Translates the vertices in `geom` by `vec` (`translate(vec=vec, verts=geom.verts)`).
     /// In-place; non-vertex elements in `geom` are ignored.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] if a component of `vec` is not finite or not representable
+    /// as a Blender float, `access` does not match this bmesh's session and owner thread, the bmesh
+    /// is closed, or `geom` belongs to another bmesh or is stale. Python errors from resolving
+    /// `bmesh.ops.translate` are propagated; once the operator has been invoked, its failure is
+    /// wrapped in [`BlError::PartialMutation`] because the mesh may already have changed.
     pub fn translate(
         &mut self,
         access: SessionAccess<'_, '_>,
@@ -222,6 +269,14 @@ impl BMesh {
 
     /// Deletes every element in `geom` under the given `context`
     /// (`delete(geom=all-elements, context=…)`). Destructive; in-place.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] if `access` does not match this bmesh's session and owner
+    /// thread, the bmesh is closed, or `geom` belongs to another bmesh or is stale. Python errors
+    /// from resolving `bmesh.ops.delete` are propagated; once the operator has been invoked, its
+    /// failure is wrapped in [`BlError::PartialMutation`] because the mesh may already have
+    /// changed.
     pub fn delete(
         &mut self,
         access: SessionAccess<'_, '_>,
@@ -239,6 +294,14 @@ impl BMesh {
     /// (`dissolve_faces(faces=geom.faces, use_verts=use_verts)`), returning the resulting region
     /// faces. `use_verts` also removes vertices left interior to the merged region. Non-face
     /// elements in `geom` are ignored.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] if `access` does not match this bmesh's session and owner
+    /// thread, the bmesh is closed, or `geom` belongs to another bmesh or is stale. Python errors
+    /// from resolving `bmesh.ops.dissolve_faces` are propagated; once the operator has been
+    /// invoked, any failure (including a result that is not a dict) is wrapped in
+    /// [`BlError::PartialMutation`] because the mesh may already have changed.
     pub fn dissolve_faces(
         &mut self,
         access: SessionAccess<'_, '_>,
@@ -255,6 +318,14 @@ impl BMesh {
     /// Dissolves the edges in `geom`
     /// (`dissolve_edges(edges=geom.edges, use_verts=use_verts, use_face_split=use_face_split)`),
     /// returning the resulting region geometry. Non-edge elements in `geom` are ignored.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] if `access` does not match this bmesh's session and owner
+    /// thread, the bmesh is closed, or `geom` belongs to another bmesh or is stale. Python errors
+    /// from resolving `bmesh.ops.dissolve_edges` are propagated; once the operator has been
+    /// invoked, any failure (including a result that is not a dict) is wrapped in
+    /// [`BlError::PartialMutation`] because the mesh may already have changed.
     pub fn dissolve_edges(
         &mut self,
         access: SessionAccess<'_, '_>,
@@ -273,6 +344,14 @@ impl BMesh {
     /// Dissolves the vertices in `geom`
     /// (`dissolve_verts(verts=geom.verts, use_face_split=use_face_split,
     /// use_boundary_tear=use_boundary_tear)`). In-place; non-vertex elements in `geom` are ignored.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] if `access` does not match this bmesh's session and owner
+    /// thread, the bmesh is closed, or `geom` belongs to another bmesh or is stale. Python errors
+    /// from resolving `bmesh.ops.dissolve_verts` are propagated; once the operator has been
+    /// invoked, its failure is wrapped in [`BlError::PartialMutation`] because the mesh may already
+    /// have changed.
     pub fn dissolve_verts(
         &mut self,
         access: SessionAccess<'_, '_>,
@@ -292,6 +371,14 @@ impl BMesh {
     /// (`triangulate(faces=geom.faces, quad_method=…, ngon_method=…)`), returning the created faces
     /// and edges. Non-face elements in `geom` are ignored. The bmesh `face_map`/`face_map_double`
     /// mappings in the raw result are discarded (they are not geometry).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] if `access` does not match this bmesh's session and owner
+    /// thread, the bmesh is closed, or `geom` belongs to another bmesh or is stale. Python errors
+    /// from resolving `bmesh.ops.triangulate` are propagated; once the operator has been invoked,
+    /// any failure (including a result that is not a dict) is wrapped in
+    /// [`BlError::PartialMutation`] because the mesh may already have changed.
     pub fn triangulate(
         &mut self,
         access: SessionAccess<'_, '_>,
@@ -309,6 +396,14 @@ impl BMesh {
 
     /// Recalculates outward-consistent normals for the faces in `geom`
     /// (`recalc_face_normals(faces=geom.faces)`). In-place; non-face elements in `geom` are ignored.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] if `access` does not match this bmesh's session and owner
+    /// thread, the bmesh is closed, or `geom` belongs to another bmesh or is stale. Python errors
+    /// from resolving `bmesh.ops.recalc_face_normals` are propagated; once the operator has been
+    /// invoked, its failure is wrapped in [`BlError::PartialMutation`] because the mesh may already
+    /// have changed.
     pub fn recalc_face_normals(
         &mut self,
         access: SessionAccess<'_, '_>,
@@ -323,6 +418,14 @@ impl BMesh {
     /// Merges vertices in `geom` that are closer together than `dist`
     /// (`remove_doubles(verts=geom.verts, dist=dist)`). In-place; non-vertex elements in `geom`
     /// are ignored.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] if `dist` is not finite or not representable as a Blender
+    /// float, `access` does not match this bmesh's session and owner thread, the bmesh is closed,
+    /// or `geom` belongs to another bmesh or is stale. Python errors from resolving
+    /// `bmesh.ops.remove_doubles` are propagated; once the operator has been invoked, its failure
+    /// is wrapped in [`BlError::PartialMutation`] because the mesh may already have changed.
     pub fn remove_doubles(
         &mut self,
         access: SessionAccess<'_, '_>,
@@ -340,6 +443,14 @@ impl BMesh {
     /// Connects the vertices in `geom` with new edges, splitting the faces they share
     /// (`connect_verts(verts=geom.verts)`), returning the created edges. Non-vertex elements in
     /// `geom` are ignored.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] if `access` does not match this bmesh's session and owner
+    /// thread, the bmesh is closed, or `geom` belongs to another bmesh or is stale. Python errors
+    /// from resolving `bmesh.ops.connect_verts` are propagated; once the operator has been invoked,
+    /// any failure (including a result that is not a dict) is wrapped in
+    /// [`BlError::PartialMutation`] because the mesh may already have changed.
     pub fn connect_verts(
         &mut self,
         access: SessionAccess<'_, '_>,
@@ -354,6 +465,14 @@ impl BMesh {
     /// Bridges the edge loops in `geom`, connecting them with a band of faces
     /// (`bridge_loops(edges=geom.edges)`), returning the created faces and edges. Expects edges
     /// that form closed loops; non-edge elements in `geom` are ignored.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] if `access` does not match this bmesh's session and owner
+    /// thread, the bmesh is closed, or `geom` belongs to another bmesh or is stale. Python errors
+    /// from resolving `bmesh.ops.bridge_loops` are propagated; once the operator has been invoked,
+    /// any failure (including a result that is not a dict) is wrapped in
+    /// [`BlError::PartialMutation`] because the mesh may already have changed.
     pub fn bridge_loops(&mut self, access: SessionAccess<'_, '_>, geom: &BmGeom) -> Result<BmGeom> {
         let py = self.checked_python(access)?;
         let kwargs = PyDict::new(py);
@@ -366,7 +485,19 @@ impl BMesh {
     /// use_duplicate=use_duplicate)`), returning the geometry of the final step. When
     /// `use_duplicate` is true the profile is duplicated at each step (array-around-axis) instead
     /// of swept into a connected surface.
-    #[allow(clippy::too_many_arguments)] // deliberate flat-parameter style; spin has six real inputs
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] if a component of `center` or `axis`, or `angle`, is not
+    /// finite or not representable as a Blender float, `access` does not match this bmesh's session
+    /// and owner thread, the bmesh is closed, or `geom` belongs to another bmesh or is stale.
+    /// Python errors from resolving `bmesh.ops.spin` are propagated; once the operator has been
+    /// invoked, any failure (including a result that is not a dict) is wrapped in
+    /// [`BlError::PartialMutation`] because the mesh may already have changed.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "flat parameters mirror `bmesh.ops.spin`'s six real inputs"
+    )]
     pub fn spin(
         &mut self,
         access: SessionAccess<'_, '_>,

@@ -1,6 +1,6 @@
 //! Shared raw-pyo3 idioms used across the hand type layer, kept in one place so the
 //! `Ext` modules don't each re-implement them.
-use pyo3::{Bound, intern, prelude::*, types::PyDict};
+use pyo3::{intern, prelude::*, types::PyDict};
 
 use crate::result::Result;
 
@@ -45,7 +45,7 @@ pub(crate) fn foreach_get_f32<'py>(
     attr: Option<&str>,
     len: usize,
 ) -> Result<Vec<f32>> {
-    let buf = new_zeroed_array(py, "f", len, std::mem::size_of::<f32>())?;
+    let buf = new_zeroed_array(py, "f", len, size_of::<f32>())?;
     match attr {
         Some(name) => {
             collection.call_method1(intern!(py, "foreach_get"), (name, &buf))?;
@@ -55,14 +55,16 @@ pub(crate) fn foreach_get_f32<'py>(
         }
     }
     let raw: Vec<u8> = buf.call_method0(intern!(py, "tobytes"))?.extract()?;
-    let expected_bytes = len.checked_mul(std::mem::size_of::<f32>()).ok_or_else(|| {
+    let expected_bytes = len.checked_mul(size_of::<f32>()).ok_or_else(|| {
         crate::error::BlError::ValueError("foreach buffer byte length overflows usize".to_owned())
     })?;
     ensure_exact_byte_len(raw.len(), expected_bytes, "f32 foreach")?;
     let mut values = try_result_vec(len, "f32 foreach")?;
     values.extend(
-        raw.chunks_exact(std::mem::size_of::<f32>())
-            .map(|chunk| f32::from_ne_bytes([chunk[0], chunk[1], chunk[2], chunk[3]])),
+        raw.as_chunks::<{ size_of::<f32>() }>()
+            .0
+            .iter()
+            .map(|&bytes| f32::from_ne_bytes(bytes)),
     );
     Ok(values)
 }
@@ -121,8 +123,8 @@ fn ensure_exact_byte_len(actual: usize, expected: usize, what: &str) -> Result<(
 }
 
 /// Allocates a zeroed native `array.array` for callers outside this module.
-pub(crate) fn new_zeroed_i32_array<'py>(py: Python<'py>, len: usize) -> Result<Bound<'py, PyAny>> {
-    new_zeroed_array(py, "i", len, std::mem::size_of::<i32>())
+pub(crate) fn new_zeroed_i32_array(py: Python<'_>, len: usize) -> Result<Bound<'_, PyAny>> {
+    new_zeroed_array(py, "i", len, size_of::<i32>())
 }
 
 /// Builds `array.array("f", ...)` holding the machine representation of `values`.
@@ -132,7 +134,7 @@ pub(crate) fn new_zeroed_i32_array<'py>(py: Python<'py>, len: usize) -> Result<B
 /// objects: the 2026-09-03 measurement recorded a 2,048 x 2,048 RGBA float image write
 /// falling from 427 ms to 104 ms, and smaller writes improving by up to 20x.
 pub(crate) fn native_f32_array<'py>(py: Python<'py>, values: &[f32]) -> Result<Bound<'py, PyAny>> {
-    let mut bytes = try_result_vec(std::mem::size_of_val(values), "pixel staging")?;
+    let mut bytes = try_result_vec(size_of_val(values), "pixel staging")?;
     for value in values {
         bytes.extend_from_slice(&value.to_ne_bytes());
     }
@@ -143,13 +145,13 @@ pub(crate) fn native_f32_array<'py>(py: Python<'py>, values: &[f32]) -> Result<B
 }
 
 /// Allocates a zeroed native `array.array` of signed bytes for boolean readback.
-pub(crate) fn new_zeroed_i8_array<'py>(py: Python<'py>, len: usize) -> Result<Bound<'py, PyAny>> {
-    new_zeroed_array(py, "b", len, std::mem::size_of::<i8>())
+pub(crate) fn new_zeroed_i8_array(py: Python<'_>, len: usize) -> Result<Bound<'_, PyAny>> {
+    new_zeroed_array(py, "b", len, size_of::<i8>())
 }
 
 /// Reads an `array.array` of machine-native `i32` values back into Rust.
 pub(crate) fn array_to_i32_vec(buf: &Bound<'_, PyAny>) -> Result<Vec<i32>> {
-    let width = std::mem::size_of::<i32>();
+    let width = size_of::<i32>();
     ensure_array_itemsize(buf, width)?;
     let raw: Vec<u8> = buf.call_method0(intern!(buf.py(), "tobytes"))?.extract()?;
     if !raw.len().is_multiple_of(width) {
@@ -239,11 +241,7 @@ mod tests {
         new_zeroed_array, new_zeroed_i8_array, new_zeroed_i32_array, try_result_vec,
     };
     use crate::BlError;
-    use pyo3::{
-        intern,
-        prelude::*,
-        types::{PyAnyMethods, PyDict, PyDictMethods},
-    };
+    use pyo3::{intern, prelude::*, types::PyDict};
     use std::ffi::CString;
 
     #[test]
@@ -312,7 +310,7 @@ mod tests {
         ));
     }
 
-    fn fake_collection<'py>(py: Python<'py>, body: &str) -> Bound<'py, pyo3::types::PyAny> {
+    fn fake_collection<'py>(py: Python<'py>, body: &str) -> Bound<'py, PyAny> {
         let globals = PyDict::new(py);
         let source = format!(
             "class FakeCollection:\n    def foreach_get(self, _attr, out):\n        del out[:]\n        {body}\n"

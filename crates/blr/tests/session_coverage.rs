@@ -218,7 +218,7 @@ fn rust_sources(root: &Path) -> Vec<PathBuf> {
             .unwrap_or_else(|error| panic!("failed to read {}: {error}", directory.display()))
             .collect::<std::io::Result<Vec<_>>>()
             .expect("failed to enumerate Rust source directory");
-        entries.sort_unstable_by_key(|entry| entry.path());
+        entries.sort_unstable_by_key(fs::DirEntry::path);
         for entry in entries {
             let path = entry.path();
             if path.is_dir() {

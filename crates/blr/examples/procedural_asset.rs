@@ -8,11 +8,11 @@ use blr::{
         prelude::*,
         types::{PyBytes, PyDict, PyList},
     },
-    raw::blr_sys::bpy::types::{ShaderNodeTexImage, ShaderNodeTexImageMethods},
 };
 use std::{
     collections::HashSet,
     ffi::OsString,
+    fmt::Write as _,
     fs::{self, OpenOptions},
     io::Write,
     path::{Path, PathBuf},
@@ -147,8 +147,8 @@ fn geometry(options: &Options) -> Geometry {
     let n = options.segments as usize;
     let mut vertices = Vec::with_capacity(2 * n);
     for top in [false, true] {
-        for i in 0..n {
-            let angle = std::f64::consts::TAU * i as f64 / n as f64;
+        for i in 0..options.segments {
+            let angle = std::f64::consts::TAU * f64::from(i) / f64::from(options.segments);
             let radius = options.radius * if top { 0.7 } else { 1.0 };
             vertices.push([
                 radius * angle.cos() + if top { options.radius * 0.18 } else { 0.0 },
@@ -169,6 +169,10 @@ fn geometry(options: &Options) -> Geometry {
     for face in &faces[n..] {
         for &index in face {
             let [x, y, _] = vertices[index];
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "cap UV coordinates lie in [0, 1], so narrowing to f32 only rounds"
+            )]
             uvs.push([
                 (0.5 + x / (2.0 * options.radius)) as f32,
                 (0.5 + y / (2.0 * options.radius)) as f32,
@@ -183,10 +187,11 @@ fn geometry(options: &Options) -> Geometry {
 }
 
 fn checker_pixels(seed: u32) -> Vec<f32> {
+    let [red, green, blue, _] = seed.to_le_bytes();
     let color = [
-        0.2 + (seed & 255) as f32 / 510.0,
-        0.2 + ((seed >> 8) & 255) as f32 / 510.0,
-        0.2 + ((seed >> 16) & 255) as f32 / 510.0,
+        0.2 + f32::from(red) / 510.0,
+        0.2 + f32::from(green) / 510.0,
+        0.2 + f32::from(blue) / 510.0,
         1.0,
     ];
     let mut pixels = Vec::with_capacity(64 * 64 * 4);
@@ -211,6 +216,10 @@ pub(crate) fn author_scene(
 }
 
 // Shared by the concrete asset and Geometry Nodes recipes, not a library backend abstraction.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "the geometry_nodes example passes freshly built geometry by value"
+)]
 pub(crate) fn author_geometry(
     access: SessionAccess<'_, '_>,
     options: &Options,
@@ -218,11 +227,11 @@ pub(crate) fn author_geometry(
     data: Geometry,
 ) -> BlResult<(Scene, Image)> {
     let py = access.raw_python();
-    let scene = blr::bpy::context::scene(py)?.ok_or_else(|| invalid("empty scene is missing"))?;
+    let scene = Scene::current(access)?.ok_or_else(|| invalid("empty scene is missing"))?;
     let asset = Object::new_mesh(access, [0.0; 3], [0.0; 3])?;
     asset.set_name(py, "ProceduralAsset")?;
     let mesh: Mesh = asset.bind(py).getattr("data")?.extract()?;
-    mesh.from_data(access, "TaperedPrism", data.vertices, vec![], data.faces)?;
+    mesh.replace_geometry(access, &data.vertices, &[], &data.faces)?;
     mesh.set_uv_map(access, "UVMap", &data.uvs)?;
 
     let image = Image::new(access, "CheckerSource", 64, 64)?;
@@ -231,15 +240,9 @@ pub(crate) fn author_geometry(
     image.save_as(access, &texture_path)?;
     let material = Material::new(access, "CheckerMaterial")?;
     material.set_pbr(access, [1.0; 4], 0.0, 0.55)?;
-    material.set_base_color_texture(access, &texture_path)?;
+    material.set_base_color_image(access, &image)?;
     asset.add_material(access, &material)?;
-    let texture = material
-        .shader_node_tree(access)?
-        .find_node_of::<ShaderNodeTexImage>(access)?;
-    let packed_image = texture
-        .image(py)?
-        .ok_or_else(|| invalid("texture node has no image"))?;
-    packed_image.bind(py).call_method0("pack")?;
+    image.pack_into_blend(access)?;
 
     let extent = options.height.max(options.radius * 2.0);
     let location = [
@@ -266,7 +269,7 @@ pub(crate) fn author_geometry(
     camera_data.set_lens(py, 50.0)?;
     camera_data.set_sensor(access, 36.0, 24.0)?;
     camera_data.set_clip(access, 0.05, 250.0)?;
-    scene.set_camera(py, Some(camera))?;
+    scene.set_active_camera(access, Some(&camera))?;
     let sun = Object::new_light(access, Light_type::Sun, [0.0; 3], rotation)?;
     sun.set_name(py, "AssetSun")?;
     sun.light_data(access)?.set_energy(access, 3.0)?;
@@ -309,17 +312,12 @@ pub(crate) fn author_geometry(
     raw_scene
         .getattr("unit_settings")?
         .setattr("scale_length", 1.0)?;
-    for object in blr::bpy::context::scene(py)?
-        .ok_or_else(|| invalid("scene missing"))?
-        .bind(py)
-        .getattr("objects")?
-        .try_iter()?
-    {
+    for object in scene.bind(py).getattr("objects")?.try_iter()? {
         object?.call_method1("select_set", (false,))?;
     }
     asset.bind(py).call_method1("select_set", (true,))?;
     asset.set_active(access)?;
-    Ok((scene, packed_image))
+    Ok((scene, image))
 }
 
 pub(crate) fn sha256(py: Python<'_>, bytes: &[u8]) -> BlResult<String> {
@@ -359,7 +357,7 @@ pub(crate) fn manifest_record<'py>(
     )?;
     record.set_item("source", source)?;
     let runtime = PyDict::new(py);
-    runtime.set_item("blender", blr::bpy_version(access)?.to_string())?;
+    runtime.set_item("blender", bpy_version(access)?.to_string())?;
     let build_hash: Vec<u8> = py
         .import("bpy")?
         .getattr("app")?
@@ -393,14 +391,14 @@ pub(crate) fn manifest_record<'py>(
     color.set_item("gamma", 1.0)?;
     record.set_item("color", color)?;
     let camera = scene
-        .camera(py)?
+        .active_camera(access)?
         .ok_or_else(|| invalid("scene has no camera"))?;
     let matrix: Vec<Vec<f64>> = camera.bind(py).getattr("matrix_world")?.extract()?;
     record.set_item("camera_to_world", matrix)?;
     record.set_item("camera_lens_mm", 50.0)?;
     record.set_item("camera_sensor_mm", [36.0, 24.0])?;
     let asset = Object::from_name(access, "ProceduralAsset")?;
-    let depsgraph = blr::bpy::evaluated_depsgraph_get(py)?;
+    let depsgraph = bpy::evaluated_depsgraph_get(py)?;
     let (vertices, triangles) =
         asset.with_evaluated_mesh(access, &depsgraph, false, |access, mesh| {
             Ok((mesh.positions(access)?.len(), mesh.triangles(access)?.len()))
@@ -492,31 +490,37 @@ fn manifest_record_with_glb<'py>(
 }
 
 fn observed_glb_error(error: blr::gltf::GlbConversionError<blr::gltf::GlbExportReport>) -> BlError {
-    let mut message = format!("GLB export failed: {}", error.source);
+    let mut message = format!("GLB export failed at {:?}: {}", error.stage, error.source);
     if let Some(report) = error.report {
-        message.push_str(&format!(
+        write!(
+            message,
             "\nPartial report: output_path={}, output_path_exists={:?}, selected_candidates={}, final_selection_observed={}",
             report.path.display(),
             report.output_path_exists,
             report.selected_candidates.len(),
             report.final_selection.is_some(),
-        ));
+        )
+        .expect("formatting into a String cannot fail");
         match report.output_file {
-            Some(file) => message.push_str(&format!(
+            Some(file) => write!(
+                message,
                 ", validated_output={} ({} bytes, GLB version {})",
                 file.path.display(),
                 file.byte_length,
                 file.version,
-            )),
+            )
+            .expect("formatting into a String cannot fail"),
             None => message.push_str(", validated_output=none"),
         }
     }
     for (index, observation_error) in error.observation_errors.iter().enumerate() {
-        message.push_str(&format!(
+        write!(
+            message,
             "\nObservation error {}: {}",
             index + 1,
             observation_error,
-        ));
+        )
+        .expect("formatting into a String cannot fail");
     }
     BlError::ValueError(message)
 }
@@ -579,7 +583,7 @@ pub(crate) fn run_with_checkpoint(
     let (scene, texture) = session.with_python(|access| author_scene(access, options, &output))?;
     let glb_report = project
         .export_glb_observed(
-            GlbPreset::StaticMeshInterchange.exporter(),
+            &GlbPreset::StaticMeshInterchange.exporter(),
             output.join("asset.glb"),
         )
         .map_err(observed_glb_error)?;
@@ -587,7 +591,7 @@ pub(crate) fn run_with_checkpoint(
     session.with_python(|access| scene.render_to_file(access, &output.join("preview.png")))?;
     session.with_python(|access| {
         // Save portable Blender-relative paths after producing the requested absolute outputs.
-        texture.set_filepath(access.raw_python(), "//checker.png")?;
+        texture.set_filepath_raw(access.raw_python(), "//checker.png")?;
         scene.set_render_filepath(access, Path::new("//preview.png"))
     })?;
     project.save(output.join("asset.blend"))?;
@@ -646,6 +650,7 @@ mod tests {
     #[test]
     fn observed_glb_cli_error_keeps_primary_and_partial_observations() {
         let error = blr::gltf::GlbConversionError {
+            stage: blr::gltf::GlbConversionStage::Operation,
             source: BlError::ValueError("export operator failed".to_owned()),
             report: Some(Box::new(blr::gltf::GlbExportReport {
                 effective_options: Vec::new(),
@@ -663,7 +668,10 @@ mod tests {
         };
 
         let diagnostic = observed_glb_error(error).to_string();
-        assert!(diagnostic.contains("GLB export failed: Value error: export operator failed"));
+        assert!(
+            diagnostic
+                .contains("GLB export failed at Operation: Value error: export operator failed")
+        );
         assert!(diagnostic.contains("output_path=/tmp/asset.glb"));
         assert!(diagnostic.contains("output_path_exists=Some(true)"));
         assert!(diagnostic.contains("validated_output=none"));

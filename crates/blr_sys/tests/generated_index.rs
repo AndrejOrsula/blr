@@ -17,7 +17,7 @@
 //! The index is derived navigation metadata only; `blr.rs` and `provenance.json`
 //! remain the sole authorities (see `generated/README.md`).
 
-use std::{env, fs, path::Path};
+use std::{env, fmt::Write as _, fs, path::Path};
 
 /// Leading-space indentation width of a line.
 fn indent_of(line: &str) -> usize {
@@ -74,7 +74,8 @@ fn render_index(source: &str) -> String {
                 path.push_str(module);
                 path.push_str("::");
             }
-            rows.push_str(&format!("| {} | {kind} | `{path}{name}` |\n", index + 1));
+            writeln!(rows, "| {} | {kind} | `{path}{name}` |", index + 1)
+                .expect("formatting into a String cannot fail");
             break;
         }
     }

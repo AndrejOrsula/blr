@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
 import path from 'node:path';
 
 async function setHashTheme(page, theme) {
@@ -150,6 +151,7 @@ async function capture(page, out, name, viewport, theme) {
       };
     })(),
   }));
+  await page.screenshot({ path: path.join(out, `layout-${name}.png`), fullPage: true });
   assert.equal(metrics.width, viewport.width);
   assert.ok(metrics.toggle && metrics.toggle.display !== 'none' && metrics.toggle.rect.width >= 28
     && metrics.toggle.rect.right <= metrics.width, `${name} header must show the scheme toggle`);
@@ -208,7 +210,6 @@ async function capture(page, out, name, viewport, theme) {
   }, editorPosition);
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  await page.screenshot({ path: path.join(out, `layout-${name}.png`), fullPage: true });
   await page.evaluate(() => { document.activeElement?.blur?.(); window.scrollTo(0, 0); });
   metrics.editorKeyboard = { ...editorFocus, scrollTopAfterEnd: editorScrollTop, runFocus };
   return metrics;
@@ -235,11 +236,17 @@ export async function runLayoutAcceptance({ page, out, report }) {
       const run = document.querySelector('#run-button');
       const example = document.querySelector('#example-select');
       const language = document.querySelector('#language-select');
+      const entrypointControl = document.querySelector('#entrypoint-control');
+      const entrypoint = document.querySelector('#entrypoint-select');
       return {
         editor: editor && !editor.disabled && editor.getAttribute('aria-label'),
         run: run && !run.disabled && run.innerText,
         example: example && !example.disabled && example.getAttribute('aria-label'),
         language: language && !language.disabled && language.getAttribute('aria-label'),
+        entrypoint: entrypointControl && !entrypointControl.hidden && entrypoint && !entrypoint.disabled
+          ? { label: entrypointControl.querySelector('label')?.textContent.trim(), value: entrypoint.value,
+            selectedLabel: entrypoint.selectedOptions?.[0]?.textContent.trim() }
+          : null,
         editorRect: editor?.getBoundingClientRect().toJSON() ?? null,
         previewRect: preview?.getBoundingClientRect().toJSON() ?? null,
         gallerySections: [...document.querySelectorAll('section')].filter(section => /gallery|showcase/i.test(`${section.id} ${section.getAttribute('aria-label') || ''} ${section.textContent.slice(0, 100)}`)).length,
@@ -254,6 +261,8 @@ export async function runLayoutAcceptance({ page, out, report }) {
     assert.match(initial.run, /run/i, 'Run control must be enabled and named');
     assert.equal(initial.example, 'Choose an example');
     assert.equal(initial.language, 'Choose Rust or Python');
+    assert.deepEqual(initial.entrypoint, { label: 'Rust entrypoint', value: 'scene', selectedLabel: 'Scene function' },
+      'fresh Rust drafts must expose the scene-function entrypoint by default');
     assert.equal(initial.gallerySections, 0, 'static gallery sections must be absent');
     assert.deepEqual(initial.staticGalleryLinks, [], 'static gallery links must be absent');
     assert.equal(initial.portfolioLinks.length, 2, 'header and footer must link back to the portfolio');
@@ -356,6 +365,281 @@ export async function runLayoutAcceptance({ page, out, report }) {
       delete window.__blrLayoutOriginalFocus;
     }, original.scrollY);
   }
+}
+
+export async function runPortableDraftAcceptance({ page, out, report, examples }) {
+  const editor = page.locator('#source-editor');
+  const original = {
+    example: await page.locator('#example-select').inputValue(),
+    language: await page.locator('#language-select').inputValue(),
+    entryPoint: await page.locator('#entrypoint-select').inputValue(),
+    source: await editor.inputValue(),
+    keys: await page.evaluate(ids => {
+      const keys = [];
+      for (const id of ids) for (const language of ['rust', 'python']) {
+        keys.push(language === 'rust' ? `blr-playground-rust-draft-v2:${id}` : `blr-playground-python-draft-v1:${id}`);
+      }
+      for (const id of ids) keys.push(`blr-playground-draft-v1:${id}`);
+      return Object.fromEntries(keys.map(key => [key, localStorage.getItem(key)]));
+    }, examples.map(example => example.id)),
+  };
+  const touchedExamples = new Set();
+  let malformedRustExampleId = null;
+  const reportResult = { rust: {}, python: {}, rejection: {}, overwrite: {}, keyboard: {} };
+  const readCurrent = async () => ({
+    example: await page.locator('#example-select').inputValue(),
+    language: await page.locator('#language-select').inputValue(),
+    entryPoint: await page.locator('#entrypoint-select').inputValue(),
+    source: await editor.inputValue(),
+  });
+  const upload = async value => page.locator('#draft-file-input').setInputFiles({
+    name: 'acceptance-draft.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(value)),
+  });
+  const chooseFile = async file => {
+    const [chooser] = await Promise.all([
+      page.waitForEvent('filechooser'), page.locator('#load-draft').click(),
+    ]);
+    await chooser.setFiles(file);
+  };
+  const waitForSavedDraft = (key, language, source) => page.waitForFunction(({ key, language, source }) => {
+    try {
+      const stored = localStorage.getItem(key);
+      return language === 'rust' ? JSON.parse(stored)?.source === source : stored === source;
+    } catch { return false; }
+  }, { key, language, source });
+  const clearDraftStatus = () => page.locator('#draft-status').evaluate(element => { element.textContent = 'Waiting for draft load'; });
+  try {
+    assert.equal(await page.locator('#download-draft').count(), 1, 'portable draft download control must exist');
+    assert.equal(await page.locator('#load-draft').count(), 1, 'portable draft load control must exist');
+    assert.equal(await page.locator('#draft-file-input').count(), 1, 'portable draft file input must exist');
+    const diagnosticLive = await page.locator('#diagnostics').evaluate(element => ({
+      live: element.getAttribute('aria-live'), role: element.getAttribute('role'),
+      liveAncestor: element.closest('[aria-live]')?.getAttribute('aria-live') ?? null,
+    }));
+    assert.equal(diagnosticLive.live, null, 'streaming diagnostics must not be an aria-live region');
+    assert.equal(diagnosticLive.liveAncestor, null, 'streaming diagnostics must not sit inside an aria-live region');
+
+    const example = examples.find(item => item.id === original.example) ?? examples[0];
+    touchedExamples.add(example.id);
+    await page.locator('#example-select').selectOption(example.id);
+    await page.locator('#language-select').selectOption('rust');
+    await page.locator('#entrypoint-select').selectOption('main');
+    const maxRustSource = 'r'.repeat(256 * 1024);
+    await editor.fill(maxRustSource);
+    const rustDraftKey = `blr-playground-rust-draft-v2:${example.id}`;
+    await waitForSavedDraft(rustDraftKey, 'rust', maxRustSource);
+    const [rustDownload] = await Promise.all([
+      page.waitForEvent('download'), page.locator('#download-draft').click(),
+    ]);
+    const rustFile = path.join(out, 'portable-rust-draft.json');
+    await rustDownload.saveAs(rustFile);
+    const rustRecord = JSON.parse(await fs.readFile(rustFile, 'utf8'));
+    assert.deepEqual(rustRecord, {
+      schema: 'blr-playground-draft-v1', exampleId: example.id, language: 'rust',
+      source: maxRustSource, entryPoint: 'main',
+    }, 'Rust export must preserve the full source at the 256 KiB boundary and its main entrypoint');
+    reportResult.rust = { roundTripSchema: rustRecord.schema, sourceBytes: Buffer.byteLength(rustRecord.source), entryPoint: rustRecord.entryPoint };
+
+    await page.locator('#entrypoint-select').selectOption('scene');
+    let entrypointOverwritePrompted = false;
+    await clearDraftStatus();
+    page.once('dialog', async dialog => { entrypointOverwritePrompted = dialog.type() === 'confirm'; await dialog.dismiss(); });
+    await chooseFile(rustFile);
+    await page.waitForFunction(() => document.querySelector('#draft-status').textContent === 'Draft load canceled');
+    assert.equal(entrypointOverwritePrompted, true, 'changing only Rust entrypoint must still require overwrite confirmation');
+    assert.equal(await page.locator('#entrypoint-select').inputValue(), 'scene', 'canceled entrypoint overwrite must preserve the target entrypoint');
+    reportResult.overwrite.entryPointOnlyCancelled = true;
+
+    await editor.fill('edited target draft');
+    await waitForSavedDraft(rustDraftKey, 'rust', 'edited target draft');
+    let cancelledOverwrite = false;
+    await clearDraftStatus();
+    page.once('dialog', async dialog => { cancelledOverwrite = dialog.type() === 'confirm'; await dialog.dismiss(); });
+    await chooseFile(rustFile);
+    await page.waitForFunction(() => document.querySelector('#draft-status').textContent === 'Draft load canceled');
+    assert.equal(cancelledOverwrite, true, 'loading over different edited source must request confirmation');
+    assert.equal(await editor.inputValue(), 'edited target draft', 'cancelled overwrite must preserve editor source');
+    reportResult.overwrite.cancelled = true;
+
+    const beforeInvalid = await readCurrent();
+    const savedBeforeInvalid = await page.evaluate(key => localStorage.getItem(key), rustDraftKey);
+    const badRecord = { ...rustRecord, schema: 'unknown-draft-schema', source: 'must not replace target', unexpected: true };
+    await upload(badRecord);
+    await page.waitForFunction(() => document.querySelector('#draft-status').textContent.includes('unexpected or missing fields'));
+    assert.deepEqual(await readCurrent(), beforeInvalid, 'malformed schema must leave selected draft and editor unchanged');
+    assert.equal(await page.evaluate(key => localStorage.getItem(key), rustDraftKey), savedBeforeInvalid,
+      'malformed schema must preserve the stored target draft');
+    assert.match(await page.locator('#draft-status').innerText(), /^Draft not loaded:/,
+      'malformed schema must report a load error through the draft status');
+    const hugeRecord = { ...rustRecord, source: 'x'.repeat(256 * 1024 + 1) };
+    await upload(hugeRecord);
+    await page.waitForFunction(() => document.querySelector('#draft-status').textContent.includes('schema or source size is invalid'));
+    assert.deepEqual(await readCurrent(), beforeInvalid, 'source beyond the 256 KiB limit must leave selected draft and editor unchanged');
+    assert.equal(await page.evaluate(key => localStorage.getItem(key), rustDraftKey), savedBeforeInvalid,
+      'oversized source must preserve the stored target draft');
+    assert.match(await page.locator('#draft-status').innerText(), /^Draft not loaded:/,
+      'oversized source must report a load error through the draft status');
+    reportResult.rejection = { malformedPreserved: true, oversizedPreserved: true, maxSourceBytes: 256 * 1024 };
+
+    page.once('dialog', dialog => dialog.accept());
+    await chooseFile(rustFile);
+    await page.waitForFunction(expected => document.querySelector('#source-editor').value === expected, maxRustSource);
+    assert.equal(await page.locator('#entrypoint-select').inputValue(), 'main', 'Rust load must restore the full-program entrypoint');
+    reportResult.rust.loaded = true;
+
+    await page.locator('#language-select').selectOption('python');
+    const pythonSource = 'print("portable python draft")\n';
+    await editor.fill(pythonSource);
+    const [pythonDownload] = await Promise.all([
+      page.waitForEvent('download'), page.locator('#download-draft').click(),
+    ]);
+    const pythonFile = path.join(out, 'portable-python-draft.json');
+    await pythonDownload.saveAs(pythonFile);
+    const pythonRecord = JSON.parse(await fs.readFile(pythonFile, 'utf8'));
+    const pythonDraftKey = `blr-playground-python-draft-v1:${example.id}`;
+    assert.deepEqual(pythonRecord, { schema: 'blr-playground-draft-v1', exampleId: example.id, language: 'python', source: pythonSource },
+      'Python export must preserve the independent Python source without a Rust entrypoint');
+    await waitForSavedDraft(pythonDraftKey, 'python', pythonSource);
+    await editor.fill('python edited target');
+    await waitForSavedDraft(pythonDraftKey, 'python', 'python edited target');
+    page.once('dialog', dialog => dialog.accept());
+    await chooseFile(pythonFile);
+    await page.waitForFunction(expected => document.querySelector('#source-editor').value === expected, pythonSource);
+    const otherExample = examples.find(item => item.id !== example.id);
+    const offscreenPython = { ...pythonRecord, exampleId: otherExample.id, source: 'print("loaded from an offscreen draft")\n' };
+    const offscreenFile = path.join(out, 'portable-python-offscreen.json');
+    await fs.writeFile(offscreenFile, `${JSON.stringify(offscreenPython)}\n`);
+    touchedExamples.add(otherExample.id);
+    await page.locator('#example-select').selectOption(otherExample.id);
+    await page.locator('#language-select').selectOption('rust');
+    await chooseFile(offscreenFile);
+    await page.waitForFunction(({ exampleId, source }) => document.querySelector('#example-select').value === exampleId
+      && document.querySelector('#language-select').value === 'python'
+      && document.querySelector('#source-editor').value === source,
+    { exampleId: otherExample.id, source: offscreenPython.source });
+    assert.equal(await page.locator('#entrypoint-control').isHidden(), true, 'offscreen Python load must activate the Python editor');
+    reportResult.python = { roundTripSchema: pythonRecord.schema, sourceBytes: Buffer.byteLength(pythonRecord.source), loaded: true, offscreenActivated: true };
+
+    const thirdExample = examples.find(item => item.id !== example.id && item.id !== otherExample.id);
+    touchedExamples.add(thirdExample.id);
+    const malformedRustKey = `blr-playground-rust-draft-v2:${thirdExample.id}`;
+    malformedRustExampleId = thirdExample.id;
+    const malformedRustValue = '{malformed stored Rust draft';
+    await page.evaluate(({ key, value }) => localStorage.setItem(key, value), { key: malformedRustKey, value: malformedRustValue });
+    await page.locator('#example-select').selectOption(thirdExample.id);
+    await page.locator('#language-select').selectOption('rust');
+    const malformedOffscreen = {
+      schema: 'blr-playground-draft-v1', exampleId: thirdExample.id, language: 'rust',
+      source: 'fn main() { /* accepted in-tab only */ }', entryPoint: 'main',
+    };
+    const malformedOffscreenFile = path.join(out, 'portable-malformed-target.json');
+    await fs.writeFile(malformedOffscreenFile, `${JSON.stringify(malformedOffscreen)}\n`);
+    await chooseFile(malformedOffscreenFile);
+    await page.waitForFunction(({ exampleId, source }) => document.querySelector('#example-select').value === exampleId
+      && document.querySelector('#language-select').value === 'rust'
+      && document.querySelector('#source-editor').value === source,
+    { exampleId: thirdExample.id, source: malformedOffscreen.source });
+    assert.equal(await page.locator('#entrypoint-select').inputValue(), 'main');
+    assert.equal(await page.evaluate(key => localStorage.getItem(key), malformedRustKey), malformedRustValue,
+      'loading over malformed unvisited storage must preserve its bytes');
+    assert.match(await page.locator('#draft-status').innerText(), /^Draft loaded in this tab · malformed saved Rust draft left unchanged ·/,
+      'loading over malformed unvisited storage must explain that the imported draft is tab-only');
+    reportResult.rejection.malformedUnvisitedPreserved = true;
+
+    await page.locator('#example-select').selectOption(example.id);
+    await page.locator('#language-select').selectOption('rust');
+    assert.equal(await editor.inputValue(), maxRustSource, 'switching example and language must restore the independent Rust draft');
+    await page.locator('#example-select').selectOption(otherExample.id);
+    await page.locator('#language-select').selectOption('python');
+    assert.equal(await editor.inputValue(), offscreenPython.source, 'switching back must restore the imported offscreen Python draft');
+    await page.locator('#example-select').selectOption(thirdExample.id);
+    assert.notEqual(await editor.inputValue(), maxRustSource, 'switching to a third example must select that example’s own draft');
+    reportResult.switching = { languagesIndependent: true, examplesIndependent: true };
+
+    await page.locator('#language-select').selectOption('rust');
+    await editor.focus();
+    await page.keyboard.press('Shift+Tab');
+    const rustPrevious = await page.evaluate(() => document.activeElement?.id);
+    assert.equal(rustPrevious, 'entrypoint-select', 'Shift+Tab from Rust source must focus its entrypoint selector');
+    await page.locator('#language-select').selectOption('python');
+    await editor.focus();
+    await page.keyboard.press('Shift+Tab');
+    const pythonPrevious = await page.evaluate(() => document.activeElement?.id);
+    assert.equal(pythonPrevious, 'language-select', 'Shift+Tab from Python source must focus its language selector');
+    reportResult.keyboard = { rustSourcePrevious: rustPrevious, pythonSourcePrevious: pythonPrevious };
+  } finally {
+    if (malformedRustExampleId) {
+      await page.locator('#example-select').selectOption(malformedRustExampleId);
+      await page.locator('#language-select').selectOption('rust');
+      await page.locator('#reset-button').click();
+      const malformedRustKey = `blr-playground-rust-draft-v2:${malformedRustExampleId}`;
+      assert.equal(await page.evaluate(key => localStorage.getItem(key), malformedRustKey), null,
+        'Reset must clear malformed-storage protection before acceptance state restoration');
+      const persistenceProbe = 'fn main() { /* acceptance persistence probe */ }';
+      await editor.fill(persistenceProbe);
+      await waitForSavedDraft(malformedRustKey, 'rust', persistenceProbe);
+      await page.locator('#reset-button').click();
+      assert.equal(await page.evaluate(key => localStorage.getItem(key), malformedRustKey), null,
+        'Reset must clear the post-protection persistence probe');
+      reportResult.rejection.protectionResetAndPersistenceProved = true;
+    }
+    for (const id of touchedExamples) {
+      const exampleState = examples.find(item => item.id === id);
+      await page.locator('#example-select').selectOption(id);
+      await page.locator('#language-select').selectOption('rust');
+      const rustStored = original.keys[`blr-playground-rust-draft-v2:${id}`];
+      const legacyStored = original.keys[`blr-playground-draft-v1:${id}`];
+      let rustSource = exampleState.source;
+      let rustEntryPoint = exampleState.rustEntryPoint ?? 'scene';
+      try {
+        const parsed = JSON.parse(rustStored);
+        if (parsed?.schema === 'blr-rust-draft-v2' && typeof parsed.source === 'string'
+          && ['scene', 'main'].includes(parsed.entryPoint)) {
+          rustSource = parsed.source;
+          rustEntryPoint = parsed.entryPoint;
+        } else if (legacyStored !== null) {
+          rustSource = legacyStored;
+          rustEntryPoint = 'main';
+        }
+      } catch {
+        if (legacyStored !== null) { rustSource = legacyStored; rustEntryPoint = 'main'; }
+      }
+      await page.locator('#entrypoint-select').selectOption(rustEntryPoint);
+      await editor.fill(rustSource);
+      await page.locator('#language-select').selectOption('python');
+      const pythonStored = original.keys[`blr-playground-python-draft-v1:${id}`];
+      await editor.fill(pythonStored ?? exampleState.pythonSource);
+    }
+    await page.locator('#example-select').selectOption(original.example);
+    await page.locator('#language-select').selectOption(original.language);
+    if (original.language === 'rust') await page.locator('#entrypoint-select').selectOption(original.entryPoint);
+    await page.locator('#draft-status').evaluate(element => { element.textContent = 'Restoring acceptance state'; });
+    await editor.fill(original.source);
+    const originalRustStored = original.keys[`blr-playground-rust-draft-v2:${original.example}`];
+    let originalRustMalformed = false;
+    if (originalRustStored !== null) {
+      try {
+        const parsed = JSON.parse(originalRustStored);
+        originalRustMalformed = parsed?.schema !== 'blr-rust-draft-v2' || typeof parsed.source !== 'string'
+          || !['scene', 'main'].includes(parsed.entryPoint);
+      } catch { originalRustMalformed = true; }
+    }
+    await page.waitForFunction(malformed => {
+      const status = document.querySelector('#draft-status').textContent;
+      return malformed
+        ? status === 'Saved Rust draft is malformed; changes stay in this tab until reset'
+        : status === 'Draft saved in this browser';
+    }, original.language === 'rust' && originalRustMalformed);
+    await page.locator('#draft-file-input').setInputFiles([]);
+    await page.evaluate(values => {
+      for (const [key, value] of Object.entries(values)) {
+        if (value === null) localStorage.removeItem(key);
+        else localStorage.setItem(key, value);
+      }
+    }, original.keys);
+  }
+  report.portableDraftAcceptance = reportResult;
+  return reportResult;
 }
 
 export async function assertSettledPreviewTheme(page, report) {

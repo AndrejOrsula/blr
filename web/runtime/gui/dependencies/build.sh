@@ -39,6 +39,7 @@ unset EM_CACHE
 # shellcheck disable=SC1091
 # shellcheck source=/dev/null
 source "$EMSDK/emsdk_env.sh" >/dev/null
+export EM_CONFIG="$EMSDK/.emscripten"
 SDK_CACHE="$(em-config CACHE)"
 SDK_CACHE="$(realpath -e -- "$SDK_CACHE")"
 case "$SDK_CACHE/" in "$EMSDK/"*) ;; *) printf 'resolved SDK cache is outside the selected emsdk tree\n' >&2; exit 1 ;; esac

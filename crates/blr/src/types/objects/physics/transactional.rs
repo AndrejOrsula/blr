@@ -90,8 +90,6 @@ where
 mod tests {
     use std::{cell::RefCell, rc::Rc};
 
-    use crate::error::BlError;
-
     use super::*;
 
     #[derive(Clone, Default, Debug, PartialEq, Eq)]
@@ -136,14 +134,14 @@ mod tests {
                     Ok(())
                 },
                 |resource| *resource,
-                move |_| {
+                move |()| {
                     let mut state = remove_state.borrow_mut();
                     state.rollback_order.push("resource");
                     state.resource = false;
                     state.settings.clear();
                     Ok(())
                 },
-                move |runner, _| {
+                move |runner, ()| {
                     for value in 0..3 {
                         runner.non_restorable_step(|| {
                             mutation(&configure_state, &configure_attempt, fail_at, value)

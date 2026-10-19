@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { lstat, mkdtemp, mkdir, readFile, readlink, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdtemp, mkdir, readFile, readlink, readdir, rm, symlink, truncate, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { gzipSync } from 'node:zlib';
-import { atomicDownload, publishDirectoryNoReplace } from '../build/lib.mjs';
+import {
+  MAX_AUTHORING_LIBRARY, atomicDownload, publishDirectoryNoReplace, readPinnedAuthoringLibrary,
+  validatePublicArtifactPath, validatePublicSourcePath, verifyWasmRlib,
+} from '../build/lib.mjs';
 
 const buildRoot = path.resolve(import.meta.dirname, '../build');
 const assemble = path.join(buildRoot, 'assemble.mjs');
@@ -14,6 +17,122 @@ const verifyLock = path.join(buildRoot, 'verify-lock.mjs');
 const showcase = path.resolve(import.meta.dirname, '../site/showcase/index.html');
 const showcaseCss = path.resolve(import.meta.dirname, '../site/site.css');
 const sha = (data) => createHash('sha256').update(data).digest('hex');
+
+function wasmSection(name, contents = Buffer.alloc(0)) {
+  const nameBytes = Buffer.from(name);
+  const payload = Buffer.concat([Buffer.from([nameBytes.length]), nameBytes, contents]);
+  return Buffer.concat([Buffer.from([0, payload.length]), payload]);
+}
+
+function wasmObjectFixture({ metadata = false } = {}) {
+  return Buffer.concat([
+    Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]),
+    wasmSection('linking', Buffer.from([2])),
+    wasmSection(metadata ? '.rmeta' : 'reloc.CODE'),
+  ]);
+}
+
+function arMember(name, body) {
+  const header = [
+    name.padEnd(16), '0'.padEnd(12), '0'.padEnd(6), '0'.padEnd(6),
+    '100644'.padEnd(8), String(body.length).padEnd(10), '`\n',
+  ].join('');
+  return Buffer.concat([Buffer.from(header), body, body.length % 2 ? Buffer.from('\n') : Buffer.alloc(0)]);
+}
+
+function wasmRlibFixture({ objectBodies = [wasmObjectFixture()] } = {}) {
+  const names = objectBodies.map((_, index) => `libblr.blr.af2466eefc95d8ab-cgu.${index}.rcgu.o`);
+  const longNames = arMember('//', Buffer.from(`${names.map((name) => `${name}/\n`).join('')}`));
+  const metadata = arMember('lib.rmeta/', wasmObjectFixture({ metadata: true }));
+  const symbolBytes = Buffer.alloc(16);
+  symbolBytes.writeUInt32BE(1, 0);
+  symbolBytes.write('symbol\0\0', 8, 'ascii');
+  const symbolTable = arMember('/', symbolBytes);
+  const objectOffset = 8 + symbolTable.length + longNames.length + metadata.length;
+  symbolBytes.writeUInt32BE(objectOffset, 4);
+  const objects = objectBodies.map((body, index) => {
+    const nameOffset = names.slice(0, index).reduce((sum, name) => sum + name.length + 2, 0);
+    return arMember(`/${nameOffset}`, body);
+  });
+  return Buffer.concat([Buffer.from('!<arch>\n'), arMember('/', symbolBytes), longNames, metadata, ...objects]);
+}
+
+async function addAuthoringLibraryFixture(f) {
+  const library = wasmRlibFixture();
+  const compilerAssetBytes = {
+    'assets/rustc_opt.wasm.br': Buffer.from('pinned rustc fixture'),
+    'assets/wasm32-wasip1.tar.br': Buffer.from('pinned sysroot fixture'),
+  };
+  for (const [relative, bytes] of Object.entries(compilerAssetBytes)) {
+    const filename = path.join(f.paths.compiler, ...relative.split('/'));
+    await mkdir(path.dirname(filename), { recursive: true });
+    await writeFile(filename, bytes);
+  }
+  const pinnedCompilerAssets = Object.entries(compilerAssetBytes).map(([relative, bytes]) => ({
+    relative, bytes, pin: { size: bytes.length, sha256: sha(bytes) },
+  }));
+  const originalCompilerManifest = JSON.parse(f.content['site/compiler/cache-manifest.json']);
+  const compilerManifest = {
+    ...originalCompilerManifest,
+    assets: [
+      ...originalCompilerManifest.assets,
+      ...pinnedCompilerAssets.map(({ relative, bytes, pin }) => ({ file: `compiler/${relative}`, bytes: pin.size, sha256: pin.sha256 })),
+    ],
+  };
+  const compilerManifestBytes = Buffer.from(JSON.stringify(compilerManifest));
+  await writeFile(path.join(f.paths.site, 'compiler/cache-manifest.json'), compilerManifestBytes);
+  f.content['site/compiler/cache-manifest.json'] = compilerManifestBytes;
+  const compilerManifestEntry = f.lock.files.find((entry) => entry.source === 'site:compiler/cache-manifest.json');
+  Object.assign(compilerManifestEntry, { size: compilerManifestBytes.length, sha256: sha(compilerManifestBytes) });
+  for (const { relative, bytes, pin } of pinnedCompilerAssets) {
+    const downloadPath = relative;
+    f.lock.downloads.push({ url: `https://assets.invalid/${downloadPath}`, path: downloadPath, ...pin });
+    f.lock.files.push({ source: 'external:compiler', path: downloadPath, target: `compiler/${relative}`, ...pin });
+  }
+  f.lock.cache.compilerManifest = {
+    path: 'compiler/cache-manifest.json', size: compilerManifestBytes.length, sha256: sha(compilerManifestBytes),
+  };
+  f.lock.cache.compilerAssets = [
+    f.lock.cache.compilerManifest,
+    ...compilerManifest.assets.map((asset) => ({ path: asset.file, size: asset.bytes, sha256: asset.sha256 })),
+  ];
+  const sourceTree = {
+    'adapter.rs': '// private adapter source\n',
+    'libblr.build.json': '{}\n',
+    'tests/adapter_test.rs': '// private adapter test\n',
+    'tools/build_authoring_library.mjs': '// private builder\n',
+  };
+  for (const [relative, value] of Object.entries(sourceTree)) {
+    const filename = path.join(f.paths.guest, ...relative.split('/'));
+    await mkdir(path.dirname(filename), { recursive: true });
+    await writeFile(filename, value);
+  }
+  const lockLibrary = { source: 'guest:libblr.rlib', target: 'libblr.rlib', publicAuthoringLibrary: true, size: library.length, sha256: sha(library) };
+  const manifest = {
+    schema: 'blr-rust-demo-examples-v2',
+    languages: ['rust', 'python'],
+    helperModule: 'blr_demo.rs',
+    helperSha256: sha(f.content['guest/blr_demo.rs']),
+    compilerTarget: 'wasm32-wasip1',
+    authoringLibrary: {
+      file: 'libblr.rlib', bytes: library.length, sha256: sha(library),
+      compilerVersion: 'rustc 1.83.0-dev', target: 'wasm32-wasip1',
+      rustcAssetSha256: sha(compilerAssetBytes['assets/rustc_opt.wasm.br']),
+      sysrootAssetSha256: sha(compilerAssetBytes['assets/wasm32-wasip1.tar.br']),
+    },
+    examples: [],
+  };
+  const manifestBytes = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`);
+  await writeFile(path.join(f.paths.guest, 'libblr.rlib'), library);
+  await writeFile(path.join(f.paths.guest, 'examples.json'), manifestBytes);
+  f.lock.omitted = { guest: Object.keys(sourceTree) };
+  f.lock.files.push(
+    { source: 'guest:examples.json', target: 'examples.json', size: manifestBytes.length, sha256: sha(manifestBytes) },
+    lockLibrary,
+  );
+  await writeFile(f.lockPath, `${JSON.stringify(f.lock, null, 2)}\n`);
+  return { library, lockLibrary, manifest };
+}
 
 async function snapshotTree(root) {
   const result = [];
@@ -237,6 +356,120 @@ test('assembles pinned inputs into deterministic artifact and refuses dirty outp
   assert.equal(mainRecord.size, transformedMain.length);
   assert.equal(mainRecord.sha256, sha(transformedMain));
   assert.equal((await readFile(path.join(f.output, 'leaf.js'), 'utf8')).toString(), f.content['site/leaf.js']);
+});
+
+test('publishes only the exact pinned WASI authoring library and keeps its source inputs private', async (t) => {
+  const f = await fixture();
+  t.after(() => rm(f.root, { recursive: true, force: true }));
+  const { library, lockLibrary, manifest } = await addAuthoringLibraryFixture(f);
+  const validLock = f.runLock();
+  assert.equal(validLock.status, 0, validLock.stderr);
+  lockLibrary.size = MAX_AUTHORING_LIBRARY + 1;
+  await writeFile(f.lockPath, JSON.stringify(f.lock));
+  assert.match(f.runLock().stderr, /invalid authoring library pin: guest:libblr\.rlib/);
+  lockLibrary.size = library.length;
+  await writeFile(f.lockPath, JSON.stringify(f.lock));
+  const assembled = f.run();
+  assert.equal(assembled.status, 0, assembled.stderr);
+  assert.deepEqual(await readFile(path.join(f.output, 'libblr.rlib')), library);
+  const artifactManifest = JSON.parse(await readFile(path.join(f.output, 'artifact-manifest.json'), 'utf8'));
+  assert.deepEqual(artifactManifest.files.find((entry) => entry.path === 'libblr.rlib'), {
+    path: 'libblr.rlib', size: library.length, sha256: sha(library),
+  });
+  for (const relative of ['adapter.rs', 'libblr.build.json', 'tests/adapter_test.rs', 'tools/build_authoring_library.mjs']) {
+    assert.equal(artifactManifest.files.some((entry) => entry.path === relative), false);
+  }
+
+  const libraryPath = path.join(f.paths.guest, 'libblr.rlib');
+  await writeFile(libraryPath, Buffer.concat([library, Buffer.from('tamper')]));
+  await writeFile(f.lockPath, JSON.stringify(f.lock));
+  assert.match(f.runLock().stderr, /pin mismatch: guest:libblr\.rlib/);
+  await writeFile(libraryPath, library);
+
+  const manifestEntry = f.lock.files.find((entry) => entry.source === 'guest:examples.json');
+  manifest.authoringLibrary.compilerVersion = 'rustc 9.99.0';
+  let manifestBytes = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`);
+  Object.assign(manifestEntry, { size: manifestBytes.length, sha256: sha(manifestBytes) });
+  await writeFile(path.join(f.paths.guest, 'examples.json'), manifestBytes);
+  await writeFile(f.lockPath, JSON.stringify(f.lock));
+  assert.match(f.runLock().stderr, /examples manifest authoring library pin or compiler identity mismatch/);
+  manifest.authoringLibrary.compilerVersion = 'rustc 1.83.0-dev';
+  manifestBytes = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`);
+  Object.assign(manifestEntry, { size: manifestBytes.length, sha256: sha(manifestBytes) });
+  await writeFile(path.join(f.paths.guest, 'examples.json'), manifestBytes);
+
+  lockLibrary.target = 'other.rlib';
+  await writeFile(f.lockPath, JSON.stringify(f.lock));
+  assert.match(f.runLock().stderr, /public authoring library must use guest:libblr\.rlib/);
+  lockLibrary.target = 'libblr.rlib';
+  lockLibrary.publicAuthoringLibrary = false;
+  await writeFile(f.lockPath, JSON.stringify(f.lock));
+  assert.match(f.runLock().stderr, /authoring library entry requires publicAuthoringLibrary/);
+  lockLibrary.publicAuthoringLibrary = true;
+  lockLibrary.source = 'guest:renamed.rlib';
+  await writeFile(f.lockPath, JSON.stringify(f.lock));
+  assert.match(f.runLock().stderr, /public authoring library must use guest:libblr\.rlib/);
+  lockLibrary.source = 'guest:libblr.rlib';
+
+  const unlisted = path.join(f.paths.guest, 'adapter-extra.rs');
+  await writeFile(unlisted, '// private source not declared in the inventory\n');
+  await writeFile(f.lockPath, JSON.stringify(f.lock));
+  assert.match(f.runLock().stderr, /guest source inventory mismatch/);
+  await rm(unlisted);
+
+  const invalidLibrary = Buffer.from('not an archive');
+  await writeFile(path.join(f.paths.guest, 'libblr.rlib'), invalidLibrary);
+  Object.assign(lockLibrary, { size: invalidLibrary.length, sha256: sha(invalidLibrary) });
+  manifest.authoringLibrary.bytes = invalidLibrary.length;
+  manifest.authoringLibrary.sha256 = sha(invalidLibrary);
+  manifestBytes = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`);
+  Object.assign(manifestEntry, { size: manifestBytes.length, sha256: sha(manifestBytes) });
+  await writeFile(path.join(f.paths.guest, 'examples.json'), manifestBytes);
+  await writeFile(f.lockPath, JSON.stringify(f.lock));
+  assert.match(f.runLock().stderr, /authoring library is not an ar archive/);
+});
+
+test('public path exceptions stay exact and the rlib must contain WebAssembly object members', () => {
+  assert.doesNotThrow(() => validatePublicArtifactPath('blr_demo.rs', { publicHelper: true }));
+  assert.doesNotThrow(() => validatePublicSourcePath('blr_demo.rs', { publicHelper: true }));
+  assert.doesNotThrow(() => validatePublicArtifactPath('libblr.rlib', { publicAuthoringLibrary: true }));
+  assert.doesNotThrow(() => validatePublicSourcePath('libblr.rlib', { publicAuthoringLibrary: true }));
+  for (const privatePath of ['other.rlib', 'libblr.rmeta', 'native.rs', 'adapter.rs', 'Cargo.toml']) {
+    assert.throws(() => validatePublicArtifactPath(privatePath, { publicAuthoringLibrary: true }));
+    assert.throws(() => validatePublicSourcePath(privatePath, { publicAuthoringLibrary: true }));
+  }
+  assert.throws(() => validatePublicArtifactPath('libblr.rlib'));
+  assert.throws(() => validatePublicSourcePath('libblr.rlib'));
+
+  const fakeWasmElf = Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x7f, 0x45, 0x4c, 0x46]);
+  assert.throws(() => verifyWasmRlib(wasmRlibFixture({ objectBodies: [wasmObjectFixture(), fakeWasmElf] })), /invalid WebAssembly header/);
+  assert.throws(() => verifyWasmRlib(Buffer.from('not an archive')), /not an ar archive/);
+  assert.doesNotThrow(() => verifyWasmRlib(wasmRlibFixture()));
+});
+
+test('accepts the current receipt-bound rustc WebAssembly rlib structure', async () => {
+  const root = path.resolve(import.meta.dirname, '../guest');
+  const receipt = JSON.parse(await readFile(path.join(root, 'libblr.build.json'), 'utf8'));
+  const library = await readPinnedAuthoringLibrary(path.join(root, 'libblr.rlib'), {
+    size: receipt.output.bytes, sha256: receipt.output.sha256,
+  }, 'current libblr.rlib');
+  assert.deepEqual(verifyWasmRlib(library.bytes), { members: 7, wasmObjects: 4, metadata: 1 });
+});
+
+test('authoring library rejects oversized pins before open and oversized files before reading', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'blr-rlib-size-fixture-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const filename = path.join(root, 'libblr.rlib');
+  await writeFile(filename, Buffer.from('x'));
+  await assert.rejects(
+    readPinnedAuthoringLibrary(path.join(root, 'missing.rlib'), { size: MAX_AUTHORING_LIBRARY + 1, sha256: sha('large') }),
+    /invalid authoring library pin/,
+  );
+  await truncate(filename, MAX_AUTHORING_LIBRARY + 1);
+  await assert.rejects(
+    readPinnedAuthoringLibrary(filename, { size: 1, sha256: sha('x') }),
+    /authoring library exceeds 16777216-byte limit/,
+  );
 });
 
 test('assembly rejects gallery records without a gallery input or output', async (t) => {

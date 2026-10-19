@@ -194,7 +194,7 @@ impl SecureTempDir {
                     );
                     return Self { path };
                 }
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
                 Err(error) => panic!(
                     "failed to create private temporary directory {}: {error}",
                     path.display()
@@ -489,6 +489,10 @@ pub struct Provenance {
 /// Load and validate `generated/provenance.json`, failing closed with an
 /// actionable message when it is missing, malformed, incomplete, or points
 /// outside the crate root.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one fail-closed loader checks every manifest field against the file it names"
+)]
 pub fn load(root: &Path) -> Provenance {
     let root = root.canonicalize().unwrap_or_else(|error| {
         panic!(
@@ -803,26 +807,34 @@ pub fn sha256_file(path: &Path) -> String {
 fn cargo_executable() -> std::ffi::OsString {
     let candidate = env::var_os("CARGO").unwrap_or_else(|| std::ffi::OsString::from("cargo"));
     let path = Path::new(&candidate);
-    let name = path
-        .file_name()
-        .and_then(OsStr::to_str)
-        .unwrap_or_else(|| panic!("CARGO does not name a cargo executable: {candidate:?}"));
+    let name = path.file_name().and_then(OsStr::to_str).unwrap_or_else(|| {
+        panic!(
+            "CARGO does not name a cargo executable: `{}`",
+            path.display()
+        )
+    });
     assert!(
         matches!(name, "cargo" | "cargo.exe"),
-        "CARGO must name cargo or cargo.exe, got {candidate:?}"
+        "CARGO must name cargo or cargo.exe, got `{}`",
+        path.display()
     );
     if path.components().count() > 1 {
         let metadata = fs::metadata(path).unwrap_or_else(|error| {
-            panic!("CARGO executable {candidate:?} is missing or unreadable: {error}")
+            panic!(
+                "CARGO executable `{}` is missing or unreadable: {error}",
+                path.display()
+            )
         });
         assert!(
             metadata.is_file(),
-            "CARGO executable {candidate:?} is not a regular file"
+            "CARGO executable `{}` is not a regular file",
+            path.display()
         );
         #[cfg(unix)]
         assert!(
             metadata.permissions().mode() & 0o111 != 0,
-            "CARGO executable {candidate:?} is not executable"
+            "CARGO executable `{}` is not executable",
+            path.display()
         );
     }
     candidate
@@ -832,8 +844,7 @@ fn repository_identity(value: &str) -> String {
     let value = value.trim().trim_end_matches('/');
     let value = if let Some(rest) = value.strip_prefix("git@") {
         rest.split_once(':')
-            .map(|(host, path)| format!("{host}/{path}"))
-            .unwrap_or_else(|| rest.to_owned())
+            .map_or_else(|| rest.to_owned(), |(host, path)| format!("{host}/{path}"))
     } else if let Some(rest) = value.strip_prefix("ssh://git@") {
         rest.to_owned()
     } else if let Some(rest) = value.strip_prefix("https://") {
@@ -866,6 +877,10 @@ struct SchemaMetadata {
     max_inheritance_depth: u64,
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the embedded Python schema reader is kept inline with its Rust result parsing"
+)]
 fn schema_metadata(path: &Path) -> SchemaMetadata {
     let script = r#"
 import json, sys
@@ -1081,7 +1096,6 @@ for key, value in computed.items():
     let field = |key: &str| -> &str {
         fields
             .get(key)
-            .map(String::as_str)
             .unwrap_or_else(|| panic!("RNA schema validator omitted `{key}`"))
     };
     SchemaMetadata {
@@ -1120,6 +1134,10 @@ for key, value in computed.items():
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the embedded Python output counter is kept inline with its Rust result parsing"
+)]
 fn generated_output_counts(output_path: &Path, schema_path: &Path) -> OutputCounts {
     let script = r##"
 import json, sys
@@ -1327,7 +1345,6 @@ for key, value in counts.items():
     let field = |key: &str| -> &str {
         fields
             .get(key)
-            .map(String::as_str)
             .unwrap_or_else(|| panic!("generated output counter omitted `{key}`"))
     };
     OutputCounts {
@@ -1441,7 +1458,7 @@ if not isinstance(document["schema"], dict):
     /// binary has no checkout metadata to inspect. The normal path requires the
     /// supplied manifest to be the canonical tracked-root `Cargo.toml`, the
     /// checkout to be clean and at the pinned revision, and its lockfile to
-    /// resolve exactly the manifest's PyO3 version.
+    /// resolve exactly the manifest's `PyO3` version.
     pub fn generator_command(&self) -> Command {
         if let Some(bin) = env::var_os("PYO3_BINDGEN_BIN") {
             assert_eq!(
@@ -1456,9 +1473,10 @@ if not isinstance(document["schema"], dict):
             return command;
         }
 
-        let manifest = env::var_os("PYO3_BINDGEN_MANIFEST_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| self.root.join("../../../pyo3_bindgen/Cargo.toml"));
+        let manifest = env::var_os("PYO3_BINDGEN_MANIFEST_DIR").map_or_else(
+            || self.root.join("../../../pyo3_bindgen/Cargo.toml"),
+            PathBuf::from,
+        );
         let manifest_metadata = fs::symlink_metadata(&manifest).unwrap_or_else(|error| {
             panic!(
                 "generator manifest {} is missing or unreadable: {error}",
@@ -1495,6 +1513,10 @@ if not isinstance(document["schema"], dict):
 
     /// The generator checkout must be exactly the pinned revision with a clean
     /// tree, and `manifest` must be its tracked repository-root Cargo.toml.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one fail-closed check covers every pinned-checkout precondition in sequence"
+    )]
     fn assert_checkout_pinned(&self, manifest: &Path) {
         assert_eq!(
             manifest.file_name(),
@@ -1621,9 +1643,7 @@ if not isinstance(document["schema"], dict):
 
         let lock = git_root.join("Cargo.lock");
         assert!(
-            fs::symlink_metadata(&lock)
-                .map(|metadata| metadata.file_type().is_file())
-                .unwrap_or(false),
+            fs::symlink_metadata(&lock).is_ok_and(|metadata| metadata.file_type().is_file()),
             "generator checkout {} has no regular, non-symlink Cargo.lock\n{fix}",
             git_root.display()
         );

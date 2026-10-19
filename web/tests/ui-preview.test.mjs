@@ -134,8 +134,18 @@ async function setupApp({ outcome = "load", webgl = true, scene = { schema: "blr
   globalThis.Worker = class Worker {};
   const helper = new TextEncoder().encode("// test helper");
   const helperSha256 = createHash("sha256").update(helper).digest("hex");
-  const manifest = { schema: "blr-rust-demo-examples-v1", helperModule: "blr_demo.rs", helperSha256, compilerTarget: "wasm32-wasip1", examples: [{ id: "one", title: "One", source: "fn main() {}" }] };
-  globalThis.__uiInputs = { manifest, examples: manifest.examples, helper, helperText: "// test helper", helperSha256 };
+  const library = new Uint8Array([1]);
+  const librarySha256 = createHash("sha256").update(library).digest("hex");
+  const manifest = {
+    schema: "blr-rust-demo-examples-v2", helperModule: "blr_demo.rs", helperSha256,
+    compilerTarget: "wasm32-wasip1",
+    authoringLibrary: {
+      file: "libblr.rlib", bytes: library.byteLength, sha256: librarySha256, compilerVersion: "rustc 1.83.0-dev",
+      target: "wasm32-wasip1", rustcAssetSha256: "b".repeat(64), sysrootAssetSha256: "c".repeat(64),
+    },
+    examples: [{ id: "one", title: "One", rustEntryPoint: "scene", source: "pub fn scene() {}" }],
+  };
+  globalThis.__uiInputs = { manifest, examples: manifest.examples, helper, helperText: "// test helper", helperSha256, library, librarySha256 };
 
   const validBoundary = {
     wasmImports: ["wasi_snapshot_preview1.fd_write"], memoryMaxBytes: 1024,

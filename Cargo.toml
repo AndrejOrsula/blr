@@ -23,7 +23,6 @@ rust-version = "1.92"
 version = "0.1.0"
 
 [workspace.dependencies]
-builder_derive_more = { version = "0.1" }
 derive_builder = { version = "0.20" }
 nalgebra = { version = "0.35" }
 # `auto-initialize` is deliberately NOT enabled: pyo3's build script hard-errors when it is combined
@@ -42,42 +41,16 @@ which = { version = "8.0" }
 # `--cfg blr_perf_probe` compiles the BLR-PERF measurement seams. It is never set by a
 # gate, a package build, or CI; declaring it here keeps `-D warnings` honest in both modes.
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(blr_perf_probe)"] }
+# Idiom lints that rustc leaves allowed by default and pedantic Clippy does not cover.
+rust_2018_idioms = { level = "warn", priority = -1 }
+unused_qualifications = "warn"
+redundant_imports = "warn"
+missing_debug_implementations = "warn"
 
 [workspace.lints.clippy]
-# Keep pedantic coverage outside measured generated-binding, Blender API-shape,
-# numeric-conversion, and public-documentation exceptions.
+# Pedantic coverage has no workspace exception. Deliberate heuristic findings carry a local
+# `#[expect(..., reason = "...")]`; generated bindings scope theirs on their module.
 pedantic = { level = "warn", priority = -1 }
-cast_lossless = "allow"
-cast_possible_truncation = "allow"
-cast_precision_loss = "allow"
-cast_sign_loss = "allow"
-chunks_exact_to_as_chunks = "allow"
-doc_markdown = "allow"
-elidable_lifetime_names = "allow"
-filter_map_next = "allow"
-float_cmp = "allow"
-format_push_string = "allow"
-ignored_unit_patterns = "allow"
-items_after_statements = "allow"
-iter_not_returning_iterator = "allow"
-manual_is_variant_and = "allow"
-manual_let_else = "allow"
-map_unwrap_or = "allow"
-match_same_arms = "allow"
-match_wildcard_for_single_variants = "allow"
-missing_errors_doc = "allow"
-must_use_candidate = "allow"
-needless_pass_by_value = "allow"
-needless_raw_string_hashes = "allow"
-redundant_closure_for_method_calls = "allow"
-return_self_not_must_use = "allow"
-semicolon_if_nothing_returned = "allow"
-single_match_else = "allow"
-struct_excessive_bools = "allow"
-too_many_lines = "allow"
-uninlined_format_args = "allow"
-unnecessary_debug_formatting = "allow"
-unnecessary_literal_bound = "allow"
 
 # Current library code is clean under these restrictions. Integration tests
 # and the generator build script retain their separate panic conventions.

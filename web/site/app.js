@@ -1,5 +1,6 @@
 const MAX_COMMAND_BYTES = 256 * 1024;
 const MAX_SOURCE_BYTES = 256 * 1024;
+const MAX_DRAFT_FILE_BYTES = 6 * MAX_SOURCE_BYTES + 2048;
 const MAX_GUTTER_LINES = 5000;
 const MAX_DIAGNOSTIC_CHARS = 48 * 1024;
 const MAX_GUEST_MEMORY_BYTES = 256 * 1024 * 1024;
@@ -10,7 +11,8 @@ const SUPPORTED_WASI_IMPORTS = new Set([
   "fd_read", "fd_seek", "fd_sync", "fd_tell", "fd_write",
   "poll_oneoff", "proc_exit", "proc_raise", "random_get", "sched_yield",
 ]);
-const DRAFT_PREFIX = "blr-playground-draft-v1:";
+const RUST_DRAFT_PREFIX = "blr-playground-rust-draft-v2:";
+const LEGACY_RUST_DRAFT_PREFIX = "blr-playground-draft-v1:";
 const PYTHON_DRAFT_PREFIX = "blr-playground-python-draft-v1:";
 const $ = (selector) => document.querySelector(selector);
 
@@ -20,7 +22,12 @@ const gutter = $("#line-numbers");
 const runButton = $("#run-button");
 const cancelButton = $("#cancel-button");
 const resetButton = $("#reset-button");
+const downloadDraftButton = $("#download-draft");
+const loadDraftButton = $("#load-draft");
+const draftFileInput = $("#draft-file-input");
 const languageSelect = $("#language-select");
+const entrypointControl = $("#entrypoint-control");
+const entrypointSelect = $("#entrypoint-select");
 const diagnostics = $("#diagnostics");
 const phase = $("#phase");
 const runPanel = $(".run-panel");
@@ -57,11 +64,15 @@ let guiStartupInProgress = false;
 let examples = [];
 let activeExample = null;
 let activeLanguage = "rust";
+let activeRustEntryPoint = "scene";
 let exampleInputs = null;
 let previewModeExplicitlySelected = false;
 let activeRun = null;
 let runSerial = 0;
 let draftTimer = 0;
+let draftLoadInProgress = false;
+const draftMemory = new Map();
+const protectedMalformedRustDrafts = new Set();
 let ready = false;
 let previewMode = "glb";
 let guiAvailable = false;
@@ -231,16 +242,228 @@ function updateGutter() {
 }
 
 function draftKey(id, language = activeLanguage) {
-  return `${language === "python" ? PYTHON_DRAFT_PREFIX : DRAFT_PREFIX}${id}`;
+  return `${language === "python" ? PYTHON_DRAFT_PREFIX : RUST_DRAFT_PREFIX}${id}`;
+}
+
+function legacyRustDraftKey(id) {
+  return `${LEGACY_RUST_DRAFT_PREFIX}${id}`;
+}
+
+function validRustDraft(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const keys = Object.keys(value).sort();
+  return keys.length === 3 && keys[0] === "entryPoint" && keys[1] === "schema" && keys[2] === "source"
+    && value.schema === "blr-rust-draft-v2"
+    && typeof value.source === "string"
+    && (value.entryPoint === "scene" || value.entryPoint === "main");
+}
+
+function rustDraftRecord(source, entryPoint = activeRustEntryPoint) {
+  return { schema: "blr-rust-draft-v2", source, entryPoint };
+}
+
+function rememberDraft(key, draft) {
+  draftMemory.set(key, draft);
+  if (key === draftKey(activeExample?.id, "rust")) activeRustEntryPoint = draft.entryPoint;
+}
+
+function loadRustDraft(example) {
+  const key = draftKey(example.id, "rust");
+  const inTab = draftMemory.get(key);
+  if (inTab) {
+    activeRustEntryPoint = inTab.entryPoint;
+    return inTab.source;
+  }
+  try {
+    const stored = localStorage.getItem(key);
+    if (stored !== null) {
+      let parsed;
+      try { parsed = JSON.parse(stored); } catch {}
+      if (validRustDraft(parsed)) {
+        rememberDraft(key, parsed);
+        return parsed.source;
+      }
+      protectedMalformedRustDrafts.add(key);
+    }
+    const legacy = localStorage.getItem(legacyRustDraftKey(example.id));
+    if (legacy !== null) {
+      const migrated = rustDraftRecord(legacy, "main");
+      rememberDraft(key, migrated);
+      if (!protectedMalformedRustDrafts.has(key)) {
+        try { localStorage.setItem(key, JSON.stringify(migrated)); } catch {}
+      }
+      return legacy;
+    }
+  } catch {
+    // The tab cache below keeps edits and entrypoint choices available if storage fails.
+  }
+  activeRustEntryPoint = example.rustEntryPoint;
+  return example.source;
 }
 
 function saveDraft() {
   if (!activeExample) return;
+  const key = draftKey(activeExample.id, activeLanguage);
+  if (activeLanguage === "rust") rememberDraft(key, rustDraftRecord(editor.value));
+  else draftMemory.set(key, editor.value);
   try {
-    localStorage.setItem(draftKey(activeExample.id, activeLanguage), editor.value);
+    if (activeLanguage === "rust") {
+      if (protectedMalformedRustDrafts.has(key)) {
+        $("#draft-status").textContent = "Saved Rust draft is malformed; changes stay in this tab until reset";
+        return;
+      }
+      localStorage.setItem(key, JSON.stringify(rustDraftRecord(editor.value)));
+    } else {
+      localStorage.setItem(key, editor.value);
+    }
     $("#draft-status").textContent = "Draft saved in this browser";
   } catch {
     $("#draft-status").textContent = "Draft stays in this tab (browser storage unavailable)";
+  }
+}
+
+function updateDraftActionControls() {
+  downloadDraftButton.disabled = !activeExample || !sourceWithinLimit(editor.value);
+  loadDraftButton.disabled = !activeExample || Boolean(activeRun) || draftLoadInProgress;
+}
+
+function downloadDraft() {
+  if (!activeExample || !sourceWithinLimit(editor.value)) return;
+  const record = activeLanguage === "rust"
+    ? { schema: "blr-playground-draft-v1", exampleId: activeExample.id, language: "rust", source: editor.value, entryPoint: activeRustEntryPoint }
+    : { schema: "blr-playground-draft-v1", exampleId: activeExample.id, language: "python", source: editor.value };
+  const blob = new Blob([`${JSON.stringify(record, null, 2)}\n`], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `blr-${activeExample.id}-${activeLanguage}.json`;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 0);
+  $("#draft-status").textContent = "Draft downloaded";
+}
+
+function validatePortableDraft(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Draft file must contain a JSON object.");
+  const rust = value.language === "rust";
+  const keys = Object.keys(value).sort();
+  const expected = rust
+    ? ["entryPoint", "exampleId", "language", "schema", "source"]
+    : ["exampleId", "language", "schema", "source"];
+  if (keys.length !== expected.length || keys.some((key, index) => key !== expected[index])) throw new Error("Draft file has unexpected or missing fields.");
+  if (value.schema !== "blr-playground-draft-v1" || typeof value.exampleId !== "string" || typeof value.source !== "string" || !sourceWithinLimit(value.source)) {
+    throw new Error("Draft file schema or source size is invalid (source limit: 256 KiB UTF-8).");
+  }
+  const example = examples.find(item => item.id === value.exampleId);
+  if (!example) throw new Error("Draft file names an unknown example.");
+  const languages = Array.isArray(example.languages) ? example.languages : ["rust", ...(typeof example.pythonSource === "string" ? ["python"] : [])];
+  if (!languages.includes(value.language) || (value.language === "python" && typeof example.pythonSource !== "string")) throw new Error("Draft language is not supported by this example.");
+  if (rust && value.entryPoint !== "scene" && value.entryPoint !== "main") throw new Error("Rust draft entrypoint must be scene or main.");
+  if (!rust && value.language !== "python") throw new Error("Draft language must be rust or python.");
+  return { example, language: value.language, source: value.source, entryPoint: rust ? value.entryPoint : null };
+}
+
+function existingTargetDraft(example, language) {
+  if (activeExample?.id === example.id && activeLanguage === language) {
+    return { source: editor.value, entryPoint: language === "rust" ? activeRustEntryPoint : null, malformed: false };
+  }
+  const key = draftKey(example.id, language);
+  if (draftMemory.has(key)) {
+    const draft = draftMemory.get(key);
+    return language === "rust" ? { source: draft.source, entryPoint: draft.entryPoint, malformed: false } : { source: draft, entryPoint: null, malformed: false };
+  }
+  if (language === "rust") {
+    let malformed = false;
+    try {
+      const raw = localStorage.getItem(key);
+      if (raw !== null) {
+        let parsed;
+        try { parsed = JSON.parse(raw); } catch {}
+        if (validRustDraft(parsed)) return { source: parsed.source, entryPoint: parsed.entryPoint, malformed: false };
+        malformed = true;
+      }
+      const legacy = localStorage.getItem(legacyRustDraftKey(example.id));
+      if (legacy !== null) return { source: legacy, entryPoint: "main", malformed };
+      return { source: example.source, entryPoint: example.rustEntryPoint, malformed };
+    } catch {
+      return { source: example.source, entryPoint: example.rustEntryPoint, malformed, storageUnavailable: true };
+    }
+  }
+  try {
+    const raw = localStorage.getItem(key);
+    return { source: raw ?? exampleSource(example, language), entryPoint: null, malformed: false };
+  } catch {
+    return { source: exampleSource(example, language), entryPoint: null, malformed: false, storageUnavailable: true };
+  }
+}
+
+async function loadDraftFile(file) {
+  if (!file || draftLoadInProgress || activeRun || !activeExample) return;
+  draftLoadInProgress = true;
+  updateDraftActionControls();
+  const snapshot = { example: activeExample, language: activeLanguage, source: editor.value, entryPoint: activeRustEntryPoint, runSerial };
+  try {
+    if (!Number.isSafeInteger(file.size) || file.size < 1 || file.size > MAX_DRAFT_FILE_BYTES) throw new Error("Draft file exceeds the allowed file size.");
+    const bytes = await file.arrayBuffer();
+    if (bytes.byteLength > MAX_DRAFT_FILE_BYTES) throw new Error("Draft file exceeds the allowed file size.");
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    const parsed = validatePortableDraft(JSON.parse(text));
+    if (activeRun || activeExample !== snapshot.example || activeLanguage !== snapshot.language || editor.value !== snapshot.source || activeRustEntryPoint !== snapshot.entryPoint || runSerial !== snapshot.runSerial) {
+      throw new Error("Draft was not loaded because the editor changed while the file was being read.");
+    }
+    const existing = existingTargetDraft(parsed.example, parsed.language);
+    const canonical = exampleSource(parsed.example, parsed.language);
+    const canonicalEntryPoint = parsed.language === "rust" ? parsed.example.rustEntryPoint : null;
+    const editedTarget = existing.source !== canonical || (parsed.language === "rust" && existing.entryPoint !== canonicalEntryPoint);
+    const changedTarget = existing.source !== parsed.source || (parsed.language === "rust" && existing.entryPoint !== parsed.entryPoint);
+    if (editedTarget && changedTarget && !window.confirm(`Replace the edited ${parsed.language} draft for “${parsed.example.title}”?`)) {
+      $("#draft-status").textContent = "Draft load canceled";
+      return;
+    }
+    if (activeRun || activeExample !== snapshot.example || activeLanguage !== snapshot.language || editor.value !== snapshot.source || activeRustEntryPoint !== snapshot.entryPoint || runSerial !== snapshot.runSerial) {
+      throw new Error("Draft was not loaded because the editor changed before confirmation completed.");
+    }
+    clearTimeout(draftTimer);
+    saveDraft();
+    const key = draftKey(parsed.example.id, parsed.language);
+    let storageSaved = true;
+    let preservedMalformed = false;
+    if (parsed.language === "rust") {
+      const record = rustDraftRecord(parsed.source, parsed.entryPoint);
+      rememberDraft(key, record);
+      if (existing.malformed) protectedMalformedRustDrafts.add(key);
+      preservedMalformed = existing.malformed || protectedMalformedRustDrafts.has(key);
+      if (preservedMalformed) {
+        storageSaved = false;
+      } else {
+        try { localStorage.setItem(key, JSON.stringify(record)); } catch { storageSaved = false; }
+      }
+    } else {
+      draftMemory.set(key, parsed.source);
+      try { localStorage.setItem(key, parsed.source); } catch { storageSaved = false; }
+    }
+    activeExample = parsed.example;
+    activeLanguage = parsed.language;
+    select.value = parsed.example.id;
+    languageSelect.value = parsed.language;
+    if (parsed.language === "rust") activeRustEntryPoint = parsed.entryPoint;
+    editor.value = parsed.source;
+    editor.disabled = false;
+    resetButton.disabled = false;
+    $("#example-description").textContent = parsed.example.description;
+    updateEditorLanguageLabels();
+    updateGutter();
+    markResultStale();
+    $("#draft-status").textContent = preservedMalformed
+      ? `Draft loaded in this tab · malformed saved Rust draft left unchanged · ${parsed.example.title} · ${parsed.language}`
+      : storageSaved
+        ? `Draft loaded · ${parsed.example.title} · ${parsed.language}`
+        : `Draft loaded in this tab · browser storage unavailable · ${parsed.example.title} · ${parsed.language}`;
+  } catch (error) {
+    $("#draft-status").textContent = `Draft not loaded: ${errorText(error, "file is invalid")}`;
+  } finally {
+    draftLoadInProgress = false;
+    draftFileInput.value = "";
+    updateDraftActionControls();
   }
 }
 
@@ -249,9 +472,15 @@ function exampleSource(example, language = activeLanguage) {
 }
 
 function loadDraft(example, language = activeLanguage) {
+  if (language === "rust") return loadRustDraft(example);
+  const key = draftKey(example.id, language);
+  if (draftMemory.has(key)) return draftMemory.get(key);
   const source = exampleSource(example, language);
   try {
-    return localStorage.getItem(draftKey(example.id, language)) ?? source;
+    const stored = localStorage.getItem(key);
+    const draft = stored ?? source;
+    draftMemory.set(key, draft);
+    return draft;
   } catch {
     return source;
   }
@@ -259,13 +488,17 @@ function loadDraft(example, language = activeLanguage) {
 
 function updateEditorLanguageLabels() {
   const languageName = activeLanguage === "python" ? "Python" : "Rust";
+  entrypointControl.hidden = activeLanguage !== "rust";
+  entrypointSelect.disabled = activeLanguage !== "rust" || !ready || Boolean(activeRun);
+  entrypointSelect.value = activeRustEntryPoint;
   $("#editor-title").textContent = `${languageName} source`;
   const compileStageLabel = stages.compile.querySelector("span:last-child");
   if (compileStageLabel) compileStageLabel.textContent = activeLanguage === "python" ? "Python source" : "Rust compile";
   editor.setAttribute("aria-label", `Editable ${languageName} source`);
+  updateDraftActionControls();
   $("#editor-help").innerHTML = activeLanguage === "python"
     ? "Tab inserts spaces. Python runs real <code>bpy</code> in Blender; it can change any scene object. Canceling after dispatch closes the editor to stop execution."
-    : 'Tab inserts spaces. Press Escape to move to Run. <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>Enter</kbd> runs the current source.';
+    : 'Choose Scene function for a scene-building function or Full program for a standalone program. Press <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>Enter</kbd> to run.';
   setRunButton(activeLanguage === "python"
     ? (previewMode === "blender" ? "Run Python in Blender" : "Run Python + Blender")
     : (previewMode === "blender" ? "Run in Blender" : "Run Rust + Blender"), !ready || Boolean(activeRun));
@@ -302,6 +535,7 @@ function selectExample(id) {
   if (!example) return;
   if (activeExample) saveDraft();
   activeExample = example;
+  updateDraftActionControls();
   if (activeLanguage === "python" && typeof exampleSource(example, "python") !== "string") activeLanguage = "rust";
   if (languageSelect) languageSelect.value = activeLanguage;
   editor.value = loadDraft(example, activeLanguage);
@@ -311,6 +545,7 @@ function selectExample(id) {
   $("#example-description").textContent = example.description;
   updateEditorLanguageLabels();
   updateGutter();
+  updateDraftActionControls();
   if (!sourceWithinLimit(editor.value)) runtimeNote.textContent = "Saved draft exceeds the 256 KiB source limit. Reduce it before running; the draft was preserved.";
   markResultStale();
 }
@@ -371,6 +606,7 @@ function updateGuiActions() {
   $("#mode-blender").disabled = !guiCapabilitySupported || Boolean(activeRun);
   $("#mode-glb").disabled = Boolean(activeRun);
   if (languageSelect) languageSelect.disabled = !ready || Boolean(activeRun);
+  updateDraftActionControls();
   $("#mode-blender").setAttribute("aria-pressed", String(previewMode === "blender"));
   $("#mode-glb").setAttribute("aria-pressed", String(previewMode === "glb"));
   if (previewMode === "blender") {
@@ -1035,6 +1271,7 @@ async function runCurrentSource() {
     id: ++runSerial,
     controller: new AbortController(),
     language: activeLanguage,
+    entryPoint: activeLanguage === "rust" ? activeRustEntryPoint : null,
     source: editor.value,
     hadGlbPreview: Boolean(glbSummary || guiSnapshotPresent),
     streamedStreams: new Set(),
@@ -1046,6 +1283,7 @@ async function runCurrentSource() {
     statusActive: true,
   };
   activeRun = run;
+  entrypointSelect.disabled = true;
   run.progressId = beginProgress(`Starting ${run.language === "python" ? "Python" : "Rust"} run`);
   updateGuiActions();
   resetStages();
@@ -1087,7 +1325,7 @@ async function runCurrentSource() {
       });
     }
     if (run.language === "rust") {
-      const compiled = await compileRust(run.source, options);
+      const compiled = await compileRust(run.source, { ...options, entryPoint: run.entryPoint });
       if (activeRun !== run || run.controller.signal.aborted) return;
       lastGuestBoundaryProof = formatGuestBoundary(compiled?.guestBoundary);
       if (lastGuestBoundaryProof) {
@@ -1368,13 +1606,21 @@ function cancelRun() {
   updateGuiActions();
 }
 
-function loadExamples(inputs) {
+async function loadExamples(inputs) {
   const data = inputs?.manifest;
-  if (!data || data.schema !== "blr-rust-demo-examples-v1" || data.helperModule !== "blr_demo.rs"
+  const libraryPin = data?.authoringLibrary;
+  if (!data || data.schema !== "blr-rust-demo-examples-v2" || data.helperModule !== "blr_demo.rs"
     || !/^[a-f0-9]{64}$/.test(data.helperSha256 || "") || data.compilerTarget !== "wasm32-wasip1"
+    || !libraryPin || typeof libraryPin !== "object" || Array.isArray(libraryPin)
+    || libraryPin.file !== "libblr.rlib" || !Number.isSafeInteger(libraryPin.bytes) || libraryPin.bytes <= 0
+    || !/^[a-f0-9]{64}$/.test(libraryPin.sha256 || "")
+    || inputs.librarySha256 !== libraryPin.sha256 || !(inputs.library instanceof Uint8Array)
+    || inputs.library.byteLength !== libraryPin.bytes
     || !Array.isArray(data.examples) || data.examples.length === 0 || data.examples.length > 12) {
     throw new Error("The examples manifest is invalid or targets an unsupported compiler.");
   }
+  const libraryHash = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", inputs.library)), byte => byte.toString(16).padStart(2, "0")).join("");
+  if (libraryHash !== libraryPin.sha256) throw new Error("The verified Rust authoring library did not match the examples manifest.");
   if (inputs.helperSha256 !== data.helperSha256 || !(inputs.helper instanceof Uint8Array) || typeof inputs.helperText !== "string") {
     throw new Error("The verified Rust helper input did not match the examples manifest.");
   }
@@ -1382,7 +1628,8 @@ function loadExamples(inputs) {
   const siteLanguages = Array.isArray(data.languages) ? data.languages : null;
   examples = data.examples.map((example, index) => {
     if (!example || typeof example.id !== "string" || typeof example.title !== "string" || typeof example.source !== "string"
-      || !example.id || example.id.length > 80 || !example.title || example.title.length > 120 || ids.has(example.id)) {
+      || !example.id || example.id.length > 80 || !example.title || example.title.length > 120 || ids.has(example.id)
+      || example.rustEntryPoint !== "scene") {
       throw new Error(`Example ${index + 1} has an invalid or duplicate id, title, or source.`);
     }
     if (!sourceWithinLimit(example.source)) throw new Error(`Example ${index + 1} exceeds the 256 KiB source limit.`);
@@ -1400,6 +1647,7 @@ function loadExamples(inputs) {
       title: example.title,
       description: typeof example.description === "string" ? example.description : "",
       source: example.source,
+      rustEntryPoint: example.rustEntryPoint,
       pythonSource: example.pythonSource,
       languages: [...languages],
     };
@@ -1457,7 +1705,7 @@ async function prepare() {
       })),
       isolation,
     ]).then(values => [values[0], values[1]]);
-    loadExamples(inputs);
+    await loadExamples(inputs);
     guiCapabilitySupported = capability.supported === true;
     guiCapabilityReason = capabilityMessage(capability);
     if (capability.supported !== true) appendDiagnostic(`[Blender UI capability] ${capability.code || "unavailable"}: ${errorText(new Error(capability.reason), guiCapabilityReason)}`);
@@ -1512,6 +1760,7 @@ editor.addEventListener("input", () => {
       : `Draft updated. Press ${activeLanguage === "python" ? "Run Python" : "Run Rust"} when ready.`;
   }
   clearTimeout(draftTimer);
+  updateDraftActionControls();
   draftTimer = window.setTimeout(saveDraft, 250);
 });
 window.addEventListener("pagehide", () => {
@@ -1522,7 +1771,10 @@ editor.addEventListener("scroll", () => { gutter.scrollTop = editor.scrollTop; }
 editor.addEventListener("keydown", (event) => {
   if (event.key === "Tab" && event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
     event.preventDefault();
-    select.focus();
+    const previous = [select, languageSelect, entrypointSelect]
+      .filter(control => control && !control.disabled && !control.hidden)
+      .at(-1);
+    previous?.focus();
   } else if (event.key === "Tab" && !event.ctrlKey && !event.metaKey && !event.altKey) {
     event.preventDefault();
     const start = editor.selectionStart;
@@ -1555,11 +1807,25 @@ editor.addEventListener("paste", (event) => {
   }
 });
 select.addEventListener("change", () => selectExample(select.value));
+downloadDraftButton.addEventListener("click", downloadDraft);
+loadDraftButton.addEventListener("click", () => draftFileInput.click());
+draftFileInput.addEventListener("change", () => { void loadDraftFile(draftFileInput.files?.[0]); });
 runButton.addEventListener("click", () => { void runCurrentSource(); });
 cancelButton.addEventListener("click", cancelRun);
 $("#mode-blender").addEventListener("click", () => setPreviewMode("blender", true));
 $("#mode-glb").addEventListener("click", () => setPreviewMode("glb", true));
 languageSelect.addEventListener("change", () => selectLanguage(languageSelect.value));
+entrypointSelect.addEventListener("change", () => {
+  if (activeLanguage !== "rust" || activeRun || (entrypointSelect.value !== "scene" && entrypointSelect.value !== "main")) {
+    entrypointSelect.value = activeRustEntryPoint;
+    return;
+  }
+  saveDraft();
+  activeRustEntryPoint = entrypointSelect.value;
+  saveDraft();
+  updateEditorLanguageLabels();
+  markResultStale();
+});
 startBlenderButton.addEventListener("click", () => { void startBlender(); });
 snapshotGlbButton.addEventListener("click", () => { void snapshotBlenderScene(); });
 clearGeneratedButton.addEventListener("click", () => { void clearGeneratedObjects(); });
@@ -1568,9 +1834,23 @@ fullscreenBlenderButton.addEventListener("click", () => { void toggleBlenderFull
 document.addEventListener?.("fullscreenchange", updateGuiActions);
 resetButton.addEventListener("click", () => {
   if (!activeExample || activeRun) return;
-  try { localStorage.removeItem(draftKey(activeExample.id, activeLanguage)); } catch {}
+  clearTimeout(draftTimer);
+  const key = draftKey(activeExample.id, activeLanguage);
+  draftMemory.delete(key);
+  if (activeLanguage === "rust") {
+    protectedMalformedRustDrafts.delete(key);
+    try { localStorage.removeItem(key); } catch {}
+    try { localStorage.removeItem(legacyRustDraftKey(activeExample.id)); } catch {}
+    activeRustEntryPoint = activeExample.rustEntryPoint;
+  } else {
+    try { localStorage.removeItem(key); } catch {}
+  }
   editor.value = exampleSource(activeExample, activeLanguage);
+  if (activeLanguage === "rust") rememberDraft(key, rustDraftRecord(editor.value, activeExample.rustEntryPoint));
+  else draftMemory.set(key, editor.value);
+  updateEditorLanguageLabels();
   updateGutter();
+  updateDraftActionControls();
   $("#draft-status").textContent = `Example reset · ${activeExample.title} · ${activeLanguage === "python" ? "Python" : "Rust"}`;
   markResultStale();
   if (!hasRunResult) runtimeNote.textContent = "Example source restored. Your other example drafts are unchanged.";

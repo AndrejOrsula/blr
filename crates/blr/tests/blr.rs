@@ -3,7 +3,7 @@
 #[cfg(test)]
 mod tests {
     use blr::{
-        BlResult, Mesh, Object,
+        Mesh,
         enums::{AxisEnum, DirectionXYZ, PlyImportColors},
         export::{
             AbcExporter, BlendExport, DaeExporter, FbxExporter, GltfExporter, ObjExporter,
@@ -37,7 +37,7 @@ mod tests {
     }
 
     /// Round-trips a project through `save` + `open`.
-    fn project_open(py: Python) -> BlResult<()> {
+    fn project_open(py: Python<'_>) -> BlResult<()> {
         // Save a project containing a distinctively-NAMED object — a name absent from Blender's
         // factory startup file, so a broken `open` that silently falls back to factory settings
         // (which ship a "Cube") cannot make the assertion below pass spuriously.
@@ -67,7 +67,7 @@ mod tests {
         Ok(())
     }
 
-    fn thread_safety(py: Python) -> BlResult<()> {
+    fn thread_safety(py: Python<'_>) -> BlResult<()> {
         // Assert (any thread is compatible before the first instantiation)
         assert!(is_current_thread_bpy_safe());
 
@@ -98,7 +98,7 @@ mod tests {
         Ok(())
     }
 
-    fn parse_version(py: Python) -> BlResult<()> {
+    fn parse_version(py: Python<'_>) -> BlResult<()> {
         let session = BlenderSession::from_attached(py)?;
         let access = session.access(py)?;
 
@@ -109,13 +109,13 @@ mod tests {
         let version_patch = bpy_version_patch(access)?;
 
         // Assert
-        assert_eq!(version_major, version.major as u8);
-        assert_eq!(version_minor, version.minor as u8);
-        assert_eq!(version_patch, version.patch as u8);
+        assert_eq!(u64::from(version_major), version.major);
+        assert_eq!(u64::from(version_minor), version.minor);
+        assert_eq!(u64::from(version_patch), version.patch);
         Ok(())
     }
 
-    fn setup_scene(py: Python) -> BlResult<BlendProject> {
+    fn setup_scene(py: Python<'_>) -> BlResult<BlendProject> {
         let session = BlenderSession::from_attached(py)?;
         let access = session.access(py)?;
         let blend = BlendProject::empty(&session)?;
@@ -135,7 +135,7 @@ mod tests {
     /// Exports a primitive to OBJ, then re-imports it into a fresh scene through the
     /// extension-based dispatch — exercising the import path and its filepath validation, which
     /// the rest of the live suite never touches.
-    fn import_roundtrip(py: Python) -> BlResult<()> {
+    fn import_roundtrip(py: Python<'_>) -> BlResult<()> {
         // Arrange: a scene with a single cube, written to a temporary `.obj`.
         let session = BlenderSession::from_attached(py)?;
         let access = session.access(py)?;
@@ -150,7 +150,7 @@ mod tests {
         )?;
         let dir = tempdir().unwrap();
         let filepath = dir.path().join("roundtrip.obj");
-        blend.export(ObjExporter::default(), &filepath)?;
+        blend.export(&ObjExporter::default(), &filepath)?;
 
         // Act: a fresh empty scene, then extension-dispatched import of the just-written file.
         let reimported = BlendProject::empty(&session)?;
@@ -171,7 +171,15 @@ mod tests {
 
     /// Imports a PLY file through the public configured importer, exercising every Blender 5.2
     /// PLY option exposed by [`PlyImporter`].
-    fn ply_import_with_options(py: Python) -> BlResult<()> {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one hand-written PLY fixture is checked against every import option in sequence"
+    )]
+    #[expect(
+        clippy::float_cmp,
+        reason = "the fixture's local vertex coordinates are small integers stored exactly in f32"
+    )]
+    fn ply_import_with_options(py: Python<'_>) -> BlResult<()> {
         let session = BlenderSession::from_attached(py)?;
         let access = session.access(py)?;
         let dir = tempdir().unwrap();
@@ -215,7 +223,7 @@ mod tests {
                 .import_colors(PlyImportColors::Linear)
                 .import_attributes(true)
                 .build()?;
-            imported.import(ply_importer, &filepath)?;
+            imported.import(&ply_importer, &filepath)?;
 
             let mesh = Mesh::from_active(access)?;
             let mesh_data = mesh.bind(py);
@@ -236,7 +244,7 @@ mod tests {
                         coordinates.get_item(2)?.extract::<f64>()?,
                     ])
                 })
-                .collect::<std::result::Result<Vec<[f64; 3]>, _>>()?;
+                .collect::<Result<Vec<[f64; 3]>, _>>()?;
             assert_eq!(
                 positions
                     .iter()
@@ -266,7 +274,7 @@ mod tests {
                         row.get_item(3)?.extract::<f64>()?,
                     ])
                 })
-                .collect::<std::result::Result<Vec<[f64; 4]>, _>>()?;
+                .collect::<Result<Vec<[f64; 4]>, _>>()?;
             assert_axis_mapping(&matrix_world, 5.0);
 
             let colors = mesh_data
@@ -280,7 +288,7 @@ mod tests {
             let color_values = color
                 .try_iter()?
                 .map(|channel| channel?.extract::<f64>())
-                .collect::<std::result::Result<Vec<_>, _>>()?;
+                .collect::<Result<Vec<_>, _>>()?;
             assert_eq!(
                 color_values.len(),
                 4,
@@ -327,7 +335,7 @@ mod tests {
                 .import_colors(PlyImportColors::None)
                 .import_attributes(false)
                 .build()?;
-            imported.import(ply_importer, &filepath)?;
+            imported.import(&ply_importer, &filepath)?;
 
             let mesh = Mesh::from_active(access)?;
             let mesh_data = mesh.bind(py);
@@ -346,7 +354,7 @@ mod tests {
                         row.get_item(3)?.extract::<f64>()?,
                     ])
                 })
-                .collect::<std::result::Result<Vec<[f64; 4]>, _>>()?;
+                .collect::<Result<Vec<[f64; 4]>, _>>()?;
             assert_axis_mapping(&matrix_world, 0.5);
             assert_eq!(
                 mesh_data.getattr("vertices")?.len()?,
@@ -381,7 +389,7 @@ mod tests {
                 .import_colors(PlyImportColors::Srgb)
                 .import_attributes(false)
                 .build()?;
-            imported.import(ply_importer, &filepath)?;
+            imported.import(&ply_importer, &filepath)?;
 
             let mesh = Mesh::from_active(access)?;
             let mesh_data = mesh.bind(py);
@@ -411,7 +419,7 @@ mod tests {
         Ok(())
     }
 
-    fn set_metric_unit_scale(py: Python, scale_length: f64) -> BlResult<()> {
+    fn set_metric_unit_scale(py: Python<'_>, scale_length: f64) -> BlResult<()> {
         let scene = py.import("bpy")?.getattr("context")?.getattr("scene")?;
         let unit_settings = scene.getattr("unit_settings")?;
         unit_settings.setattr("system", "METRIC")?;
@@ -449,19 +457,12 @@ mod tests {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "nested per-scenario export helpers share one project fixture in a single scope"
+    )]
     fn export(blend: &BlendProject) -> BlResult<()> {
-        // Act + Assert
-        export_default(blend)?;
-        export_default_from_extension(blend)?;
-        export_with_builder(blend)?;
-        export_invalid_filepath(blend);
-        export_removed_formats(blend);
-
         fn export_default(blend: &BlendProject) -> BlResult<()> {
-            // Arrange
-            let tempdir = tempdir().unwrap();
-            let dirpath = tempdir.path();
-
             fn test_with<T: BlendExport + Default>(
                 blend: &BlendProject,
                 dirpath: &Path,
@@ -471,7 +472,7 @@ mod tests {
                 let filepath = dirpath.join(format!("test.{}", exporter.extension()));
 
                 // Act
-                let result_filepath = blend.export(exporter, &filepath)?;
+                let result_filepath = blend.export(&exporter, &filepath)?;
 
                 // Assert: the returned path matches the request AND names a real, non-empty file on
                 // disk — guards against an exporter that returns a plausible path but writes nothing
@@ -481,12 +482,14 @@ mod tests {
                     result_filepath.exists(),
                     "exporter did not write {result_filepath:?}"
                 );
-                let written = std::fs::metadata(&result_filepath)
-                    .map(|m| m.len())
-                    .unwrap_or(0);
+                let written = std::fs::metadata(&result_filepath).map_or(0, |m| m.len());
                 assert!(written > 0, "exported file {result_filepath:?} is empty");
                 Ok(())
             }
+
+            // Arrange
+            let tempdir = tempdir().unwrap();
+            let dirpath = tempdir.path();
             test_with::<AbcExporter>(blend, dirpath)?;
             test_with::<FbxExporter>(blend, dirpath)?;
             test_with::<GltfExporter>(blend, dirpath)?;
@@ -498,10 +501,6 @@ mod tests {
         }
 
         fn export_default_from_extension(blend: &BlendProject) -> BlResult<()> {
-            // Arrange
-            let tempdir = tempdir().unwrap();
-            let dirpath = tempdir.path();
-
             fn test_with<T: BlendExport + Default>(
                 blend: &BlendProject,
                 dirpath: &Path,
@@ -516,6 +515,10 @@ mod tests {
                 assert_eq!(result_filepath, filepath);
                 Ok(())
             }
+
+            // Arrange
+            let tempdir = tempdir().unwrap();
+            let dirpath = tempdir.path();
             test_with::<AbcExporter>(blend, dirpath)?;
             test_with::<FbxExporter>(blend, dirpath)?;
             test_with::<GltfExporter>(blend, dirpath)?;
@@ -539,7 +542,7 @@ mod tests {
                     let ext = exporter.extension().to_string();
 
                     // Act
-                    let result_filepath = blend.export(exporter, &filepath)?;
+                    let result_filepath = blend.export(&exporter, &filepath)?;
 
                     // Assert
                     assert_eq!(
@@ -564,11 +567,11 @@ mod tests {
             let dirpath = dir.path();
 
             // Act + Assert (invalid filepath - existing directory)
-            let result = blend.export(StlExporter::default(), dirpath);
+            let result = blend.export(&StlExporter::default(), dirpath);
             assert!(result.is_err());
 
             // Act + Assert (invalid filepath - invalid extension)
-            let result = blend.export(ObjExporter::default(), dirpath.join("test.stl"));
+            let result = blend.export(&ObjExporter::default(), dirpath.join("test.stl"));
             assert!(result.is_err());
 
             // Act + Assert (invalid filepath - unsupported extension)
@@ -588,15 +591,22 @@ mod tests {
 
             assert!(
                 blend
-                    .export(DaeExporter::default(), dirpath.join("test.dae"))
+                    .export(&DaeExporter::default(), dirpath.join("test.dae"))
                     .is_err()
             );
             assert!(
                 blend
-                    .export(X3dExporter::default(), dirpath.join("test.x3d"))
+                    .export(&X3dExporter::default(), dirpath.join("test.x3d"))
                     .is_err()
             );
         }
+
+        // Act + Assert
+        export_default(blend)?;
+        export_default_from_extension(blend)?;
+        export_with_builder(blend)?;
+        export_invalid_filepath(blend);
+        export_removed_formats(blend);
 
         Ok(())
     }

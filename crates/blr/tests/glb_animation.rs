@@ -130,6 +130,10 @@ fn assert_linear_midpoint(mesh: &EvaluatedMesh) {
 
 #[test]
 #[ignore = "requires the pinned live Blender runtime"]
+#[expect(
+    clippy::float_cmp,
+    reason = "a fresh document's unit scale is exactly Blender's 1.0 default"
+)]
 fn animated_scene_preset_roundtrips_evaluated_transforms_and_geometry() {
     Python::initialize();
     Python::attach(|py| {
@@ -141,7 +145,7 @@ fn animated_scene_preset_roundtrips_evaluated_transforms_and_geometry() {
         session
             .with_python(|access| {
                 access.raw_python().run(
-                    cr#"import bpy
+                    cr"import bpy
 scene = bpy.context.scene
 scene.frame_start = 1
 scene.frame_end = 5
@@ -166,7 +170,7 @@ for layer in action.layers:
                 point.interpolation = 'LINEAR'
 obj.select_set(True)
 bpy.context.view_layer.objects.active = obj
-"#,
+",
                     None,
                     None,
                 )?;
@@ -184,7 +188,7 @@ bpy.context.view_layer.objects.active = obj
         project.save(&blend).expect("save animated source scene");
         let project = BlendProject::open(&session, &blend).expect("reopen animated source scene");
         let exported = project
-            .export_glb_observed(GlbPreset::AnimatedScene.exporter(), &glb)
+            .export_glb_observed(&GlbPreset::AnimatedScene.exporter(), &glb)
             .expect("observed animated GLB export");
         assert_eq!(exported.selected_candidates.len(), 1);
         assert_eq!(exported.selected_candidates[0].name, "E09Animated");
@@ -201,7 +205,7 @@ bpy.context.view_layer.objects.active = obj
 
         let imported_project = BlendProject::empty(&session).expect("fresh import document");
         let imported = imported_project
-            .import_glb_observed(GltfImporter::default(), &glb)
+            .import_glb_observed(&GltfImporter::default(), &glb)
             .expect("observed animated GLB import");
         let created = imported.created_objects.as_ref().unwrap();
         assert_eq!(created.len(), 1);

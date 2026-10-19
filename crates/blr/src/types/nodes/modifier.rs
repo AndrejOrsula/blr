@@ -1,6 +1,6 @@
 //! Blender 5.2 geometry-nodes modifier input plumbing.
 //!
-//! The 4.x IDProperty scheme (`modifier["Socket_N"]`) is gone in 5.x; group inputs live at
+//! The 4.x `IDProperty` scheme (`modifier["Socket_N"]`) is gone in 5.x; group inputs live at
 //! `modifier.properties.inputs.<identifier>.value` on RUNTIME-registered RNA types that the
 //! static schema (and therefore `blr_sys`) cannot see. Everything below `properties` is
 //! deliberately raw attribute access. Input names are resolved through the assigned geometry
@@ -155,6 +155,19 @@ enum ModifierInputSocketMode {
 /// The list is explicit rather than prefix-only so a future RNA socket family cannot silently
 /// acquire a setter contract without an audit.
 fn modifier_input_socket_mode(socket_type: &str) -> Result<ModifierInputSocketMode> {
+    const VALUE_ONLY: &[&str] = &[
+        "NodeSocketString",
+        "NodeSocketStringFilePath",
+        "NodeSocketMenu",
+        "NodeSocketObject",
+        "NodeSocketCollection",
+        "NodeSocketTexture",
+        "NodeSocketImage",
+        "NodeSocketMaterial",
+        "NodeSocketFont",
+        "NodeSocketSound",
+    ];
+
     const VALUE_OR_ATTRIBUTE: &[&str] = &[
         "NodeSocketBool",
         "NodeSocketColor",
@@ -211,18 +224,6 @@ fn modifier_input_socket_mode(socket_type: &str) -> Result<ModifierInputSocketMo
     if VALUE_OR_ATTRIBUTE.contains(&socket_type) {
         return Ok(ModifierInputSocketMode::ValueOrAttribute);
     }
-    const VALUE_ONLY: &[&str] = &[
-        "NodeSocketString",
-        "NodeSocketStringFilePath",
-        "NodeSocketMenu",
-        "NodeSocketObject",
-        "NodeSocketCollection",
-        "NodeSocketTexture",
-        "NodeSocketImage",
-        "NodeSocketMaterial",
-        "NodeSocketFont",
-        "NodeSocketSound",
-    ];
     if VALUE_ONLY.contains(&socket_type) {
         return Ok(ModifierInputSocketMode::ValueOnly);
     }
@@ -390,6 +391,10 @@ mod lookup_tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the table enumerates every malformed interface shape beside its expected field"
+    )]
     fn malformed_interface_shapes_fail_before_modifier_access() {
         let cases = [
             (InterfaceItemShape::default(), "item_type"),
@@ -631,6 +636,10 @@ mod lookup_tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "each malformed Python property shape is built and rejected in one fixture"
+    )]
     fn malformed_modifier_property_shapes_fail_before_writes() {
         Python::initialize();
         Python::attach(|py| -> Result<()> {
@@ -989,7 +998,7 @@ where
 
 /// Runs `bpy.context.view_layer.update()` so the modifier's `bakes` collection is populated/synced
 /// before a bake (never `Depsgraph.update()` — it segfaults background bpy).
-fn sync_bakes(py: Python) -> Result<()> {
+fn sync_bakes(py: Python<'_>) -> Result<()> {
     let view_layer = py
         .import(intern!(py, "bpy"))?
         .getattr(intern!(py, "context"))?
@@ -1018,7 +1027,7 @@ fn bake_context<'py>(
 
 /// Collects the `bake_id` of every bake entry in the modifier (one per `GeometryNodeBake` node and
 /// per simulation zone).
-fn bake_ids(modifier: &NodesModifier, py: Python) -> Result<Vec<i64>> {
+fn bake_ids(modifier: &NodesModifier, py: Python<'_>) -> Result<Vec<i64>> {
     let mut ids = Vec::new();
     for bake in modifier.bakes(py)?.iter(py)? {
         ids.push(bake.bake_id(py)?);
@@ -1047,7 +1056,7 @@ fn validate_bake_id(bake_id: i64, bake_ids: &[i64]) -> Result<()> {
 /// Runs a per-entry bake operator (`geometry_node_bake_single` / `geometry_node_bake_delete_single`)
 /// for one `bake_id`. Must be called while a [`TempOverride`] for the object is active.
 fn bake_op_single(
-    py: Python,
+    py: Python<'_>,
     op: &str,
     session_uid: i64,
     modifier_name: &str,
@@ -1103,7 +1112,7 @@ fn finish_uncertain_with_cleanup<T>(
 
 /// Runs a simulation-cache operator (`simulation_nodes_cache_bake` / `simulation_nodes_cache_delete`)
 /// with `selected=True`. Must be called while a [`TempOverride`] for the object is active.
-fn sim_op(py: Python, op: &str) -> Result<()> {
+fn sim_op(py: Python<'_>, op: &str) -> Result<()> {
     let kwargs = PyDict::new(py);
     kwargs.set_item(intern!(py, "selected"), true)?;
     bpy::ops_call(py, "object", op, &kwargs)?;
@@ -1128,6 +1137,16 @@ pub trait NodesModifierExt {
     /// sockets and Boolean `LAYER` mode are rejected before any setter runs.
     /// Reading evaluated data afterwards still requires a `view_layer.update()`. The dispatched
     /// owner `update_tag()` invalidates outstanding evaluated-mesh reservations.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] if no node group or interface is assigned, the group is not
+    /// a `GeometryNodeTree`, `key` matches no INPUT socket, or the input has no runtime property,
+    /// and [`BlError::TypeError`] if the interface or runtime property shape is malformed. Socket
+    /// families outside the pinned VALUE/ATTRIBUTE contract are also rejected with
+    /// [`BlError::ValueError`] before mutation. Once the first setter is dispatched, a failed
+    /// setter or owner `update_tag()` is reported as [`BlError::PartialMutation`] after the prior
+    /// input state is restored, or as [`BlError::PrimaryAndCleanup`] if restoration also fails.
     fn set_input<'py, V: IntoPyObject<'py>>(
         &self,
         access: SessionAccess<'_, 'py>,
@@ -1136,6 +1155,13 @@ pub trait NodesModifierExt {
     ) -> Result<()>;
     /// Reads a modifier-level group input value (same interface-name-first key resolution),
     /// extracted to `V`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] if no node group or interface is assigned, the group is not
+    /// a `GeometryNodeTree`, `key` matches no INPUT socket, or the input has no runtime property,
+    /// and [`BlError::TypeError`] if the interface or runtime property shape is malformed.
+    /// Propagates the Python error if the value cannot be read or extracted to `V`.
     fn input_value<'py, V: for<'a> FromPyObject<'a, 'py>>(
         &self,
         access: SessionAccess<'_, 'py>,
@@ -1147,6 +1173,16 @@ pub trait NodesModifierExt {
     /// attribute set yet"). Key resolution matches [`set_input`](NodesModifierExt::set_input);
     /// reading evaluated data afterwards still requires a `view_layer.update()`. The dispatched
     /// owner `update_tag()` invalidates outstanding evaluated-mesh reservations.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] if no node group or interface is assigned, the group is not
+    /// a `GeometryNodeTree`, `key` matches no INPUT socket, or the input has no runtime property,
+    /// and [`BlError::TypeError`] if the interface or runtime property shape is malformed. An input
+    /// without a VALUE/ATTRIBUTE toggle and attribute name is rejected with [`BlError::ValueError`]
+    /// before mutation. Once the first setter is dispatched, a failed setter or owner
+    /// `update_tag()` is reported as [`BlError::PartialMutation`] after the prior input state is
+    /// restored, or as [`BlError::PrimaryAndCleanup`] if restoration also fails.
     fn set_input_attribute(
         &self,
         access: SessionAccess<'_, '_>,
@@ -1156,8 +1192,23 @@ pub trait NodesModifierExt {
     /// Returns `Some(attribute_name)` when the input identified by `key` is in ATTRIBUTE mode, or
     /// `None` when it is in VALUE mode (the mode is authoritative — a stale attribute name left over
     /// from a previous ATTRIBUTE assignment is not reported while the input is in VALUE mode).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] if no node group or interface is assigned, the group is not
+    /// a `GeometryNodeTree`, `key` matches no INPUT socket, or the input has no runtime property,
+    /// and [`BlError::TypeError`] if the interface or runtime property shape is malformed.
+    /// Propagates Python errors, other than a missing `type` field, from reading the mode or
+    /// attribute name.
     fn input_attribute(&self, access: SessionAccess<'_, '_>, key: &str) -> Result<Option<String>>;
     /// Returns whether the input identified by `key` is driven by an attribute (mode == ATTRIBUTE).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] if no node group or interface is assigned, the group is not
+    /// a `GeometryNodeTree`, `key` matches no INPUT socket, or the input has no runtime property,
+    /// and [`BlError::TypeError`] if the interface or runtime property shape is malformed.
+    /// Propagates Python errors, other than a missing `type` field, from reading the mode.
     fn input_uses_attribute(&self, access: SessionAccess<'_, '_>, key: &str) -> Result<bool>;
     /// Bakes every bake entry in this modifier — each `GeometryNodeBake` node and each simulation
     /// zone (the latter as a single frame). Syncs `bakes` (`view_layer.update()`), then runs
@@ -1167,25 +1218,69 @@ pub trait NodesModifierExt {
     /// [`crate::error::BlError::PartialMutation`] with the number of preceding entries known to
     /// have completed. For a full-range simulation cache use
     /// [`bake_simulations`](NodesModifierExt::bake_simulations).
+    ///
+    /// # Errors
+    ///
+    /// Propagates Python errors from `view_layer.update()`, reading the `bakes` collection, or
+    /// building the context override, and the error from entering the override, before any operator
+    /// runs. A failed operator returns [`BlError::PartialMutation`]; if closing the override also
+    /// fails, [`BlError::PrimaryAndCleanup`] retains both errors. If every operator succeeds but
+    /// closing the override fails, that failure is reported as [`BlError::PartialMutation`] when at
+    /// least one entry was baked and returned unchanged otherwise.
     fn bake(&self, access: SessionAccess<'_, '_>) -> Result<()>;
     /// Bakes a single bake entry by its `bake_id` (read from `self.bakes(py)?.iter(py)?`), via
     /// `geometry_node_bake_single`. The ID must be in `0..=i32::MAX` and present in the current
     /// `bakes` collection; invalid IDs return before context/operator mutation. A failed operator
     /// is reported as [`crate::error::BlError::PartialMutation`] because cache writes have no
     /// reliable inverse.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] if `bake_id` is outside `0..=i32::MAX` or is not present in
+    /// the synced `bakes` collection. Propagates Python errors from `view_layer.update()`, reading
+    /// the `bakes` collection, or building the context override, and the error from entering the
+    /// override, before any operator runs. A failed operator returns [`BlError::PartialMutation`];
+    /// if closing the override also fails, [`BlError::PrimaryAndCleanup`] retains both errors. If
+    /// the operator succeeds but closing the override fails, that failure is reported as
+    /// [`BlError::PartialMutation`].
     fn bake_single(&self, access: SessionAccess<'_, '_>, bake_id: i64) -> Result<()>;
     /// Clears all baked data for this modifier: loops `bakes` running
     /// `geometry_node_bake_delete_single` per `bake_id` (there is no delete-all operator). A
     /// failed entry returns [`crate::error::BlError::PartialMutation`] with the preceding-entry
     /// count.
+    ///
+    /// # Errors
+    ///
+    /// Propagates Python errors from `view_layer.update()`, reading the `bakes` collection, or
+    /// building the context override, and the error from entering the override, before any operator
+    /// runs. A failed operator returns [`BlError::PartialMutation`]; if closing the override also
+    /// fails, [`BlError::PrimaryAndCleanup`] retains both errors. If every operator succeeds but
+    /// closing the override fails, that failure is reported as [`BlError::PartialMutation`] when at
+    /// least one entry was deleted and returned unchanged otherwise.
     fn delete_bakes(&self, access: SessionAccess<'_, '_>) -> Result<()>;
     /// Bakes all simulation zones on this modifier's object over the scene frame range
     /// (`simulation_nodes_cache_bake(selected=True)`) — the full-range path for simulation zones.
     /// A failed cache operator is reported as [`crate::error::BlError::PartialMutation`].
+    ///
+    /// # Errors
+    ///
+    /// Propagates Python errors from building the context override, and the error from entering the
+    /// override, before the operator runs. A failed operator returns [`BlError::PartialMutation`];
+    /// if closing the override also fails, [`BlError::PrimaryAndCleanup`] retains both errors. If
+    /// the operator succeeds but closing the override fails, that failure is reported as
+    /// [`BlError::PartialMutation`].
     fn bake_simulations(&self, access: SessionAccess<'_, '_>) -> Result<()>;
     /// Clears all simulation caches on this modifier's object
     /// (`simulation_nodes_cache_delete(selected=True)`). A failed cache operator is reported as
     /// [`crate::error::BlError::PartialMutation`].
+    ///
+    /// # Errors
+    ///
+    /// Propagates Python errors from building the context override, and the error from entering the
+    /// override, before the operator runs. A failed operator returns [`BlError::PartialMutation`];
+    /// if closing the override also fails, [`BlError::PrimaryAndCleanup`] retains both errors. If
+    /// the operator succeeds but closing the override fails, that failure is reported as
+    /// [`BlError::PartialMutation`].
     fn delete_simulations(&self, access: SessionAccess<'_, '_>) -> Result<()>;
 }
 
@@ -1377,7 +1472,7 @@ impl NodesModifierExt for NodesModifier {
         let py = access.raw_python();
         let (overrides, ..) = bake_context(self, py)?;
         let mut guard = TempOverride::new(access, &overrides)?;
-        let primary = run_uncertain_batch("bake geometry-node simulations", [()], |_| {
+        let primary = run_uncertain_batch("bake geometry-node simulations", [()], |()| {
             sim_op(py, "simulation_nodes_cache_bake")
         });
         finish_uncertain_with_cleanup(
@@ -1392,7 +1487,7 @@ impl NodesModifierExt for NodesModifier {
         let py = access.raw_python();
         let (overrides, ..) = bake_context(self, py)?;
         let mut guard = TempOverride::new(access, &overrides)?;
-        let primary = run_uncertain_batch("delete geometry-node simulations", [()], |_| {
+        let primary = run_uncertain_batch("delete geometry-node simulations", [()], |()| {
             sim_op(py, "simulation_nodes_cache_delete")
         });
         finish_uncertain_with_cleanup(
@@ -1448,7 +1543,7 @@ mod transaction_tests {
         py: Python<'py>,
         fail_tag_calls: &[usize],
     ) -> Result<(Bound<'py, PyAny>, Bound<'py, PyAny>)> {
-        let module = pyo3::types::PyModule::from_code(
+        let module = PyModule::from_code(
             py,
             c"class Input:
     def __init__(self):
@@ -1561,7 +1656,7 @@ class Modifier:
                 }
             }
 
-            let fake_bpy = pyo3::types::PyModule::from_code(
+            let fake_bpy = PyModule::from_code(
                 py,
                 c"class ViewLayer:\n    def __init__(self):\n        self.calls = 0\n        self.fail = False\n    def update(self):\n        self.calls += 1\n        if self.fail:\n            raise RuntimeError('view-layer update failed')\n\nclass Context:\n    pass\n\nclass MissingUpdate:\n    pass\n\ncontext = Context()\ncontext.view_layer = ViewLayer()\nmissing_update = MissingUpdate()\n",
                 c"bake_sync_test.py",
@@ -1853,7 +1948,7 @@ class Modifier:
                     operation: "record geometry-node bake",
                     completed_steps,
                     ..
-                } if completed_steps == fail_at as usize
+                } if usize::try_from(fail_at) == Ok(completed_steps)
             ));
         }
     }

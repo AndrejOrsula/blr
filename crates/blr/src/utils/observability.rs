@@ -5,7 +5,7 @@
 //! code: currently the sanctioned path-redaction helper. Subscriber, filtering, and export
 //! policy stay with the consuming application; nothing here installs a subscriber.
 
-use std::path::Path;
+use std::{borrow::Cow, path::Path};
 
 /// Bounded, redacted rendering of a filesystem path for tracing fields.
 ///
@@ -17,11 +17,9 @@ use std::path::Path;
 ///
 /// This is the only sanctioned way to put a path-derived value into a tracing field; the
 /// static contract test rejects raw `Path::display` values and unsanctioned path field keys.
-pub(crate) fn redacted_path(path: &Path) -> String {
-    path.file_name().map_or_else(
-        || "<unnamed>".to_owned(),
-        |name| name.to_string_lossy().into_owned(),
-    )
+pub(crate) fn redacted_path(path: &Path) -> Cow<'_, str> {
+    path.file_name()
+        .map_or(Cow::Borrowed("<unnamed>"), |name| name.to_string_lossy())
 }
 
 #[cfg(test)]

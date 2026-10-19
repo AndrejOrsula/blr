@@ -1,12 +1,24 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createHash, webcrypto } from "node:crypto";
-import { test } from "node:test";
+import { test as nodeTest } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const appPath = fileURLToPath(new URL("../site/app.js", import.meta.url));
 const appSource = await readFile(appPath, "utf8");
 let testId = 0;
+const fakeWindows = new Set();
+function clearFakeWindowTimers() {
+  for (const clearTimers of fakeWindows) clearTimers();
+  fakeWindows.clear();
+}
+const test = (name, fn) => nodeTest(name, { concurrency: false }, async (...args) => {
+  try {
+    return await fn(...args);
+  } finally {
+    clearFakeWindowTimers();
+  }
+});
 
 class Element {
   constructor(tagName, ownerDocument) {
@@ -34,7 +46,7 @@ class Element {
   getAttribute(name) { return this.attributes.get(name) ?? null; }
   removeAttribute(name) { this.attributes.delete(name); }
   addEventListener(name, listener) { const handlers = this.listeners.get(name) ?? []; handlers.push(listener); this.listeners.set(name, handlers); }
-  dispatch(name) { for (const listener of this.listeners.get(name) ?? []) listener({ type: name, preventDefault() {} }); }
+  dispatch(name, extra = {}) { for (const listener of this.listeners.get(name) ?? []) listener({ type: name, preventDefault() {}, ...extra }); }
   click() { this.dispatch("click"); }
   querySelector(selector) {
     if (selector === "span:last-child") return this.label ??= new Element("span", this.ownerDocument);
@@ -45,7 +57,8 @@ class Element {
   setRangeText(value, start, end) { this.value = `${this.value.slice(0, start)}${value}${this.value.slice(end)}`; }
 }
 
-function makeDocument() {
+function makeDocument(confirmResult = true) {
+  const timers = new Set();
   const nodes = new Map();
   const document = {
     focused: null,
@@ -63,12 +76,26 @@ function makeDocument() {
     URL,
     crossOriginIsolated: true,
     blrIsolationReady: Promise.resolve(),
-    confirm: () => true,
+    confirm: () => confirmResult,
     addEventListener(name, listener) { const handlers = listeners.get(name) ?? []; handlers.push(listener); listeners.set(name, handlers); },
     removeEventListener(name, listener) { listeners.set(name, (listeners.get(name) ?? []).filter(item => item !== listener)); },
-    setTimeout,
-    clearTimeout,
+    setTimeout(callback, delay, ...args) {
+      const timer = globalThis.setTimeout(() => {
+        timers.delete(timer);
+        callback(...args);
+      }, delay);
+      timers.add(timer);
+      return timer;
+    },
+    clearTimeout(timer) {
+      timers.delete(timer);
+      globalThis.clearTimeout(timer);
+    },
   };
+  fakeWindows.add(() => {
+    for (const timer of timers) globalThis.clearTimeout(timer);
+    timers.clear();
+  });
   document.defaultView = window;
   document.exitFullscreen = async () => { document.fullscreenElement = null; };
   return { document, window };
@@ -84,14 +111,20 @@ const validBoundary = {
   preopens: 0, workerTerminated: true, termination: "completed",
 };
 
-async function setup({ compile = async () => compiledResult(), guiOptions = {}, capability = { supported: true, code: "available", reason: "WebGPU is available." }, pythonResult = { ok: true, scene, identity }, waitForPrepare = true } = {}) {
-  const { document, window } = makeDocument();
+async function setup({ compile = async () => compiledResult(), guiOptions = {}, capability = { supported: true, code: "available", reason: "WebGPU is available." }, pythonResult = { ok: true, scene, identity }, waitForPrepare = true, storageEntries = [], storageFailure = false, confirmResult = true, exampleInputs, mutateExampleInputs } = {}) {
+  clearFakeWindowTimers();
+  const { document, window } = makeDocument(confirmResult);
   globalThis.document = document;
   globalThis.window = window;
   Object.defineProperty(globalThis, "crypto", { configurable: true, value: webcrypto });
-  const storage = new Map();
+  const storage = new Map(storageEntries);
+  globalThis.__draftStorageFailure = storageFailure;
   globalThis.__draftStorage = storage;
-  globalThis.localStorage = { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, String(value)), removeItem: key => storage.delete(key) };
+  globalThis.localStorage = {
+    getItem: key => { if (globalThis.__draftStorageFailure) throw new Error("storage unavailable"); return storage.get(key) ?? null; },
+    setItem: (key, value) => { if (globalThis.__draftStorageFailure) throw new Error("storage unavailable"); storage.set(key, String(value)); },
+    removeItem: key => { if (globalThis.__draftStorageFailure) throw new Error("storage unavailable"); storage.delete(key); },
+  };
   globalThis.Worker = class Worker {};
   globalThis.__guiCompile = compile;
   globalThis.__lastGui = null;
@@ -123,9 +156,12 @@ async function setup({ compile = async () => compiledResult(), guiOptions = {}, 
   };
   const helper = new TextEncoder().encode("// fake helper");
   const helperSha256 = createHash("sha256").update(helper).digest("hex");
-  const examples = ["one", "two", "three", "four"].map((id, index) => ({ id, title: `Example ${index + 1}`, source: "fn main() {}", pythonSource: "import bpy\\nbpy.ops.mesh.primitive_cube_add()" }));
-  const manifest = { schema: "blr-rust-demo-examples-v1", helperModule: "blr_demo.rs", helperSha256, compilerTarget: "wasm32-wasip1", languages: ["rust", "python"], examples };
-  globalThis.__exampleInputs = { manifest, examples: manifest.examples, helper, helperText: "// fake helper", helperSha256 };
+  const library = new Uint8Array([1, 2, 3, 4]);
+  const librarySha256 = createHash("sha256").update(library).digest("hex");
+  const examples = ["one", "two", "three", "four"].map((id, index) => ({ id, title: `Example ${index + 1}`, source: `pub fn scene() { /* ${id} */ }`, rustEntryPoint: "scene", pythonSource: "import bpy\\nbpy.ops.mesh.primitive_cube_add()" }));
+  const manifest = { schema: "blr-rust-demo-examples-v2", helperModule: "blr_demo.rs", helperSha256, authoringLibrary: { file: "libblr.rlib", bytes: library.byteLength, sha256: librarySha256 }, compilerTarget: "wasm32-wasip1", languages: ["rust", "python"], examples };
+  globalThis.__exampleInputs = exampleInputs ?? { manifest, examples: manifest.examples, helper, helperText: "// fake helper", helperSha256, library, librarySha256 };
+  mutateExampleInputs?.(globalThis.__exampleInputs);
   const transformed = appSource
     .replace('import("./compiler.js")', 'Promise.resolve({ compileRust: (...args) => { globalThis.__rustCalls += 1; globalThis.__events.push("compile"); return globalThis.__guiCompile(...args); } })')
     .replace('import("./blender-runner.js")', 'Promise.resolve({ runBlenderScene: (...args) => globalThis.__headlessRun(...args), runPythonScene: async (...args) => { globalThis.__pythonCalls += 1; return globalThis.__pythonResult; } })')
@@ -306,6 +342,361 @@ test("Start Blender opens the editable workspace without compiling Rust", async 
   assert.equal(gui.state.created, 0);
   assert.equal(document.querySelector("#blender-gui-host").hidden, false);
   assert.equal(document.querySelector("#glb-preview-host").hidden, true);
+});
+
+test("legacy raw Rust drafts migrate as full programs and reset restores the manifest scene", async () => {
+  const legacyKey = "blr-playground-draft-v1:one";
+  const versionedKey = "blr-playground-rust-draft-v2:one";
+  const legacySource = "fn main() { println!(\"saved\"); }";
+  const { document } = await setup({ storageEntries: [[legacyKey, legacySource]] });
+  const editor = document.querySelector("#source-editor");
+  const entrypoint = document.querySelector("#entrypoint-select");
+  assert.equal(editor.value, legacySource);
+  assert.equal(entrypoint.value, "main");
+  assert.deepEqual(JSON.parse(globalThis.__draftStorage.get(versionedKey)), {
+    schema: "blr-rust-draft-v2", source: legacySource, entryPoint: "main",
+  });
+  assert.equal(globalThis.__draftStorage.get(legacyKey), legacySource, "migration keeps the original draft intact");
+
+  entrypoint.value = "scene";
+  entrypoint.dispatch("change");
+  document.querySelector("#reset-button").click();
+  assert.equal(editor.value, "pub fn scene() { /* one */ }");
+  assert.equal(entrypoint.value, "scene");
+  assert.equal(globalThis.__draftStorage.has(versionedKey), false);
+  assert.equal(globalThis.__draftStorage.has(legacyKey), false, "explicit reset clears only the selected example's legacy draft");
+});
+
+test("Rust source and entrypoint survive language and example changes", async () => {
+  const { document } = await setup();
+  const editor = document.querySelector("#source-editor");
+  const language = document.querySelector("#language-select");
+  const example = document.querySelector("#example-select");
+  const entrypoint = document.querySelector("#entrypoint-select");
+
+  editor.value = "fn main() { println!(\"one\"); }";
+  editor.dispatch("input");
+  entrypoint.value = "main";
+  entrypoint.dispatch("change");
+  language.value = "python";
+  language.dispatch("change");
+  assert.equal(document.querySelector("#entrypoint-control").hidden, true);
+  language.value = "rust";
+  language.dispatch("change");
+  assert.equal(editor.value, "fn main() { println!(\"one\"); }");
+  assert.equal(entrypoint.value, "main");
+
+  example.value = "two";
+  example.dispatch("change");
+  assert.equal(editor.value, "pub fn scene() { /* two */ }");
+  assert.equal(entrypoint.value, "scene");
+  example.value = "one";
+  example.dispatch("change");
+  assert.equal(editor.value, "fn main() { println!(\"one\"); }");
+  assert.equal(entrypoint.value, "main");
+});
+
+test("autosave timers from a replaced UI fixture cannot write into the next fixture storage", async () => {
+  const first = await setup();
+  const editor = first.document.querySelector("#source-editor");
+  editor.value = "fn main() { /* old fixture */ }";
+  editor.dispatch("input");
+
+  await setup();
+  const replacementStorage = globalThis.__draftStorage;
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.equal(replacementStorage.has("blr-playground-rust-draft-v2:one"), false);
+});
+
+test("portable draft load validates before mutation and replaces only its target draft", async () => {
+  const { document } = await setup();
+  const editor = document.querySelector("#source-editor");
+  const original = editor.value;
+  const fileInput = document.querySelector("#draft-file-input");
+  const load = async record => {
+    fileInput.files = [new Blob([JSON.stringify(record)])];
+    fileInput.dispatch("change");
+    await new Promise(resolve => setImmediate(resolve));
+  };
+  await load({ schema: "blr-playground-draft-v1", exampleId: "missing", language: "rust", source: "fn main() {}", entryPoint: "main" });
+  assert.equal(editor.value, original);
+  assert.match(document.querySelector("#draft-status").textContent, /unknown example/i);
+
+  await load({ schema: "blr-playground-draft-v1", exampleId: "two", language: "rust", source: "fn main() { println!(\"loaded\"); }", entryPoint: "main" });
+  assert.equal(document.querySelector("#example-select").value, "two");
+  assert.equal(editor.value, "fn main() { println!(\"loaded\"); }");
+  assert.deepEqual(JSON.parse(globalThis.__draftStorage.get("blr-playground-rust-draft-v2:two")), {
+    schema: "blr-rust-draft-v2", source: "fn main() { println!(\"loaded\"); }", entryPoint: "main",
+  });
+
+  await load({ schema: "blr-playground-draft-v1", exampleId: "one", language: "rust", source: "fn main() { println!(\"active\"); }", entryPoint: "main" });
+  assert.equal(editor.value, "fn main() { println!(\"active\"); }");
+  assert.equal(document.querySelector("#entrypoint-select").value, "main");
+});
+
+test("asynchronous portable draft loads preserve current edits and selections", async () => {
+  const targetKey = "blr-playground-rust-draft-v2:two";
+  const storedTarget = JSON.stringify({ schema: "blr-rust-draft-v2", source: "pub fn scene() { /* stored target */ }", entryPoint: "main" });
+  const incoming = JSON.stringify({ schema: "blr-playground-draft-v1", exampleId: "two", language: "rust", source: "pub fn scene() { /* imported target */ }", entryPoint: "scene" });
+  const cases = [
+    {
+      name: "editor edit",
+      mutate(document) {
+        const editor = document.querySelector("#source-editor");
+        editor.value = "pub fn scene() { /* current edit */ }";
+        editor.dispatch("input");
+      },
+      expected: { example: "one", language: "rust", source: "pub fn scene() { /* current edit */ }", entryPoint: "scene" },
+    },
+    {
+      name: "example selection",
+      mutate(document) {
+        const select = document.querySelector("#example-select");
+        select.value = "two";
+        select.dispatch("change");
+      },
+      expected: { example: "two", language: "rust", source: "pub fn scene() { /* stored target */ }", entryPoint: "main" },
+    },
+    {
+      name: "entrypoint selection",
+      mutate(document) {
+        const select = document.querySelector("#entrypoint-select");
+        select.value = "main";
+        select.dispatch("change");
+      },
+      expected: { example: "one", language: "rust", source: "pub fn scene() { /* one */ }", entryPoint: "main" },
+    },
+  ];
+
+  for (const scenario of cases) {
+    const { document } = await setup({ storageEntries: [[targetKey, storedTarget]] });
+    const exampleSelect = document.querySelector("#example-select");
+    exampleSelect.value = "one";
+    exampleSelect.dispatch("change");
+    const input = document.querySelector("#draft-file-input");
+    let finishRead;
+    const read = new Promise(resolve => { finishRead = resolve; });
+    input.files = [{ size: new TextEncoder().encode(incoming).byteLength, arrayBuffer: () => read }];
+    input.dispatch("change");
+    assert.equal(document.querySelector("#load-draft").disabled, true, `${scenario.name}: load is disabled while reading`);
+
+    scenario.mutate(document);
+    const storageAfterMutation = [...globalThis.__draftStorage];
+    finishRead(new TextEncoder().encode(incoming).buffer);
+    await new Promise(resolve => setImmediate(resolve));
+
+    assert.equal(document.querySelector("#example-select").value, scenario.expected.example, `${scenario.name}: selected example survives`);
+    assert.equal(document.querySelector("#language-select").value, scenario.expected.language, `${scenario.name}: selected language survives`);
+    assert.equal(document.querySelector("#source-editor").value, scenario.expected.source, `${scenario.name}: current editor survives`);
+    assert.equal(document.querySelector("#entrypoint-select").value, scenario.expected.entryPoint, `${scenario.name}: Rust entrypoint survives`);
+    assert.deepEqual([...globalThis.__draftStorage], storageAfterMutation, `${scenario.name}: load does not change saved drafts`);
+    assert.equal(globalThis.__draftStorage.get(targetKey), storedTarget, `${scenario.name}: imported target stays untouched`);
+    assert.match(document.querySelector("#draft-status").textContent, /not loaded: Draft was not loaded because the editor changed/i);
+    assert.equal(document.querySelector("#load-draft").disabled, false, `${scenario.name}: load control recovers`);
+    assert.equal(input.value, "", `${scenario.name}: file input resets`);
+  }
+});
+
+test("Shift+Tab from the editor returns to the previous enabled visible control", async () => {
+  const { document } = await setup();
+  const editor = document.querySelector("#source-editor");
+  editor.dispatch("keydown", { key: "Tab", shiftKey: true, ctrlKey: false, metaKey: false, altKey: false });
+  assert.equal(document.focused, document.querySelector("#entrypoint-select"));
+});
+
+test("Shift+Tab skips the hidden Rust entrypoint control for Python", async () => {
+  const { document } = await setup();
+  const language = document.querySelector("#language-select");
+  language.value = "python";
+  language.dispatch("change");
+  document.querySelector("#source-editor").dispatch("keydown", { key: "Tab", shiftKey: true, ctrlKey: false, metaKey: false, altKey: false });
+  assert.equal(document.focused, language);
+});
+
+test("portable draft load accepts the full UTF-8 source limit after JSON escaping", async () => {
+  const { document } = await setup();
+  const source = "\0".repeat(256 * 1024);
+  document.querySelector("#source-editor").value = source;
+  let file;
+  const originalCreateObjectURL = URL.createObjectURL;
+  URL.createObjectURL = blob => { file = blob; return "blob:portable-draft-test"; };
+  try {
+    document.querySelector("#download-draft").click();
+  } finally {
+    URL.createObjectURL = originalCreateObjectURL;
+  }
+  assert.ok(file.size <= 6 * 256 * 1024 + 2048);
+  assert.deepEqual(JSON.parse(await file.text()), {
+    schema: "blr-playground-draft-v1", exampleId: "one", language: "rust", source, entryPoint: "scene",
+  });
+  const input = document.querySelector("#draft-file-input");
+  input.files = [file];
+  input.dispatch("change");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(document.querySelector("#source-editor").value, source);
+});
+
+test("offscreen legacy drafts require confirmation and malformed target storage remains intact", async () => {
+  const legacyKey = "blr-playground-draft-v1:two";
+  const corruptKey = "blr-playground-rust-draft-v2:three";
+  const corrupt = "{broken";
+  const { document } = await setup({ storageEntries: [[legacyKey, "fn main() { /* old */ }"], [corruptKey, corrupt]], confirmResult: false });
+  const initialSource = document.querySelector("#source-editor").value;
+  const input = document.querySelector("#draft-file-input");
+  input.files = [new Blob([JSON.stringify({ schema: "blr-playground-draft-v1", exampleId: "two", language: "rust", source: "fn main() { /* incoming */ }", entryPoint: "main" })])];
+  input.dispatch("change");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(document.querySelector("#source-editor").value, initialSource, "canceled load does not replace the visible editor");
+  assert.equal(globalThis.__draftStorage.get(legacyKey), "fn main() { /* old */ }");
+
+  input.files = [new Blob([JSON.stringify({ schema: "blr-playground-draft-v1", exampleId: "three", language: "rust", source: "pub fn scene() {}", entryPoint: "scene" })])];
+  input.dispatch("change");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(globalThis.__draftStorage.get(corruptKey), corrupt);
+  assert.equal(document.querySelector("#source-editor").value, "pub fn scene() {}");
+  assert.match(document.querySelector("#draft-status").textContent, /malformed saved Rust draft left unchanged/i);
+});
+
+test("an entrypoint-only overwrite of an edited Rust target requires confirmation", async () => {
+  const key = "blr-playground-rust-draft-v2:two";
+  const source = "pub fn scene() { /* two */ }";
+  const saved = JSON.stringify({ schema: "blr-rust-draft-v2", source, entryPoint: "main" });
+  const { document } = await setup({ storageEntries: [[key, saved]], confirmResult: false });
+  const initialSource = document.querySelector("#source-editor").value;
+  const input = document.querySelector("#draft-file-input");
+  input.files = [new Blob([JSON.stringify({ schema: "blr-playground-draft-v1", exampleId: "two", language: "rust", source, entryPoint: "scene" })])];
+  input.dispatch("change");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(globalThis.__draftStorage.get(key), saved);
+  assert.equal(document.querySelector("#source-editor").value, initialSource);
+  assert.equal(document.querySelector("#draft-status").textContent, "Draft load canceled");
+});
+
+test("portable load reports a tab-only draft when browser storage cannot save it", async () => {
+  const { document } = await setup({ storageFailure: true });
+  const input = document.querySelector("#draft-file-input");
+  input.files = [new Blob([JSON.stringify({ schema: "blr-playground-draft-v1", exampleId: "two", language: "python", source: "print('portable')" })])];
+  input.dispatch("change");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(document.querySelector("#source-editor").value, "print('portable')");
+  assert.match(document.querySelector("#draft-status").textContent, /loaded in this tab · browser storage unavailable/i);
+});
+
+test("loading Python leaves the target's legacy Rust storage untouched", async () => {
+  const legacyKey = "blr-playground-draft-v1:two";
+  const legacy = "fn main() { /* legacy stays */ }";
+  const { document } = await setup({ storageEntries: [[legacyKey, legacy]] });
+  const input = document.querySelector("#draft-file-input");
+  input.files = [new Blob([JSON.stringify({ schema: "blr-playground-draft-v1", exampleId: "two", language: "python", source: "print('python')" })])];
+  input.dispatch("change");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(globalThis.__draftStorage.get(legacyKey), legacy);
+  assert.equal(globalThis.__draftStorage.has("blr-playground-rust-draft-v2:two"), false);
+  assert.equal(document.querySelector("#source-editor").value, "print('python')");
+});
+
+test("draft download availability follows language changes and reset source", async () => {
+  const key = "blr-playground-rust-draft-v2:one";
+  const oversized = "x".repeat(256 * 1024 + 1);
+  const stored = JSON.stringify({ schema: "blr-rust-draft-v2", source: oversized, entryPoint: "scene" });
+  const { document } = await setup({ storageEntries: [[key, stored]] });
+  const editor = document.querySelector("#source-editor");
+  const download = document.querySelector("#download-draft");
+  assert.equal(download.disabled, true);
+  const language = document.querySelector("#language-select");
+  language.value = "python";
+  language.dispatch("change");
+  assert.equal(download.disabled, false);
+  language.value = "rust";
+  language.dispatch("change");
+  assert.equal(editor.value, oversized);
+  assert.equal(download.disabled, true);
+  document.querySelector("#reset-button").click();
+  assert.equal(download.disabled, false);
+});
+
+test("canceling an overwrite leaves editor and saved target draft unchanged", async () => {
+  const key = "blr-playground-rust-draft-v2:one";
+  const prior = JSON.stringify({ schema: "blr-rust-draft-v2", source: "fn main() { /* saved */ }", entryPoint: "main" });
+  const { document } = await setup({ storageEntries: [[key, prior]], confirmResult: false });
+  const editor = document.querySelector("#source-editor");
+  const input = document.querySelector("#draft-file-input");
+  input.files = [new Blob([JSON.stringify({ schema: "blr-playground-draft-v1", exampleId: "one", language: "rust", source: "fn main() { /* incoming */ }", entryPoint: "main" })])];
+  input.dispatch("change");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(editor.value, "fn main() { /* saved */ }");
+  assert.equal(globalThis.__draftStorage.get(key), prior);
+  assert.equal(document.querySelector("#draft-status").textContent, "Draft load canceled");
+});
+
+test("full-program selection reaches the compiler in both preview modes", async () => {
+  const optionsSeen = [];
+  const { document, app } = await setup({ compile: async (source, options) => {
+    optionsSeen.push(options.entryPoint);
+    return compiledResult();
+  } });
+  const entrypoint = document.querySelector("#entrypoint-select");
+  entrypoint.value = "main";
+  entrypoint.dispatch("change");
+  await app.run();
+  app.setPreviewMode("glb");
+  await app.run();
+  assert.deepEqual(optionsSeen, ["main", "main"]);
+  assert.equal(globalThis.__headlessCalls, 1);
+  assert.equal(globalThis.__lastGui.state.created, 1);
+});
+
+test("entrypoint control is disabled for the active Rust run", async () => {
+  let finishCompile;
+  const { document, app } = await setup({ compile: () => new Promise(resolve => { finishCompile = resolve; }) });
+  const entrypoint = document.querySelector("#entrypoint-select");
+  const pending = app.run();
+  for (let index = 0; index < 20 && !finishCompile; index += 1) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(typeof finishCompile, "function");
+  assert.equal(entrypoint.disabled, true);
+  assert.equal(document.querySelector("#load-draft").disabled, true);
+  finishCompile(compiledResult());
+  await pending;
+  assert.equal(entrypoint.disabled, false);
+  assert.equal(document.querySelector("#load-draft").disabled, false);
+});
+
+test("malformed versioned drafts preserve stored data and use the legacy fallback", async () => {
+  const versionedKey = "blr-playground-rust-draft-v2:one";
+  const legacyKey = "blr-playground-draft-v1:one";
+  const malformed = JSON.stringify({ schema: "blr-rust-draft-v2", source: "corrupt", entryPoint: "guess", extra: true });
+  const { document } = await setup({ storageEntries: [[versionedKey, malformed], [legacyKey, "fn main() { /* legacy */ }"]] });
+  assert.equal(document.querySelector("#source-editor").value, "fn main() { /* legacy */ }");
+  assert.equal(document.querySelector("#entrypoint-select").value, "main");
+  assert.equal(globalThis.__draftStorage.get(versionedKey), malformed);
+  assert.equal(globalThis.__draftStorage.get(legacyKey), "fn main() { /* legacy */ }");
+});
+
+test("examples setup rejects an authoring library with inconsistent digest fields or bytes", async () => {
+  const wrongField = await setup({ mutateExampleInputs: inputs => { inputs.librarySha256 = "0".repeat(64); } });
+  assert.equal(wrongField.app.ready, false);
+  assert.match(wrongField.document.querySelector("#diagnostics").textContent, /examples manifest is invalid/i);
+
+  const wrongBytes = await setup({ mutateExampleInputs: inputs => { inputs.library[0] ^= 1; } });
+  assert.equal(wrongBytes.app.ready, false);
+  assert.match(wrongBytes.document.querySelector("#diagnostics").textContent, /authoring library did not match/i);
+});
+
+test("storage failures keep the Rust source and entrypoint in the current tab", async () => {
+  const { document } = await setup({ storageFailure: true });
+  const editor = document.querySelector("#source-editor");
+  const entrypoint = document.querySelector("#entrypoint-select");
+  const language = document.querySelector("#language-select");
+  editor.value = "fn main() { /* tab draft */ }";
+  editor.dispatch("input");
+  entrypoint.value = "main";
+  entrypoint.dispatch("change");
+  language.value = "python";
+  language.dispatch("change");
+  language.value = "rust";
+  language.dispatch("change");
+  assert.equal(editor.value, "fn main() { /* tab draft */ }");
+  assert.equal(entrypoint.value, "main");
 });
 
 test("an explicit Rust run starts Blender alongside compilation and waits before scene submission", async () => {
@@ -774,7 +1165,9 @@ test("Rust and Python keep separate drafts and dispatch to their matching Blende
   language.value = "python";
   language.dispatch("change");
   assert.equal(editor.value, "print('python draft')");
-  assert.equal(globalThis.__draftStorage.get("blr-playground-draft-v1:one"), "fn main() { println!(\"rust draft\"); }");
+  assert.deepEqual(JSON.parse(globalThis.__draftStorage.get("blr-playground-rust-draft-v2:one")), {
+    schema: "blr-rust-draft-v2", source: "fn main() { println!(\"rust draft\"); }", entryPoint: "scene",
+  });
   assert.equal(globalThis.__draftStorage.get("blr-playground-python-draft-v1:one"), "print('python draft')");
   app.setPreviewMode("glb");
   await app.run();

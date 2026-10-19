@@ -30,6 +30,10 @@ fn calibration(projection: CameraProjection) -> CameraCalibration {
 }
 
 #[test]
+#[expect(
+    clippy::float_cmp,
+    reason = "identity-pose projections of these inputs are exact binary fractions"
+)]
 fn perspective_projection_uses_pixel_centers_and_reports_depth_membership() {
     let camera = calibration(CameraProjection::Perspective {
         fx: 40.0,
@@ -51,6 +55,10 @@ fn perspective_projection_uses_pixel_centers_and_reports_depth_membership() {
 }
 
 #[test]
+#[expect(
+    clippy::float_cmp,
+    reason = "orthographic projections of these inputs are exact binary fractions"
+)]
 fn orthographic_projection_is_depth_independent_and_rejects_nonfinite_inputs() {
     let camera = calibration(CameraProjection::Orthographic {
         scale_x: 40.0,
@@ -81,25 +89,29 @@ fn orthographic_projection_is_depth_independent_and_rejects_nonfinite_inputs() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the case table lists every invalid consumed calibration field in one place"
+)]
 fn projection_rejects_invalid_consumed_calibration_fields() {
     let cases: &[CalibrationMutationCase] = &[
         ("zero width", |camera| camera.width = 0),
         ("zero height", |camera| camera.height = 0),
         ("NaN clip start", |camera| camera.clip_start = f64::NAN),
         ("infinite clip start", |camera| {
-            camera.clip_start = f64::INFINITY
+            camera.clip_start = f64::INFINITY;
         }),
         ("zero clip start", |camera| camera.clip_start = 0.0),
         ("negative clip start", |camera| camera.clip_start = -0.1),
         ("NaN clip end", |camera| camera.clip_end = f64::NAN),
         ("infinite clip end", |camera| {
-            camera.clip_end = f64::INFINITY
+            camera.clip_end = f64::INFINITY;
         }),
         ("nonpositive clip end", |camera| camera.clip_end = 0.0),
         ("negative clip end", |camera| camera.clip_end = -1.0),
         ("inverted clip interval", |camera| camera.clip_end = 0.1),
         ("equal clip interval", |camera| {
-            camera.clip_end = camera.clip_start
+            camera.clip_end = camera.clip_start;
         }),
         ("NaN perspective fx", |camera| {
             camera.projection = CameraProjection::Perspective {
@@ -258,6 +270,10 @@ fn projection_rejects_invalid_camera_transforms() {
 }
 
 #[test]
+#[expect(
+    clippy::float_cmp,
+    reason = "axis-aligned rigid transforms of these inputs project to exact binary fractions"
+)]
 fn projection_accepts_affine_rigid_transforms_and_constructor_tolerance() {
     let mut camera = calibration(CameraProjection::Orthographic {
         scale_x: 40.0,
@@ -343,6 +359,10 @@ fn projection_accepts_affine_rigid_transforms_and_constructor_tolerance() {
 }
 
 #[test]
+#[expect(
+    clippy::float_cmp,
+    reason = "limit-case projections land exactly on the -0.5 pixel origin and depth -1"
+)]
 fn projection_accepts_valid_limits_and_keeps_model_depth_behavior() {
     let mut perspective = calibration(CameraProjection::Perspective {
         fx: f64::MIN_POSITIVE,
@@ -384,6 +404,10 @@ fn projection_accepts_valid_limits_and_keeps_model_depth_behavior() {
 
 #[test]
 #[ignore = "requires a live bpy interpreter; run one-test-per-process in the Blender image"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "linear live-Blender oracle scenario reads clearest as one sequence"
+)]
 fn calibration_matches_blender_projection_oracle_across_camera_settings() -> blr::BlResult<()> {
     use blr::prelude::*;
     use blr::types::{CameraCalibration, CameraProjection};
@@ -396,9 +420,8 @@ fn calibration_matches_blender_projection_oracle_across_camera_settings() -> blr
         let access = session.access(py)?;
         let bpy = py.import(intern!(py, "bpy"))?;
         let camera_object = Object::new_camera(access, [0.0, 0.0, 4.0], [0.0; 3])?;
-        let scene = blr::bpy::context::scene(py)?.ok_or_else(|| {
-            blr::BlError::ValueError("background context has no scene".to_owned())
-        })?;
+        let scene = bpy::context::scene(py)?
+            .ok_or_else(|| BlError::ValueError("background context has no scene".to_owned()))?;
         scene.set_render_resolution(access, 80, 48)?;
         scene
             .bind(py)
@@ -532,18 +555,17 @@ fn invalid_calibration_requests_preserve_evaluated_mesh_reservations() -> blr::B
     use pyo3::{intern, prelude::*};
 
     Python::initialize();
-    Python::try_attach(|py| -> blr::BlResult<()> {
+    Python::try_attach(|py| -> BlResult<()> {
         let session = BlenderSession::from_attached(py)?;
         let _project = BlendProject::empty(&session)?;
         let access = session.access(py)?;
-        let scene = blr::bpy::context::scene(py)?.ok_or_else(|| {
-            blr::BlError::ValueError("background context has no scene".to_owned())
-        })?;
+        let scene = bpy::context::scene(py)?
+            .ok_or_else(|| BlError::ValueError("background context has no scene".to_owned()))?;
         scene.set_render_resolution(access, 80, 48)?;
         let mesh =
             Object::new_mesh_primitive_cube(access, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
         let camera = Object::new_camera(access, [0.0, 0.0, 4.0], [0.0; 3])?;
-        let depsgraph = blr::bpy::evaluated_depsgraph_get(py)?;
+        let depsgraph = bpy::evaluated_depsgraph_get(py)?;
         let mut held = mesh.evaluated_mesh(access, &depsgraph)?;
         let context = py
             .import(intern!(py, "bpy"))?

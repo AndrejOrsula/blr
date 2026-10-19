@@ -102,14 +102,26 @@ pub fn quat_to_wxyz(q: &UnitQuaternion<f64>) -> [f64; 4] {
 
 /// Blender `[angle, x, y, z]` -> `(angle, normalized axis)`.
 ///
-/// This is a raw layout conversion and does not validate its input: a zero or non-finite axis
-/// normalizes to `NaN` components, exactly as `Unit::new_normalize` defines. The safe hand-layer
-/// path ([`crate::PoseBoneExt`]) rejects those inputs before conversion; validate yourself when
-/// calling this directly with values that did not come from Blender.
+/// This is a raw layout conversion and does not validate its input. Finite, nonzero axes are
+/// normalized after scaling by their maximum absolute component, avoiding overflow and underflow
+/// across the `f64` range. A zero or non-finite axis retains the raw behavior of
+/// [`Unit::new_normalize`]. The safe hand-layer path
+/// ([`crate::PoseBoneExt`]) rejects those inputs before conversion; validate yourself when calling
+/// this directly with values that did not come from Blender.
 #[must_use]
 pub fn axis_angle_from(aa: [f64; 4]) -> (f64, Unit<Vector3<f64>>) {
     let [angle, x, y, z] = aa;
-    (angle, Unit::new_normalize(Vector3::new(x, y, z)))
+    let axis = Vector3::new(x, y, z);
+    let scale = axis
+        .iter()
+        .map(|component| component.abs())
+        .fold(0.0, f64::max);
+    let normalized = if scale.is_finite() && scale > 0.0 {
+        Unit::new_normalize(axis / scale)
+    } else {
+        Unit::new_normalize(axis)
+    };
+    (angle, normalized)
 }
 
 /// `(angle, axis)` -> Blender `[angle, x, y, z]`.
@@ -248,12 +260,20 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::float_cmp,
+        reason = "components are copied without arithmetic, so exact equality is the contract"
+    )]
     fn math_vec3_roundtrip() {
         let v = [1.5, -2.0, 3.25];
         assert_eq!(vec3_to(&vec3_from(v)), v);
     }
 
     #[test]
+    #[expect(
+        clippy::float_cmp,
+        reason = "identity input and the invalid-input fallback yield exact literal components"
+    )]
     fn math_quat_wxyz_roundtrip() {
         // Already-unit quaternion (norm == 1) so normalization is a no-op.
         let wxyz = [0.5, 0.5, 0.5, 0.5];
@@ -306,6 +326,40 @@ mod tests {
     }
 
     #[test]
+    fn math_axis_angle_normalizes_extreme_finite_axes() {
+        let max = f64::MAX;
+        let (angle, axis) = axis_angle_from([2.75, max, -max, 0.0]);
+        approx(angle, 2.75);
+        approx(axis.x, std::f64::consts::FRAC_1_SQRT_2);
+        approx(axis.y, -std::f64::consts::FRAC_1_SQRT_2);
+        approx(axis.z, 0.0);
+        approx(axis.norm(), 1.0);
+
+        let min_subnormal = f64::from_bits(1);
+        let (angle, axis) = axis_angle_from([-3.5, min_subnormal, min_subnormal, -min_subnormal]);
+        approx(angle, -3.5);
+        approx(axis.x, 1.0 / 3.0_f64.sqrt());
+        approx(axis.y, 1.0 / 3.0_f64.sqrt());
+        approx(axis.z, -1.0 / 3.0_f64.sqrt());
+        approx(axis.norm(), 1.0);
+    }
+
+    #[test]
+    #[expect(
+        clippy::float_cmp,
+        reason = "zero components divided by an infinite norm are exactly zero"
+    )]
+    fn math_axis_angle_keeps_raw_invalid_axis_behavior() {
+        let (_, zero_axis) = axis_angle_from([1.0, 0.0, 0.0, 0.0]);
+        assert!(zero_axis.iter().all(|component| component.is_nan()));
+
+        let (_, nonfinite_axis) = axis_angle_from([1.0, f64::INFINITY, 0.0, 0.0]);
+        assert!(nonfinite_axis.x.is_nan());
+        assert_eq!(nonfinite_axis.y, 0.0);
+        assert_eq!(nonfinite_axis.z, 0.0);
+    }
+
+    #[test]
     fn math_mat4_rows_roundtrip() {
         let rows = [
             [1.0, 2.0, 3.0, 4.0],
@@ -349,6 +403,10 @@ mod tests {
         }
 
         #[test]
+        #[expect(
+            clippy::float_cmp,
+            reason = "components are copied without arithmetic, so exact equality is the contract"
+        )]
         fn glam_vec3_roundtrip() {
             let v = [1.5, -2.0, 3.25];
             assert_eq!(dvec3_to(dvec3_from(v)), v);

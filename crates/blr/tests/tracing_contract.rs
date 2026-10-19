@@ -222,6 +222,20 @@ const CONTRACT: &[ContractRow] = &[
         ],
         1,
     ),
+    row(
+        "bmesh/mod.rs",
+        Kind::Event,
+        "warn",
+        "bmesh cleanup failed after callback panic",
+        &[
+            "resource=bmesh",
+            "operation=free",
+            "bmesh_id",
+            "generation",
+            "category",
+        ],
+        1,
+    ),
     // --- library loading (bpy::ops-free load path; cleanup warnings owned by utils/pyx.rs) ---
     row(
         "library.rs",
@@ -677,7 +691,7 @@ struct MacroBody {
 }
 
 impl Parse for MacroBody {
-    fn parse(input: ParseStream) -> syn::Result<Self> {
+    fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
         let mut items = Vec::new();
         while !input.is_empty() {
             if input.peek(syn::LitStr) {
@@ -837,10 +851,14 @@ impl Inventory<'_> {
         self.relative_file.to_string_lossy().replace('\\', "/")
     }
 
-    fn violation(&mut self, message: String) {
+    fn violation(&mut self, message: &str) {
         self.violations.push(format!("{}: {message}", self.file()));
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one visitor applies every tracing macro rule to a call site in order"
+    )]
     fn record_macro(&mut self, node: &Macro) {
         let segments: Vec<String> = node
             .path
@@ -858,14 +876,14 @@ impl Inventory<'_> {
         if segments.len() != 2 || segments[0] != "tracing" {
             // Unqualified or re-exported tracing-shaped macros would evade the raw-text
             // completeness scan; require the fully qualified form.
-            self.violation(format!(
+            self.violation(&format!(
                 "macro `{}!` looks like a tracing macro but is not written as `tracing::{last}!`",
                 segments.join("::"),
             ));
             return;
         }
         if last == "event" || last == "span" {
-            self.violation(format!(
+            self.violation(&format!(
                 "`tracing::{last}!` is forbidden; use the level-named macros so the level is \
                  statically pinned",
             ));
@@ -889,7 +907,7 @@ impl Inventory<'_> {
         let body: MacroBody = match syn::parse2(node.tokens.clone()) {
             Ok(body) => body,
             Err(error) => {
-                self.violation(format!(
+                self.violation(&format!(
                     "failed to parse the body of `tracing::{last}!`: {error}",
                 ));
                 return;
@@ -901,7 +919,7 @@ impl Inventory<'_> {
         for (index, item) in body.items.iter().enumerate() {
             match item {
                 BodyItem::Directive(directive) => {
-                    self.violation(format!(
+                    self.violation(&format!(
                         "`tracing::{last}!` uses the `{directive}:` override; span/event \
                          identity must stay implicit (name literal + module target)",
                     ));
@@ -912,7 +930,7 @@ impl Inventory<'_> {
                         Kind::Event => index == body.items.len() - 1,
                     };
                     if !position_ok || name.is_some() {
-                        self.violation(format!(
+                        self.violation(&format!(
                             "`tracing::{last}!` has a stray string literal {literal:?}; spans \
                              take one leading name literal and events one trailing message \
                              literal",
@@ -920,7 +938,7 @@ impl Inventory<'_> {
                         continue;
                     }
                     if literal.contains('{') || literal.contains('}') {
-                        self.violation(format!(
+                        self.violation(&format!(
                             "literal {literal:?} in `tracing::{last}!` uses format \
                              interpolation; names/messages must be plain stable literals",
                         ));
@@ -929,7 +947,7 @@ impl Inventory<'_> {
                 }
                 BodyItem::Field(field) => {
                     if FORBIDDEN_FIELD_KEYS.contains(&field.key.as_str()) {
-                        self.violation(format!(
+                        self.violation(&format!(
                             "field key `{}` is forbidden; record paths as \
                              `file_name = %redacted_path(..)`",
                             field.key,
@@ -939,7 +957,7 @@ impl Inventory<'_> {
                         let mut scan = ValueExprScan::default();
                         scan.visit_expr(value);
                         for call in scan.forbidden_calls {
-                            self.violation(format!(
+                            self.violation(&format!(
                                 "field `{}` renders a value via `{call}()`; path-like data \
                                  must go through `redacted_path` and other values through \
                                  plain Display/Debug",
@@ -949,21 +967,19 @@ impl Inventory<'_> {
                         if field.key == "file_name" && !scan.calls_redacted_path {
                             self.violation(
                                 "field `file_name` must be produced by the sanctioned \
-                                 `redacted_path` helper"
-                                    .to_owned(),
+                                 `redacted_path` helper",
                             );
                         }
                     } else if field.key == "file_name" {
                         self.violation(
                             "field `file_name` must be produced by the sanctioned \
-                             `redacted_path` helper (shorthand capture is not allowed)"
-                                .to_owned(),
+                             `redacted_path` helper (shorthand capture is not allowed)",
                         );
                     }
                     if CATEGORY_FIELD_KEYS.contains(&field.key.as_str())
                         && !field.value.as_ref().is_some_and(is_bounded_category_value)
                     {
-                        self.violation(format!(
+                        self.violation(&format!(
                             "field `{}` must use a static string or a category helper; raw \
                              diagnostic values are forbidden",
                             field.key,
@@ -978,7 +994,7 @@ impl Inventory<'_> {
         }
 
         let Some(name) = name else {
-            self.violation(format!(
+            self.violation(&format!(
                 "`tracing::{last}!` has no {} literal",
                 match kind {
                     Kind::Span => "span-name",
@@ -988,7 +1004,7 @@ impl Inventory<'_> {
             return;
         };
         if kind == Kind::Span && !name.starts_with("blr.") {
-            self.violation(format!(
+            self.violation(&format!(
                 "span name {name:?} must live in the `blr.` namespace",
             ));
         }
@@ -1026,8 +1042,7 @@ impl<'ast> Visit<'ast> for Inventory<'_> {
         {
             self.violation(
                 "#[instrument] is forbidden: the tracing `attributes` feature stays off so \
-                 this macro inventory stays complete"
-                    .to_owned(),
+                 this macro inventory stays complete",
             );
         }
         visit::visit_attribute(self, node);
@@ -1040,7 +1055,7 @@ fn rust_sources(root: &Path) -> Vec<PathBuf> {
             .unwrap_or_else(|error| panic!("failed to read {}: {error}", directory.display()))
             .collect::<std::io::Result<Vec<_>>>()
             .expect("failed to enumerate Rust source directory");
-        entries.sort_unstable_by_key(|entry| entry.path());
+        entries.sort_unstable_by_key(fs::DirEntry::path);
         for entry in entries {
             let path = entry.path();
             if path.is_dir() {

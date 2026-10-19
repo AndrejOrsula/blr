@@ -7,12 +7,8 @@
 #[cfg(test)]
 mod tests {
     use blr::prelude::*;
-    use blr::{BlError, Collection, Mesh, Object};
-    use pyo3::{
-        intern,
-        prelude::*,
-        types::{PyAny, PyDict},
-    };
+    use blr::{Collection, Mesh};
+    use pyo3::{intern, prelude::*, types::PyDict};
     use std::collections::HashSet;
 
     #[derive(Debug, Eq, PartialEq)]
@@ -47,7 +43,7 @@ mod tests {
     }
     use tempfile::tempdir;
 
-    fn new_mesh<'py>(py: Python<'py>, name: &str) -> BlResult<Mesh> {
+    fn new_mesh(py: Python<'_>, name: &str) -> BlResult<Mesh> {
         Ok(py
             .import(intern!(py, "bpy"))?
             .getattr(intern!(py, "data"))?
@@ -110,8 +106,8 @@ mod tests {
         Ok(object)
     }
 
-    fn link_mesh_object_via_collection<'py>(
-        access: SessionAccess<'_, 'py>,
+    fn link_mesh_object_via_collection(
+        access: SessionAccess<'_, '_>,
         mesh: &Mesh,
         name: &str,
     ) -> BlResult<Object> {
@@ -131,7 +127,7 @@ mod tests {
         Ok(object)
     }
 
-    fn unlinked_mesh_object<'py>(py: Python<'py>, mesh: &Mesh, name: &str) -> BlResult<Object> {
+    fn unlinked_mesh_object(py: Python<'_>, mesh: &Mesh, name: &str) -> BlResult<Object> {
         Ok(py
             .import(intern!(py, "bpy"))?
             .getattr(intern!(py, "data"))?
@@ -349,6 +345,10 @@ mod tests {
 
     #[test]
     #[ignore = "requires a live bpy runtime; run alone inside the bpy container"]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "linear live-Blender scenario seeds custom state, replaces geometry, checks both"
+    )]
     fn from_data_on_nonempty_receiver_replaces_geometry_and_preserves_custom_state() -> BlResult<()>
     {
         let (session, mesh) = setup()?;
@@ -496,6 +496,10 @@ mod tests {
 
     #[test]
     #[ignore = "requires a live bpy runtime; run alone inside the bpy container"]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "linear live-Blender scenario builds a linked library before checking rejection"
+    )]
     fn from_data_linked_receiver_rejects_library_override() -> BlResult<()> {
         let session = BlenderSession::initialize()?;
         let project = BlendProject::empty(&session)?;
@@ -926,6 +930,98 @@ def load_linked_mesh(path, name):
                 "successful mutation must return the same receiver"
             );
             assert_eq!(mesh_counts(&mesh, py)?, (3, 3, 1));
+            Ok(())
+        })
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run alone inside the bpy container"]
+    fn replace_geometry_preflight_preserves_evaluation_and_success_invalidates_it() -> BlResult<()>
+    {
+        let (session, mesh) = setup()?;
+        session.with_python(|access| {
+            let py = access.raw_python();
+            mesh.from_data(
+                access,
+                "replace-geometry-initial",
+                vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+                vec![],
+                vec![vec![0, 1, 2]],
+            )?;
+            let owner: Object = link_mesh_object(py, &mesh, "ReplaceGeometryOwner")?.extract()?;
+            let depsgraph = bpy::evaluated_depsgraph_get(py)?;
+            let mut evaluated = owner.evaluated_mesh(access, &depsgraph)?;
+            assert_eq!(evaluated.positions(access)?.len(), 3);
+
+            let vertices = [[3.0, 0.0, 0.0]];
+            let invalid_edges = [[0, 1]];
+            let preflight_error = mesh
+                .replace_geometry(access, &vertices, &invalid_edges, &[])
+                .expect_err("invalid borrowed geometry must fail before receiver mutation");
+            assert!(matches!(
+                preflight_error,
+                BlError::ValueError(message) if message.contains("edge 0")
+            ));
+            assert_eq!(evaluated.positions(access)?.len(), 3);
+
+            let replacement_vertices = [[2.0, 0.0, 0.0], [3.0, 0.0, 0.0], [2.0, 1.0, 0.0]];
+            let replacement_faces = [vec![0, 1, 2]];
+            mesh.replace_geometry(access, &replacement_vertices, &[], &replacement_faces)?;
+            assert_eq!(mesh_counts(&mesh, py)?, (3, 3, 1));
+            assert_eq!(mesh_positions(&mesh, py)?, replacement_vertices);
+            assert!(matches!(
+                evaluated.positions(access),
+                Err(BlError::ValueError(message)) if message.contains("owner was invalidated")
+            ));
+            assert!(matches!(
+                evaluated.close(access),
+                Err(BlError::ValueError(message)) if message.contains("owner was invalidated")
+            ));
+            Ok(())
+        })
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run alone inside the bpy container"]
+    fn replace_geometry_borrows_inputs_and_uses_receiver_name_in_diagnostics() -> BlResult<()> {
+        let (session, mesh) = setup()?;
+        session.with_python(|access| {
+            let py = access.raw_python();
+            mesh.bind(py)
+                .setattr(intern!(py, "name"), "BorrowedGeometryActualName")?;
+            let receiver_pointer = rna_pointer(mesh.bind(py).as_any())?;
+            let vertices = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+            let edges = vec![[0, 1], [1, 2], [2, 0]];
+            let faces = vec![vec![0, 1, 2]];
+
+            mesh.replace_geometry(access, &vertices, &edges, &faces)?;
+            assert_eq!(vertices, [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]);
+            assert_eq!(edges, [[0, 1], [1, 2], [2, 0]]);
+            assert_eq!(faces, [vec![0, 1, 2]]);
+            assert_eq!(mesh_positions(&mesh, py)?, vertices);
+            assert_eq!(
+                rna_pointer(mesh.bind(py).as_any())?,
+                receiver_pointer,
+                "borrowed replacement must preserve receiver identity"
+            );
+
+            let malformed_faces = [vec![0, 1, 2], vec![0, 1, 2]];
+            let error = mesh
+                .replace_geometry(access, &vertices, &[], &malformed_faces)
+                .expect_err("Blender repair must report partial mutation");
+            assert!(matches!(
+                error,
+                BlError::PartialMutation {
+                    operation: "populate mesh from data",
+                    completed_steps: 3,
+                    source,
+                } if matches!(&*source, BlError::ValueError(message) if message.contains("Mesh 'BorrowedGeometryActualName'"))
+            ));
+            assert_eq!(
+                rna_pointer(mesh.bind(py).as_any())?,
+                receiver_pointer,
+                "a repair must retain the borrowed receiver"
+            );
             Ok(())
         })
     }

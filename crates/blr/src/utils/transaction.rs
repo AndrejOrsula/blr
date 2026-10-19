@@ -361,7 +361,6 @@ mod tests {
                 assert_eq!(graph.links, [("input", "output")]);
             }
             let expected_order = match fail_step {
-                0 => vec![],
                 1 => vec!["input"],
                 2 => vec!["output", "input"],
                 _ => vec![],

@@ -1,6 +1,6 @@
+use blr::Mesh;
 use blr::prelude::*;
 use blr::types::objects::mesh_attributes::MeshAttributeData;
-use blr::{Attribute_data_type, Attribute_domain, Mesh, MeshAttributeExt, Object};
 use pyo3::prelude::*;
 
 fn fixture_index(index: usize) -> f32 {
@@ -13,6 +13,10 @@ fn fixture_signed_index(index: usize) -> i32 {
 
 #[test]
 #[ignore = "requires a live bpy interpreter; run in the bpy container"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one live-Blender fixture is read through every supported storage type in sequence"
+)]
 fn owned_mesh_attribute_reads_cover_supported_storage_and_uv_membership() {
     Python::initialize();
     Python::attach(|py| {
@@ -82,7 +86,7 @@ fn owned_mesh_attribute_reads_cover_supported_storage_and_uv_membership() {
 
         for data_type in types {
             for domain in domains {
-                let name = format!("owned_{:?}_{:?}", data_type, domain);
+                let name = format!("owned_{data_type:?}_{domain:?}");
                 mesh.add_attribute(access, &name, data_type, domain)
                     .expect("create supported attribute");
                 let len = match domain {

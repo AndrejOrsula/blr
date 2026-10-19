@@ -7,10 +7,10 @@
 
 #[cfg(test)]
 mod tests {
+    use blr::GeometryNodeTree;
     use blr::blr_sys::bpy::types::GeometryNodeSetPosition;
     use blr::prelude::*;
-    use blr::types::{GeometryNodeRepeatOutput, NodeGroupInput, NodeGroupOutput, SocketItemType};
-    use blr::{GeometryNodeTree, Object};
+    use blr::types::{GeometryNodeRepeatOutput, NodeGroupInput, NodeGroupOutput};
     use pyo3::prelude::*;
 
     #[test]
@@ -165,7 +165,7 @@ mod tests {
             )?;
 
             // Baseline: the cube's own max-Z before any geometry-nodes modifier is attached.
-            let baseline_depsgraph = blr::bpy::evaluated_depsgraph_get(py)?;
+            let baseline_depsgraph = bpy::evaluated_depsgraph_get(py)?;
             let baseline_max_z =
                 cube.with_evaluated_mesh(access, &baseline_depsgraph, false, |access, mesh| {
                     Ok(mesh
@@ -198,7 +198,7 @@ mod tests {
 
             // Single evaluated readback: four iterations of +0.5 Z should reach the mesh, so the
             // evaluated max-Z equals baseline + 4 * 0.5 exactly.
-            let depsgraph = blr::bpy::evaluated_depsgraph_get(py)?;
+            let depsgraph = bpy::evaluated_depsgraph_get(py)?;
             let max_z = cube.with_evaluated_mesh(access, &depsgraph, false, |access, mesh| {
                 Ok(mesh
                     .positions(access)?

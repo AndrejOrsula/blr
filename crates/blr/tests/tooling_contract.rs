@@ -485,7 +485,7 @@ fn expected_apt_sources() -> [String; 3] {
 }
 
 fn read_docker_recipe(path: &Path, context: &str) -> Option<String> {
-    match std::fs::read_to_string(path) {
+    match fs::read_to_string(path) {
         Ok(contents) => Some(contents),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             println!(
@@ -1010,7 +1010,7 @@ fn docker_toolchain_recipes_stay_in_sync() {
 fn generator_readme_uses_narrow_host_mounts() {
     let root = repo_root();
     let readme = root.join("crates/blr_sys/tools/README.md");
-    let text = std::fs::read_to_string(&readme)
+    let text = fs::read_to_string(&readme)
         .unwrap_or_else(|error| panic!("failed to read {}: {error}", readme.display()));
 
     for broad_mount in [

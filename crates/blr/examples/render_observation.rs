@@ -1,7 +1,6 @@
 //! Capture a fixed Cycles CPU scene and write a small owned-buffer/calibration report.
 
 use blr::{
-    BlError,
     observation::{ObservationPasses, RenderObservationOptions},
     prelude::*,
     pyo3::{
@@ -49,6 +48,10 @@ fn parse_output(mut args: impl Iterator<Item = String>) -> Result<Option<PathBuf
     Ok(Some(PathBuf::from(path)))
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the JSON artifact schema reads clearest as one field-by-field sequence"
+)]
 fn json_artifact(
     py: Python<'_>,
     observation: &blr::observation::RenderObservation,
@@ -210,7 +213,7 @@ fn run(path: &Path) -> BlResult<()> {
         let _project = BlendProject::empty(&session)?;
         let observation = session.with_python(|access| {
             let py = access.raw_python();
-            let scene = blr::bpy::context::scene(py)?
+            let scene = blr::Scene::current(access)?
                 .ok_or_else(|| BlError::ValueError("missing current scene".into()))?;
             scene.set_render_engine(access, "CYCLES")?;
             scene.set_render_resolution(access, 64, 48)?;
@@ -228,7 +231,7 @@ fn run(path: &Path) -> BlResult<()> {
                 [0.0, -6.0, 0.0],
                 [std::f64::consts::FRAC_PI_2, 0.0, 0.0],
             )?;
-            scene.set_camera(py, Some(camera))?;
+            scene.set_active_camera(access, Some(&camera))?;
             let sun =
                 Object::new_light(access, Light_type::Sun, [-3.0, -4.0, 5.0], [0.5, 0.0, 0.8])?;
             let light = sun.light_data(access)?;

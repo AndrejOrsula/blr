@@ -5,10 +5,9 @@
 //! behavior rather than Blender handler logging.
 
 use blr::{
-    BlError, BlendProject, BlenderSession,
     observation::{ObservationPasses, RenderObservationOptions},
     prelude::*,
-    pyo3::{intern, prelude::*, types::PyModule},
+    pyo3::{intern, prelude::*},
 };
 use std::collections::HashSet;
 
@@ -38,11 +37,11 @@ fn groups(py: Python<'_>) -> PyResult<HashSet<usize>> {
         .collect()
 }
 
-fn fixture<'py>(py: Python<'py>) -> PyResult<Fixture<'py>> {
+fn fixture(py: Python<'_>) -> PyResult<Fixture<'_>> {
     let session = BlenderSession::from_attached(py).expect("attached session");
     let access = session.access(py).expect("session access");
     let _project = BlendProject::empty(&session).expect("factory reset");
-    let scene = blr::bpy::context::scene(py)?.expect("current scene");
+    let scene = bpy::context::scene(py)?.expect("current scene");
     scene
         .set_render_engine(access, "CYCLES")
         .expect("Cycles engine");
@@ -69,7 +68,7 @@ fn fixture<'py>(py: Python<'py>) -> PyResult<Fixture<'py>> {
         .bind(py)
         .setattr(intern!(py, "compositing_node_group"), &group)?;
     let group = pointer(&group)?;
-    let layer = blr::bpy::context::view_layer(py)?.expect("current view layer");
+    let layer = bpy::context::view_layer(py)?.expect("current view layer");
     layer
         .set_observation_passes(access, true, false, true)
         .expect("sentinel passes");
@@ -129,13 +128,9 @@ fn assert_restored(py: Python<'_>, f: &Fixture<'_>) -> PyResult<()> {
     Ok(())
 }
 
-fn install_render_error<'py>(
-    py: Python<'py>,
-) -> PyResult<(
-    Bound<'py, PyModule>,
-    Bound<'py, PyAny>,
-    Bound<'py, PyModule>,
-)> {
+fn install_render_error(
+    py: Python<'_>,
+) -> PyResult<(Bound<'_, PyModule>, Bound<'_, PyAny>, Bound<'_, PyModule>)> {
     let bpy = py.import(intern!(py, "bpy"))?;
     let original_ops = bpy.getattr(intern!(py, "ops"))?;
     let module = PyModule::from_code(
@@ -398,7 +393,7 @@ fn pixel_budget_preflight_preserves_held_evaluated_mesh() {
             .expect("set height");
         let cube = Object::new_mesh_primitive_cube(access, 1.0, true, [0.0; 3], [0.0; 3], [1.0; 3])
             .expect("cube");
-        let depsgraph = blr::bpy::evaluated_depsgraph_get(py).expect("depsgraph");
+        let depsgraph = bpy::evaluated_depsgraph_get(py).expect("depsgraph");
         let held = cube
             .evaluated_mesh(access, &depsgraph)
             .expect("held evaluated mesh");

@@ -348,6 +348,7 @@ FAKE_DOCKER = textwrap.dedent(
         print('Loaded image ID: ' + state.get('loaded_id', state['inspect_id']))
     elif args and args[0] == 'run' and '-i' in args:
         fail('inventory')
+        (root / 'inventory.started').write_text('ready\\n')
         if state.get('hang_inventory'):
             time.sleep(30)
         sys.stdout.buffer.write((root / 'inventory.tar').read_bytes())
@@ -638,15 +639,18 @@ class ImageDistributionFixtures(unittest.TestCase):
     ) -> None:
         self.state["hang_inventory"] = True
         self.write_state()
-        result = self.prepare(timeout=0.2)
+        # This timeout also bounds inspect and save, which run before output is
+        # owned. Leave startup margin so this test reaches the inventory stage.
+        result = self.prepare(timeout=5.0)
         self.assertEqual(result.returncode, 1)
         self.assertIn("timed out", result.stderr)
+        self.assertTrue((self.fake_root / "inventory.started").is_file())
         self.assertTrue(self.output.is_dir())
         self.assertFalse((self.output / "manifest.json").exists())
         self.assertTrue((self.output / "inventory.tar").is_file())
         log = (self.output / "command-logs/inventory.txt").read_text()
         self.assertIn("exit=timeout", log)
-        self.assertIn("timeout_seconds=0.2", log)
+        self.assertIn("timeout_seconds=5", log)
         calls = self.docker_calls()
         self.assertIn(["rm", "--force", "a" * 64], calls)
         self.assertTrue(any(call[:2] == ["ps", "--all"] for call in calls))
@@ -675,9 +679,10 @@ class ImageDistributionFixtures(unittest.TestCase):
     def test_cleanup_query_failure_is_reported_without_masking_timeout(self) -> None:
         self.state.update(hang_inventory=True, ps_fail=True)
         self.write_state()
-        result = self.prepare(timeout=0.2)
+        result = self.prepare(timeout=5.0)
         self.assertEqual(result.returncode, 1)
         self.assertIn("timed out", result.stderr)
+        self.assertTrue((self.fake_root / "inventory.started").is_file())
         self.assertIn("container cleanup failed", result.stderr)
         log = (self.output / "command-logs/inventory.txt").read_text()
         self.assertIn("exit=timeout", log)

@@ -28,6 +28,11 @@ use std::collections::HashSet;
 /// that needs Blender-specific canonicalization and leaves duplicate edges/faces for
 /// `Mesh.validate` to repair. Those topology outcomes intentionally cross the mutation boundary
 /// and become [`BlError::PartialMutation`] when validation reports a repair.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "the f32 narrowing is the storage-fit probe: out-of-range coordinates become \
+              infinite and are rejected"
+)]
 fn validate_mesh_input(
     vertices: &[[f64; 3]],
     edges: &[[usize; 2]],
@@ -93,6 +98,10 @@ fn validate_mesh_input(
 }
 
 #[derive(Clone, Copy, Debug)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent RNA receiver facts read once before the preflight decision"
+)]
 struct MeshReceiverFacts {
     is_editable: bool,
     is_library_indirect: bool,
@@ -164,9 +173,9 @@ fn populate_mesh_from_data(
     py: Python<'_>,
     bound: &Bound<'_, PyAny>,
     name: &str,
-    vertices: Vec<[f64; 3]>,
-    edges: Vec<[usize; 2]>,
-    faces: Vec<Vec<usize>>,
+    vertices: &[[f64; 3]],
+    edges: &[[usize; 2]],
+    faces: &[Vec<usize>],
 ) -> Result<()> {
     // Blender's Mesh.from_pydata appends to vertices/edges/loops/polygons. Clear the borrowed
     // receiver's geometry first; this preserves the data-block identity but can discard
@@ -217,9 +226,9 @@ fn populate_mesh_from_data_with_preflight(
     bound: &Bound<'_, PyAny>,
     name: &str,
     receiver_facts: MeshReceiverFacts,
-    vertices: Vec<[f64; 3]>,
-    edges: Vec<[usize; 2]>,
-    faces: Vec<Vec<usize>>,
+    vertices: &[[f64; 3]],
+    edges: &[[usize; 2]],
+    faces: &[Vec<usize>],
 ) -> Result<()> {
     preflight_mesh_receiver(py, bound, name, receiver_facts)?;
     // The first clear is the replacement boundary. Invalidate immediately after all preflight
@@ -236,8 +245,18 @@ pub use blr_sys::bpy::types::MeshMethods;
 /// Ergonomic extension methods for the generated [`Mesh`] newtype.
 pub trait MeshExt: Sized {
     /// Looks up an existing mesh data-block by name.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] if no mesh named `name` exists, and propagates Python errors
+    /// from reading `bpy.data.meshes`.
     fn from_name(access: SessionAccess<'_, '_>, name: &str) -> Result<Mesh>;
     /// Returns the mesh data-block of the active object.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] if there is no active object, and propagates the Python
+    /// error if the active object or its `data` cannot be read or that data is not a mesh.
     fn from_active(access: SessionAccess<'_, '_>) -> Result<Mesh>;
     /// Replaces this existing mesh's geometry from raw vertex/edge/face data and validates it.
     ///
@@ -258,9 +277,20 @@ pub trait MeshExt: Sized {
     /// Rejected input or receiver preflight leaves existing evaluated-mesh reservations usable.
     /// Once the replacement boundary starts, every evaluated-mesh reservation is invalidated,
     /// including when Blender reports an error after replacement may have started.
-    // `from_data` is the historical public name for this mutator; retain it while borrowing the
-    // receiver rather than renaming the API solely to satisfy this lint.
-    #[allow(clippy::wrong_self_convention)]
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] before any Blender access if a coordinate is non-finite or
+    /// overflows Blender's `f32` storage, an edge references an out-of-range or repeated vertex, or
+    /// a face has fewer than three corners, an out-of-range index, or a repeated vertex. It also
+    /// returns [`BlError::ValueError`] before mutation if the receiver is not editable, is linked,
+    /// indirectly linked, or a library override, or has shape keys or mesh animation data. Python
+    /// errors from reading receiver metadata are propagated. Once clearing starts, any failure,
+    /// including Blender repairing malformed topology, is [`BlError::PartialMutation`].
+    #[expect(
+        clippy::wrong_self_convention,
+        reason = "`from_data` is the historical public name of this borrowing mutator"
+    )]
     fn from_data(
         &self,
         access: SessionAccess<'_, '_>,
@@ -269,13 +299,47 @@ pub trait MeshExt: Sized {
         edges: Vec<[usize; 2]>,
         faces: Vec<Vec<usize>>,
     ) -> Result<Mesh>;
+    /// Replaces this mesh's geometry from borrowed vertex, edge, and face data.
+    ///
+    /// This is the idiomatic mutating counterpart to [`MeshExt::from_data`]. It uses the
+    /// receiver's current name in diagnostics and does not consume the input geometry, so callers
+    /// can reuse their buffers afterward.
+    /// The same input and receiver preflight, invalidation boundary, and partial-mutation behavior
+    /// as [`MeshExt::from_data`] apply.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as [`MeshExt::from_data`], and additionally propagates the Python
+    /// error if the receiver's name cannot be read.
+    fn replace_geometry(
+        &self,
+        access: SessionAccess<'_, '_>,
+        vertices: &[[f64; 3]],
+        edges: &[[usize; 2]],
+        faces: &[Vec<usize>],
+    ) -> Result<()>;
     /// Returns every mesh-type object that uses this mesh as its data block.
+    ///
+    /// # Errors
+    ///
+    /// Propagates Python errors from iterating `bpy.data.objects`, reading an object's type or
+    /// data, or resolving RNA pointers.
     fn parent_objects(&self, access: SessionAccess<'_, '_>) -> Result<Vec<Object>>;
     /// Returns the first current-view-layer-visible mesh-type object that uses this mesh as its
     /// data block, if any. An object that exists only in `bpy.data.objects` is not a suitable
     /// receiver for a mode operation.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`MeshExt::parent_objects`], and propagates Python errors from reading
+    /// the current view layer's objects or resolving RNA pointers.
     fn find_parent_object(&self, access: SessionAccess<'_, '_>) -> Result<Option<Object>>;
     /// Activates the parent object and switches it to edit mode.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] if no parent object of this mesh is visible in the current
+    /// view layer, and the errors of [`MeshExt::find_parent_object`] and [`ObjectExt::set_mode`].
     fn set_edit_mode(&self, access: SessionAccess<'_, '_>) -> Result<()>;
 }
 
@@ -298,9 +362,6 @@ impl MeshExt for Mesh {
             .extract::<Mesh>()?)
     }
 
-    // Keep the implementation's lint suppression adjacent to the trait suppression: the
-    // `from_` prefix is retained for source compatibility with the mutator's historical name.
-    #[allow(clippy::wrong_self_convention)]
     fn from_data(
         &self,
         access: SessionAccess<'_, '_>,
@@ -324,12 +385,44 @@ impl MeshExt for Mesh {
             bound,
             name,
             receiver_facts,
-            vertices,
-            edges,
-            faces,
+            &vertices,
+            &edges,
+            &faces,
         )?;
 
         Ok(self.clone_ref(py))
+    }
+
+    fn replace_geometry(
+        &self,
+        access: SessionAccess<'_, '_>,
+        vertices: &[[f64; 3]],
+        edges: &[[usize; 2]],
+        faces: &[Vec<usize>],
+    ) -> Result<()> {
+        // Pure input validation must finish before querying the Blender receiver. In particular,
+        // a malformed input must not cause even diagnostic metadata reads or invalidate held
+        // evaluated-mesh reservations.
+        validate_mesh_input(vertices, edges, faces)?;
+
+        let py = access.raw_python();
+        let bound = self.bind(py);
+        let name = self.name(py)?;
+        let receiver_facts = MeshReceiverFacts {
+            is_editable: self.is_editable(py)?,
+            is_library_indirect: self.is_library_indirect(py)?,
+            has_shape_keys: self.shape_keys(py)?.is_some(),
+            has_animation_data: !self.animation_data(py)?.is_none(),
+        };
+        populate_mesh_from_data_with_preflight(
+            py,
+            bound,
+            &name,
+            receiver_facts,
+            vertices,
+            edges,
+            faces,
+        )
     }
 
     fn parent_objects(&self, access: SessionAccess<'_, '_>) -> Result<Vec<Object>> {
@@ -488,6 +581,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one inline fake-mesh fixture is checked through each injected failure phase"
+    )]
     fn mesh_population_preserves_partial_errors_and_validation_keywords()
     -> crate::result::Result<()> {
         Python::initialize();
@@ -542,9 +639,9 @@ mod tests {
                 py,
                 &clear_mesh,
                 "injected-clear",
-                vertices.clone(),
-                edges.clone(),
-                faces.clone(),
+                &vertices,
+                &edges,
+                &faces,
             )
             .expect_err("injected clear_geometry failure");
             assert_partial_python_error(error, 0, "injected clear_geometry failure");
@@ -560,9 +657,9 @@ mod tests {
                 py,
                 &from_mesh,
                 "injected-from-pydata",
-                vertices.clone(),
-                edges.clone(),
-                faces.clone(),
+                &vertices,
+                &edges,
+                &faces,
             )
             .expect_err("injected from_pydata failure");
             assert_partial_python_error(error, 1, "injected from_pydata failure");
@@ -584,9 +681,9 @@ mod tests {
                 py,
                 &validate_mesh,
                 "injected-validate",
-                vertices.clone(),
-                edges.clone(),
-                faces.clone(),
+                &vertices,
+                &edges,
+                &faces,
             )
             .expect_err("injected validate failure");
             assert_partial_python_error(error, 2, "injected validate failure");
@@ -609,9 +706,9 @@ mod tests {
                 py,
                 &repair_mesh,
                 "injected-repair",
-                vertices,
-                edges,
-                faces,
+                &vertices,
+                &edges,
+                &faces,
             )
             .expect_err("reported Blender repair");
             assert!(matches!(
@@ -719,9 +816,9 @@ mod tests {
                     &fake,
                     "preflight",
                     facts,
-                    vertices.clone(),
-                    edges.clone(),
-                    faces.clone(),
+                    &vertices,
+                    &edges,
+                    &faces,
                 )
                 .expect_err("unsafe receiver state must be rejected before clear_geometry");
                 assert!(

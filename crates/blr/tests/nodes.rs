@@ -17,14 +17,9 @@ mod tests {
     };
     use blr::prelude::*;
     use blr::{
-        GeometryNodeTree, Modifier_type, NodeItemCollection, NodeSocketBool, NodeSocketFloat,
-        NodeSocketGeometry, NodeSocketVector, NodeTreeInterfaceSocket_attribute_domain,
-        NodeTreeInterfaceSocket_default_input, NodesModifier_bake_target, Object, SocketItemType,
-        error::BlError,
+        GeometryNodeTree, NodeSocketBool, NodeSocketFloat, NodeSocketGeometry, NodeSocketVector,
     };
-    use pyo3::{
-        conversion::IntoPyObject, exceptions::PyValueError, intern, prelude::*, types::PyDict,
-    };
+    use pyo3::{exceptions::PyValueError, intern, prelude::*, types::PyDict};
 
     struct FailingPyConversion;
 
@@ -39,7 +34,7 @@ mod tests {
     }
 
     /// Max Z over the object's evaluated mesh vertices (forces a `view_layer.update()` first).
-    fn evaluated_max_z(py: Python, object: &Object) -> BlResult<f64> {
+    fn evaluated_max_z(py: Python<'_>, object: &Object) -> BlResult<f64> {
         let bpy = py.import(intern!(py, "bpy"))?;
         let context = bpy.getattr(intern!(py, "context"))?;
         context
@@ -216,7 +211,7 @@ mod tests {
             // Typed group build: geometry-first interface + a float parameter.
             let tree = GeometryNodeTree::new(access, "Extrude")?;
             assert_eq!(node_groups.len()?, node_group_count + 1);
-            let iface = tree.interface(py)?.expect("node tree interface");
+            let iface = tree.group_interface(access)?.expect("node tree interface");
             let interface_count = iface.items_tree(py)?.len(py)?;
             let node_count = tree.nodes(py)?.len(py)?;
             let link_count = tree.links(py)?.len(py)?;
@@ -241,6 +236,21 @@ mod tests {
             tree.link(access, &extrude, "Mesh", &group_out, "Geometry")?;
             assert_eq!(tree.nodes(py)?.len(py)?, node_count + 3);
             assert_eq!(tree.links(py)?.len(py)?, link_count + 3);
+            let input_name = group_in.name(py)?;
+            assert!(
+                tree.try_find_node(access, input_name.as_str())?
+                    .expect("group input exists")
+                    .bind(py)
+                    .eq(group_in.bind(py))?
+            );
+            assert!(tree.try_find_node(access, "Missing")?.is_none());
+            assert!(
+                tree.try_find_node_of::<GeometryNodeExtrudeMesh>(access)?
+                    .expect("extrude node exists")
+                    .bind(py)
+                    .eq(extrude.bind(py))?
+            );
+            assert!(tree.try_find_node_of::<GeometryNodeBake>(access)?.is_none());
             // Generic unlinked-default setter on a bool socket.
             extrude.set_input(access, "Individual", false)?;
 
@@ -270,6 +280,10 @@ mod tests {
 
     #[test]
     #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "linear live-Blender scenario reads clearest as one sequence"
+    )]
     fn node_error_and_lookup_contracts() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
@@ -297,21 +311,31 @@ mod tests {
                 .input_as::<NodeSocketFloat>(access, "Value")?
                 .default_value(py)?;
             let second: f64 = math
-                .input_at(access, 1)?
-                .downcast::<NodeSocketFloat>(py)?
+                .input_at_as::<NodeSocketFloat>(access, 1)?
                 .default_value(py)?;
             assert!((first - 1.0).abs() < 1e-6, "name lookup is first-match");
             assert!(
                 (second - 2.0).abs() < 1e-6,
                 "indexed setter reaches second input"
             );
-
             // Lookup and Rust-to-Python conversion failures are preflight; a dispatched Python
             // assignment invalidates held evaluated-mesh reservations even when Blender rejects it.
             let cube =
                 Object::new_mesh_primitive_cube(access, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
-            let depsgraph = blr::bpy::evaluated_depsgraph_get(py)?;
+            let depsgraph = bpy::evaluated_depsgraph_get(py)?;
             let mut held = cube.evaluated_mesh(access, &depsgraph)?;
+            assert!(
+                math.input_at_as::<NodeSocketVector>(access, 1).is_err(),
+                "typed indexed lookup rejects the wrong socket type"
+            );
+            assert!(
+                matches!(
+                    math.input_at_as::<NodeSocketFloat>(access, usize::MAX),
+                    Err(BlError::ValueError(_))
+                ),
+                "typed indexed lookup preserves out-of-range errors"
+            );
+            assert_ne!(held.positions(access)?, [] as [[f32; 3]; 0]);
             let out_of_range = math.set_input_at(access, usize::MAX, 4.0);
             assert!(matches!(out_of_range, Err(BlError::ValueError(_))));
             assert_ne!(held.positions(access)?, [] as [[f32; 3]; 0]);
@@ -347,7 +371,7 @@ mod tests {
                 [0.0; 3],
                 [1.0; 3],
             )?;
-            let depsgraph = blr::bpy::evaluated_depsgraph_get(py)?;
+            let depsgraph = bpy::evaluated_depsgraph_get(py)?;
             let mut held = success_cube.evaluated_mesh(access, &depsgraph)?;
             math.set_input_at(access, 1, 3.0)?;
             assert!(matches!(
@@ -399,7 +423,7 @@ mod tests {
             // Socket-name miss lists candidates as a ValueError.
             match math.input(access, "Nope") {
                 Err(BlError::ValueError(msg)) => {
-                    assert!(msg.contains("available"), "miss message lists candidates")
+                    assert!(msg.contains("available"), "miss message lists candidates");
                 }
                 other => panic!("expected ValueError for unknown socket, got {other:?}"),
             }
@@ -413,12 +437,12 @@ mod tests {
             // Geometry-first guard: non-empty interface rejects add_geometry_io.
             let tree2 = GeometryNodeTree::new(access, "WrongOrder")?;
             tree2
-                .interface(py)?
+                .group_interface(access)?
                 .expect("node tree interface")
                 .add_input::<NodeSocketFloat>(access, "Scale")?;
             assert!(matches!(
                 tree2
-                    .interface(py)?
+                    .group_interface(access)?
                     .expect("node tree interface")
                     .add_geometry_io(access),
                 Err(BlError::ValueError(_))
@@ -443,7 +467,7 @@ mod tests {
             // Unknown modifier input key is a ValueError with candidates.
             let gn_tree = GeometryNodeTree::new(access, "ForModifier")?;
             gn_tree
-                .interface(py)?
+                .group_interface(access)?
                 .expect("node tree interface")
                 .add_geometry_io(access)?;
             let modifier = cube.add_geometry_nodes(access, &gn_tree)?;
@@ -473,7 +497,7 @@ mod tests {
             )?;
 
             let tree = GeometryNodeTree::new(access, "ModifierNameCollision")?;
-            let interface = tree.interface(py)?.expect("node tree interface");
+            let interface = tree.group_interface(access)?.expect("node tree interface");
             interface.add_geometry_io(access)?;
             let inherited_name = interface.add_input::<NodeSocketFloat>(access, "name")?;
             let identifier_collision =
@@ -522,6 +546,11 @@ mod tests {
 
     #[test]
     #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
+    #[expect(
+        clippy::float_cmp,
+        reason = "a failed write must leave the stored value unchanged, so exact equality is the \
+                  contract"
+    )]
     fn modifier_attribute_inputs() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
@@ -539,7 +568,7 @@ mod tests {
 
             // GN group: geometry-first + a Float "Density" input; add it as a NODES modifier.
             let tree = GeometryNodeTree::new(access, "Attr")?;
-            let iface = tree.interface(py)?.expect("node tree interface");
+            let iface = tree.group_interface(access)?.expect("node tree interface");
             iface.add_geometry_io(access)?;
             iface.add_input::<NodeSocketFloat>(access, "Density")?;
             let modifier = cube.add_geometry_nodes(access, &tree)?;
@@ -623,7 +652,7 @@ mod tests {
             )?;
 
             let tree = GeometryNodeTree::new(access, "ModifierSocketContract")?;
-            let interface = tree.interface(py)?.expect("node tree interface");
+            let interface = tree.group_interface(access)?.expect("node tree interface");
             interface.add_geometry_io(access)?;
             let bool_socket = interface.add_input::<NodeSocketBool>(access, "Enabled")?;
             let fallback_socket = interface.add_input::<NodeSocketGeometry>(access, "Fallback")?;
@@ -721,7 +750,7 @@ mod tests {
             // Tree: group_in.Geometry -> Bake -> group_out.Geometry (index-based to avoid guessing
             // the bake node's socket names).
             let tree = GeometryNodeTree::new(access, "Baked")?;
-            let iface = tree.interface(py)?.expect("node tree interface");
+            let iface = tree.group_interface(access)?.expect("node tree interface");
             iface.add_geometry_io(access)?;
             let group_in = tree.add_node::<NodeGroupInput>(access)?;
             let group_out = tree.add_node::<NodeGroupOutput>(access)?;
@@ -832,7 +861,7 @@ mod tests {
 
             // Tree with a Simulation Input/Output zone; geometry routed through it.
             let tree = GeometryNodeTree::new(access, "Sim")?;
-            let iface = tree.interface(py)?.expect("node tree interface");
+            let iface = tree.group_interface(access)?.expect("node tree interface");
             iface.add_geometry_io(access)?;
             let group_in = tree.add_node::<NodeGroupInput>(access)?;
             let group_out = tree.add_node::<NodeGroupOutput>(access)?;
@@ -891,6 +920,10 @@ mod tests {
 
     #[test]
     #[ignore = "requires Blender 5.2; run alone in an isolated bpy process"]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "each failing node mutation is checked against the prior tree state in one run"
+    )]
     fn node_mutation_failure_state_delta_matrix() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
@@ -900,7 +933,7 @@ mod tests {
 
             // Group preflight failures must not leave a newly-created orphan node behind.
             let tree = GeometryNodeTree::new(access, "NodeFailureMatrix")?;
-            let interface = tree.interface(py)?.expect("node tree interface");
+            let interface = tree.group_interface(access)?.expect("node tree interface");
             let before = node_tree_state(py, &tree, &interface)?;
             assert!(tree.add_group::<GeometryNodeGroup>(access, &tree).is_err());
             assert_eq!(node_tree_state(py, &tree, &interface)?, before);
@@ -926,7 +959,7 @@ mod tests {
             // exact new group node rather than leave an unassigned orphan behind.
             let globals = PyDict::new(py);
             let source = std::ffi::CString::new(
-                r#"
+                r"
 from types import SimpleNamespace
 class FakeGeometryTree:
     session_uid = 0x5e090001
@@ -935,7 +968,7 @@ class FakeGeometryTree:
     def as_pointer(self):
         return 0x5e090002
 foreign_geometry_tree = FakeGeometryTree()
-"#,
+",
             )
             .expect("foreign geometry tree source has no interior NUL");
             py.run(source.as_c_str(), Some(&globals), None)?;
@@ -1047,7 +1080,7 @@ foreign_geometry_tree = FakeGeometryTree()
             let recursive_sub = GeometryNodeTree::new(access, "RecursiveSub")?;
             recursive_parent.add_group::<GeometryNodeGroup>(access, &recursive_sub)?;
             let recursive_sub_interface = recursive_sub
-                .interface(py)?
+                .group_interface(access)?
                 .expect("recursive sub interface");
             let before = node_tree_state(py, &recursive_sub, &recursive_sub_interface)?;
             assert!(
@@ -1168,7 +1201,7 @@ foreign_geometry_tree = FakeGeometryTree()
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
             let tree = GeometryNodeTree::new(access, "LinkMetadataRollback")?;
-            let interface = tree.interface(py)?.expect("node tree interface");
+            let interface = tree.group_interface(access)?.expect("node tree interface");
             interface.add_geometry_io(access)?;
 
             let first_source = tree.add_node::<NodeGroupInput>(access)?;
@@ -1248,7 +1281,7 @@ foreign_geometry_tree = FakeGeometryTree()
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
             let tree = GeometryNodeTree::new(access, "IfaceAttr")?;
-            let iface = tree.interface(py)?.expect("node tree interface");
+            let iface = tree.group_interface(access)?.expect("node tree interface");
             iface.add_geometry_io(access)?;
 
             // Float input configured for attribute use via the convenience (domain + default name).

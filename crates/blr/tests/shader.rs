@@ -6,18 +6,17 @@
 
 #[cfg(test)]
 mod tests {
+    use blr::NodeSocketFloat;
     use blr::blr_sys::bpy::types::{
-        Material, NodeSocketColor, NodeSocketFloatFactor, NodeSocketFloatFactorMethods,
-        ShaderNodeBackground, ShaderNodeBsdfPrincipled, ShaderNodeTexImage,
-        ShaderNodeTexImageMethods, World,
+        Material, NodeSocketColor, NodeSocketFloatFactor, ShaderNodeBackground,
+        ShaderNodeBsdfPrincipled, ShaderNodeTexImage, ShaderNodeTexImageMethods, World,
     };
     use blr::prelude::*;
-    use blr::{NodeSocketFloat, error::BlError};
     use pyo3::{intern, prelude::*};
     use std::path::PathBuf;
 
     /// Seeds a tiny PNG on disk via bpy so the load-from-path material/world methods have a file.
-    fn seed_png(py: Python, path: &str) -> BlResult<()> {
+    fn seed_png(py: Python<'_>, path: &str) -> BlResult<()> {
         let image = py
             .import(intern!(py, "bpy"))?
             .getattr(intern!(py, "data"))?
@@ -31,6 +30,154 @@ mod tests {
 
     #[test]
     #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
+    #[expect(
+        clippy::float_cmp,
+        reason = "rollback must restore the exact previously stored socket floats"
+    )]
+    fn material_base_color_clamping_restores_prior_value() -> BlResult<()> {
+        Python::initialize();
+        Python::attach(|py| -> BlResult<()> {
+            let session = BlenderSession::from_attached(py)?;
+            let access = session.access(py)?;
+            let _blend = BlendProject::empty(&session)?;
+
+            let material = Material::new(access, "Base Color Transaction")?;
+            let bsdf = material
+                .shader_node_tree(access)?
+                .find_node_of::<ShaderNodeBsdfPrincipled>(access)?;
+            let base_color = bsdf.input_as::<NodeSocketColor>(access, "Base Color")?;
+
+            material.set_base_color(access, [0.2, 0.4, 0.6, 0.8])?;
+            let ordinary = base_color.default_value(py)?;
+            assert!(
+                ordinary
+                    .iter()
+                    .zip([0.2, 0.4, 0.6, 0.8])
+                    .all(|(actual, expected)| (actual - expected).abs() < 1e-6),
+                "in-range Base Color did not round-trip: {ordinary:?}"
+            );
+
+            let error = material
+                .set_base_color(access, [-0.5, 0.2, 0.3, 1.0])
+                .expect_err("Blender clamps a negative Base Color channel");
+            assert!(
+                matches!(error, BlError::PartialMutation { .. }),
+                "clamped Base Color must be reported as a partial mutation: {error:?}"
+            );
+            assert_eq!(
+                base_color.default_value(py)?,
+                ordinary,
+                "clamped write must restore the exact previous socket value"
+            );
+            Ok(())
+        })
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
+    fn zone_families_match_shader_and_dynamic_tree_support() -> BlResult<()> {
+        Python::initialize();
+        Python::attach(|py| -> BlResult<()> {
+            let session = BlenderSession::from_attached(py)?;
+            let access = session.access(py)?;
+            let _blend = BlendProject::empty(&session)?;
+
+            let shader = blr::ShaderNodeTree::new(access, "ShaderZones")?;
+            let (repeat_input, repeat_output) = shader.add_repeat_zone(access)?;
+            assert_eq!(
+                repeat_input.paired_output_node(access)?.name(py)?,
+                repeat_output.name(py)?,
+            );
+            let (closure_input, closure_output) = shader.add_closure_zone(access)?;
+            assert_eq!(
+                closure_input.paired_output_node(access)?.name(py)?,
+                closure_output.name(py)?,
+            );
+
+            let geometry = blr::GeometryNodeTree::new(access, "DynamicGeometryZones")?;
+            let dynamic_geometry =
+                blr::NodeTree::from_py_any(geometry.into_py_any().into_bound(py))?;
+            dynamic_geometry.add_repeat_zone(access)?;
+            dynamic_geometry.add_closure_zone(access)?;
+            dynamic_geometry.add_simulation_zone(access)?;
+
+            // A dynamic base handle retains runtime checks for Blender-unsupported families.
+            let compositor = blr::CompositorNodeTree::new(access, "UnsupportedCompositorZones")?;
+            let dynamic = blr::NodeTree::from_py_any(compositor.into_py_any().into_bound(py))?;
+            let before = dynamic.nodes(py)?.len(py)?;
+            assert!(dynamic.add_repeat_zone(access).is_err());
+            assert!(dynamic.add_closure_zone(access).is_err());
+            assert!(dynamic.add_simulation_zone(access).is_err());
+            assert_eq!(dynamic.nodes(py)?.len(py)?, before);
+            Ok(())
+        })
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
+    fn material_base_color_invalidates_evaluated_reservations() -> BlResult<()> {
+        Python::initialize();
+        Python::attach(|py| -> BlResult<()> {
+            let session = BlenderSession::from_attached(py)?;
+            let access = session.access(py)?;
+            let _blend = BlendProject::empty(&session)?;
+            let material = Material::new(access, "Reservation Invalidation")?;
+
+            let successful_cube =
+                Object::new_mesh_primitive_cube(access, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
+            let depsgraph = bpy::evaluated_depsgraph_get(py)?;
+            let mut success_reservation = successful_cube.evaluated_mesh(access, &depsgraph)?;
+            material.set_base_color(access, [0.2, 0.4, 0.6, 1.0])?;
+            let success_invalidated = matches!(
+                success_reservation.positions(access),
+                Err(BlError::ValueError(message)) if message.contains("invalidated")
+            );
+            let success_close_invalidated = matches!(
+                success_reservation.close(access),
+                Err(BlError::ValueError(message)) if message.contains("cleanup is unavailable")
+            );
+
+            let failed_cube = Object::new_mesh_primitive_cube(
+                access,
+                2.0,
+                true,
+                [3.0, 0.0, 0.0],
+                [0.0; 3],
+                [1.0; 3],
+            )?;
+            let depsgraph = bpy::evaluated_depsgraph_get(py)?;
+            let mut failure_reservation = failed_cube.evaluated_mesh(access, &depsgraph)?;
+            let error = material
+                .set_base_color(access, [-0.5, 0.2, 0.3, 1.0])
+                .expect_err("Blender clamps a negative Base Color channel");
+            assert!(matches!(error, BlError::PartialMutation { .. }));
+            let failure_invalidated = matches!(
+                failure_reservation.positions(access),
+                Err(BlError::ValueError(message)) if message.contains("invalidated")
+            );
+            let failure_close_invalidated = matches!(
+                failure_reservation.close(access),
+                Err(BlError::ValueError(message)) if message.contains("cleanup is unavailable")
+            );
+
+            assert!(
+                success_invalidated && success_close_invalidated,
+                "successful set_base_color must invalidate a held reservation"
+            );
+            assert!(
+                failure_invalidated && failure_close_invalidated,
+                "uncertain set_base_color must invalidate a held reservation"
+            );
+            Ok(())
+        })
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "linear live-Blender scenario builds and checks material and world in one sequence"
+    )]
     fn shader_material_and_world_on_core() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
@@ -87,6 +234,23 @@ mod tests {
             assert!(
                 bsdf.input(access, "Base Color")?.is_linked(py)?,
                 "Base Color input linked after texture"
+            );
+
+            // A link remains authoritative while the default value is updated as its fallback.
+            material.set_base_color(access, [0.3, 0.5, 0.7, 0.9])?;
+            assert!(
+                bsdf.input(access, "Base Color")?.is_linked(py)?,
+                "setting the linked Base Color fallback must preserve its link"
+            );
+            let fallback = bsdf
+                .input_as::<NodeSocketColor>(access, "Base Color")?
+                .default_value(py)?;
+            assert!(
+                fallback
+                    .iter()
+                    .zip([0.3, 0.5, 0.7, 0.9])
+                    .all(|(actual, expected)| (actual - expected).abs() < 1e-6),
+                "linked Base Color fallback did not round-trip: {fallback:?}"
             );
             // A TexImage node now exists in the tree (find_node_of succeeds).
             let base_texture = material
@@ -203,9 +367,151 @@ mod tests {
 
     #[test]
     #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "linear live-Blender scenario checks shared-image reuse and preservation in order"
+    )]
+    fn borrowed_base_color_image_reuses_and_preserves_shared_image() -> BlResult<()> {
+        Python::initialize();
+        Python::attach(|py| -> BlResult<()> {
+            let session = BlenderSession::from_attached(py)?;
+            let access = session.access(py)?;
+            let _blend = BlendProject::empty(&session)?;
+            let images = py
+                .import(intern!(py, "bpy"))?
+                .getattr(intern!(py, "data"))?
+                .getattr(intern!(py, "images"))?;
+            let borrowed = Image::new(access, "Borrowed Shared Base Color", 2, 2)?;
+            let borrowed_ptr: usize = borrowed
+                .bind(py)
+                .call_method0(intern!(py, "as_pointer"))?
+                .extract()?;
+            let borrowed_name: String =
+                borrowed.bind(py).getattr(intern!(py, "name"))?.extract()?;
+            let borrowed_colorspace: String = borrowed
+                .bind(py)
+                .getattr(intern!(py, "colorspace_settings"))?
+                .getattr(intern!(py, "name"))?
+                .extract()?;
+            let image_count = images.len()?;
+
+            for name in ["Borrowed Base Color A", "Borrowed Base Color B"] {
+                let material = Material::new(access, name)?;
+                let tree = material.shader_node_tree(access)?;
+                let nodes_before = tree.nodes(py)?.len(py)?;
+                let links_before = tree.links(py)?.len(py)?;
+                material.set_base_color_image(access, &borrowed)?;
+                assert_eq!(images.len()?, image_count, "borrowed calls add no images");
+                assert_eq!(tree.nodes(py)?.len(py)?, nodes_before + 1);
+                assert_eq!(tree.links(py)?.len(py)?, links_before + 1);
+                let texture = tree.find_node_of::<ShaderNodeTexImage>(access)?;
+                let attached = texture
+                    .image(py)?
+                    .ok_or_else(|| BlError::ValueError("borrowed image was not bound".into()))?;
+                assert_eq!(
+                    attached
+                        .bind(py)
+                        .call_method0(intern!(py, "as_pointer"))?
+                        .extract::<usize>()?,
+                    borrowed_ptr,
+                    "each material uses the exact borrowed image"
+                );
+            }
+
+            let failed_material = Material::new(access, "Borrowed Base Color Occupied")?;
+            let tmp = tempfile::tempdir().expect("temp dir");
+            let png = tmp.path().join("occupied.png");
+            let png = png.to_str().expect("temp path is UTF-8");
+            seed_png(py, png)?;
+            failed_material.set_base_color_texture(access, &PathBuf::from(png))?;
+            let failed_tree = failed_material.shader_node_tree(access)?;
+            let node_count = failed_tree.nodes(py)?.len(py)?;
+            let link_count = failed_tree.links(py)?.len(py)?;
+            let image_count_before_failure = images.len()?;
+            let mut links_before: Vec<usize> = failed_tree
+                .links(py)?
+                .iter(py)?
+                .into_iter()
+                .map(|link| {
+                    link.bind(py)
+                        .call_method0(intern!(py, "as_pointer"))?
+                        .extract()
+                })
+                .collect::<PyResult<_>>()?;
+            links_before.sort_unstable();
+
+            let error = failed_material
+                .set_base_color_image(access, &borrowed)
+                .expect_err("an occupied Base Color input must retain its existing link");
+            assert!(
+                matches!(error, BlError::PartialMutation { .. }),
+                "node creation followed by a rejected link is partial mutation: {error:?}"
+            );
+            assert_eq!(failed_tree.nodes(py)?.len(py)?, node_count);
+            assert_eq!(failed_tree.links(py)?.len(py)?, link_count);
+            assert_eq!(images.len()?, image_count_before_failure);
+            let mut links_after: Vec<usize> = failed_tree
+                .links(py)?
+                .iter(py)?
+                .into_iter()
+                .map(|link| {
+                    link.bind(py)
+                        .call_method0(intern!(py, "as_pointer"))?
+                        .extract()
+                })
+                .collect::<PyResult<_>>()?;
+            links_after.sort_unstable();
+            assert_eq!(
+                links_after, links_before,
+                "prior link identity is preserved"
+            );
+            assert_eq!(
+                borrowed
+                    .bind(py)
+                    .getattr(intern!(py, "name"))?
+                    .extract::<String>()?,
+                borrowed_name
+            );
+            assert_eq!(
+                borrowed
+                    .bind(py)
+                    .getattr(intern!(py, "colorspace_settings"))?
+                    .getattr(intern!(py, "name"))?
+                    .extract::<String>()?,
+                borrowed_colorspace
+            );
+            assert_eq!(
+                borrowed
+                    .bind(py)
+                    .call_method0(intern!(py, "as_pointer"))?
+                    .extract::<usize>()?,
+                borrowed_ptr,
+                "failed graph cleanup must preserve the image datablock"
+            );
+            Ok(())
+        })
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
     fn material_texture_colorspace_and_metallic() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
+            // Helper: read the colorspace name of a tree's (single) image-texture node.
+            fn tex_colorspace(
+                access: SessionAccess<'_, '_>,
+                tree: &blr_sys::bpy::types::ShaderNodeTree,
+            ) -> BlResult<String> {
+                let py = access.raw_python();
+                let tex = tree.find_node_of::<ShaderNodeTexImage>(access)?;
+                Ok(tex
+                    .bind(py)
+                    .getattr(intern!(py, "image"))?
+                    .getattr(intern!(py, "colorspace_settings"))?
+                    .getattr(intern!(py, "name"))?
+                    .extract()?)
+            }
+
             let session = BlenderSession::from_attached(py)?;
             let access = session.access(py)?;
             let _blend = BlendProject::empty(&session)?;
@@ -217,21 +523,6 @@ mod tests {
             let rough_png = rough_png.to_str().expect("temp path is UTF-8");
             seed_png(py, color_png)?;
             seed_png(py, rough_png)?;
-
-            // Helper: read the colorspace name of a tree's (single) image-texture node.
-            fn tex_colorspace(
-                access: SessionAccess<'_, '_>,
-                tree: &blr::blr_sys::bpy::types::ShaderNodeTree,
-            ) -> BlResult<String> {
-                let py = access.raw_python();
-                let tex = tree.find_node_of::<ShaderNodeTexImage>(access)?;
-                Ok(tex
-                    .bind(py)
-                    .getattr(intern!(py, "image"))?
-                    .getattr(intern!(py, "colorspace_settings"))?
-                    .getattr(intern!(py, "name"))?
-                    .extract()?)
-            }
 
             // Roughness texture: image loaded as Non-Color data, linked to the Roughness input.
             let rough_mat = Material::new(access, "Rough")?;

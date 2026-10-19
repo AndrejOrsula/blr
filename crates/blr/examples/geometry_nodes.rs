@@ -1,6 +1,9 @@
 //! Two evaluated variants of a parameterized Geometry Nodes extrusion.
 
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "this target uses only part of the included example, never its `main`"
+)]
 mod procedural_asset;
 
 use blr::{
@@ -15,6 +18,10 @@ pub(crate) use procedural_asset::Options;
 use procedural_asset::{Geometry, invalid};
 use std::{fs, path::Path, process::ExitCode};
 
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "validated segments stay within 3..=64, so grid indices are exact in f32 and f64"
+)]
 fn grid(options: &Options) -> Geometry {
     let n = options.segments as usize;
     let mut vertices = Vec::with_capacity((n + 1).pow(2));
@@ -49,6 +56,10 @@ pub(crate) fn run(options: &Options) -> BlResult<()> {
     run_with_checkpoint(options, |_| Ok(()))
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "linear example workflow reads clearest as one author, export and verify sequence"
+)]
 pub(crate) fn run_with_checkpoint(
     options: &Options,
     mut before_render: impl FnMut(&Path) -> BlResult<()>,
@@ -70,7 +81,7 @@ pub(crate) fn run_with_checkpoint(
             let object = Object::from_name(access, "ProceduralAsset")?;
             let tree = GeometryNodeTree::new(access, "ExtrudedGrid")?;
             let interface = tree
-                .interface(py)?
+                .group_interface(access)?
                 .ok_or_else(|| invalid("missing node interface"))?;
             interface.add_geometry_io(access)?;
             interface.add_input::<NodeSocketFloat>(access, "Height")?;
@@ -87,7 +98,7 @@ pub(crate) fn run_with_checkpoint(
                 variant.height,
             )?;
             // The owned result includes the UV corner mapping and survives temporary cleanup.
-            let graph = blr::bpy::evaluated_depsgraph_get(py)?;
+            let graph = bpy::evaluated_depsgraph_get(py)?;
             let mut snapshot_options = MeshSnapshotOptions::default();
             snapshot_options.normals = MeshSnapshotNormals::Corner;
             snapshot_options.attributes = vec!["UVMap".to_owned()];
@@ -114,10 +125,10 @@ pub(crate) fn run_with_checkpoint(
             return Err(invalid("evaluated UV and normal corner mappings disagree"));
         }
         project.export(
-            GltfExporter {
-                use_selection: true,
-                ..GltfExporter::default()
-            },
+            &GltfExporter::builder()
+                .use_selection(true)
+                .export_format(blr::enums::GltfFormat::Glb)
+                .build()?,
             directory.join("asset.glb"),
         )?;
         before_render(&directory)?;
@@ -155,9 +166,7 @@ pub(crate) fn run_with_checkpoint(
             "loads",
             (fs::read_to_string(output.join("high/manifest.json"))?,),
         )?;
-        let record = record
-            .cast_into::<PyDict>()
-            .map_err(blr::pyo3::PyErr::from)?;
+        let record = record.cast_into::<PyDict>().map_err(PyErr::from)?;
         for key in [
             "variant",
             "geometry",

@@ -1,40 +1,54 @@
+use blr::domain::{MeshPrimitive, MeshRecipe, PrimitiveFill, RecipeError, SceneRecipe};
 
-fn main() {
-    let mut scene = blr::Scene::new();
-    scene
-        .add(
-            blr::Object::cube("foundation", 3.4)
-                .at([0.0, 0.0, 0.35])
-                .scaled([1.0, 1.0, 0.2])
-                .colored([0.22, 0.28, 0.38, 1.0]),
+pub fn scene() -> Result<SceneRecipe, RecipeError> {
+    let mut scene = SceneRecipe::new();
+    scene.add(
+        MeshRecipe::new(
+            "foundation",
+            MeshPrimitive::Cube {
+                size: 3.4,
+                calc_uvs: true,
+            },
         )
-        .expect("valid foundation");
+        .with_location([0.0, 0.0, 0.35])
+        .with_scale([1.0, 1.0, 0.2])
+        .with_color([0.22, 0.28, 0.38, 1.0]),
+    )?;
 
-    for floor in 0..7 {
-        let height = 0.8 + floor as f64 * 0.72;
-        let width = 2.7 - floor as f64 * 0.24;
-        scene
-            .add(
-                blr::Object::cube(format!("tower floor {floor}"), 1.0)
-                    .at([0.0, 0.0, height])
-                    .scaled([width, width, 0.34])
-                    .colored([
-                        0.32 + floor as f64 * 0.045,
-                        0.48 + floor as f64 * 0.025,
-                        0.78 - floor as f64 * 0.055,
-                        1.0,
-                    ]),
-            )
-            .expect("valid tower floor");
-    }
-
-    scene
-        .add(
-            blr::Object::cone("roof", 1.05, 1.5)
-                .at([0.0, 0.0, 6.7])
-                .segments(8)
-                .colored([0.92, 0.37, 0.12, 1.0]),
+    scene.try_extend((0..7).map(|floor| {
+        let height = 0.8 + f64::from(floor) * 0.72;
+        let width = 2.7 - f64::from(floor) * 0.24;
+        MeshRecipe::new(
+            format!("tower floor {floor}"),
+            MeshPrimitive::Cube {
+                size: 1.0,
+                calc_uvs: true,
+            },
         )
-        .expect("valid roof");
-    scene.emit().expect("emit scene");
+        .with_location([0.0, 0.0, height])
+        .with_scale([width, width, 0.34])
+        .with_color([
+            0.32 + f64::from(floor) * 0.045,
+            0.48 + f64::from(floor) * 0.025,
+            0.78 - f64::from(floor) * 0.055,
+            1.0,
+        ])
+    }))?;
+
+    scene.add(
+        MeshRecipe::new(
+            "roof",
+            MeshPrimitive::Cone {
+                vertices: 8,
+                radius1: 1.05,
+                radius2: 0.0,
+                depth: 1.5,
+                end_fill_type: PrimitiveFill::Ngon,
+                calc_uvs: true,
+            },
+        )
+        .with_location([0.0, 0.0, 6.7])
+        .with_color([0.92, 0.37, 0.12, 1.0]),
+    )?;
+    Ok(scene)
 }

@@ -19,6 +19,7 @@ use blr_sys::bpy::types::{
 };
 use blr_sys::{PyObjectBase, PyTypeMarker};
 
+use super::numeric::{validate_f32, validate_i32};
 use super::transactional::{configure_created, run_first_shared_pd_allocation};
 
 /// Common cloth settings.
@@ -61,47 +62,79 @@ impl Default for ClothSpec {
 }
 
 impl ClothSpec {
+    /// Checks that all configured numbers fit Blender's float and integer representations.
+    /// Blender may still clamp values to property-specific hard ranges.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] if `quality` does not fit in `i32`, or if `mass`,
+    /// `air_damping`, any stiffness value or `pin_stiffness` is non-finite or overflows `f32`.
+    pub fn validate(&self) -> Result<()> {
+        validate_i32("quality", self.quality)?;
+        for (name, value) in [
+            ("mass", self.mass),
+            ("air_damping", self.air_damping),
+            ("tension_stiffness", self.tension_stiffness),
+            ("compression_stiffness", self.compression_stiffness),
+            ("shear_stiffness", self.shear_stiffness),
+            ("bending_stiffness", self.bending_stiffness),
+            ("pin_stiffness", self.pin_stiffness),
+        ] {
+            validate_f32(name, value)?;
+        }
+        Ok(())
+    }
+
     /// Simulation quality (steps per frame).
+    #[must_use]
     pub fn quality(mut self, quality: i64) -> Self {
         self.quality = quality;
         self
     }
     /// Vertex mass.
+    #[must_use]
     pub fn mass(mut self, mass: f64) -> Self {
         self.mass = mass;
         self
     }
     /// Air resistance.
+    #[must_use]
     pub fn air_damping(mut self, damping: f64) -> Self {
         self.air_damping = damping;
         self
     }
     /// Resistance to stretching.
+    #[must_use]
     pub fn tension_stiffness(mut self, v: f64) -> Self {
         self.tension_stiffness = v;
         self
     }
     /// Resistance to compression.
+    #[must_use]
     pub fn compression_stiffness(mut self, v: f64) -> Self {
         self.compression_stiffness = v;
         self
     }
     /// Resistance to shearing.
+    #[must_use]
     pub fn shear_stiffness(mut self, v: f64) -> Self {
         self.shear_stiffness = v;
         self
     }
     /// Resistance to bending.
+    #[must_use]
     pub fn bending_stiffness(mut self, v: f64) -> Self {
         self.bending_stiffness = v;
         self
     }
     /// Enables pressure simulation.
+    #[must_use]
     pub fn use_pressure(mut self, on: bool) -> Self {
         self.use_pressure = on;
         self
     }
     /// Stiffness of pinned (vertex-group) vertices.
+    #[must_use]
     pub fn pin_stiffness(mut self, v: f64) -> Self {
         self.pin_stiffness = v;
         self
@@ -142,37 +175,65 @@ impl Default for CollisionSpec {
 }
 
 impl CollisionSpec {
+    /// Checks that all configured numbers are finite Blender floats.
+    /// Blender may still clamp values to property-specific hard ranges.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] if `damping`, either thickness, `cloth_friction`,
+    /// `stickiness` or `permeability` is non-finite or overflows `f32`.
+    pub fn validate(&self) -> Result<()> {
+        for (name, value) in [
+            ("damping", self.damping),
+            ("thickness_outer", self.thickness_outer),
+            ("thickness_inner", self.thickness_inner),
+            ("cloth_friction", self.cloth_friction),
+            ("stickiness", self.stickiness),
+            ("permeability", self.permeability),
+        ] {
+            validate_f32(name, value)?;
+        }
+        Ok(())
+    }
+
     /// Whether the collider participates (`CollisionSettings.use`).
+    #[must_use]
     pub fn enabled(mut self, on: bool) -> Self {
         self.enabled = on;
         self
     }
     /// Damping on contact.
+    #[must_use]
     pub fn damping(mut self, v: f64) -> Self {
         self.damping = v;
         self
     }
     /// Outer collision thickness.
+    #[must_use]
     pub fn thickness_outer(mut self, v: f64) -> Self {
         self.thickness_outer = v;
         self
     }
     /// Inner collision thickness.
+    #[must_use]
     pub fn thickness_inner(mut self, v: f64) -> Self {
         self.thickness_inner = v;
         self
     }
     /// Cloth friction against this collider.
+    #[must_use]
     pub fn cloth_friction(mut self, v: f64) -> Self {
         self.cloth_friction = v;
         self
     }
     /// Stickiness.
+    #[must_use]
     pub fn stickiness(mut self, v: f64) -> Self {
         self.stickiness = v;
         self
     }
     /// Permeability.
+    #[must_use]
     pub fn permeability(mut self, v: f64) -> Self {
         self.permeability = v;
         self
@@ -222,52 +283,85 @@ impl Default for SoftBodySpec {
 }
 
 impl SoftBodySpec {
+    /// Checks that all configured numbers are finite Blender floats.
+    /// Blender may still clamp values to property-specific hard ranges.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] if `friction`, `mass`, `speed`, either goal value, `pull`,
+    /// `push` or `bend` is non-finite or overflows `f32`.
+    pub fn validate(&self) -> Result<()> {
+        for (name, value) in [
+            ("friction", self.friction),
+            ("mass", self.mass),
+            ("speed", self.speed),
+            ("goal_default", self.goal_default),
+            ("goal_spring", self.goal_spring),
+            ("pull", self.pull),
+            ("push", self.push),
+            ("bend", self.bend),
+        ] {
+            validate_f32(name, value)?;
+        }
+        Ok(())
+    }
+
     /// Surface friction.
+    #[must_use]
     pub fn friction(mut self, v: f64) -> Self {
         self.friction = v;
         self
     }
     /// Vertex mass.
+    #[must_use]
     pub fn mass(mut self, v: f64) -> Self {
         self.mass = v;
         self
     }
     /// Simulation speed multiplier.
+    #[must_use]
     pub fn speed(mut self, v: f64) -> Self {
         self.speed = v;
         self
     }
     /// Default goal (shape-retention) strength.
+    #[must_use]
     pub fn goal_default(mut self, v: f64) -> Self {
         self.goal_default = v;
         self
     }
     /// Goal spring stiffness.
+    #[must_use]
     pub fn goal_spring(mut self, v: f64) -> Self {
         self.goal_spring = v;
         self
     }
     /// Edge pull resistance.
+    #[must_use]
     pub fn pull(mut self, v: f64) -> Self {
         self.pull = v;
         self
     }
     /// Edge push resistance.
+    #[must_use]
     pub fn push(mut self, v: f64) -> Self {
         self.push = v;
         self
     }
     /// Edge bending resistance.
+    #[must_use]
     pub fn bend(mut self, v: f64) -> Self {
         self.bend = v;
         self
     }
     /// Use goal (pin toward original shape).
+    #[must_use]
     pub fn use_goal(mut self, on: bool) -> Self {
         self.use_goal = on;
         self
     }
     /// Use edge springs.
+    #[must_use]
     pub fn use_edges(mut self, on: bool) -> Self {
         self.use_edges = on;
         self
@@ -279,6 +373,7 @@ pub(crate) fn enable_cloth(
     access: SessionAccess<'_, '_>,
     spec: &ClothSpec,
 ) -> Result<ClothSettings> {
+    spec.validate()?;
     let py = access.raw_python();
     let (_, settings) = configure_created(
         "enable cloth physics",
@@ -486,7 +581,7 @@ fn snapshot_collision(
 fn restore_collision(
     settings: &CollisionSettings,
     py: pyo3::Python<'_>,
-    snapshot: CollisionSnapshot,
+    snapshot: &CollisionSnapshot,
 ) -> Result<()> {
     let mut result = settings.set_use(py, snapshot.enabled).map_err(Into::into);
     for step in [
@@ -509,7 +604,7 @@ fn restore_collision(
             .set_permeability(py, snapshot.permeability)
             .map_err(Into::into),
     ] {
-        result = crate::utils::pyx::finish_with_cleanup(result, step);
+        result = finish_with_cleanup(result, step);
     }
     result
 }
@@ -519,6 +614,7 @@ pub(crate) fn enable_collision(
     access: SessionAccess<'_, '_>,
     spec: &CollisionSpec,
 ) -> Result<CollisionSettings> {
+    spec.validate()?;
     let py = access.raw_python();
     // Collision and force fields share `Object.pd`. Blender does not release that allocation when
     // a collision modifier is removed, so an operation that creates the first `pd` cannot promise
@@ -535,7 +631,7 @@ pub(crate) fn enable_collision(
             let settings = runner.non_restorable_step(|| Ok(collision_modifier.settings(py)?))?;
             let snapshot = runner.non_restorable_step(|| snapshot_collision(&settings, py))?;
             let rollback_settings = settings.clone_ref(py);
-            runner.register_rollback(move || restore_collision(&rollback_settings, py, snapshot));
+            runner.register_rollback(move || restore_collision(&rollback_settings, py, &snapshot));
             runner
                 .non_restorable_step(|| settings.set_use(py, spec.enabled).map_err(Into::into))?;
             runner.non_restorable_step(|| {
@@ -591,6 +687,7 @@ pub(crate) fn enable_soft_body(
     access: SessionAccess<'_, '_>,
     spec: &SoftBodySpec,
 ) -> Result<SoftBodySettings> {
+    spec.validate()?;
     let py = access.raw_python();
     let (_, settings) = configure_created(
         "enable soft-body physics",

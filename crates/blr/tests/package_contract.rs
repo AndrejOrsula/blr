@@ -118,8 +118,7 @@ fn blr_sys_repository_generator_targets_are_excluded() {
     ] {
         assert!(
             manifest.contains(target),
-            "blr_sys package must exclude repository-only target {}",
-            target
+            "blr_sys package must exclude repository-only target {target}"
         );
     }
 }
@@ -195,18 +194,15 @@ fn embedded_nopie_truth_table_is_pinned() {
         let source = read(file);
         assert!(
             source.contains("None | Some(\"0\")"),
-            "{}: unset/0 must disable NOPIE",
-            file
+            "{file}: unset/0 must disable NOPIE"
         );
         assert!(
             source.contains("Some(\"1\")"),
-            "{}: 1 must enable NOPIE",
-            file
+            "{file}: 1 must enable NOPIE"
         );
         assert!(
             source.contains("must be `0` or `1`"),
-            "{}: invalid NOPIE values must fail closed",
-            file
+            "{file}: invalid NOPIE values must fail closed"
         );
     }
 }
@@ -227,6 +223,23 @@ fn package_gate_fixture_contract_is_executable() {
         "FAKE_FIND_STATUS=37",
         "FAKE_FIND_FAILURE_CALL=3",
         "spaces and an embedded newline",
+        "standalone consumer",
+        "consumer-lock-missing-pin",
+        "consumer-lock-changed-checksum",
+        "consumer-lock-missing-checksum",
+        "consumer-lock-invalid-toml",
+        "consumer-lock-empty-metadata",
+        "consumer-lock-no-external",
+        "consumer-lock-missing-local",
+        "consumer-failed-build",
+        "consumer-failed-test",
+        "consumer-no-marker",
+        "consumer-no-test-result",
+        "consumer test completion",
+        "benign Cargo metadata diagnostic",
+        "BLR_DOWNSTREAM_CONSUMER_PASS",
+        "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out",
+        "FAKE_CONSUMER_LOG",
     ] {
         assert!(
             source.contains(needle),
@@ -244,6 +257,83 @@ fn package_gate_fixture_contract_is_executable() {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr),
     );
+}
+
+#[test]
+fn extracted_package_gate_compiles_a_blr_only_downstream_consumer() {
+    require_repo_meta!();
+    let manifest = read("scripts/package_gate_consumer/Cargo.toml");
+    let dependency_section = manifest
+        .split("[dependencies]")
+        .nth(1)
+        .expect("consumer dependency section");
+    let dependencies: Vec<_> = dependency_section
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .take_while(|line| !line.starts_with('['))
+        .collect();
+    assert_eq!(
+        dependencies,
+        ["blr = { version = \"0.2.0\", default-features = false }"],
+        "consumer must declare blr as its only direct dependency"
+    );
+    let gate = read("scripts/package_gate.sh");
+    for required in [
+        "metadata --offline --all-features --format-version 1",
+        "check_lock.py",
+        "run --locked \"${features}\"",
+        "test --locked \"${features}\"",
+        "seed-metadata.stderr.log",
+        "metadata.stderr.log",
+        "stdout_path=\"$2\" stderr_path=\"$3\"",
+        "without a passing test result",
+        "requires Python 3.11+ with tomllib",
+        "CARGO_NET_OFFLINE=true",
+        "standalone consumer passed",
+    ] {
+        assert!(
+            gate.contains(required),
+            "package gate is missing standalone consumer behavior {required:?}"
+        );
+    }
+    assert!(
+        !gate.contains("generate-lockfile"),
+        "consumer lock setup must retain seed pins through offline metadata"
+    );
+    let consumer = read("scripts/package_gate_consumer/src/main.rs");
+    for required in [
+        "BlendImporter",
+        "BlendExporter",
+        "UninitializedFieldError",
+        "source.downcast_ref",
+        "&Path",
+        "Result<(PathBuf, OperatorRequest)>",
+        "set_base_color_image(access, image)",
+        "pack_into_blend(access)",
+        "camera.set_clip",
+        "scene.set_active_camera",
+        "blr::glam::Vec3",
+        "fn parse_enum<T: FromStr>",
+        "OperatorValue::from(i64::MAX)",
+        "OperatorValue::from(u64::MAX)",
+        "GltfFormat::Glb",
+        "GltfImageFormat::Auto",
+        "GltfMaterialMode::Export",
+        "GltfAnimationMode::Actions",
+        "BlendImporter::Fbx(importer_config.clone())",
+        "importer_config.import_with(&mut executor",
+        "project.import(importer",
+        "project.export(exporter",
+        "project.export_glb_observed(gltf_exporter",
+        "scene.try_world(access)",
+        "Object::try_from_name(access",
+    ] {
+        assert!(
+            consumer.contains(required),
+            "standalone consumer is missing proof for {required:?}"
+        );
+    }
 }
 
 #[test]

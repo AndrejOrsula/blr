@@ -417,11 +417,11 @@ impl ItemKind {
     fn node_rna_identifier(self) -> &'static str {
         match self {
             Self::GeometryNodeClosureToList => "GeometryNodeClosureToList",
-            Self::NodeClosureInput => "NodeClosureOutput",
-            Self::NodeClosureOutput => "NodeClosureOutput",
+            Self::NodeClosureInput | Self::NodeClosureOutput => "NodeClosureOutput",
             Self::NodeCombineBundle => "NodeCombineBundle",
-            Self::NodeEvaluateClosureInput => "NodeEvaluateClosure",
-            Self::NodeEvaluateClosureOutput => "NodeEvaluateClosure",
+            Self::NodeEvaluateClosureInput | Self::NodeEvaluateClosureOutput => {
+                "NodeEvaluateClosure"
+            }
             Self::NodeSeparateBundle => "NodeSeparateBundle",
             Self::Repeat => "GeometryNodeRepeatOutput",
             Self::SimulationState => "GeometryNodeSimulationOutput",
@@ -563,7 +563,7 @@ fn collection_generation(identity: &CollectionIdentity) -> Arc<CollectionGenerat
     let generations = COLLECTION_GENERATIONS.get_or_init(|| Mutex::new(HashMap::new()));
     let mut generations = generations
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(generation) = generations.get(identity).and_then(Weak::upgrade) {
         return generation;
     }
@@ -584,7 +584,7 @@ pub(crate) fn clear_document_cache() {
     if let Some(generations) = COLLECTION_GENERATIONS.get() {
         generations
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clear();
     }
 }
@@ -717,6 +717,7 @@ pub mod perf_probe {
 
     /// Opaque owner of one live generation cell. Holding it keeps the map entry reachable, which
     /// is what separates a live entry from a dead one during a sweep measurement.
+    #[derive(Debug)]
     pub struct ProbeHandle(Arc<CollectionGeneration>);
 
     fn attribute(index: usize) -> CollectionAttribute {
@@ -739,6 +740,7 @@ pub mod perf_probe {
     }
 
     /// Acquires the generation cell for a synthetic identity through the production path.
+    #[must_use]
     pub fn acquire(
         epoch: u64,
         owner_session_uid: i64,
@@ -752,6 +754,7 @@ pub mod perf_probe {
     }
 
     /// Reads a held cell's current generation.
+    #[must_use]
     pub fn generation_of(handle: &ProbeHandle) -> u64 {
         handle.0.current()
     }
@@ -771,7 +774,7 @@ pub mod perf_probe {
         COLLECTION_GENERATIONS.get().map_or(0, |generations| {
             generations
                 .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .len()
         })
     }
@@ -784,7 +787,7 @@ pub(crate) fn invalidate_node_generations(identity: &NodeIdentity) -> Result<()>
     };
     let generations = generations
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     for (collection_identity, generation) in generations.iter() {
         if collection_identity.node == *identity
             && let Some(generation) = generation.upgrade()
@@ -923,6 +926,7 @@ pub(crate) fn node_identity_for_tree(
 ///
 /// Unlike the generated `PyCollection<T>`, this collection never yields a generated item
 /// wrapper. [`get`](Self::get) yields a generation-checked [`NodeItemKey`] instead.
+#[derive(Debug)]
 pub struct NodeItemCollection {
     owner_tree: Py<PyAny>,
     locator: NodeLocator,
@@ -972,12 +976,26 @@ impl NodeItemCollection {
     }
 
     /// Returns the current number of items.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::StaleDocument`] if no document is ready or it changed since the
+    /// collection was captured, [`BlError::ValueError`] if the owner tree identity changed or the
+    /// node is no longer a member of it, and [`BlError::TypeError`] if the live node no longer has
+    /// this collection's RNA type. Python errors from reading the collection are propagated.
     pub fn len(&self, access: SessionAccess<'_, '_>) -> Result<usize> {
         let py = access.raw_python();
         Ok(self.collection(py)?.len()?)
     }
 
     /// Returns a fresh key for `index`, or `None` when the index is out of range.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::StaleDocument`] if no document is ready or it changed since the
+    /// collection was captured, [`BlError::ValueError`] if the owner tree identity changed or the
+    /// node is no longer a member of it, and [`BlError::TypeError`] if the live node no longer has
+    /// this collection's RNA type. Python errors from reading the collection are propagated.
     pub fn get(&self, access: SessionAccess<'_, '_>, index: usize) -> Result<Option<NodeItemKey>> {
         let py = access.raw_python();
         if index >= self.len(access)? {
@@ -1001,6 +1019,7 @@ impl NodeItemCollection {
 /// The collection, generation, and index are private by design. Property operations validate
 /// all three identity components before re-fetching the current item, so stale keys fail without
 /// touching a dangling Blender item pointer.
+#[derive(Debug)]
 pub struct NodeItemKey {
     owner_tree: Py<PyAny>,
     locator: NodeLocator,
@@ -1112,6 +1131,47 @@ where
     })
 }
 
+/// Writes one item attribute through [`set_item_property`].
+///
+/// The previous value is read before dispatch. Every readback extracts the attribute again and
+/// compares it with the previous or requested value; restore writes the previous value back.
+fn set_item_attribute<'py, T>(
+    item: &Bound<'py, PyAny>,
+    attribute: &Bound<'py, pyo3::types::PyString>,
+    operation: &'static str,
+    requested: &T,
+) -> Result<()>
+where
+    T: for<'a> FromPyObject<'a, 'py> + IntoPyObject<'py> + Clone + PartialEq,
+{
+    // `T::Error` is only bound `Into<PyErr>`, so conversions route through `PyErr`.
+    let previous: T = item
+        .getattr(attribute)?
+        .extract()
+        .map_err(Into::<PyErr>::into)?;
+    let reads = |expected: &T| -> Result<bool> {
+        let actual = item
+            .getattr(attribute)?
+            .extract::<T>()
+            .map_err(Into::<PyErr>::into)?;
+        Ok(actual == *expected)
+    };
+    set_item_property(
+        operation,
+        || {
+            item.setattr(attribute, requested.clone())?;
+            Ok(())
+        },
+        || reads(&previous),
+        || reads(requested),
+        || {
+            item.setattr(attribute, previous.clone())?;
+            Ok(())
+        },
+        || reads(&previous),
+    )
+}
+
 impl NodeItemKey {
     fn supports(&self, capability: ItemCapability) -> Result<()> {
         if self.kind.supports(capability) {
@@ -1195,6 +1255,14 @@ impl NodeItemKey {
     }
 
     /// Reads the item's name after validating the key.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::StaleDocument`] if no document is ready or the key was issued for an
+    /// earlier document, [`BlError::ValueError`] if the key is stale, belongs to a different
+    /// collection, does not support names, or its owner tree or node is gone, and
+    /// [`BlError::TypeError`] if the live node no longer matches the key's item family. Python
+    /// errors from reading the item are propagated.
     pub fn name(&self, access: SessionAccess<'_, '_>) -> Result<String> {
         let py = access.raw_python();
         Ok(self
@@ -1204,52 +1272,39 @@ impl NodeItemKey {
     }
 
     /// Changes the item's name after validating the key.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::StaleDocument`] if no document is ready or the key was issued for an
+    /// earlier document, [`BlError::ValueError`] if the key is stale, belongs to a different
+    /// collection, does not support names, or its owner tree or node is gone, and
+    /// [`BlError::TypeError`] if the live node no longer matches the key's item family. Python
+    /// errors from reading the current name are propagated. Blender rejecting the write while the
+    /// old value is still observed returns that error unchanged; a changed or unreadable state
+    /// after a failed write, or a readback mismatch after a successful one, is reported as
+    /// [`BlError::PartialMutation`] after the previous value is restored, or as
+    /// [`BlError::PrimaryAndCleanup`] if restoration fails.
     pub fn set_name(&self, access: SessionAccess<'_, '_>, name: &str) -> Result<()> {
         let py = access.raw_python();
         let item = self.item(py, ItemCapability::Name)?;
-        let previous: String = item.getattr(intern!(py, "name"))?.extract()?;
-        let requested = name.to_owned();
-        let old_for_readback = previous.clone();
-        let old_for_restore = previous.clone();
-        let old_for_restore_readback = previous.clone();
-        let requested_for_readback = requested.clone();
-        let set_item = item.clone();
-        let read_old_item = item.clone();
-        let read_new_item = item.clone();
-        let restore_item = item.clone();
-        let verify_restore_item = item;
-        set_item_property(
+        set_item_attribute(
+            &item,
+            intern!(py, "name"),
             "set node item name",
-            move || {
-                set_item.setattr(intern!(py, "name"), requested.as_str())?;
-                Ok(())
-            },
-            move || {
-                Ok(read_old_item
-                    .getattr(intern!(py, "name"))?
-                    .extract::<String>()?
-                    == old_for_readback)
-            },
-            move || {
-                Ok(read_new_item
-                    .getattr(intern!(py, "name"))?
-                    .extract::<String>()?
-                    == requested_for_readback)
-            },
-            move || {
-                restore_item.setattr(intern!(py, "name"), old_for_restore.as_str())?;
-                Ok(())
-            },
-            move || {
-                Ok(verify_restore_item
-                    .getattr(intern!(py, "name"))?
-                    .extract::<String>()?
-                    == old_for_restore_readback)
-            },
+            &name.to_owned(),
         )
     }
 
     /// Reads the item's shared socket type after validating the key.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::StaleDocument`] if no document is ready or the key was issued for an
+    /// earlier document, [`BlError::ValueError`] if the key is stale, belongs to a different
+    /// collection, does not support socket types, or its owner tree or node is gone, and
+    /// [`BlError::TypeError`] if the live node no longer matches the key's item family. An unknown
+    /// socket-type token is also a [`BlError::ValueError`]. Python errors from reading the item are
+    /// propagated.
     pub fn socket_type(&self, access: SessionAccess<'_, '_>) -> Result<SocketItemType> {
         let py = access.raw_python();
         let item = self.item(py, ItemCapability::SocketType)?;
@@ -1259,6 +1314,18 @@ impl NodeItemKey {
     }
 
     /// Changes the item's socket type after validating the key.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::StaleDocument`] if no document is ready or the key was issued for an
+    /// earlier document, [`BlError::ValueError`] if the key is stale, belongs to a different
+    /// collection, does not support socket types, or its owner tree or node is gone, and
+    /// [`BlError::TypeError`] if the live node no longer matches the key's item family. Python
+    /// errors from reading the current socket type are propagated. Blender rejecting the write
+    /// while the old value is still observed returns that error unchanged; a changed or unreadable
+    /// state after a failed write, or a readback mismatch after a successful one, is reported as
+    /// [`BlError::PartialMutation`] after the previous value is restored, or as
+    /// [`BlError::PrimaryAndCleanup`] if restoration fails.
     pub fn set_socket_type(
         &self,
         access: SessionAccess<'_, '_>,
@@ -1266,48 +1333,24 @@ impl NodeItemKey {
     ) -> Result<()> {
         let py = access.raw_python();
         let item = self.item(py, ItemCapability::SocketType)?;
-        let previous: String = item.getattr(intern!(py, "socket_type"))?.extract()?;
-        let requested = socket_type.token();
-        let old_for_readback = previous.clone();
-        let old_for_restore = previous.clone();
-        let old_for_restore_readback = previous;
-        let set_item = item.clone();
-        let read_old_item = item.clone();
-        let read_new_item = item.clone();
-        let restore_item = item.clone();
-        let verify_restore_item = item;
-        set_item_property(
+        set_item_attribute(
+            &item,
+            intern!(py, "socket_type"),
             "set node item socket type",
-            move || {
-                set_item.setattr(intern!(py, "socket_type"), requested)?;
-                Ok(())
-            },
-            move || {
-                Ok(read_old_item
-                    .getattr(intern!(py, "socket_type"))?
-                    .extract::<String>()?
-                    == old_for_readback)
-            },
-            move || {
-                Ok(read_new_item
-                    .getattr(intern!(py, "socket_type"))?
-                    .extract::<String>()?
-                    == requested)
-            },
-            move || {
-                restore_item.setattr(intern!(py, "socket_type"), old_for_restore.as_str())?;
-                Ok(())
-            },
-            move || {
-                Ok(verify_restore_item
-                    .getattr(intern!(py, "socket_type"))?
-                    .extract::<String>()?
-                    == old_for_restore_readback)
-            },
+            &socket_type.token().to_owned(),
         )
     }
 
     /// Reads the item's shared structure type after validating the key.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::StaleDocument`] if no document is ready or the key was issued for an
+    /// earlier document, [`BlError::ValueError`] if the key is stale, belongs to a different
+    /// collection, does not support structure types, or its owner tree or node is gone, and
+    /// [`BlError::TypeError`] if the live node no longer matches the key's item family. An unknown
+    /// structure-type token is also a [`BlError::ValueError`]. Python errors from reading the item
+    /// are propagated.
     pub fn structure_type(&self, access: SessionAccess<'_, '_>) -> Result<StructureType> {
         let py = access.raw_python();
         let item = self.item(py, ItemCapability::StructureType)?;
@@ -1318,6 +1361,18 @@ impl NodeItemKey {
     }
 
     /// Changes the item's structure type after validating the key.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::StaleDocument`] if no document is ready or the key was issued for an
+    /// earlier document, [`BlError::ValueError`] if the key is stale, belongs to a different
+    /// collection, does not support structure types, or its owner tree or node is gone, and
+    /// [`BlError::TypeError`] if the live node no longer matches the key's item family. Python
+    /// errors from reading the current structure type are propagated. Blender rejecting the write
+    /// while the old value is still observed returns that error unchanged; a changed or unreadable
+    /// state after a failed write, or a readback mismatch after a successful one, is reported as
+    /// [`BlError::PartialMutation`] after the previous value is restored, or as
+    /// [`BlError::PrimaryAndCleanup`] if restoration fails.
     pub fn set_structure_type(
         &self,
         access: SessionAccess<'_, '_>,
@@ -1325,48 +1380,23 @@ impl NodeItemKey {
     ) -> Result<()> {
         let py = access.raw_python();
         let item = self.item(py, ItemCapability::StructureType)?;
-        let previous: String = item.getattr(intern!(py, "structure_type"))?.extract()?;
-        let requested = structure_type.token();
-        let old_for_readback = previous.clone();
-        let old_for_restore = previous.clone();
-        let old_for_restore_readback = previous;
-        let set_item = item.clone();
-        let read_old_item = item.clone();
-        let read_new_item = item.clone();
-        let restore_item = item.clone();
-        let verify_restore_item = item;
-        set_item_property(
+        set_item_attribute(
+            &item,
+            intern!(py, "structure_type"),
             "set node item structure type",
-            move || {
-                set_item.setattr(intern!(py, "structure_type"), requested)?;
-                Ok(())
-            },
-            move || {
-                Ok(read_old_item
-                    .getattr(intern!(py, "structure_type"))?
-                    .extract::<String>()?
-                    == old_for_readback)
-            },
-            move || {
-                Ok(read_new_item
-                    .getattr(intern!(py, "structure_type"))?
-                    .extract::<String>()?
-                    == requested)
-            },
-            move || {
-                restore_item.setattr(intern!(py, "structure_type"), old_for_restore.as_str())?;
-                Ok(())
-            },
-            move || {
-                Ok(verify_restore_item
-                    .getattr(intern!(py, "structure_type"))?
-                    .extract::<String>()?
-                    == old_for_restore_readback)
-            },
+            &structure_type.token().to_owned(),
         )
     }
 
     /// Reads a simulation item's attribute domain after validating the key.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::StaleDocument`] if no document is ready or the key was issued for an
+    /// earlier document, [`BlError::ValueError`] if the key is stale, belongs to a different
+    /// collection, does not support attribute domains, or its owner tree or node is gone, and
+    /// [`BlError::TypeError`] if the live node no longer matches the key's item family. Python
+    /// errors from reading the item or extracting the domain are propagated.
     pub fn attribute_domain(
         &self,
         access: SessionAccess<'_, '_>,
@@ -1379,6 +1409,18 @@ impl NodeItemKey {
     }
 
     /// Changes a simulation item's attribute domain after validating the key.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::StaleDocument`] if no document is ready or the key was issued for an
+    /// earlier document, [`BlError::ValueError`] if the key is stale, belongs to a different
+    /// collection, does not support attribute domains, or its owner tree or node is gone, and
+    /// [`BlError::TypeError`] if the live node no longer matches the key's item family. Python
+    /// errors from reading the current domain are propagated. Blender rejecting the write while the
+    /// old value is still observed returns that error unchanged; a changed or unreadable state
+    /// after a failed write, or a readback mismatch after a successful one, is reported as
+    /// [`BlError::PartialMutation`] after the previous value is restored, or as
+    /// [`BlError::PrimaryAndCleanup`] if restoration fails.
     pub fn set_attribute_domain(
         &self,
         access: SessionAccess<'_, '_>,
@@ -1386,49 +1428,23 @@ impl NodeItemKey {
     ) -> Result<()> {
         let py = access.raw_python();
         let item = self.item(py, ItemCapability::AttributeDomain)?;
-        let previous: blr_sys::bpy::types::SimulationStateItem_attribute_domain =
-            item.getattr(intern!(py, "attribute_domain"))?.extract()?;
-        let requested = *domain;
-        let old_for_readback = previous;
-        let old_for_restore = previous;
-        let old_for_restore_readback = previous;
-        let set_item = item.clone();
-        let read_old_item = item.clone();
-        let read_new_item = item.clone();
-        let restore_item = item.clone();
-        let verify_restore_item = item;
-        set_item_property(
+        set_item_attribute(
+            &item,
+            intern!(py, "attribute_domain"),
             "set node item attribute domain",
-            move || {
-                set_item.setattr(intern!(py, "attribute_domain"), requested)?;
-                Ok(())
-            },
-            move || {
-                Ok(read_old_item
-                    .getattr(intern!(py, "attribute_domain"))?
-                    .extract::<blr_sys::bpy::types::SimulationStateItem_attribute_domain>()?
-                    == old_for_readback)
-            },
-            move || {
-                Ok(read_new_item
-                    .getattr(intern!(py, "attribute_domain"))?
-                    .extract::<blr_sys::bpy::types::SimulationStateItem_attribute_domain>()?
-                    == requested)
-            },
-            move || {
-                restore_item.setattr(intern!(py, "attribute_domain"), old_for_restore)?;
-                Ok(())
-            },
-            move || {
-                Ok(verify_restore_item
-                    .getattr(intern!(py, "attribute_domain"))?
-                    .extract::<blr_sys::bpy::types::SimulationStateItem_attribute_domain>()?
-                    == old_for_restore_readback)
-            },
+            domain,
         )
     }
 
     /// Reads the list item's Blender identifier after validating the key.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::StaleDocument`] if no document is ready or the key was issued for an
+    /// earlier document, [`BlError::ValueError`] if the key is stale, belongs to a different
+    /// collection, does not support identifiers, or its owner tree or node is gone, and
+    /// [`BlError::TypeError`] if the live node no longer matches the key's item family. Python
+    /// errors from reading the item are propagated.
     pub fn identifier(&self, access: SessionAccess<'_, '_>) -> Result<i64> {
         let py = access.raw_python();
         Ok(self
@@ -1787,7 +1803,7 @@ pub(crate) fn items_remove(
     let collection = node.getattr(attr)?;
     let before = collection_item_identities(&collection)?;
     let current_item = collection.get_item(item.index)?;
-    let mut expected = before.clone();
+    let mut expected = before;
     expected.remove(item.index);
     let state = collection_generation(&collection_identity);
     state.bump()?;
@@ -1856,7 +1872,7 @@ pub(crate) fn items_move(
             before.len()
         )));
     }
-    let mut expected = before.clone();
+    let mut expected = before;
     let moved = expected.remove(from_index_usize);
     expected.insert(to_index_usize, moved);
     let state = collection_generation(&collection_identity);
@@ -1887,7 +1903,7 @@ pub(crate) fn items_remove_at(
     let collection = node.getattr(attr)?;
     let before = collection_item_identities(&collection)?;
     let item = collection.get_item(index)?;
-    let mut expected = before.clone();
+    let mut expected = before;
     expected.remove(index);
     let state = collection_generation(&collection_identity);
     state.bump()?;
@@ -1973,21 +1989,7 @@ mod tests {
             return true;
         }
 
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", test_name, "--nocapture"])
-            .env(child_marker, "1")
-            .output()
-            .expect("spawn isolated node item cache test");
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let passed_summary = "test result: ok. 1 passed; 0 failed;";
-        let summary_count =
-            stdout.matches(passed_summary).count() + stderr.matches(passed_summary).count();
-        assert!(
-            output.status.success() && summary_count == 1,
-            "isolated node item cache test did not run exactly one passing test: status={:?},\nstdout:\n{stdout}\nstderr:\n{stderr}",
-            output.status
-        );
+        crate::utils::test_child::run_exact_child(test_name, child_marker, "1");
         false
     }
 
@@ -2123,7 +2125,7 @@ mod tests {
             .expect("the map exists after the lookups above");
         let dead = generations
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .values()
             .filter(|weak| weak.strong_count() == 0)
             .count();
@@ -2143,7 +2145,13 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the embedded Python fake node and child-process preflight read as one scenario"
+    )]
     fn failed_item_creation_preflight_preserves_existing_keys() -> Result<()> {
+        use std::ffi::CString;
+
         const CHILD: &str = "BLR_NODE_ITEM_PREFLIGHT_KEY_CHILD";
         if !run_in_fresh_test_process(
             "types::nodes::items::tests::failed_item_creation_preflight_preserves_existing_keys",
@@ -2151,8 +2159,6 @@ mod tests {
         ) {
             return Ok(());
         }
-
-        use std::ffi::CString;
 
         let _python = crate::utils::test_tracing::python_test_lock();
         Python::initialize();
@@ -2181,7 +2187,7 @@ mod tests {
             let access = session.access(py)?;
             let globals = pyo3::types::PyDict::new(py);
             let node_source = CString::new(
-                r#"from types import SimpleNamespace
+                r"from types import SimpleNamespace
 class FakeItem:
     def __init__(self):
         self.name = 'existing'
@@ -2218,7 +2224,7 @@ class FakeNode:
 tree = FakeTree()
 node = FakeNode(tree)
 tree.nodes = [node]
-"#,
+",
             )
             .expect("fake node source has no interior NUL");
             py.run(node_source.as_c_str(), Some(&globals), None)?;
@@ -2300,6 +2306,10 @@ tree.nodes = [node]
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the embedded Python fake and every post-new failure position form one sweep"
+    )]
     fn item_creation_arms_exact_cleanup_before_every_post_new_failure() -> Result<()> {
         use pyo3::types::PyDict;
         use std::ffi::CString;
@@ -2320,7 +2330,7 @@ tree.nodes = [node]
             for (mode, expected_len) in modes {
                 let globals = PyDict::new(py);
                 let source = CString::new(format!(
-                    r#"class FakeItem:
+                    r"class FakeItem:
     def __init__(self, pointer, socket_type='Float', fail_pointer=False, name='item'):
         self.pointer = pointer
         self.socket_type = socket_type
@@ -2360,8 +2370,7 @@ class FakeItems:
         self.items.remove(item)
 
 collection = FakeItems()
-"#,
-                    mode = mode
+"
                 ))
                 .expect("fake item source has no interior NUL");
                 py.run(source.as_c_str(), Some(&globals), None)?;
@@ -2726,7 +2735,7 @@ collection = FakeItems()
                 let state_for_new = std::rc::Rc::clone(&state);
                 let created = runner.irreversible_step(|| {
                     let mut state = state_for_new.borrow_mut();
-                    fake_item_step(&mut state, |items| items.push(3)).map(|_| 3_u32)
+                    fake_item_step(&mut state, |items| items.push(3)).map(|()| 3_u32)
                 })?;
                 let rollback_state = std::rc::Rc::clone(&state);
                 runner.register_rollback(move || {
@@ -2821,30 +2830,27 @@ collection = FakeItems()
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "table-driven failure positions share one fake property and reservation setup"
+    )]
     fn property_setter_failure_positions_preserve_state_and_invalidation_truth() {
+        static NEXT_PROPERTY_RESERVATION: AtomicU64 = AtomicU64::new(1);
+
         use std::sync::atomic::AtomicU64;
 
         const CHILD: &str = "BLR_NODE_PROPERTY_RESERVATION_CHILD";
         if std::env::var_os(CHILD).is_none() {
             // Other session tests legitimately clear the process-wide reservation cache.
             // Keep this transaction's reservation assertions in a fresh process.
-            let status = std::process::Command::new(std::env::current_exe().unwrap())
-                .args([
-                    "--exact",
-                    "types::nodes::items::tests::property_setter_failure_positions_preserve_state_and_invalidation_truth",
-                    "--nocapture",
-                ])
-                .env(CHILD, "1")
-                .status()
-                .expect("spawn isolated property reservation test");
-            assert!(
-                status.success(),
-                "isolated property reservation test failed"
+            crate::utils::test_child::run_exact_child(
+                "types::nodes::items::tests::property_setter_failure_positions_preserve_state_and_invalidation_truth",
+                CHILD,
+                "1",
             );
             return;
         }
 
-        static NEXT_PROPERTY_RESERVATION: AtomicU64 = AtomicU64::new(1);
         let cases = [
             (PropertyFailure::Success, true, true),
             (PropertyFailure::BeforeWrite, false, true),
@@ -2866,7 +2872,7 @@ collection = FakeItems()
                 crate::types::objects::mesh_geometry::EvaluatedMeshReservation::reserve(
                     50,
                     51,
-                    reservation_key as usize,
+                    usize::try_from(reservation_key).expect("reservation key fits usize"),
                 )
                 .expect("property test reservation");
 
@@ -2970,15 +2976,15 @@ collection = FakeItems()
                 }
             }
             drop(state);
-            let duplicate =
-                match crate::types::objects::mesh_geometry::EvaluatedMeshReservation::reserve(
+            let Err(duplicate) =
+                crate::types::objects::mesh_geometry::EvaluatedMeshReservation::reserve(
                     50,
                     51,
-                    reservation_key as usize,
-                ) {
-                    Ok(_) => panic!("the original reservation must still own the test key"),
-                    Err(error) => error,
-                };
+                    usize::try_from(reservation_key).expect("reservation key fits usize"),
+                )
+            else {
+                panic!("the original reservation must still own the test key");
+            };
             let duplicate_message = duplicate.to_string();
             if should_invalidate {
                 assert!(
@@ -2999,20 +3005,20 @@ collection = FakeItems()
         let reservation = crate::types::objects::mesh_geometry::EvaluatedMeshReservation::reserve(
             50,
             51,
-            preflight_key as usize,
+            usize::try_from(preflight_key).expect("reservation key fits usize"),
         )
         .expect("preflight reservation");
         let preflight: Result<()> = Err(BlError::ValueError("preflight rejected".into()));
         assert!(preflight.is_err());
-        let duplicate =
-            match crate::types::objects::mesh_geometry::EvaluatedMeshReservation::reserve(
+        let Err(duplicate) =
+            crate::types::objects::mesh_geometry::EvaluatedMeshReservation::reserve(
                 50,
                 51,
-                preflight_key as usize,
-            ) {
-                Ok(_) => panic!("preflight reservation must still own its test key"),
-                Err(error) => error,
-            };
+                usize::try_from(preflight_key).expect("reservation key fits usize"),
+            )
+        else {
+            panic!("preflight reservation must still own its test key");
+        };
         assert!(duplicate.to_string().contains("already has an outstanding"));
         drop(reservation);
     }
@@ -3051,6 +3057,7 @@ collection = FakeItems()
     #[cfg(target_pointer_width = "64")]
     #[test]
     fn collection_indices_use_checked_i64_conversion() {
-        assert!(checked_i64_index(i64::MAX as usize + 1, "from_index").is_err());
+        let past_i64 = usize::try_from(i64::MAX).expect("64-bit usize holds i64::MAX") + 1;
+        assert!(checked_i64_index(past_i64, "from_index").is_err());
     }
 }

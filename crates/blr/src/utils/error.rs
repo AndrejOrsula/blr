@@ -196,8 +196,7 @@ impl BlError {
             Self::PrimaryAndCleanup { .. } => "primary_and_cleanup",
             Self::PrimaryAndValidation { .. } => "primary_and_validation",
             Self::PartialMutation { .. } => "partial_mutation",
-            Self::OperatorOutcome(_) => "value",
-            Self::ValueError(_) => "value",
+            Self::OperatorOutcome(_) | Self::ValueError(_) => "value",
         }
     }
 }

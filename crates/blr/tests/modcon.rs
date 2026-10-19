@@ -10,10 +10,7 @@
 #[cfg(test)]
 mod tests {
     use blr::prelude::*;
-    use blr::{
-        Constraint_type, Modifier_type, Object, TrackToConstraint_track_axis,
-        TrackToConstraint_up_axis, ViewLayer,
-    };
+    use blr::{TrackToConstraint_track_axis, TrackToConstraint_up_axis, ViewLayer};
     use pyo3::{intern, prelude::*, types::PyDict};
     use std::{
         ffi::CString,
@@ -41,7 +38,7 @@ mod tests {
         Ok(())
     }
 
-    fn install_failing_modifier_ops<'py>(py: Python<'py>) -> BlResult<Bound<'py, PyAny>> {
+    fn install_failing_modifier_ops(py: Python<'_>) -> BlResult<Bound<'_, PyAny>> {
         let bpy = py.import(intern!(py, "bpy"))?;
         let original_ops = bpy.getattr(intern!(py, "ops"))?;
         let globals = PyDict::new(py);
@@ -117,9 +114,7 @@ mod tests {
         Ok(original_ops)
     }
 
-    fn install_overmutating_modifier_remove_ops<'py>(
-        py: Python<'py>,
-    ) -> BlResult<Bound<'py, PyAny>> {
+    fn install_overmutating_modifier_remove_ops(py: Python<'_>) -> BlResult<Bound<'_, PyAny>> {
         let bpy = py.import(intern!(py, "bpy"))?;
         let original_ops = bpy.getattr(intern!(py, "ops"))?;
         let globals = PyDict::new(py);
@@ -148,6 +143,43 @@ mod tests {
         .expect("overmutating modifier operator source has no interior NUL");
         py.run(code.as_c_str(), Some(&globals), None)?;
         Ok(original_ops)
+    }
+
+    fn install_failing_modifier_remove_ops(
+        py: Python<'_>,
+        fail_on: usize,
+    ) -> BlResult<(Bound<'_, PyAny>, Bound<'_, PyDict>)> {
+        let bpy = py.import(intern!(py, "bpy"))?;
+        let original_ops = bpy.getattr(intern!(py, "ops"))?;
+        let stats = PyDict::new(py);
+        stats.set_item(intern!(py, "calls"), 0)?;
+        let globals = PyDict::new(py);
+        globals.set_item(intern!(py, "bpy"), &bpy)?;
+        globals.set_item(intern!(py, "_original_ops"), &original_ops)?;
+        globals.set_item(intern!(py, "_stats"), &stats)?;
+        globals.set_item(intern!(py, "_fail_on"), fail_on)?;
+        let code = CString::new(concat!(
+            "class FailingObjectOps:\n",
+            "    def __init__(self, original):\n",
+            "        self.original = original\n",
+            "    def modifier_remove(self, **kwargs):\n",
+            "        _stats['calls'] += 1\n",
+            "        if _stats['calls'] == _fail_on:\n",
+            "            raise RuntimeError('injected modifier_remove failure')\n",
+            "        return self.original.modifier_remove(**kwargs)\n",
+            "    def __getattr__(self, name):\n",
+            "        return getattr(self.original, name)\n",
+            "class FailingOps:\n",
+            "    def __init__(self, original):\n",
+            "        self.original = original\n",
+            "        self.object = FailingObjectOps(original.object)\n",
+            "    def __getattr__(self, name):\n",
+            "        return getattr(self.original, name)\n",
+            "bpy.ops = FailingOps(_original_ops)\n",
+        ))
+        .expect("failing modifier-remove operator source has no interior NUL");
+        py.run(code.as_c_str(), Some(&globals), None)?;
+        Ok((original_ops, stats))
     }
 
     fn modifier_pointers(object: &Object, py: Python<'_>) -> BlResult<Vec<usize>> {
@@ -444,6 +476,74 @@ mod tests {
                 "the injected operator removed both modifiers; no panic may hide the partial outcome"
             );
             assert_ne!(first_pointer, second_pointer);
+            Ok(())
+        })
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
+    fn clear_modifiers_reports_progress_and_stops_after_second_removal_failure() -> BlResult<()> {
+        Python::initialize();
+        Python::attach(|py| -> BlResult<()> {
+            let session = BlenderSession::from_attached(py)?;
+            let _blend = BlendProject::empty(&session)?;
+            let access = session.access(py)?;
+            let object = Object::new_mesh(access, [0.0; 3], [0.0; 3])?;
+            for _ in 0..3 {
+                object.add_modifier(access, Modifier_type::Bevel)?;
+            }
+            let before = modifier_pointers(&object, py)?;
+            assert_eq!(before.len(), 3);
+
+            let (original_ops, stats) = install_failing_modifier_remove_ops(py, 2)?;
+            let result = object.clear_modifiers(access);
+            restore_ops(py, &original_ops)?;
+            let error = result.expect_err("the injected second removal must fail");
+
+            match &error {
+                BlError::PartialMutation {
+                    operation: "clear modifiers",
+                    completed_steps: 1,
+                    source,
+                } => match source.as_ref() {
+                    BlError::PartialMutation {
+                        operation: "remove modifier",
+                        completed_steps: 0,
+                        source,
+                    } => match source.as_ref() {
+                        BlError::PartialMutation {
+                            operation: "Blender operator",
+                            completed_steps: 0,
+                            source,
+                        } => assert!(
+                            matches!(source.as_ref(), BlError::PyError(_)),
+                            "the original dispatched Python removal error must remain typed: {source:?}"
+                        ),
+                        source => panic!("expected nested operator partial error, got {source:?}"),
+                    },
+                    source => panic!("expected nested removal partial error, got {source:?}"),
+                },
+                error => panic!("expected clear-modifier progress error, got {error:?}"),
+            }
+            assert!(
+                error
+                    .to_string()
+                    .contains("injected modifier_remove failure")
+            );
+            assert_eq!(
+                stats
+                    .get_item(intern!(py, "calls"))?
+                    .unwrap()
+                    .extract::<usize>()?,
+                2
+            );
+            assert_eq!(
+                modifier_pointers(&object, py)?,
+                before[1..],
+                "the successful first removal should remain removed while later identities remain"
+            );
+
+            object.clear_modifiers(access)?;
             Ok(())
         })
     }

@@ -45,8 +45,8 @@
 //! ```
 use blr_sys::PyObjectBase;
 use blr_sys::bpy::types::{Mesh, Object, ObjectMethods};
+use pyo3::intern;
 use pyo3::prelude::*;
-use pyo3::{Bound, intern};
 use std::{
     collections::HashMap,
     marker::PhantomData,
@@ -66,7 +66,7 @@ use crate::utils::pyx::foreach_get_f32;
 
 use super::mesh_attributes::{MeshAttributeExt, MeshAttributeSnapshot};
 
-fn log_evaluated_mesh_drop_cleanup_failure(_error: &pyo3::PyErr) {
+fn log_evaluated_mesh_drop_cleanup_failure(_error: &PyErr) {
     tracing::warn!(
         resource = "evaluated_mesh",
         operation = "drop",
@@ -232,7 +232,7 @@ fn lock_evaluated_mesh_slots()
 -> std::sync::MutexGuard<'static, HashMap<EvaluatedMeshSlotKey, EvaluatedMeshSlotState>> {
     evaluated_mesh_slots()
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Reservation for one evaluated object's Blender temporary slot.
@@ -339,7 +339,7 @@ pub(crate) fn clear_document_cache() {
     if let Some(slots) = EVALUATED_MESH_SLOTS.get() {
         slots
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clear();
     }
 }
@@ -352,14 +352,14 @@ pub(crate) fn clear_document_cache() {
 /// resync, so retaining an unrelated reservation could let an old wrapper clear a replacement
 /// temporary. Callers invalidate only at their truthful mutation boundary. A proven preflight
 /// rejection, including `MeshExt::from_data` input or receiver validation, must not discard
-/// unrelated cache state; once `from_data` starts its clear/from_pydata replacement dispatch,
+/// unrelated cache state; once `from_data` starts its `clear/from_pydata` replacement dispatch,
 /// success and every later failure poison every outstanding reservation before post-dispatch
 /// readback.
 pub(crate) fn invalidate_all_evaluated_mesh_slots() {
     if let Some(slots) = EVALUATED_MESH_SLOTS.get() {
         let mut slots = slots
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         for state in slots.values_mut() {
             if matches!(state, EvaluatedMeshSlotState::Reserved(_)) {
                 *state = EvaluatedMeshSlotState::Poisoned;
@@ -425,6 +425,16 @@ pub struct EvaluatedMesh {
     _not_send_sync: PhantomData<Rc<()>>,
 }
 
+/// Formats lifecycle state only; it never calls into Python.
+impl std::fmt::Debug for EvaluatedMesh {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EvaluatedMesh")
+            .field("closed", &self.mesh.is_none())
+            .field("cleanup_attempted", &self.cleanup_attempted)
+            .finish_non_exhaustive()
+    }
+}
+
 impl EvaluatedMesh {
     /// Builds an owned evaluated temporary from the evaluated object and its `to_mesh` result.
     pub(crate) fn from_parts(
@@ -473,6 +483,13 @@ impl EvaluatedMesh {
     /// `Object.to_mesh_clear()` API has a void return, so the error path is only directly
     /// injectable through the fake Python objects used by host tests; live Blender coverage
     /// exercises unsupported-object `to_mesh` failures and recovery instead.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::WrongOwner`] for a live handle used from another thread or with another
+    /// owner's access, and [`BlError::StaleDocument`] when the document changed; the stale
+    /// temporary is then abandoned. A Python error from `to_mesh_clear` is propagated and is
+    /// terminal.
     pub fn close(&mut self, access: SessionAccess<'_, '_>) -> Result<()> {
         if self.cleanup_attempted {
             return Ok(());
@@ -526,20 +543,18 @@ impl EvaluatedMesh {
         self.cleanup_attempted = true;
         let mesh = self.mesh.take();
         let reservation = self.reservation.take();
-        match self.evaluated_object.take() {
-            Some(evaluated_object) => Some(CleanupParts {
-                evaluated_object,
-                mesh,
-                reservation,
-            }),
-            None => {
-                drop(mesh);
-                if let Some(reservation) = reservation {
-                    reservation.release();
-                }
-                None
+        let Some(evaluated_object) = self.evaluated_object.take() else {
+            drop(mesh);
+            if let Some(reservation) = reservation {
+                reservation.release();
             }
-        }
+            return None;
+        };
+        Some(CleanupParts {
+            evaluated_object,
+            mesh,
+            reservation,
+        })
     }
 
     /// Abandons cleanup without entering Python, poisoning the slot for the current document.
@@ -771,9 +786,7 @@ fn read_vec3(
     let flat = foreach_get_f32(collection, py, Some(attr), expected)?;
     ensure_exact_buffer_len(flat.len(), expected, what)?;
     let mut values = reserve_snapshot(rows, what)?;
-    for components in flat.chunks_exact(3) {
-        values.push([components[0], components[1], components[2]]);
-    }
+    values.extend_from_slice(flat.as_chunks::<3>().0);
     Ok(values)
 }
 
@@ -786,7 +799,9 @@ fn read_triangle_indices(
     let expected = checked_flat_len(triangles, 3, "triangle")?;
     let flat = foreach_get_i32(collection, py, "vertices", expected)?;
     ensure_exact_buffer_len(flat.len(), expected, "triangle")?;
-    flat.chunks_exact(3)
+    flat.as_chunks::<3>()
+        .0
+        .iter()
         .enumerate()
         .map(|(triangle, corners)| {
             let mut indices = [0_u32; 3];
@@ -856,8 +871,8 @@ pub mod perf_probe {
         foreach_get_i32, mesh_polygon_indices,
     };
     use blr_sys::PyObjectBase;
+    use pyo3::intern;
     use pyo3::prelude::*;
-    use pyo3::{Bound, intern};
 
     /// The production per-polygon reader, reached through its real entry point.
     pub fn production_polygon_indices(
@@ -937,7 +952,7 @@ pub mod perf_probe {
         attr: &str,
         len: usize,
     ) -> Result<Vec<i32>> {
-        let width = std::mem::size_of::<i32>();
+        let width = size_of::<i32>();
         let bytes = len.checked_mul(width).ok_or_else(|| {
             BlError::ValueError(format!("{attr} buffer byte length overflows usize"))
         })?;
@@ -1033,10 +1048,7 @@ pub mod perf_probe {
         vertices.call_method1(intern!(py, "foreach_get"), ("co", &buf))?;
         let flat = buf.extract::<Vec<f32>>()?;
         ensure_exact_buffer_len(flat.len(), expected, "mesh position")?;
-        Ok(flat
-            .chunks_exact(3)
-            .map(|chunk| [chunk[0], chunk[1], chunk[2]])
-            .collect())
+        Ok(flat.as_chunks::<3>().0.to_vec())
     }
 
     fn span_of(start: i32, total: i32, polygon: usize) -> Result<std::ops::Range<usize>> {
@@ -1102,10 +1114,10 @@ fn read_pairs(
     let flat = foreach_get_i32(collection, py, attr, expected)?;
     ensure_exact_buffer_len(flat.len(), expected, what)?;
     let mut output = reserve_snapshot(rows, what)?;
-    for (item, pair) in flat.chunks_exact(2).enumerate() {
+    for (item, &[first, second]) in flat.as_chunks::<2>().0.iter().enumerate() {
         output.push([
-            checked_snapshot_index(pair[0], index_count, what, item)?,
-            checked_snapshot_index(pair[1], index_count, what, item)?,
+            checked_snapshot_index(first, index_count, what, item)?,
+            checked_snapshot_index(second, index_count, what, item)?,
         ]);
     }
     Ok(output)
@@ -1123,11 +1135,11 @@ fn read_triples(
     let flat = foreach_get_i32(collection, py, attr, expected)?;
     ensure_exact_buffer_len(flat.len(), expected, what)?;
     let mut output = reserve_snapshot(rows, what)?;
-    for (item, triple) in flat.chunks_exact(3).enumerate() {
+    for (item, &[first, second, third]) in flat.as_chunks::<3>().0.iter().enumerate() {
         output.push([
-            checked_snapshot_index(triple[0], index_count, what, item)?,
-            checked_snapshot_index(triple[1], index_count, what, item)?,
-            checked_snapshot_index(triple[2], index_count, what, item)?,
+            checked_snapshot_index(first, index_count, what, item)?,
+            checked_snapshot_index(second, index_count, what, item)?,
+            checked_snapshot_index(third, index_count, what, item)?,
         ]);
     }
     Ok(output)
@@ -1191,6 +1203,10 @@ fn read_polygon_ranges(
     Ok(ranges)
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one snapshot read validates and copies every topology array in Blender's order"
+)]
 fn read_mesh_snapshot(
     mesh: &Mesh,
     access: SessionAccess<'_, '_>,
@@ -1387,6 +1403,10 @@ fn read_mesh_snapshot(
     Ok(snapshot)
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one validator checks every cross-array snapshot topology invariant in sequence"
+)]
 fn validate_snapshot_topology(snapshot: &MeshSnapshot) -> Result<()> {
     let vertex_count = snapshot.positions.len();
     let loop_count = snapshot.loop_vertices.len();
@@ -1514,6 +1534,11 @@ fn finite_f32(value: f64, what: &str, index: usize) -> Result<f32> {
             "world-transformed {what} component {index} is not representable as finite f32"
         )));
     }
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "`value` is finite with magnitude at most `f32::MAX` (checked above), so the \
+                  cast only rounds to f32 precision"
+    )]
     let converted = value as f32;
     if !converted.is_finite() {
         return Err(BlError::ValueError(format!(
@@ -1596,6 +1621,10 @@ fn transform_normals(
     Ok(transformed)
 }
 
+#[expect(
+    clippy::float_cmp,
+    reason = "an affine matrix's final row must be exactly [0, 0, 0, 1]"
+)]
 fn world_transform_parts(rows: [[f64; 4]; 4]) -> Result<(f64, [[f64; 3]; 3])> {
     if rows.iter().flatten().any(|value| !value.is_finite()) {
         return Err(BlError::ValueError(
@@ -1659,6 +1688,65 @@ pub(crate) fn validate_world_transform(rows: [[f64; 4]; 4]) -> Result<()> {
 }
 
 impl MeshSnapshot {
+    /// Borrow each polygon's vertex-index slice in polygon order.
+    ///
+    /// This validates that every public polygon loop range fits within `loop_vertices` before
+    /// returning the iterator. It does not revalidate the snapshot's other topology or index
+    /// invariants. Iteration allocates no polygon buffers and each yielded slice borrows this
+    /// snapshot.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] if a range cannot be represented as a `usize`, its end
+    /// overflows `usize`, or it extends beyond `loop_vertices`.
+    #[expect(
+        clippy::missing_panics_doc,
+        reason = "the immutable borrow preserves bounds proven before constructing the iterator"
+    )]
+    pub fn polygon_indices(
+        &self,
+    ) -> Result<
+        impl ExactSizeIterator<Item = &[u32]> + DoubleEndedIterator + std::iter::FusedIterator + '_,
+    > {
+        let loop_count = self.loop_vertices.len();
+        for (polygon, range) in self.polygon_loop_ranges.iter().enumerate() {
+            let start = usize::try_from(range.start).map_err(|_| {
+                BlError::ValueError(format!(
+                    "snapshot polygon {polygon} loop range start cannot be represented as usize"
+                ))
+            })?;
+            let len = usize::try_from(range.len).map_err(|_| {
+                BlError::ValueError(format!(
+                    "snapshot polygon {polygon} loop range length cannot be represented as usize"
+                ))
+            })?;
+            let end = start.checked_add(len).ok_or_else(|| {
+                BlError::ValueError(format!(
+                    "snapshot polygon {polygon} loop range overflows usize"
+                ))
+            })?;
+            if end > loop_count {
+                return Err(BlError::ValueError(format!(
+                    "snapshot polygon {polygon} loop range {start}..{end} exceeds loop count {loop_count}"
+                )));
+            }
+        }
+
+        let loop_vertices = self.loop_vertices.as_slice();
+        Ok(self.polygon_loop_ranges.iter().map(move |range| {
+            let start = usize::try_from(range.start)
+                .expect("validated polygon loop range start fits usize");
+            let len =
+                usize::try_from(range.len).expect("validated polygon loop range length fits usize");
+            let end = start
+                .checked_add(len)
+                .expect("validated polygon loop range end fits usize");
+            loop_vertices
+                .get(start..end)
+                .expect("validated polygon loop range fits loop_vertices")
+        }))
+    }
+
     /// Apply a finite affine world matrix to positions and requested normals.
     ///
     /// All transformed arrays are validated before any field changes. Triangle and loop slots
@@ -1698,22 +1786,74 @@ pub trait MeshGeometryExt: Sized {
     ///
     /// The result is in local coordinates. Use the object's snapshot method to select world
     /// coordinates because a mesh alone has no object transform.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] for invalid `options` (empty or duplicate attribute
+    /// names), an original mesh in Edit Mode, a missing requested attribute, element counts
+    /// beyond the `u32` index range, an allocation failure, a buffer of the wrong length, or
+    /// out-of-range or inconsistent topology indices. Python exceptions from reading the mesh,
+    /// its attributes or `calc_loop_triangles` are propagated.
+    ///
+    /// For an [`EvaluatedMesh`], [`BlError::WrongOwner`], [`BlError::ResourceClosed`] or
+    /// [`BlError::StaleDocument`] is returned first when the access is for another owner,
+    /// the temporary is closed, or its document changed.
     fn snapshot(
         &self,
         access: SessionAccess<'_, '_>,
         options: &MeshSnapshotOptions,
     ) -> Result<MeshSnapshot>;
     /// Vertex positions in mesh-local space (`mesh.vertices.foreach_get("co")`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] when the value count overflows, the result cannot be
+    /// allocated or `foreach_get` returns a buffer of the wrong length. Python exceptions from
+    /// reading `mesh.vertices` are propagated.
+    ///
+    /// For an [`EvaluatedMesh`], [`BlError::WrongOwner`], [`BlError::ResourceClosed`] or
+    /// [`BlError::StaleDocument`] is returned first when the access is for another owner,
+    /// the temporary is closed, or its document changed.
     fn positions(&self, access: SessionAccess<'_, '_>) -> Result<Vec<[f32; 3]>>;
     /// Per-vertex normals in mesh-local space (`mesh.vertices.foreach_get("normal")`).
     ///
     /// Named `normals` (not `vertex_normals`) to avoid shadowing the generated
     /// `MeshMethods::vertex_normals` accessor when both traits are in scope via the prelude.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] when the value count overflows, the result cannot be
+    /// allocated or `foreach_get` returns a buffer of the wrong length. Python exceptions from
+    /// reading `mesh.vertices` are propagated.
+    ///
+    /// For an [`EvaluatedMesh`], [`BlError::WrongOwner`], [`BlError::ResourceClosed`] or
+    /// [`BlError::StaleDocument`] is returned first when the access is for another owner,
+    /// the temporary is closed, or its document changed.
     fn normals(&self, access: SessionAccess<'_, '_>) -> Result<Vec<[f32; 3]>>;
     /// Triangulated faces as vertex-index triples. Calls `mesh.calc_loop_triangles()` first, then
     /// reads `mesh.loop_triangles.foreach_get("vertices")`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] when the value count overflows, a buffer has the wrong
+    /// length, or a triangle references an invalid or out-of-range vertex. Python exceptions from
+    /// `calc_loop_triangles` or reading the mesh are propagated.
+    ///
+    /// For an [`EvaluatedMesh`], [`BlError::WrongOwner`], [`BlError::ResourceClosed`] or
+    /// [`BlError::StaleDocument`] is returned first when the access is for another owner,
+    /// the temporary is closed, or its document changed.
     fn triangles(&self, access: SessionAccess<'_, '_>) -> Result<Vec<[u32; 3]>>;
     /// Per-polygon vertex indices (ngons, variable length) from `mesh.polygons`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] when a polygon references a negative or out-of-range
+    /// vertex. Python exceptions from iterating `mesh.polygons` or extracting its indices are
+    /// propagated.
+    ///
+    /// For an [`EvaluatedMesh`], [`BlError::WrongOwner`], [`BlError::ResourceClosed`] or
+    /// [`BlError::StaleDocument`] is returned first when the access is for another owner,
+    /// the temporary is closed, or its document changed.
     fn polygon_indices(&self, access: SessionAccess<'_, '_>) -> Result<Vec<Vec<u32>>>;
 }
 
@@ -1783,7 +1923,7 @@ mod tests {
             let error = pyo3::exceptions::PyRuntimeError::new_err(format!(
                 "cleanup failed at {secret_path}"
             ));
-            let (_, capture) = crate::utils::test_tracing::with_capture(|| {
+            let ((), capture) = crate::utils::test_tracing::with_capture(|| {
                 log_evaluated_mesh_drop_cleanup_failure(&error);
             });
             let event = capture.events_named("evaluated mesh cleanup failed during Drop")[0];
@@ -1954,7 +2094,7 @@ mod tests {
 
     #[test]
     fn poisoned_reservation_lock_is_recovered() {
-        let poisoned = std::panic::catch_unwind(|| {
+        let poisoned = catch_unwind(|| {
             let _guard = evaluated_mesh_slots()
                 .lock()
                 .expect("reservation lock is healthy");
@@ -2041,6 +2181,10 @@ mod snapshot_tests {
     }
 
     #[test]
+    #[expect(
+        clippy::float_cmp,
+        reason = "exactly representable inputs transform to exactly representable f32 results"
+    )]
     fn world_transform_applies_translation_scale_and_inverse_transpose_normals() {
         let mut snapshot = triangle_snapshot();
         snapshot.vertex_normals = Some(vec![[1.0, 1.0, 0.0]; 3]);
@@ -2067,6 +2211,10 @@ mod snapshot_tests {
     }
 
     #[test]
+    #[expect(
+        clippy::float_cmp,
+        reason = "exactly representable inputs transform to exactly representable f32 results"
+    )]
     fn reflection_preserves_slots_and_marks_mirrored_without_flipping_normals_again() {
         let mut snapshot = triangle_snapshot();
         snapshot.vertex_normals = Some(vec![[1.0, 0.0, 0.0]; 3]);
@@ -2172,23 +2320,12 @@ mod perf_byte_tests {
     use crate::runtime::BlenderSession;
     use blr_sys::PyObjectBase;
     use pyo3::{prelude::*, types::PyDict};
-    use std::{ffi::CString, process::Command};
-
-    fn run_child(test_name: &str, variable: &str) {
-        let status = Command::new(std::env::current_exe().expect("test binary path"))
-            .arg(test_name)
-            .arg("--exact")
-            .arg("--nocapture")
-            .env(variable, "1")
-            .status()
-            .expect("child test process should start");
-        assert!(status.success(), "child test process failed: {status}");
-    }
+    use std::ffi::CString;
 
     fn install_fake_bpy(py: Python<'_>) {
         let globals = PyDict::new(py);
         let code = CString::new(
-            r#"import array, sys, types
+            r"import array, sys, types
 fake_bpy = types.ModuleType('bpy')
 fake_bpy.app = types.SimpleNamespace()
 fake_bpy.app.version = (5, 2, 0)
@@ -2239,16 +2376,19 @@ fake_types.Mesh = Mesh
 fake_bpy.types = fake_types
 sys.modules['bpy'] = fake_bpy
 sys.modules['bpy.types'] = fake_types
-"#,
+",
         )
         .expect("fake bpy source has no interior NUL");
         py.run(code.as_c_str(), Some(&globals), None)
             .expect("fake bpy module must install");
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn fake_mesh<'py>(
-        py: Python<'py>,
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each argument is an independent fake-mesh fault knob"
+    )]
+    fn fake_mesh(
+        py: Python<'_>,
         vertex_count: usize,
         starts: &[i32],
         totals: &[i32],
@@ -2281,12 +2421,17 @@ sys.modules['bpy.types'] = fake_types
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one isolated child checks every malformed real-array buffer shape"
+    )]
     fn byte_candidate_rejects_malformed_real_array_buffers() {
         const CHILD: &str = "BLR_PERF02_BYTE_NEGATIVE_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child(
+            crate::utils::test_child::run_exact_child(
                 "types::objects::mesh_geometry::perf_byte_tests::byte_candidate_rejects_malformed_real_array_buffers",
                 CHILD,
+                "1",
             );
             return;
         }

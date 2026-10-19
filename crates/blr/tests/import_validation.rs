@@ -1,21 +1,20 @@
 use blr::{
     BlError,
     domain::OperatorValue,
+    enums::{
+        AxisEnum, DirectionXYZ, GltfBoneHeuristic, GltfImportShading, GltfLightingMode,
+        PlyImportColors, UsdMaterialCollisionMode, UsdTextureCollisionMode, UsdTextureImportMode,
+        VertexColorMode,
+    },
     import::{BlendImport, FbxImporter, GltfImporter, PlyImporter, UsdImporter},
 };
+use std::{fmt::Display, str::FromStr};
 
 fn asset_path() -> (tempfile::TempDir, std::path::PathBuf) {
     let directory = tempfile::tempdir().expect("temporary directory must be created");
     let path = directory.path().join("scene");
     std::fs::write(&path, b"asset").expect("temporary asset must be written");
     (directory, path)
-}
-
-fn assert_invalid_request(importer: &impl BlendImport, path: &std::path::Path, field: &str) {
-    let error = importer
-        .operator_request(path)
-        .expect_err("invalid importer enum must fail preflight");
-    assert!(matches!(error, BlError::ValueError(message) if message.contains(field)));
 }
 
 fn assert_request(importer: &impl BlendImport, path: &std::path::Path, module: &str, name: &str) {
@@ -30,218 +29,216 @@ fn assert_request(importer: &impl BlendImport, path: &std::path::Path, module: &
     );
 }
 
+fn assert_wire_token(importer: &impl BlendImport, field: &str, token: &str) {
+    assert_eq!(
+        importer.operator_arguments().get(field),
+        Some(&OperatorValue::String(token.to_owned())),
+        "wrong wire token for {field}"
+    );
+}
+
+fn assert_tokens_parse<E>(options: &[(E, &str)])
+where
+    E: Copy + Display + FromStr + PartialEq + std::fmt::Debug,
+    E::Err: std::fmt::Debug,
+{
+    for (option, token) in options {
+        assert_eq!(option.to_string(), *token);
+        assert_eq!(token.parse::<E>().expect("known Blender token"), *option);
+    }
+    assert!("INVALID".parse::<E>().is_err());
+}
+
 #[test]
-fn fbx_import_color_tokens_validate_in_builder_and_request_paths() {
-    for token in ["NONE", "SRGB", "LINEAR"] {
+fn fbx_import_uses_typed_vertex_color_mode_and_exact_wire_tokens() {
+    let options = [
+        (VertexColorMode::None, "NONE"),
+        (VertexColorMode::Srgb, "SRGB"),
+        (VertexColorMode::Linear, "LINEAR"),
+    ];
+    assert_tokens_parse(&options);
+
+    let (_directory, path) = asset_path();
+    for (mode, token) in options {
         let importer = FbxImporter::builder()
-            .colors_type(token)
+            .colors_type(mode)
             .build()
-            .expect("pinned FBX color token must build");
-        let (_directory, path) = asset_path();
+            .expect("typed FBX color option builds");
         assert_request(&importer, &path, "import_scene", "fbx");
-        assert_eq!(
-            importer.operator_arguments().get("colors_type"),
-            Some(&OperatorValue::from(token))
-        );
+        assert_wire_token(&importer, "colors_type", token);
     }
-
-    assert!(matches!(
-        FbxImporter::builder()
-            .colors_type("INVALID")
-            .build(),
-        Err(BlError::ValueError(message)) if message.contains("colors_type")
-    ));
-    let (_directory, path) = asset_path();
-    let invalid = FbxImporter {
-        colors_type: "INVALID".to_owned(),
-        ..FbxImporter::default()
-    };
-    assert_invalid_request(&invalid, &path, "colors_type");
+    assert_eq!(FbxImporter::default().colors_type, VertexColorMode::Srgb);
+    assert_wire_token(&FbxImporter::default(), "colors_type", "SRGB");
 }
 
 #[test]
-fn gltf_import_enum_tokens_validate_in_builder_and_request_paths() {
-    for token in ["SPEC", "COMPAT", "RAW"] {
-        let importer = GltfImporter::builder()
-            .export_import_convert_lighting_mode(token)
-            .build()
-            .expect("pinned glTF lighting token must build");
-        let (_directory, path) = asset_path();
-        assert_request(&importer, &path, "import_scene", "gltf");
-        assert_eq!(
-            importer
-                .operator_arguments()
-                .get("export_import_convert_lighting_mode"),
-            Some(&OperatorValue::from(token))
-        );
-    }
-    for token in ["NORMALS", "FLAT", "SMOOTH"] {
-        let importer = GltfImporter::builder()
-            .import_shading(token)
-            .build()
-            .expect("pinned glTF shading token must build");
-        let (_directory, path) = asset_path();
-        assert_request(&importer, &path, "import_scene", "gltf");
-        assert_eq!(
-            importer.operator_arguments().get("import_shading"),
-            Some(&OperatorValue::from(token))
-        );
-    }
-    for token in ["BLENDER", "TEMPERANCE", "FORTUNE"] {
-        let importer = GltfImporter::builder()
-            .bone_heuristic(token)
-            .build()
-            .expect("pinned glTF bone token must build");
-        let (_directory, path) = asset_path();
-        assert_request(&importer, &path, "import_scene", "gltf");
-        assert_eq!(
-            importer.operator_arguments().get("bone_heuristic"),
-            Some(&OperatorValue::from(token))
-        );
-    }
-
-    assert!(matches!(
-        GltfImporter::builder().import_shading("INVALID").build(),
-        Err(BlError::ValueError(message)) if message.contains("import_shading")
-    ));
-    assert!(matches!(
-        GltfImporter::builder()
-            .export_import_convert_lighting_mode("INVALID")
-            .build(),
-        Err(BlError::ValueError(message)) if message.contains("export_import_convert_lighting_mode")
-    ));
-    assert!(matches!(
-        GltfImporter::builder().bone_heuristic("INVALID").build(),
-        Err(BlError::ValueError(message)) if message.contains("bone_heuristic")
-    ));
+fn gltf_import_uses_typed_options_and_preserves_rust_defaults() {
+    let lighting = [
+        (GltfLightingMode::Spec, "SPEC"),
+        (GltfLightingMode::Compat, "COMPAT"),
+        (GltfLightingMode::Raw, "RAW"),
+    ];
+    let shading = [
+        (GltfImportShading::Normals, "NORMALS"),
+        (GltfImportShading::Flat, "FLAT"),
+        (GltfImportShading::Smooth, "SMOOTH"),
+    ];
+    let bones = [
+        (GltfBoneHeuristic::Blender, "BLENDER"),
+        (GltfBoneHeuristic::Temperance, "TEMPERANCE"),
+        (GltfBoneHeuristic::Fortune, "FORTUNE"),
+    ];
+    assert_tokens_parse(&lighting);
+    assert_tokens_parse(&shading);
+    assert_tokens_parse(&bones);
 
     let (_directory, path) = asset_path();
-    for invalid in [
-        GltfImporter {
-            import_shading: "INVALID".to_owned(),
-            ..GltfImporter::default()
-        },
-        GltfImporter {
-            export_import_convert_lighting_mode: "INVALID".to_owned(),
-            ..GltfImporter::default()
-        },
-        GltfImporter {
-            bone_heuristic: "INVALID".to_owned(),
-            ..GltfImporter::default()
-        },
-    ] {
-        let field = if invalid.import_shading == "INVALID" {
-            "import_shading"
-        } else if invalid.export_import_convert_lighting_mode == "INVALID" {
-            "export_import_convert_lighting_mode"
-        } else {
-            "bone_heuristic"
-        };
-        assert_invalid_request(&invalid, &path, field);
+    for (mode, token) in lighting {
+        let importer = GltfImporter::builder()
+            .export_import_convert_lighting_mode(mode)
+            .build()
+            .expect("typed glTF lighting option builds");
+        assert_request(&importer, &path, "import_scene", "gltf");
+        assert_wire_token(&importer, "export_import_convert_lighting_mode", token);
     }
+    for mode in shading {
+        let importer = GltfImporter::builder()
+            .import_shading(mode.0)
+            .build()
+            .expect("typed glTF shading option builds");
+        assert_wire_token(&importer, "import_shading", mode.1);
+    }
+    for mode in bones {
+        let importer = GltfImporter::builder()
+            .bone_heuristic(mode.0)
+            .build()
+            .expect("typed glTF bone option builds");
+        assert_wire_token(&importer, "bone_heuristic", mode.1);
+    }
+
+    let defaults = GltfImporter::default();
+    assert_eq!(
+        defaults.export_import_convert_lighting_mode,
+        GltfLightingMode::Spec
+    );
+    assert_eq!(defaults.import_shading, GltfImportShading::Normals);
+    assert_eq!(defaults.bone_heuristic, GltfBoneHeuristic::Temperance);
+    assert_wire_token(&defaults, "export_import_convert_lighting_mode", "SPEC");
+    assert_wire_token(&defaults, "import_shading", "NORMALS");
+    assert_wire_token(&defaults, "bone_heuristic", "TEMPERANCE");
 }
 
 #[test]
-fn usd_import_enum_tokens_validate_in_builder_and_request_paths() {
-    for token in ["MAKE_UNIQUE", "REFERENCE_EXISTING"] {
-        let importer = UsdImporter::builder()
-            .mtl_name_collision_mode(token)
-            .build()
-            .expect("pinned USD material token must build");
-        let (_directory, path) = asset_path();
-        assert_request(&importer, &path, "wm", "usd_import");
-        assert_eq!(
-            importer.operator_arguments().get("mtl_name_collision_mode"),
-            Some(&OperatorValue::from(token))
-        );
-    }
-    for token in ["IMPORT_NONE", "IMPORT_PACK", "IMPORT_COPY"] {
-        let importer = UsdImporter::builder()
-            .import_textures_mode(token)
-            .build()
-            .expect("pinned USD texture token must build");
-        let (_directory, path) = asset_path();
-        assert_request(&importer, &path, "wm", "usd_import");
-        assert_eq!(
-            importer.operator_arguments().get("import_textures_mode"),
-            Some(&OperatorValue::from(token))
-        );
-    }
-    for token in ["USE_EXISTING", "OVERWRITE"] {
-        let importer = UsdImporter::builder()
-            .tex_name_collision_mode(token)
-            .build()
-            .expect("pinned USD texture collision token must build");
-        let (_directory, path) = asset_path();
-        assert_request(&importer, &path, "wm", "usd_import");
-        assert_eq!(
-            importer.operator_arguments().get("tex_name_collision_mode"),
-            Some(&OperatorValue::from(token))
-        );
-    }
-
-    assert!(matches!(
-        UsdImporter::builder().mtl_name_collision_mode("INVALID").build(),
-        Err(BlError::ValueError(message)) if message.contains("mtl_name_collision_mode")
-    ));
-    assert!(matches!(
-        UsdImporter::builder().import_textures_mode("INVALID").build(),
-        Err(BlError::ValueError(message)) if message.contains("import_textures_mode")
-    ));
-    assert!(matches!(
-        UsdImporter::builder().tex_name_collision_mode("INVALID").build(),
-        Err(BlError::ValueError(message)) if message.contains("tex_name_collision_mode")
-    ));
+fn usd_import_uses_typed_options_and_exact_wire_tokens() {
+    let materials = [
+        (UsdMaterialCollisionMode::MakeUnique, "MAKE_UNIQUE"),
+        (
+            UsdMaterialCollisionMode::ReferenceExisting,
+            "REFERENCE_EXISTING",
+        ),
+    ];
+    let textures = [
+        (UsdTextureImportMode::None, "IMPORT_NONE"),
+        (UsdTextureImportMode::Pack, "IMPORT_PACK"),
+        (UsdTextureImportMode::Copy, "IMPORT_COPY"),
+    ];
+    let collisions = [
+        (UsdTextureCollisionMode::UseExisting, "USE_EXISTING"),
+        (UsdTextureCollisionMode::Overwrite, "OVERWRITE"),
+    ];
+    assert_tokens_parse(&materials);
+    assert_tokens_parse(&textures);
+    assert_tokens_parse(&collisions);
 
     let (_directory, path) = asset_path();
-    for invalid in [
-        UsdImporter {
-            mtl_name_collision_mode: "INVALID".to_owned(),
-            ..UsdImporter::default()
-        },
-        UsdImporter {
-            import_textures_mode: "INVALID".to_owned(),
-            ..UsdImporter::default()
-        },
-        UsdImporter {
-            tex_name_collision_mode: "INVALID".to_owned(),
-            ..UsdImporter::default()
-        },
-    ] {
-        let field = if invalid.mtl_name_collision_mode == "INVALID" {
-            "mtl_name_collision_mode"
-        } else if invalid.import_textures_mode == "INVALID" {
-            "import_textures_mode"
-        } else {
-            "tex_name_collision_mode"
-        };
-        assert_invalid_request(&invalid, &path, field);
+    for (mode, token) in materials {
+        let importer = UsdImporter::builder()
+            .mtl_name_collision_mode(mode)
+            .build()
+            .expect("typed USD material option builds");
+        assert_request(&importer, &path, "wm", "usd_import");
+        assert_wire_token(&importer, "mtl_name_collision_mode", token);
     }
+    for (mode, token) in textures {
+        let importer = UsdImporter::builder()
+            .import_textures_mode(mode)
+            .build()
+            .expect("typed USD texture option builds");
+        assert_wire_token(&importer, "import_textures_mode", token);
+    }
+    for (mode, token) in collisions {
+        let importer = UsdImporter::builder()
+            .tex_name_collision_mode(mode)
+            .build()
+            .expect("typed USD collision option builds");
+        assert_wire_token(&importer, "tex_name_collision_mode", token);
+    }
+
+    let defaults = UsdImporter::default();
+    assert_eq!(
+        defaults.mtl_name_collision_mode,
+        UsdMaterialCollisionMode::MakeUnique
+    );
+    assert_eq!(defaults.import_textures_mode, UsdTextureImportMode::Pack);
+    assert_eq!(
+        defaults.tex_name_collision_mode,
+        UsdTextureCollisionMode::UseExisting
+    );
+    assert_wire_token(&defaults, "mtl_name_collision_mode", "MAKE_UNIQUE");
+    assert_wire_token(&defaults, "import_textures_mode", "IMPORT_PACK");
+    assert_wire_token(&defaults, "tex_name_collision_mode", "USE_EXISTING");
 }
 
 #[test]
-fn ply_importer_axis_and_color_invariants_remain_validated() {
+fn ply_importer_keeps_numeric_axis_and_path_preflight() {
     let (_directory, path) = asset_path();
+    for invalid_scale in [0.0, f32::NAN, f32::INFINITY, 1e7] {
+        assert!(
+            PlyImporter::builder()
+                .global_scale(invalid_scale)
+                .build()
+                .is_err(),
+            "invalid scale {invalid_scale} must fail in builder"
+        );
+    }
+
     let invalid_axes = PlyImporter::builder()
-        .forward_axis(blr::enums::AxisEnum::from(blr::enums::DirectionXYZ::NegZ))
-        .up_axis(blr::enums::AxisEnum::from(blr::enums::DirectionXYZ::PosZ))
+        .forward_axis(AxisEnum::from(DirectionXYZ::NegZ))
+        .up_axis(AxisEnum::from(DirectionXYZ::PosZ))
         .build();
     assert!(
         invalid_axes.is_err(),
         "shared base axis must fail in builder"
     );
     let invalid_direct = PlyImporter {
-        forward_axis: blr::enums::AxisEnum::from(blr::enums::DirectionXYZ::NegZ),
-        up_axis: blr::enums::AxisEnum::from(blr::enums::DirectionXYZ::PosZ),
+        forward_axis: AxisEnum::from(DirectionXYZ::NegZ),
+        up_axis: AxisEnum::from(DirectionXYZ::PosZ),
         ..PlyImporter::default()
     };
-    assert_invalid_request(&invalid_direct, &path, "axis pair");
+    let error = invalid_direct
+        .operator_request(&path)
+        .expect_err("direct struct literal must still validate axis pair");
+    assert!(matches!(error, BlError::ValueError(message) if message.contains("axis pair")));
 
-    for token in ["NONE", "SRGB", "LINEAR"] {
+    for (mode, token) in [
+        (PlyImportColors::None, "NONE"),
+        (PlyImportColors::Srgb, "SRGB"),
+        (PlyImportColors::Linear, "LINEAR"),
+    ] {
         let importer = PlyImporter::builder()
-            .import_colors(token)
+            .import_colors(mode)
             .build()
-            .expect("pinned PLY color token must build");
+            .expect("typed PLY color option builds");
         assert_request(&importer, &path, "wm", "ply_import");
+        assert_wire_token(&importer, "import_colors", token);
     }
+    assert_eq!(PlyImporter::default().import_colors, PlyImportColors::Srgb);
+    assert_wire_token(&PlyImporter::default(), "import_colors", "SRGB");
+
+    let wrong_extension = path.with_extension("obj");
+    std::fs::write(&wrong_extension, b"asset").expect("wrong-extension asset");
+    let error = PlyImporter::default()
+        .operator_request(&wrong_extension)
+        .expect_err("wrong importer extension must fail preflight");
+    assert!(matches!(error, BlError::ValueError(message) if message.contains("extension")));
 }

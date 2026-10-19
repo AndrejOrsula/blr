@@ -28,7 +28,7 @@ fn python_feature_enabled() -> bool {
     env::var_os("CARGO_FEATURE_PYTHON").is_some()
 }
 
-/// Link configuration for *embedding* a relocated, statically-built CPython (e.g.
+/// Link configuration for *embedding* a relocated, statically-built `CPython` (e.g.
 /// Blender's bundled `python3.13`, where `libpython3.13.a` is compiled **without**
 /// `-fPIC` and ships at a path unrelated to the stale `sysconfig` `LIBDIR`).
 ///

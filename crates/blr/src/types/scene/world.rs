@@ -9,7 +9,7 @@ use crate::types::{
     nodes::{NodeExt, NodeTreeExt},
     shading_transaction::{
         ShaderInputWrite, TexturePlan, execute_shader_writes, install_texture,
-        require_shader_readback,
+        require_shader_readback, validate_shader_inputs,
     },
 };
 use crate::{error::BlError, result::Result, runtime::SessionAccess};
@@ -25,6 +25,11 @@ use std::path::Path;
 pub trait WorldExt: Sized {
     /// Returns this world's node tree typed as a [`ShaderNodeTree`] (worlds are always
     /// shader-node-based), for driving it through the node core.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] if the world has no node tree, and propagates the Python
+    /// error if reading `node_tree` fails or the tree is not a `ShaderNodeTree`.
     fn shader_node_tree(&self, access: SessionAccess<'_, '_>) -> Result<ShaderNodeTree>;
     /// Sets the world Background node's "Color" (RGBA) and "Strength" inputs — the environment
     /// light that lit surfaces receive from every direction.
@@ -34,6 +39,15 @@ pub trait WorldExt: Sized {
     /// [`crate::error::BlError::PartialMutation`]. A successful setter must also read back the
     /// requested value; Blender-side clamping or normalization is reported as a partial
     /// mutation and triggers restoration.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] for a non-finite value before Blender is accessed, or if the
+    /// world has no node tree or Background node. It propagates the Python error if the tree is not
+    /// a `ShaderNodeTree`. Missing or wrongly typed "Color" and "Strength" sockets and failed reads
+    /// of their current values are returned before any write. A failed write or a readback that
+    /// differs from the request is reported as [`BlError::PartialMutation`] after attempting to
+    /// restore the previous values; a restore failure is retained alongside it.
     fn set_background(
         &self,
         access: SessionAccess<'_, '_>,
@@ -49,6 +63,14 @@ pub trait WorldExt: Sized {
     /// graph step fails, rollback removes only that call's exact image and nodes. Failures after
     /// Blender mutation begins return [`crate::error::BlError::PartialMutation`]; if cleanup also
     /// fails, [`crate::error::BlError::PrimaryAndCleanup`] retains both errors and any residual.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] if the world has no node tree or that tree has no Background
+    /// node, and propagates the Python error if the tree is not a `ShaderNodeTree`. Returns
+    /// [`BlError::ValueError`] before Blender mutation if `image_path` is not valid UTF-8. Failures
+    /// after the image load begins are reported as [`BlError::PartialMutation`], or as
+    /// [`BlError::PrimaryAndCleanup`] when rollback of this call's image and nodes also fails.
     fn set_environment_texture(
         &self,
         access: SessionAccess<'_, '_>,
@@ -73,6 +95,7 @@ impl WorldExt for World {
         color: [f64; 4],
         strength: f64,
     ) -> Result<()> {
+        validate_shader_inputs(&[color[0], color[1], color[2], color[3], strength])?;
         let py = access.raw_python();
         let background = self
             .shader_node_tree(access)?

@@ -35,6 +35,7 @@ usage: scripts/package_gate.sh [--allow-dirty] [--target-dir DIR]
 Package both crates, extract their archives, and run locked build/test/doc matrices for
 --no-default-features and --all-features. `--allow-dirty` is local WIP-only. An explicit
 --target-dir must name an empty directory so stale package output cannot be reused.
+Standalone consumer lock inspection uses PYO3_PYTHON (or python3) and requires Python 3.11+.
 EOF
 }
 
@@ -63,6 +64,13 @@ done
 # Resolve relative target paths against the repository root before inspecting them and before
 # Cargo uses them. This keeps the stale-output guard and the package commands on the same path.
 cd "${REPO_ROOT}"
+
+PYTHON_BIN="${PYO3_PYTHON:-python3}"
+if ! "${PYTHON_BIN}" -c 'import sys, tomllib; sys.exit(0 if sys.version_info >= (3, 11) else 1)' \
+  >/dev/null 2>&1; then
+  echo "ERROR: standalone consumer lock inspection requires Python 3.11+ with tomllib: ${PYTHON_BIN}" >&2
+  exit 1
+fi
 
 if [[ -z "${TARGET_DIR}" ]]; then
   TARGET_DIR="$(mktemp -d -t blr-package-target.XXXXXX)"
@@ -183,7 +191,7 @@ run_matrix() {
   if [[ -n "${patch_path}" ]]; then
     # Cargo's config value is TOML, so quote the absolute path once for the parser. This patch
     # makes the extracted blr archive consume the already-verified extracted blr_sys archive.
-    prefix+=(--config "patch.crates-io.blr_sys.path=\"${patch_path}\"")
+    prefix+=(--config "patch.crates-io.blr_sys.path=$(toml_quote "${patch_path}")")
   fi
 
   echo "== extracted ${crate}: locked feature matrix =="
@@ -208,6 +216,110 @@ run_matrix() {
       cd "${root}"
       RUSTDOCFLAGS="-D warnings" CARGO_TARGET_DIR="${build_target}" "${prefix[@]}" doc --locked --no-deps "${features}"
     )
+  done
+}
+
+# TOML basic-string quoting for Cargo `--config` values, in shell so that no interpreter is
+# selected by a parameter expansion (the supply-chain policy rejects dynamic command words in
+# this script). Backslash, double quote, newline, tab and carriage return are escaped; any other
+# control character cannot appear in a TOML basic string and is rejected rather than passed on.
+toml_quote() {
+  local value="$1"
+  if [[ "${value//[$'\n\t\r']/}" == *[[:cntrl:]]* ]]; then
+    echo "ERROR: path contains a control character that a TOML basic string cannot carry" >&2
+    return 1
+  fi
+  value="${value//\\/\\\\}"
+  value="${value//\"/\\\"}"
+  value="${value//$'\n'/\\n}"
+  value="${value//$'\t'/\\t}"
+  value="${value//$'\r'/\\r}"
+  printf '"%s"' "${value}"
+}
+
+run_logged_cargo() {
+  local label="$1" stdout_path="$2" stderr_path="$3" status
+  shift 3
+  printf 'COMMAND:'
+  printf ' %q' "$@"
+  printf '\n'
+  if CARGO_NET_OFFLINE=true CARGO_TARGET_DIR="${WORK_DIR}/consumer-target" \
+    "$@" >"${stdout_path}" 2>"${stderr_path}"; then
+    cat "${stdout_path}"
+    cat "${stderr_path}" >&2
+  else
+    status=$?
+    cat "${stdout_path}"
+    cat "${stderr_path}" >&2
+    echo "consumer ${label}: failed (status ${status}); stdout: ${stdout_path}; stderr: ${stderr_path}" >&2
+    return "${status}"
+  fi
+}
+
+require_test_completion() {
+  local label="$1" stdout_path="$2"
+  if ! grep -Eq 'test result: ok\.[[:space:]]+[1-9][0-9]* passed;[[:space:]]+0 failed;' \
+    "${stdout_path}"; then
+    echo "consumer ${label}: cargo test exited successfully without a passing test result" >&2
+    return 1
+  fi
+}
+
+run_consumer() {
+  local blr_root="$1" sys_root="$2"
+  local consumer_root="${WORK_DIR}/consumer app"
+  local log_root="${WORK_DIR}/consumer-logs"
+  local -a prefix=("${CARGO_BIN}")
+  mkdir -p -- "${consumer_root}/src" "${log_root}"
+  cp -- "${REPO_ROOT}/scripts/package_gate_consumer/Cargo.toml" "${consumer_root}/Cargo.toml"
+  cp -- "${REPO_ROOT}/scripts/package_gate_consumer/src/main.rs" "${consumer_root}/src/main.rs"
+  [[ -f "${blr_root}/Cargo.lock" ]] || {
+    echo "ERROR: extracted blr archive has no Cargo.lock to seed the consumer" >&2
+    return 1
+  }
+  cp -- "${blr_root}/Cargo.lock" "${consumer_root}/Cargo.lock"
+
+  # Both extracted packages are local Cargo patches; the fixture manifest itself has only one
+  # direct dependency (`blr`). JSON string escaping is valid TOML basic-string escaping and keeps
+  # spaces, quotes, backslashes and embedded newlines inside a single Cargo argument.
+  prefix+=(
+    --config "patch.crates-io.blr.path=$(toml_quote "${blr_root}")"
+    --config "patch.crates-io.blr_sys.path=$(toml_quote "${sys_root}")"
+  )
+  local -a seed_prefix=("${CARGO_BIN}")
+  seed_prefix+=(--config "patch.crates-io.blr_sys.path=$(toml_quote "${sys_root}")")
+  run_logged_cargo seed-metadata "${log_root}/seed-metadata.json" "${log_root}/seed-metadata.stderr.log" \
+    "${seed_prefix[@]}" metadata --offline --locked --all-features --format-version 1 \
+    --manifest-path "${blr_root}/Cargo.toml"
+  run_logged_cargo metadata "${log_root}/metadata.json" "${log_root}/metadata.stderr.log" \
+    "${prefix[@]}" metadata --offline --all-features --format-version 1 \
+    --manifest-path "${consumer_root}/Cargo.toml"
+  # The validated PyO3 interpreter runs the lock inspection; an explicit failure return keeps
+  # the consumer check fail-closed whether or not errexit applies at the call site.
+  if ! "${PYTHON_BIN}" "${REPO_ROOT}/scripts/package_gate_consumer/check_lock.py" \
+    "${blr_root}/Cargo.lock" "${consumer_root}/Cargo.lock" \
+    "${log_root}/seed-metadata.json" "${log_root}/metadata.json"; then
+    return 1
+  fi
+
+  for features in --no-default-features --all-features; do
+    local label="${features#--}"
+    local run_log="${log_root}/${label}-run.log"
+    local run_stderr="${log_root}/${label}-run.stderr.log"
+    run_logged_cargo "${label}" "${run_log}" "${run_stderr}" \
+      "${prefix[@]}" run --locked "${features}" \
+      --manifest-path "${consumer_root}/Cargo.toml"
+    if ! grep -Fq 'BLR_DOWNSTREAM_CONSUMER_PASS' "${run_log}"; then
+      echo "consumer ${label}: command exited successfully without BLR_DOWNSTREAM_CONSUMER_PASS" >&2
+      return 1
+    fi
+
+    local test_log="${log_root}/${label}-test.log"
+    local test_stderr="${log_root}/${label}-test.stderr.log"
+    run_logged_cargo "${label} test" "${test_log}" "${test_stderr}" \
+      "${prefix[@]}" test --locked "${features}" \
+      --manifest-path "${consumer_root}/Cargo.toml"
+    require_test_completion "${label}" "${test_log}"
   done
 }
 
@@ -236,5 +348,6 @@ assert_archive_excludes "${BLR_ARCHIVE}" \
   "tests/tracing_contract.rs"
 BLR_ROOT="$(extract_archive "${BLR_ARCHIVE}" "${WORK_DIR}/blr")"
 run_matrix blr "${BLR_ROOT}" "${SYS_ROOT}"
+run_consumer "${BLR_ROOT}" "${SYS_ROOT}"
 
-echo "package gate: PASS — blr_sys then blr archives; locked build/test/doc matrices passed for --no-default-features and --all-features"
+echo "package gate: PASS — blr_sys then blr archives; locked build/test/doc matrices and standalone consumer passed for --no-default-features and --all-features"

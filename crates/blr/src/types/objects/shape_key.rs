@@ -69,9 +69,22 @@ pub trait ShapeKeyExt: Sized {
     /// Sets this key's per-vertex positions (`shape_key.data.foreach_set("co", …)`). `positions`
     /// must have one entry per mesh vertex and finite coordinates; invalid input returns
     /// [`BlError::ValueError`] before Blender is mutated.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] when `positions.len()` differs from the key's vertex count,
+    /// a coordinate is not finite, or the value count overflows `usize`. Python exceptions from
+    /// reading `data`, building the buffer or the dispatched `foreach_set` are propagated; a
+    /// dispatched call invalidates evaluated-mesh reservations even when it fails.
     fn set_positions(&self, access: SessionAccess<'_, '_>, positions: &[[f32; 3]]) -> Result<()>;
 
     /// This key's per-vertex positions (`shape_key.data.foreach_get("co", …)`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] if the value count overflows `usize`, `foreach_get`
+    /// returns a buffer of the wrong length, or the result cannot be allocated. Python exceptions
+    /// from reading `data` or calling `foreach_get` are propagated.
     fn positions(&self, access: SessionAccess<'_, '_>) -> Result<Vec<[f32; 3]>>;
 }
 
@@ -106,7 +119,7 @@ impl ShapeKeyExt for ShapeKey {
             BlError::ValueError("shape-key position value count overflows usize".to_owned())
         })?;
         let flat = foreach_get_f32(&data, py, Some("co"), flat_len)?;
-        Ok(flat.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect())
+        Ok(flat.as_chunks::<3>().0.to_vec())
     }
 }
 

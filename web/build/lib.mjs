@@ -1,11 +1,13 @@
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { createGunzip } from 'node:zlib';
+import { constants as fsConstants } from 'node:fs';
 import { link, lstat, mkdir, open, readFile, readdir, realpath, rename, rm, rmdir, unlink } from 'node:fs/promises';
 import path from 'node:path';
 
 export const MAX_ARTIFACT_FILE = 100 * 1024 * 1024;
 export const DOWNLOAD_TIMEOUT_MS = 5 * 60 * 1000;
+export const MAX_AUTHORING_LIBRARY = 16 * 1024 * 1024;
 const PRIVATE_PATH_PARTS = new Set(['.git', 'buildscripts', 'build', 'target', 'node_modules', 'docs', 'maps', 'libsource', '__pycache__']);
 const PRIVATE_PATH_SUFFIXES = new Set(['.map', '.pyc', '.rs', '.rlib', '.rmeta', '.crate', '.o', '.a']);
 const PRIVATE_PATH_NAMES = new Set([
@@ -21,16 +23,238 @@ function privatePath(relative) {
 
 export function validatePublicArtifactPath(target, entry = {}) {
   safeRelative(target);
-  if (privatePath(target) && !(entry.publicHelper === true && target === 'blr_demo.rs')) {
+  const publicHelper = entry.publicHelper === true && target === 'blr_demo.rs';
+  const publicAuthoringLibrary = entry.publicAuthoringLibrary === true && target === 'libblr.rlib';
+  if (privatePath(target) && !publicHelper && !publicAuthoringLibrary) {
     throw new Error(`private artifact path rejected: ${target}`);
   }
 }
 
 export function validatePublicSourcePath(relative, entry = {}) {
   safeRelative(relative);
-  if (privatePath(relative) && !(entry.publicHelper === true && relative === 'blr_demo.rs')) {
+  const publicHelper = entry.publicHelper === true && relative === 'blr_demo.rs';
+  const publicAuthoringLibrary = entry.publicAuthoringLibrary === true && relative === 'libblr.rlib';
+  if (privatePath(relative) && !publicHelper && !publicAuthoringLibrary) {
     throw new Error(`private source path rejected: ${relative}`);
   }
+}
+
+export function validateAuthoringLibraryEntry(entry) {
+  if (entry.publicAuthoringLibrary !== true) {
+    if (entry.target === 'libblr.rlib' || entry.source === 'guest:libblr.rlib') {
+      throw new Error('authoring library entry requires publicAuthoringLibrary: true');
+    }
+    return false;
+  }
+  if (entry.source !== 'guest:libblr.rlib' || entry.target !== 'libblr.rlib' || entry.publicHelper === true) {
+    throw new Error('public authoring library must use guest:libblr.rlib as source and target');
+  }
+  return true;
+}
+
+export function validateAuthoringLibraryPin(pin, label = 'libblr.rlib') {
+  if (!pin || !Number.isSafeInteger(pin.size) || pin.size <= 0 || pin.size > MAX_AUTHORING_LIBRARY
+    || !/^[a-f0-9]{64}$/.test(pin.sha256 ?? '')) {
+    throw new Error(`invalid authoring library pin: ${label}`);
+  }
+}
+
+export async function readPinnedAuthoringLibrary(file, pin, label = file) {
+  validateAuthoringLibraryPin(pin, label);
+  const handle = await open(file, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
+  try {
+    const before = await handle.stat();
+    if (!before.isFile() || before.size > MAX_AUTHORING_LIBRARY) {
+      throw new Error(`authoring library exceeds ${MAX_AUTHORING_LIBRARY}-byte limit: ${label}`);
+    }
+    if (before.size !== pin.size) throw new Error(`pin mismatch: ${label}; expected ${pin.size} bytes, got ${before.size}`);
+    const hash = createHash('sha256');
+    const chunks = [];
+    const chunk = Buffer.alloc(64 * 1024);
+    let size = 0;
+    while (true) {
+      const { bytesRead } = await handle.read(chunk, 0, chunk.length, null);
+      if (bytesRead === 0) break;
+      size += bytesRead;
+      if (size > MAX_AUTHORING_LIBRARY || size > pin.size) {
+        throw new Error(`authoring library exceeds pinned size: ${label}`);
+      }
+      const bytes = Buffer.from(chunk.subarray(0, bytesRead));
+      chunks.push(bytes);
+      hash.update(bytes);
+    }
+    const sha256 = hash.digest('hex');
+    const after = await handle.stat();
+    if (size !== pin.size || after.size !== size || sha256 !== pin.sha256) {
+      throw new Error(`pin mismatch: ${label}; expected ${pin.size}/${pin.sha256}, got ${size}/${sha256}`);
+    }
+    return { bytes: Buffer.concat(chunks, size), size, sha256 };
+  } finally {
+    await handle.close();
+  }
+}
+
+function readWasmU32(bytes, cursor, end, label) {
+  let value = 0;
+  let shift = 0;
+  for (let count = 0; count < 5; count += 1) {
+    if (cursor >= end) throw new Error(`truncated WebAssembly section length: ${label}`);
+    const byte = bytes[cursor++];
+    if (count === 4 && byte > 0x0f) throw new Error(`invalid WebAssembly section length: ${label}`);
+    value += (byte & 0x7f) * (2 ** shift);
+    if ((byte & 0x80) === 0) return { value, cursor };
+    shift += 7;
+  }
+  throw new Error(`invalid WebAssembly section length: ${label}`);
+}
+
+function verifyWasmRelocatable(bytes, label, { metadata = false } = {}) {
+  const wasmMagic = Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
+  if (bytes.length < wasmMagic.length || !bytes.subarray(0, wasmMagic.length).equals(wasmMagic)) {
+    throw new Error(`authoring library member has invalid WebAssembly header: ${label}`);
+  }
+  let cursor = wasmMagic.length;
+  let linkingSections = 0;
+  let metadataSections = 0;
+  let relocationSections = 0;
+  while (cursor < bytes.length) {
+    const sectionId = bytes[cursor++];
+    if (sectionId > 13) throw new Error(`invalid WebAssembly section id: ${label}`);
+    const sectionLength = readWasmU32(bytes, cursor, bytes.length, label);
+    cursor = sectionLength.cursor;
+    const sectionEnd = cursor + sectionLength.value;
+    if (!Number.isSafeInteger(sectionEnd) || sectionEnd > bytes.length) {
+      throw new Error(`WebAssembly section exceeds authoring library member: ${label}`);
+    }
+    if (sectionId === 0) {
+      const nameLength = readWasmU32(bytes, cursor, sectionEnd, label);
+      const nameStart = nameLength.cursor;
+      const nameEnd = nameStart + nameLength.value;
+      if (!Number.isSafeInteger(nameEnd) || nameEnd > sectionEnd) {
+        throw new Error(`WebAssembly custom section name exceeds authoring library member: ${label}`);
+      }
+      let name;
+      try { name = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(nameStart, nameEnd)); }
+      catch { throw new Error(`invalid UTF-8 WebAssembly custom section name: ${label}`); }
+      if (name === 'linking') {
+        const version = readWasmU32(bytes, nameEnd, sectionEnd, label);
+        if (version.value !== 2) {
+          throw new Error(`unsupported WebAssembly linking section: ${label}`);
+        }
+        linkingSections += 1;
+      } else if (name === '.rmeta') metadataSections += 1;
+      else if (name.startsWith('reloc.')) relocationSections += 1;
+    }
+    cursor = sectionEnd;
+  }
+  if (cursor !== bytes.length || linkingSections !== 1
+    || (metadata ? metadataSections !== 1 || relocationSections !== 0 : metadataSections !== 0 || relocationSections === 0)) {
+    throw new Error(`authoring library member has invalid relocatable WebAssembly sections: ${label}`);
+  }
+  if (!WebAssembly.validate(bytes)) throw new Error(`invalid WebAssembly module structure: ${label}`);
+}
+
+function parseArchiveSymbolTable(bytes, start, end, label, width) {
+  if (end - start < width) throw new Error(`truncated authoring library symbol table: ${label}`);
+  const countBig = width === 4 ? BigInt(bytes.readUInt32BE(start)) : bytes.readBigUInt64BE(start);
+  if (countBig > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error(`oversized authoring library symbol table: ${label}`);
+  const count = Number(countBig);
+  const namesStart = start + width + count * width;
+  if (!Number.isSafeInteger(namesStart) || namesStart >= end) throw new Error(`truncated authoring library symbol table: ${label}`);
+  const offsets = [];
+  for (let index = 0; index < count; index += 1) {
+    const position = start + width + index * width;
+    const value = width === 4 ? BigInt(bytes.readUInt32BE(position)) : bytes.readBigUInt64BE(position);
+    if (value > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error(`invalid authoring library symbol offset: ${label}`);
+    offsets.push(Number(value));
+  }
+  let cursor = namesStart;
+  for (let index = 0; index < count; index += 1) {
+    const endName = bytes.indexOf(0, cursor);
+    if (endName < cursor || endName >= end) throw new Error(`truncated authoring library symbol name: ${label}`);
+    const name = bytes.toString('ascii', cursor, endName);
+    if (!name || !/^[\x20-\x7e]+$/.test(name)) throw new Error(`invalid authoring library symbol name: ${label}`);
+    cursor = endName + 1;
+  }
+  if (cursor + 1 !== end || bytes[cursor] !== 0) throw new Error(`invalid authoring library symbol table terminator: ${label}`);
+  return offsets;
+}
+
+function parseArchiveLongNames(bytes, start, end, label) {
+  const names = new Map();
+  let cursor = start;
+  while (cursor < end) {
+    const terminator = bytes.indexOf(Buffer.from('/\n'), cursor);
+    if (terminator < cursor || terminator + 2 > end) throw new Error(`malformed authoring library long-name table: ${label}`);
+    const name = bytes.toString('ascii', cursor, terminator);
+    if (!/^libblr\.blr\.[a-f0-9]{16}-cgu\.\d+\.rcgu\.o$/.test(name)) {
+      throw new Error(`unexpected authoring library long member name: ${label}`);
+    }
+    names.set(cursor - start, name);
+    cursor = terminator + 2;
+  }
+  if (cursor !== end || names.size === 0) throw new Error(`empty authoring library long-name table: ${label}`);
+  return names;
+}
+
+export function verifyWasmRlib(bytes, label = 'libblr.rlib') {
+  const archiveMagic = Buffer.from('!<arch>\n');
+  if (Buffer.isBuffer(bytes) && bytes.length > MAX_AUTHORING_LIBRARY) {
+    throw new Error(`authoring library exceeds ${MAX_AUTHORING_LIBRARY}-byte limit: ${label}`);
+  }
+  if (!Buffer.isBuffer(bytes) || bytes.length < archiveMagic.length || !bytes.subarray(0, archiveMagic.length).equals(archiveMagic)) {
+    throw new Error(`authoring library is not an ar archive: ${label}`);
+  }
+  let offset = archiveMagic.length;
+  const members = [];
+  let longNames;
+  let symbolOffsets;
+  while (offset < bytes.length) {
+    if (offset + 60 > bytes.length || bytes.toString('ascii', offset + 58, offset + 60) !== '`\n') {
+      throw new Error(`malformed authoring library archive member: ${label}`);
+    }
+    const memberOffset = offset;
+    const rawName = bytes.toString('ascii', offset, offset + 16).trimEnd();
+    const sizeText = bytes.toString('ascii', offset + 48, offset + 58).trim();
+    if (!/^\d+$/.test(sizeText)) throw new Error(`malformed authoring library member size: ${label}`);
+    const memberSize = Number(sizeText);
+    const bodyStart = offset + 60;
+    const bodyEnd = bodyStart + memberSize;
+    if (!Number.isSafeInteger(memberSize) || bodyEnd > bytes.length) throw new Error(`truncated authoring library archive: ${label}`);
+    let name;
+    if (rawName === '/' || rawName === '/SYM64/') {
+      if (symbolOffsets) throw new Error(`duplicate authoring library symbol table: ${label}`);
+      symbolOffsets = parseArchiveSymbolTable(bytes, bodyStart, bodyEnd, label, rawName === '/' ? 4 : 8);
+      name = rawName;
+    } else if (rawName === '//') {
+      if (longNames) throw new Error(`duplicate authoring library long-name table: ${label}`);
+      longNames = parseArchiveLongNames(bytes, bodyStart, bodyEnd, label);
+      name = rawName;
+    } else if (/^\/\d+$/.test(rawName)) {
+      const longNameOffset = Number(rawName.slice(1));
+      name = longNames?.get(longNameOffset);
+      if (!name) throw new Error(`unresolved authoring library long member name: ${label}`);
+    } else if (rawName.endsWith('/')) name = rawName.slice(0, -1);
+    else throw new Error(`unknown authoring library archive member name: ${label}`);
+    members.push({ name, offset: memberOffset, start: bodyStart, end: bodyEnd });
+    offset = bodyEnd + (memberSize % 2);
+    if (memberSize % 2 && bytes[bodyEnd] !== 0x0a) throw new Error(`invalid authoring library archive padding: ${label}`);
+  }
+  const objectPattern = /^libblr\.blr\.[a-f0-9]{16}-cgu\.\d+\.rcgu\.o$/;
+  const objects = members.filter((member) => objectPattern.test(member.name));
+  const metadata = members.filter((member) => member.name === 'lib.rmeta');
+  if (offset !== bytes.length || !symbolOffsets || !longNames || metadata.length !== 1 || objects.length === 0
+    || members.length !== objects.length + 3 || members[0].name !== '/' && members[0].name !== '/SYM64/'
+    || members[1].name !== '//' || members[2].name !== 'lib.rmeta') {
+    throw new Error(`authoring library archive has an unexpected Rust rlib inventory: ${label}`);
+  }
+  const objectOffsets = new Set(objects.map((member) => member.offset));
+  if (symbolOffsets.length === 0 || symbolOffsets.some((symbolOffset) => !objectOffsets.has(symbolOffset))) {
+    throw new Error(`authoring library symbol table does not reference its object members: ${label}`);
+  }
+  for (const member of metadata) verifyWasmRelocatable(bytes.subarray(member.start, member.end), label, { metadata: true });
+  for (const member of objects) verifyWasmRelocatable(bytes.subarray(member.start, member.end), label);
+  return { members: members.length, wasmObjects: objects.length, metadata: metadata.length };
 }
 
 export function parseArgs(argv, required) {

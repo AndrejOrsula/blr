@@ -1,8 +1,8 @@
 //! Runtime proof that the generated `blr_sys` bindings actually EXECUTE against a
 //! real, embedded `bpy` — not merely that they compile.
 //!
-//! Unlike the `cr*` tests (which are compile-only `#[allow(unused)]` functions that
-//! are never run), this test embeds the bundled CPython interpreter via an explicit
+//! Unlike the `cr*` tests (which are compile-only `#[expect(unused)]` functions that
+//! are never run), this test embeds the bundled `CPython` interpreter via an explicit
 //! `Python::initialize()` call (auto-initialize is deliberately off — pyo3's build
 //! script refuses it against Blender's static-only `libpython3.13.a`), imports
 //! Blender's `bpy`, and reads REAL values from the
@@ -42,6 +42,10 @@ fn runtime_bpy_typed_reads() {
     });
 }
 
+#[expect(
+    clippy::float_cmp,
+    reason = "the factory-startup cube sits exactly at the origin, so exact equality holds"
+)]
 fn run(py: Python<'_>) -> PyResult<()> {
     println!("\n================ blr_sys RUNTIME PROOF (real bpy) ================");
 

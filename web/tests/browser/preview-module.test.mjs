@@ -5,6 +5,7 @@ import {
   createPreviewModuleUrlMatcher,
   selectPreviewModuleConsoleErrors,
   selectPreviewModuleResponses,
+  selectPreviewModuleResponsesForPhase,
 } from './preview-module.mjs';
 
 const base = 'http://127.0.0.1:4173/blr/';
@@ -63,6 +64,15 @@ assert.deepEqual(Object.fromEntries(Object.keys(routeScope).map(key => [key, inj
 const responseRecords = calls.map(({ url, status }) => ({ url, status }));
 assert.equal(selectPreviewModuleResponses(responseRecords, matcher, 503).length, 1, 'classifier must find exactly the injected versioned 503');
 assert.equal(selectPreviewModuleResponses(responseRecords, matcher, 200).length, 1, 'classifier must find exactly one recovery response');
+const phase = { runId: 7, frameId: 3, documentGeneration: 5 };
+const scopedRequests = [
+  { requestId: 1, ...phase },
+  { requestId: 2, runId: 7, frameId: 3, documentGeneration: 6 },
+  { requestId: 3, runId: 8, frameId: 3, documentGeneration: 5 },
+];
+const scopedResponses = [1, 2, 3].map(requestId => ({ requestId, url: moduleUrl, status: 200 }));
+assert.deepEqual(selectPreviewModuleResponsesForPhase(scopedResponses, scopedRequests, matcher, 200, phase), [scopedResponses[0]],
+  'recovery count must include only the exact successful run, frame, and document phase');
 assert.equal(selectPreviewModuleResponses([{ url: `${base}vendor/model-viewer.min.js`, status: 503 }], matcher, 503).length, 0, 'classifier must reject an unversioned response');
 const consoleError = 'Failed to load resource: the server responded with a status of 503 (Service Unavailable)';
 assert.equal(selectPreviewModuleConsoleErrors([

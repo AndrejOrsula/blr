@@ -67,15 +67,33 @@ impl From<i32> for OperatorValue {
     }
 }
 
+impl From<i64> for OperatorValue {
+    fn from(value: i64) -> Self {
+        Self::Signed(value)
+    }
+}
+
 impl From<u32> for OperatorValue {
     fn from(value: u32) -> Self {
         Self::Unsigned(u64::from(value))
     }
 }
 
+impl From<u64> for OperatorValue {
+    fn from(value: u64) -> Self {
+        Self::Unsigned(value)
+    }
+}
+
 impl From<f32> for OperatorValue {
     fn from(value: f32) -> Self {
         Self::Float(f64::from(value))
+    }
+}
+
+impl From<f64> for OperatorValue {
+    fn from(value: f64) -> Self {
+        Self::Float(value)
     }
 }
 
@@ -265,6 +283,12 @@ impl OperatorOutcome {
     /// The iterator represents the already-extracted contents of Blender's Python `set`. The
     /// returned statuses are sorted by their wire token so an unordered Python set remains
     /// deterministic for tracing, tests, and error messages.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`OperatorOutcomeError::MalformedStatusSet`] when a token is empty or whitespace
+    /// only, or when a token appears more than once, and
+    /// [`OperatorOutcomeError::EmptyStatusSet`] when `statuses` yields no tokens.
     pub fn from_statuses<I, S>(statuses: I) -> Result<Self, OperatorOutcomeError>
     where
         I: IntoIterator<Item = S>,
@@ -317,6 +341,15 @@ impl OperatorOutcome {
     }
 
     /// Applies the safe finished-only policy.
+    ///
+    /// # Errors
+    ///
+    /// Returns, in this order of precedence, [`OperatorOutcomeError::UnknownStatus`] for any
+    /// unrecognized token, [`OperatorOutcomeError::MixedTerminal`] for more than one terminal
+    /// status, [`OperatorOutcomeError::Cancelled`] when `CANCELLED` is present,
+    /// [`OperatorOutcomeError::NonTerminal`] when `RUNNING_MODAL` or `PASS_THROUGH` is present,
+    /// and [`OperatorOutcomeError::UnexpectedTerminal`] for any other outcome that is not exactly
+    /// `{FINISHED}`.
     pub fn require_finished(&self) -> Result<(), OperatorOutcomeError> {
         self.enforce(OperatorOutcomePolicy::FinishedOnly)
     }
@@ -376,9 +409,37 @@ impl OperatorOutcome {
 ///
 /// Re-inserting a name replaces its value without changing its position. This matches Python
 /// keyword-dictionary semantics while preserving deterministic request inspection.
+///
+/// Defaults and caller overrides can be composed with ordinary iteration:
+///
+/// ```
+/// use blr::domain::{OperatorArguments, OperatorValue};
+///
+/// let mut arguments = OperatorArguments::new()
+///     .with("quality", 90_i32)
+///     .with("use_selection", true);
+/// arguments.extend([
+///     ("quality", OperatorValue::from(100_i32)),
+///     ("filepath", OperatorValue::from("scene.blend")),
+/// ]);
+///
+/// let inspected: Vec<_> = arguments
+///     .iter()
+///     .filter(|(name, _)| *name != "use_selection")
+///     .map(|(name, value)| (name, value))
+///     .collect();
+/// assert_eq!(inspected.len(), 2);
+/// assert_eq!(arguments.get("quality"), Some(&OperatorValue::Signed(100)));
+/// ```
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct OperatorArguments {
     values: Vec<(Cow<'static, str>, OperatorValue)>,
+}
+
+/// Borrowed iterator over operator argument names and values in insertion order.
+#[derive(Clone, Debug)]
+pub struct OperatorArgumentsIter<'a> {
+    inner: std::slice::Iter<'a, (Cow<'static, str>, OperatorValue)>,
 }
 
 impl OperatorArguments {
@@ -427,10 +488,11 @@ impl OperatorArguments {
     }
 
     /// Iterates over argument names and values in insertion order.
-    pub fn iter(&self) -> impl ExactSizeIterator<Item = (&str, &OperatorValue)> {
-        self.values
-            .iter()
-            .map(|(name, value)| (name.as_ref(), value))
+    #[must_use]
+    pub fn iter(&self) -> OperatorArgumentsIter<'_> {
+        OperatorArgumentsIter {
+            inner: self.values.iter(),
+        }
     }
 
     /// Returns the number of arguments.
@@ -443,6 +505,78 @@ impl OperatorArguments {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.values.is_empty()
+    }
+}
+
+impl<'a> Iterator for OperatorArgumentsIter<'a> {
+    type Item = (&'a str, &'a OperatorValue);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.inner
+            .next()
+            .map(|(name, value)| (name.as_ref(), value))
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.inner.size_hint()
+    }
+}
+
+impl DoubleEndedIterator for OperatorArgumentsIter<'_> {
+    fn next_back(&mut self) -> Option<Self::Item> {
+        self.inner
+            .next_back()
+            .map(|(name, value)| (name.as_ref(), value))
+    }
+}
+
+impl ExactSizeIterator for OperatorArgumentsIter<'_> {
+    fn len(&self) -> usize {
+        self.inner.len()
+    }
+}
+
+impl std::iter::FusedIterator for OperatorArgumentsIter<'_> {}
+
+impl<'a> IntoIterator for &'a OperatorArguments {
+    type Item = (&'a str, &'a OperatorValue);
+    type IntoIter = OperatorArgumentsIter<'a>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+impl IntoIterator for OperatorArguments {
+    type Item = (Cow<'static, str>, OperatorValue);
+    type IntoIter = std::vec::IntoIter<Self::Item>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.values.into_iter()
+    }
+}
+
+impl<K, V> Extend<(K, V)> for OperatorArguments
+where
+    K: Into<Cow<'static, str>>,
+    V: Into<OperatorValue>,
+{
+    fn extend<T: IntoIterator<Item = (K, V)>>(&mut self, iter: T) {
+        for (name, value) in iter {
+            let _ = self.insert(name, value);
+        }
+    }
+}
+
+impl<K, V> FromIterator<(K, V)> for OperatorArguments
+where
+    K: Into<Cow<'static, str>>,
+    V: Into<OperatorValue>,
+{
+    fn from_iter<I: IntoIterator<Item = (K, V)>>(iter: I) -> Self {
+        let mut arguments = Self::new();
+        arguments.extend(iter);
+        arguments
     }
 }
 
@@ -500,6 +634,76 @@ mod tests {
             arguments.iter().map(|(name, _)| name).collect::<Vec<_>>(),
             ["enabled", "filepath"]
         );
+    }
+
+    #[test]
+    fn argument_collections_apply_last_value_without_reordering() {
+        let mut arguments: OperatorArguments = [
+            ("quality", 90_i32),
+            ("use_selection", 1_i32),
+            ("quality", 100_i32),
+        ]
+        .into_iter()
+        .collect();
+
+        arguments.extend([
+            ("filepath", OperatorValue::from("scene.blend")),
+            ("use_selection", OperatorValue::from(0)),
+        ]);
+
+        assert_eq!(
+            arguments.iter().collect::<Vec<_>>(),
+            [
+                ("quality", &OperatorValue::Signed(100)),
+                ("use_selection", &OperatorValue::Signed(0)),
+                ("filepath", &OperatorValue::String("scene.blend".to_owned())),
+            ]
+        );
+    }
+
+    #[test]
+    fn borrowed_argument_iterator_is_double_ended_exact_and_fused() {
+        let arguments = OperatorArguments::new()
+            .with("first", 1_i32)
+            .with("second", 2_i32)
+            .with("third", 3_i32);
+        let mut iter = (&arguments).into_iter();
+
+        assert_eq!(iter.len(), 3);
+        let (name, value) = iter.next().expect("first argument");
+        assert_eq!(name, "first");
+        assert!(std::ptr::eq(value, arguments.get("first").unwrap()));
+        assert_eq!(iter.len(), 2);
+        assert_eq!(iter.next_back(), Some(("third", &OperatorValue::Signed(3))));
+        assert_eq!(iter.len(), 1);
+        assert_eq!(
+            iter.next_back(),
+            Some(("second", &OperatorValue::Signed(2)))
+        );
+        assert_eq!(iter.len(), 0);
+        assert_eq!(iter.next(), None);
+        assert_eq!(iter.next_back(), None);
+    }
+
+    #[test]
+    fn argument_collections_handle_empty_and_move_owned_values() {
+        let empty = std::iter::empty::<(String, i32)>().collect::<OperatorArguments>();
+        assert!(empty.is_empty());
+        assert_eq!(empty.into_iter().next(), None);
+
+        let key = String::from("payload");
+        let payload = String::from("large owned payload");
+        let key_ptr = key.as_ptr();
+        let payload_ptr = payload.as_ptr();
+        let arguments: OperatorArguments = [(key, payload)].into_iter().collect();
+
+        let (key, value) = arguments.into_iter().next().expect("one owned argument");
+        assert!(matches!(&key, Cow::Owned(_)));
+        assert_eq!(key.as_ptr(), key_ptr);
+        let OperatorValue::String(payload) = value else {
+            panic!("string value preserved");
+        };
+        assert_eq!(payload.as_ptr(), payload_ptr);
     }
 
     #[test]

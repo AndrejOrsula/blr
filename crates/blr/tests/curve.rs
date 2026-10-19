@@ -8,11 +8,19 @@
 #[cfg(test)]
 mod tests {
     use blr::prelude::*;
-    use blr::{Curve, Object_mode, TextCurve};
+    use blr::{Curve, TextCurve};
     use pyo3::{intern, prelude::*};
 
     #[test]
     #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "linear live-Blender scenario reads clearest as one sequence"
+    )]
+    #[expect(
+        clippy::float_cmp,
+        reason = "spline control points are small integers that Blender stores exactly"
+    )]
     fn curve_and_text() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
@@ -64,9 +72,11 @@ mod tests {
                     [2.0, 0.0, 0.0],
                     [3.0, 1.0, 0.0],
                 ],
-                3,
-                false,
-                true,
+                NurbsOptions {
+                    order: 3,
+                    cyclic: false,
+                    endpoint: true,
+                },
             )?;
             curve.add_nurbs_spline_with_weights(
                 access,
@@ -75,9 +85,11 @@ mod tests {
                     [1.0, 2.0, 0.0, 5.0],
                     [2.0, 0.0, 0.0, 1.0],
                 ],
-                3,
-                false,
-                true,
+                NurbsOptions {
+                    order: 2,
+                    cyclic: true,
+                    endpoint: false,
+                },
             )?;
             curve.set_bevel_depth(py, 0.1)?; // generated CurveMethods setter via prelude
             let bevel_depth: f64 = curve.bevel_depth(py)?;
@@ -96,6 +108,99 @@ mod tests {
             curve_obj.set_mode(access, Object_mode::Object)?;
             let n_splines = curve.bind(py).getattr(intern!(py, "splines"))?.len()?;
             assert_eq!(n_splines, 5, "expected 5 splines, got {n_splines}");
+
+            // Both NURBS entry points must forward each named option to Blender.
+            let splines = curve.bind(py).getattr(intern!(py, "splines"))?;
+            let nurbs = splines.get_item(3)?;
+            assert_eq!(nurbs.getattr(intern!(py, "order_u"))?.extract::<i32>()?, 3);
+            assert!(
+                !nurbs
+                    .getattr(intern!(py, "use_cyclic_u"))?
+                    .extract::<bool>()?
+            );
+            assert!(
+                nurbs
+                    .getattr(intern!(py, "use_endpoint_u"))?
+                    .extract::<bool>()?
+            );
+            let unweighted_co: [f64; 4] = nurbs
+                .getattr(intern!(py, "points"))?
+                .get_item(0)?
+                .getattr(intern!(py, "co"))?
+                .extract()?;
+            assert_eq!(unweighted_co, [0.0, 0.0, 0.0, 1.0]);
+            let weighted_nurbs = splines.get_item(4)?;
+            assert_eq!(
+                weighted_nurbs
+                    .getattr(intern!(py, "order_u"))?
+                    .extract::<i32>()?,
+                2
+            );
+            assert!(
+                weighted_nurbs
+                    .getattr(intern!(py, "use_cyclic_u"))?
+                    .extract::<bool>()?
+            );
+            assert!(
+                !weighted_nurbs
+                    .getattr(intern!(py, "use_endpoint_u"))?
+                    .extract::<bool>()?
+            );
+            let weighted_co: [f64; 4] = weighted_nurbs
+                .getattr(intern!(py, "points"))?
+                .get_item(1)?
+                .getattr(intern!(py, "co"))?
+                .extract()?;
+            assert_eq!(weighted_co, [1.0, 2.0, 0.0, 5.0]);
+
+            // Finite f64 values outside Blender's f32 range fail before spline allocation.
+            let spline_count = splines.len()?;
+            let too_large = f64::from(f32::MAX) * 2.0;
+            assert!(matches!(
+                curve.add_poly_spline(access, &[[too_large, 0.0, 0.0]], false),
+                Err(BlError::ValueError(_))
+            ));
+            assert!(matches!(
+                curve.add_nurbs_spline(
+                    access,
+                    &[[too_large, 0.0, 0.0]],
+                    NurbsOptions {
+                        order: 2,
+                        cyclic: false,
+                        endpoint: false,
+                    },
+                ),
+                Err(BlError::ValueError(_))
+            ));
+            assert!(matches!(
+                curve.add_bezier_spline_with_handles(
+                    access,
+                    &[BezierPoint {
+                        co: [0.0; 3],
+                        handle_left: [too_large, 0.0, 0.0],
+                        handle_right: [0.0; 3],
+                    }],
+                    false,
+                ),
+                Err(BlError::ValueError(_))
+            ));
+            assert!(matches!(
+                curve.add_nurbs_spline_with_weights(
+                    access,
+                    &[[0.0, 0.0, 0.0, too_large]],
+                    NurbsOptions {
+                        order: 2,
+                        cyclic: false,
+                        endpoint: false,
+                    },
+                ),
+                Err(BlError::ValueError(_))
+            ));
+            assert_eq!(
+                splines.len()?,
+                spline_count,
+                "invalid values allocate no splines"
+            );
 
             // Never-panic guarantee: an empty points slice must yield BlError::ValueError (the
             // guard protecting the len()-1 underflow), not a panic. Deterministic — the guard
@@ -123,14 +228,30 @@ mod tests {
             );
             assert!(
                 matches!(
-                    curve.add_nurbs_spline(access, &[], 3, false, true),
+                    curve.add_nurbs_spline(
+                        access,
+                        &[],
+                        NurbsOptions {
+                            order: 3,
+                            cyclic: false,
+                            endpoint: true,
+                        }
+                    ),
                     Err(BlError::ValueError(_))
                 ),
                 "empty nurbs points must yield BlError::ValueError"
             );
             assert!(
                 matches!(
-                    curve.add_nurbs_spline_with_weights(access, &[], 3, false, true),
+                    curve.add_nurbs_spline_with_weights(
+                        access,
+                        &[],
+                        NurbsOptions {
+                            order: 3,
+                            cyclic: false,
+                            endpoint: true,
+                        }
+                    ),
                     Err(BlError::ValueError(_))
                 ),
                 "empty weighted-nurbs points must yield BlError::ValueError"

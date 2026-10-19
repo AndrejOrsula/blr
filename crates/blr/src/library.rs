@@ -10,6 +10,10 @@
 //! any scene** — make them visible with the collection API
 //! (e.g. [`CollectionExt::link_object`](crate::CollectionExt::link_object)).
 //!
+//! The append/link methods accept borrowed slices of any `AsRef<str>` names, such as
+//! `&[String]` and `&[&str]`. For an empty request, specify the slice element type (for
+//! example, `&[] as &[&str]`) because Rust cannot infer it from an empty slice.
+//!
 //! After a successful `__enter__`, the Rust methods preserve a body failure even if the Python
 //! context manager returns a truthy value from `__exit__`: a `Result<Vec<_>>` has no meaningful
 //! suppressed-load value. The `__exit__` hook still receives the exact Python exception triple,
@@ -19,7 +23,11 @@ use crate::utils::observability::redacted_path;
 use crate::utils::pyx::{finish_with_cleanup, rna_pointer};
 use crate::{error::BlError, result::Result};
 use blr_sys::bpy::types::{Collection, Material, NodeTree, Object};
-use pyo3::{intern, prelude::*, types::PyDict};
+use pyo3::{
+    intern,
+    prelude::*,
+    types::{PyDict, PyList},
+};
 use std::{
     cell::Cell,
     collections::{BTreeMap, HashSet},
@@ -89,11 +97,14 @@ fn log_library_failure(error: &BlError) {
 /// materializing 16,384 names costs ~410 us against ~168 us to hash them. Where the scan was
 /// quadratic it dominated everything — 29.7 ms versus 73 us at 4,096 requested against 4,096
 /// available.
-pub(crate) fn missing_requested_names<'a>(names: &[&'a str], available: &[String]) -> Vec<&'a str> {
+pub(crate) fn missing_requested_names<'a, N: AsRef<str>>(
+    names: &'a [N],
+    available: &[String],
+) -> Vec<&'a str> {
     let present: HashSet<&str> = available.iter().map(String::as_str).collect();
     names
         .iter()
-        .copied()
+        .map(AsRef::as_ref)
         .filter(|name| !present.contains(name))
         .collect()
 }
@@ -101,7 +112,7 @@ pub(crate) fn missing_requested_names<'a>(names: &[&'a str], available: &[String
 /// Validates requested library names and formats the production missing-name diagnostic.
 pub(crate) fn validate_requested_names(
     attr: &str,
-    names: &[&str],
+    names: &[impl AsRef<str>],
     available: &[String],
     filepath: &Path,
 ) -> Result<()> {
@@ -673,15 +684,16 @@ fn finish_library_post_exit_error(
 /// e.g. `"objects"`) from `filepath` via `bpy.data.libraries.load`, linking or appending,
 /// and returns them typed as `T`. After a successful `__enter__`, the context manager's
 /// `__exit__` is always called, so the load context is never left open.
-fn load_ids<'py, T>(
+fn load_ids<'py, T, N>(
     py: Python<'py>,
     filepath: &Path,
     attr: &str,
-    names: &[&str],
+    names: &[N],
     link: bool,
 ) -> Result<Vec<T>>
 where
     T: for<'a> FromPyObject<'a, 'py>,
+    N: AsRef<str>,
 {
     let span = tracing::info_span!(
         "blr.library.load",
@@ -698,6 +710,10 @@ where
                 filepath.display()
             )));
         }
+
+        // Resolve user-provided conversions before creating Blender's load context. An `AsRef`
+        // implementation may panic, and unwinding through an entered context could strand it.
+        let names: Vec<&str> = names.iter().map(AsRef::as_ref).collect();
 
         let data = py
             .import(intern!(py, "bpy"))?
@@ -726,11 +742,14 @@ where
             let data_from = entered.get_item(0usize)?;
             let data_to = entered.get_item(1usize)?;
             let available: Vec<String> = data_from.getattr(attr)?.extract()?;
-            validate_requested_names(attr, names, &available, filepath)?;
+            validate_requested_names(attr, &names, &available, filepath)?;
             // Blender's descriptor may report an error after changing its destination list.  The
             // before/after identity witness below decides whether that state can be removed.
             assignment_attempted.set(true);
-            data_to.setattr(attr, names)?;
+            // Build Blender's destination list from borrowed views, without cloning names into
+            // owned Rust strings.
+            let requested_names = PyList::new(py, names.iter().copied())?;
+            data_to.setattr(attr, requested_names)?;
             Ok(data_to)
         })();
         // Only after `__exit__` has committed the load do the assigned attributes hold the loaded
@@ -770,6 +789,16 @@ impl BlendProject {
     /// Returns the loaded objects; they are NOT added to any scene — link them into a
     /// collection to make them visible.
     ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::StaleDocument`] if this project no longer owns the current document, and
+    /// an error if the runtime is invalidated or used off its owner thread. Returns
+    /// [`BlError::ValueError`] if `filepath` is not an existing file or any of `names` is not among
+    /// the objects in that file. Python exceptions from `bpy.data.libraries.load` are propagated;
+    /// when the append fails after Blender may have committed datablocks and the new IDs cannot be
+    /// proven removed, the error is [`BlError::PartialMutation`], with any cleanup failure
+    /// retained.
+    ///
     /// # Example
     ///
     /// ```no_run
@@ -785,7 +814,7 @@ impl BlendProject {
     pub fn append_objects(
         &self,
         filepath: impl AsRef<Path>,
-        names: &[&str],
+        names: &[impl AsRef<str>],
     ) -> Result<Vec<Object>> {
         let filepath = filepath.as_ref();
         self.session()
@@ -794,17 +823,41 @@ impl BlendProject {
 
     /// Links (references) the named objects from the `.blend` at `filepath`. Returns the
     /// loaded objects; they are NOT added to any scene.
-    pub fn link_objects(&self, filepath: impl AsRef<Path>, names: &[&str]) -> Result<Vec<Object>> {
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::StaleDocument`] if this project no longer owns the current document, and
+    /// an error if the runtime is invalidated or used off its owner thread. Returns
+    /// [`BlError::ValueError`] if `filepath` is not an existing file or any of `names` is not among
+    /// the objects in that file. Python exceptions from `bpy.data.libraries.load` are propagated;
+    /// when the link fails after Blender may have committed datablocks and the new IDs cannot be
+    /// proven removed, the error is [`BlError::PartialMutation`], with any cleanup failure
+    /// retained.
+    pub fn link_objects(
+        &self,
+        filepath: impl AsRef<Path>,
+        names: &[impl AsRef<str>],
+    ) -> Result<Vec<Object>> {
         let filepath = filepath.as_ref();
         self.session()
             .with_python(|access| load_ids(access.raw_python(), filepath, "objects", names, true))
     }
 
     /// Appends the named collections from the `.blend` at `filepath`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::StaleDocument`] if this project no longer owns the current document, and
+    /// an error if the runtime is invalidated or used off its owner thread. Returns
+    /// [`BlError::ValueError`] if `filepath` is not an existing file or any of `names` is not among
+    /// the collections in that file. Python exceptions from `bpy.data.libraries.load` are
+    /// propagated; when the append fails after Blender may have committed datablocks and the new
+    /// IDs cannot be proven removed, the error is [`BlError::PartialMutation`], with any cleanup
+    /// failure retained.
     pub fn append_collections(
         &self,
         filepath: impl AsRef<Path>,
-        names: &[&str],
+        names: &[impl AsRef<str>],
     ) -> Result<Vec<Collection>> {
         let filepath = filepath.as_ref();
         self.session().with_python(|access| {
@@ -813,10 +866,20 @@ impl BlendProject {
     }
 
     /// Links the named collections from the `.blend` at `filepath`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::StaleDocument`] if this project no longer owns the current document, and
+    /// an error if the runtime is invalidated or used off its owner thread. Returns
+    /// [`BlError::ValueError`] if `filepath` is not an existing file or any of `names` is not among
+    /// the collections in that file. Python exceptions from `bpy.data.libraries.load` are
+    /// propagated; when the link fails after Blender may have committed datablocks and the new IDs
+    /// cannot be proven removed, the error is [`BlError::PartialMutation`], with any cleanup
+    /// failure retained.
     pub fn link_collections(
         &self,
         filepath: impl AsRef<Path>,
-        names: &[&str],
+        names: &[impl AsRef<str>],
     ) -> Result<Vec<Collection>> {
         let filepath = filepath.as_ref();
         self.session().with_python(|access| {
@@ -825,10 +888,20 @@ impl BlendProject {
     }
 
     /// Appends the named materials from the `.blend` at `filepath`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::StaleDocument`] if this project no longer owns the current document, and
+    /// an error if the runtime is invalidated or used off its owner thread. Returns
+    /// [`BlError::ValueError`] if `filepath` is not an existing file or any of `names` is not among
+    /// the materials in that file. Python exceptions from `bpy.data.libraries.load` are propagated;
+    /// when the append fails after Blender may have committed datablocks and the new IDs cannot be
+    /// proven removed, the error is [`BlError::PartialMutation`], with any cleanup failure
+    /// retained.
     pub fn append_materials(
         &self,
         filepath: impl AsRef<Path>,
-        names: &[&str],
+        names: &[impl AsRef<str>],
     ) -> Result<Vec<Material>> {
         let filepath = filepath.as_ref();
         self.session().with_python(|access| {
@@ -837,10 +910,20 @@ impl BlendProject {
     }
 
     /// Links the named materials from the `.blend` at `filepath`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::StaleDocument`] if this project no longer owns the current document, and
+    /// an error if the runtime is invalidated or used off its owner thread. Returns
+    /// [`BlError::ValueError`] if `filepath` is not an existing file or any of `names` is not among
+    /// the materials in that file. Python exceptions from `bpy.data.libraries.load` are propagated;
+    /// when the link fails after Blender may have committed datablocks and the new IDs cannot be
+    /// proven removed, the error is [`BlError::PartialMutation`], with any cleanup failure
+    /// retained.
     pub fn link_materials(
         &self,
         filepath: impl AsRef<Path>,
-        names: &[&str],
+        names: &[impl AsRef<str>],
     ) -> Result<Vec<Material>> {
         let filepath = filepath.as_ref();
         self.session()
@@ -849,10 +932,20 @@ impl BlendProject {
 
     /// Appends the named node groups from the `.blend` at `filepath`. They come back as the
     /// base [`NodeTree`]; downcast to `GeometryNodeTree`/`ShaderNodeTree`/… as needed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::StaleDocument`] if this project no longer owns the current document, and
+    /// an error if the runtime is invalidated or used off its owner thread. Returns
+    /// [`BlError::ValueError`] if `filepath` is not an existing file or any of `names` is not among
+    /// the node groups in that file. Python exceptions from `bpy.data.libraries.load` are
+    /// propagated; when the append fails after Blender may have committed datablocks and the new
+    /// IDs cannot be proven removed, the error is [`BlError::PartialMutation`], with any cleanup
+    /// failure retained.
     pub fn append_node_groups(
         &self,
         filepath: impl AsRef<Path>,
-        names: &[&str],
+        names: &[impl AsRef<str>],
     ) -> Result<Vec<NodeTree>> {
         let filepath = filepath.as_ref();
         self.session().with_python(|access| {
@@ -861,10 +954,20 @@ impl BlendProject {
     }
 
     /// Links the named node groups from the `.blend` at `filepath` (as base [`NodeTree`]).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::StaleDocument`] if this project no longer owns the current document, and
+    /// an error if the runtime is invalidated or used off its owner thread. Returns
+    /// [`BlError::ValueError`] if `filepath` is not an existing file or any of `names` is not among
+    /// the node groups in that file. Python exceptions from `bpy.data.libraries.load` are
+    /// propagated; when the link fails after Blender may have committed datablocks and the new IDs
+    /// cannot be proven removed, the error is [`BlError::PartialMutation`], with any cleanup
+    /// failure retained.
     pub fn link_node_groups(
         &self,
         filepath: impl AsRef<Path>,
-        names: &[&str],
+        names: &[impl AsRef<str>],
     ) -> Result<Vec<NodeTree>> {
         let filepath = filepath.as_ref();
         self.session().with_python(|access| {
@@ -877,17 +980,14 @@ impl BlendProject {
 mod tests {
     use super::{LibraryDataSnapshot, finish_library_context, log_library_failure};
     use crate::{error::BlError, result::Result};
-    use pyo3::{
-        intern,
-        prelude::*,
-        types::{PyAnyMethods, PyDict, PyDictMethods, PyModule},
-    };
+    use pyo3::{intern, prelude::*, types::PyDict};
 
     #[test]
     fn library_failure_trace_omits_path_but_error_keeps_it() {
         let secret_path = "/private/users/alice/assets/missing.blend";
         let error = BlError::ValueError(format!("cannot load `{secret_path}`"));
-        let (_, capture) = crate::utils::test_tracing::with_capture(|| log_library_failure(&error));
+        let ((), capture) =
+            crate::utils::test_tracing::with_capture(|| log_library_failure(&error));
         let events = capture.events_named("library load failed");
         let [event] = events.as_slice() else {
             panic!("expected one library failure event: {capture:?}");
@@ -902,6 +1002,7 @@ mod tests {
     use std::{
         cell::Cell,
         collections::{BTreeMap, BTreeSet},
+        panic::AssertUnwindSafe,
         path::Path,
     };
     use tempfile::NamedTempFile;
@@ -931,15 +1032,15 @@ mod tests {
     /// Installs a deterministic fake `bpy` whose library context commits a known complete
     /// identity delta before optionally failing.  The fake uses the same `bpy_prop_collection`
     /// shape consumed by `snapshot_library_data` and supports the production rollback calls.
-    fn install_fake_bpy<'py>(
-        py: Python<'py>,
+    fn install_fake_bpy(
+        py: Python<'_>,
         fail_assignment: bool,
         fail_exit: bool,
         fail_remove: Option<usize>,
-    ) -> Result<(FakeBpyGuard<'py>, Bound<'py, PyAny>, Bound<'py, PyDict>)> {
+    ) -> Result<(FakeBpyGuard<'_>, Bound<'_, PyAny>, Bound<'_, PyDict>)> {
         let module = PyModule::from_code(
             py,
-            c"stats = {'assignment_calls': 0, 'exit_calls': 0, 'remove_calls': [], 'seen_type': None, 'seen_value': None, 'seen_traceback': False, 'at_exit': None, 'load_filepath': None, 'link': None}\n\
+            c"stats = {'assignment_calls': 0, 'enter_calls': 0, 'exit_calls': 0, 'load_calls': 0, 'assigned_names': None, 'remove_calls': [], 'seen_type': None, 'seen_value': None, 'seen_traceback': False, 'at_exit': None, 'load_filepath': None, 'link': None}\n\
 baseline = {'collections': [101], 'libraries': [102], 'materials': [103], 'meshes': [104], 'node_groups': [105], 'objects': [106]}\n\
 added = {'collections': [201], 'libraries': [202], 'materials': [203], 'meshes': [204], 'node_groups': [205], 'objects': [206]}\n\
 fail_assignment = False\n\
@@ -949,15 +1050,16 @@ FakeID = type('FakeID', (), {'__init__': lambda self, pointer: setattr(self, 'po
 pointer_sets = lambda data: {name: sorted(item.as_pointer() for item in getattr(data, name)) for name in data.collection_names}\n\
 collection_remove = lambda self, item, do_unlink=False: (stats.__setitem__('remove_calls', stats['remove_calls'] + [item.as_pointer()]), (_ for _ in ()).throw(RuntimeError('remove failure for pointer %d' % item.as_pointer())) if item.as_pointer() == fail_remove else None, setattr(self, 'items', [current for current in self.items if current.as_pointer() != item.as_pointer()]))[-1]\n\
 collection_add = lambda self, pointer: self.items.append(FakeID(pointer))\n\
-collection_load = lambda self, filepath, link=False: (stats.__setitem__('load_filepath', filepath), stats.__setitem__('link', link), FakeContext(self.data))[-1]\n\
+collection_load = lambda self, filepath, link=False: (stats.__setitem__('load_calls', stats['load_calls'] + 1), stats.__setitem__('load_filepath', filepath), stats.__setitem__('link', link), FakeContext(self.data))[-1]\n\
 bpy_prop_collection = type('bpy_prop_collection', (), {'__init__': lambda self, pointers=(), data=None: (setattr(self, 'items', [FakeID(pointer) for pointer in pointers]), setattr(self, 'data', data), None)[-1], '__iter__': lambda self: iter(self.items), 'add': collection_add, 'remove': collection_remove, 'load': collection_load})\n\
 FakeData = type('FakeData', (), {'collection_names': ('collections', 'libraries', 'materials', 'meshes', 'node_groups', 'objects'), '__init__': lambda self: ([setattr(self, name, bpy_prop_collection(baseline[name], self)) for name in self.collection_names], None)[-1], '__dir__': lambda self: list(self.collection_names)})\n\
 FakeDataFrom = type('FakeDataFrom', (), {'objects': ['Wanted']})\n\
-data_to_setattr = lambda self, name, value: ((stats.__setitem__('assignment_calls', stats['assignment_calls'] + 1), self.assigned.__setitem__(name, list(value)), (_ for _ in ()).throw(TypeError('assignment failure after mutation')) if fail_assignment else None)[-1] if name in self.data.collection_names else object.__setattr__(self, name, value))\n\
+data_to_setattr = lambda self, name, value: ((stats.__setitem__('assignment_calls', stats['assignment_calls'] + 1), self.assigned.__setitem__(name, list(value)), stats.__setitem__('assigned_names', list(value)), object.__setattr__(self, name, list(value)), (_ for _ in ()).throw(TypeError('assignment failure after mutation')) if fail_assignment else None)[-1] if name in self.data.collection_names else object.__setattr__(self, name, value))\n\
 FakeDataTo = type('FakeDataTo', (), {'__init__': lambda self, data: (object.__setattr__(self, 'data', data), object.__setattr__(self, 'assigned', {}), None)[-1], '__setattr__': data_to_setattr})\n\
 commit = lambda context: [getattr(context.data, collection_name).add(pointer) for name in context.data_to.assigned for collection_name, pointers in added.items() for pointer in pointers]\n\
 context_exit = lambda self, exc_type, exc_value, exc_traceback: (stats.__setitem__('exit_calls', stats['exit_calls'] + 1), stats.__setitem__('seen_type', None if exc_type is None else exc_type.__name__), stats.__setitem__('seen_value', None if exc_value is None else str(exc_value)), stats.__setitem__('seen_traceback', exc_traceback is not None), commit(self), stats.__setitem__('at_exit', pointer_sets(self.data)), (_ for _ in ()).throw(RuntimeError('exit failure after commit')) if fail_exit else False)[-1]\n\
-FakeContext = type('FakeContext', (), {'__init__': lambda self, data: (setattr(self, 'data', data), setattr(self, 'data_to', FakeDataTo(data)), None)[-1], '__enter__': lambda self: (FakeDataFrom(), self.data_to), '__exit__': context_exit})\n\
+context_enter = lambda self: (stats.__setitem__('enter_calls', stats['enter_calls'] + 1), (FakeDataFrom(), self.data_to))[-1]\n\
+FakeContext = type('FakeContext', (), {'__init__': lambda self, data: (setattr(self, 'data', data), setattr(self, 'data_to', FakeDataTo(data)), None)[-1], '__enter__': context_enter, '__exit__': context_exit})\n\
 data = FakeData()\n",
             c"blr_library_fake.py",
             c"blr_library_fake",
@@ -976,9 +1078,7 @@ data = FakeData()\n",
             .getattr(intern!(py, "modules"))?
             .cast_into::<PyDict>()
             .map_err(|error| BlError::TypeError(error.to_string()))?;
-        let previous = modules
-            .get_item(intern!(py, "bpy"))?
-            .map(|value| value.unbind());
+        let previous = modules.get_item(intern!(py, "bpy"))?.map(Bound::unbind);
         modules.set_item(intern!(py, "bpy"), &module)?;
         let fake = FakeBpyGuard { modules, previous };
 
@@ -1054,8 +1154,13 @@ data = FakeData()\n",
     fn requested_name_validation_accepts_empty_and_all_present_inputs() {
         let available = vec!["Cube".to_owned(), "Sphere".to_owned()];
         assert!(
-            super::validate_requested_names("objects", &[], &available, Path::new("scene.blend"),)
-                .is_ok()
+            super::validate_requested_names(
+                "objects",
+                &[] as &[&str],
+                &available,
+                Path::new("scene.blend"),
+            )
+            .is_ok()
         );
         assert!(
             super::validate_requested_names(
@@ -1084,6 +1189,119 @@ data = FakeData()\n",
             BlError::ValueError(message)
                 if message == "objects [\"Missing.1\", \"Missing.0\", \"Missing.1\"] not found in \"scene.blend\" (available: [\"Present\", \"AlsoPresent\"])"
         ));
+    }
+
+    #[test]
+    fn requested_owned_names_keep_the_existing_diagnostic() {
+        let available = vec!["Present".to_owned(), "AlsoPresent".to_owned()];
+        let requested = [
+            String::from("Missing.1"),
+            String::from("Present"),
+            String::from("Missing.0"),
+            String::from("Missing.1"),
+        ];
+        let error = super::validate_requested_names(
+            "objects",
+            &requested,
+            &available,
+            Path::new("scene.blend"),
+        )
+        .expect_err("missing owned names must fail validation");
+        assert!(matches!(
+            error,
+            BlError::ValueError(message)
+                if message == "objects [\"Missing.1\", \"Missing.0\", \"Missing.1\"] not found in \"scene.blend\" (available: [\"Present\", \"AlsoPresent\"])"
+        ));
+    }
+
+    struct PanickingName;
+
+    impl AsRef<str> for PanickingName {
+        fn as_ref(&self) -> &str {
+            panic!("name conversion panic")
+        }
+    }
+
+    struct ChangingName(Cell<usize>);
+
+    impl AsRef<str> for ChangingName {
+        fn as_ref(&self) -> &str {
+            if self.0.replace(1) == 0 {
+                "Wanted"
+            } else {
+                "Changed"
+            }
+        }
+    }
+
+    #[test]
+    fn panicking_name_conversion_precedes_library_context_construction() -> Result<()> {
+        let _python = crate::utils::test_tracing::python_test_lock();
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            let (_fake, data, stats) = install_fake_bpy(py, false, false, None)?;
+            let file = NamedTempFile::new()?;
+            let before = snapshot_identity_sets(&data)?;
+            let unwind = std::panic::catch_unwind(AssertUnwindSafe(|| {
+                let _ = super::load_ids::<Py<PyAny>, _>(
+                    py,
+                    file.path(),
+                    "objects",
+                    &[PanickingName],
+                    false,
+                );
+            }));
+
+            assert!(unwind.is_err(), "custom name conversion must panic");
+            assert_eq!(stat::<usize>(&stats, "load_calls")?, 0);
+            assert_eq!(stat::<usize>(&stats, "enter_calls")?, 0);
+            assert_eq!(stat::<usize>(&stats, "assignment_calls")?, 0);
+            assert_eq!(stat::<usize>(&stats, "exit_calls")?, 0);
+            assert_eq!(snapshot_identity_sets(&data)?, before);
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn missing_file_preflight_precedes_name_conversion() {
+        Python::initialize();
+        Python::attach(|py| {
+            let result = super::load_ids::<Py<PyAny>, _>(
+                py,
+                Path::new("missing-library-preflight.blend"),
+                "objects",
+                &[PanickingName],
+                false,
+            );
+            assert!(matches!(
+                result,
+                Err(BlError::ValueError(message)) if message == "file \"missing-library-preflight.blend\" does not exist"
+            ));
+        });
+    }
+
+    #[test]
+    fn requested_name_conversion_is_evaluated_once_and_keeps_its_borrowed_value() -> Result<()> {
+        let _python = crate::utils::test_tracing::python_test_lock();
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            let (_fake, data, stats) = install_fake_bpy(py, false, false, None)?;
+            let file = NamedTempFile::new()?;
+            let requested = [ChangingName(Cell::new(0))];
+            let result =
+                super::load_ids::<Py<PyAny>, _>(py, file.path(), "objects", &requested, false)?;
+
+            assert_eq!(result.len(), 1);
+            assert_eq!(requested[0].0.get(), 1);
+            assert_eq!(
+                stat::<Vec<String>>(&stats, "assigned_names")?,
+                vec![String::from("Wanted")]
+            );
+            assert_eq!(stat::<usize>(&stats, "load_calls")?, 1);
+            assert_eq!(stat::<usize>(&stats, "enter_calls")?, 1);
+            assert_eq!(snapshot_identity_sets(&data)?, committed_identity_sets());
+            Ok(())
+        })
     }
 
     #[test]
@@ -1116,7 +1334,7 @@ data = FakeData()\n",
             "objects",
             &requested,
             &available,
-            std::path::Path::new(&long_path),
+            Path::new(&long_path),
         )
         .expect_err("all requested names are missing");
         let BlError::ValueError(message) = error else {
@@ -1171,16 +1389,17 @@ data = FakeData()\n",
         let (_fake, data, stats) = install_fake_bpy(py, fail_assignment, fail_exit, fail_remove)?;
         let file = NamedTempFile::new()?;
         let before = snapshot_identity_sets(&data)?;
-        let result = super::load_ids::<Py<PyAny>>(py, file.path(), "objects", &["Wanted"], false);
+        let result =
+            super::load_ids::<Py<PyAny>, _>(py, file.path(), "objects", &["Wanted"], false);
         check(py, &data, &stats, &before, result)
     }
 
-    fn new_context<'py>(
-        py: Python<'py>,
+    fn new_context(
+        py: Python<'_>,
         suppress: bool,
         fail_exit: bool,
         fail_truthiness: bool,
-    ) -> PyResult<Bound<'py, PyAny>> {
+    ) -> PyResult<Bound<'_, PyAny>> {
         let module = PyModule::from_code(
             py,
             c"class RaisingTruthiness:\n    def __bool__(self):\n        raise RuntimeError('truthiness failure')\n\nclass RecordingContext:\n    def __init__(self, suppress=False, fail_exit=False, fail_truthiness=False):\n        self.suppress = suppress\n        self.fail_exit = fail_exit\n        self.fail_truthiness = fail_truthiness\n        self.exit_calls = 0\n        self.closed = False\n        self.seen_type = None\n        self.seen_value = None\n        self.seen_traceback = None\n    def __exit__(self, exc_type, exc_value, exc_traceback):\n        self.exit_calls += 1\n        self.closed = True\n        self.seen_type = exc_type\n        self.seen_value = exc_value\n        self.seen_traceback = exc_traceback\n        if self.fail_exit:\n            raise RuntimeError('exit failure')\n        if self.fail_truthiness:\n            return RaisingTruthiness()\n        return self.suppress\n",
@@ -1244,7 +1463,7 @@ data = FakeData()\n",
                 finish_library_context(py, &context, Err::<(), _>(BlError::PyError(body_error)));
             match &result {
                 Err(error) => assert_python_error(py, error, "LookupError", "body failure")?,
-                Ok(_) => panic!("body error must remain the primary result"),
+                Ok(()) => panic!("body error must remain the primary result"),
             }
             assert_eq!(
                 context
@@ -1284,7 +1503,7 @@ data = FakeData()\n",
                         matches!(error, BlError::ValueError(message) if message == "missing name")
                     );
                 }
-                Ok(_) => panic!("validation failure must remain the primary result"),
+                Ok(()) => panic!("validation failure must remain the primary result"),
             }
             assert_eq!(
                 context
@@ -1321,7 +1540,7 @@ data = FakeData()\n",
                 Err(error) => {
                     assert_python_error(py, error, "TypeError", "assignment failure")?;
                 }
-                Ok(_) => panic!("assignment failure must remain the primary result"),
+                Ok(()) => panic!("assignment failure must remain the primary result"),
             }
             assert_eq!(
                 context
@@ -1514,7 +1733,7 @@ data = FakeData()\n",
             );
             match result {
                 Err(error) => assert_python_error(py, &error, "TypeError", "assignment failure")?,
-                Ok(_) => panic!("assignment failure must remain the primary result"),
+                Ok(()) => panic!("assignment failure must remain the primary result"),
             }
             assert_eq!(rollback_calls.get(), 1);
             assert_closed_once(py, &context)

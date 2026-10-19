@@ -4,7 +4,6 @@
 #[cfg(test)]
 mod tests {
     use blr::prelude::*;
-    use blr::{BlError, Object};
     use pyo3::{intern, prelude::*};
 
     #[test]
@@ -89,6 +88,10 @@ mod tests {
 
     #[test]
     #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "linear live-Blender scenario checks every rejected foreign-handle call in order"
+    )]
     fn foreign_shape_key_handle_is_rejected_without_mutating_owner() {
         Python::initialize();
         Python::attach(|py| {

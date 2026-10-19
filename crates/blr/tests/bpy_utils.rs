@@ -10,7 +10,6 @@ mod native_child;
 #[cfg(test)]
 mod tests {
     use blr::prelude::*;
-    use blr::{BlError, BlResult, bpy};
     use pyo3::{intern, prelude::*, types::PyDict};
     use std::ffi::CString;
     use std::path::Path;
@@ -36,7 +35,7 @@ mod tests {
         Python::attach(|py| -> BlResult<()> {
             let globals = PyDict::new(py);
             let code = CString::new(
-                r#"from types import ModuleType
+                r"from types import ModuleType
 
 def execfile(filepath, *, mod=None):
     if not isinstance(filepath, str):
@@ -50,7 +49,7 @@ fake_bpy = ModuleType('bpy')
 fake_bpy.utils = ModuleType('bpy.utils')
 fake_bpy.utils.execfile = execfile
 module = ModuleType('blr_execfile_module')
-"#,
+",
             )
             .expect("fake execfile source has no interior NUL");
             py.run(code.as_c_str(), Some(&globals), None)?;
@@ -92,7 +91,7 @@ module = ModuleType('blr_execfile_module')
         Python::attach(|py| -> BlResult<()> {
             let globals = PyDict::new(py);
             let code = CString::new(
-                r#"from types import ModuleType
+                r"from types import ModuleType
 
 class Utils:
     def __init__(self):
@@ -103,7 +102,7 @@ class Utils:
 
 fake_bpy = ModuleType('bpy')
 fake_bpy.utils = Utils()
-"#,
+",
             )
             .expect("fake load_scripts source has no interior NUL");
             py.run(code.as_c_str(), Some(&globals), None)?;
@@ -372,14 +371,14 @@ def unregister():
             let _blend = BlendProject::empty(&session)?;
             let globals = PyDict::new(py);
             let code = CString::new(
-                r#"import bpy
+                r"import bpy
 class BlrQaOperator(bpy.types.Operator):
     bl_idname = 'wm.blr_qa_operator'
     bl_label = 'BLR QA Operator'
     def execute(self, context):
         return {'FINISHED'}
 classes = (BlrQaOperator,)
-"#,
+",
             )
             .expect("operator source has no interior NUL");
             py.run(code.as_c_str(), Some(&globals), None)?;
@@ -517,12 +516,12 @@ def unregister():
             let _blend = BlendProject::empty(&session)?;
             let globals = PyDict::new(py);
             let code = CString::new(
-                r#"hook_calls = []
+                r"hook_calls = []
 
 def blr_manual_map_hook():
     hook_calls.append('called')
     return ('https://example.invalid/blr-manual', [('BLR_QA', 'utility')])
-"#,
+",
             )
             .expect("manual map source has no interior NUL");
             py.run(code.as_c_str(), Some(&globals), None)?;
@@ -572,7 +571,7 @@ def blr_manual_map_hook():
             let _blend = BlendProject::empty(&session)?;
             let globals = PyDict::new(py);
             let code = CString::new(
-                r#"import bpy
+                r"import bpy
 from bl_ui.space_toolsystem_common import ToolSelectPanelHelper
 
 class BlrQaTool(bpy.types.WorkSpaceTool):
@@ -588,7 +587,7 @@ def tool_ids():
 def tool_tail_shape():
     tools = ToolSelectPanelHelper._tool_class_from_space_type('VIEW_3D')._tools['OBJECT']
     return (tools[-2] is None, isinstance(tools[-1], tuple), len(tools[-1]), tools[-1][0].idname)
-"#,
+",
             )
             .expect("tool registration source has no interior NUL");
             py.run(code.as_c_str(), Some(&globals), None)?;

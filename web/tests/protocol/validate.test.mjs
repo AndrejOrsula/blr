@@ -51,6 +51,16 @@ test('browser preflight preserves native absent/null and numeric-token behavior'
   }
 });
 
+test('browser preflight enforces the cone top radius as a minimum feature', () => {
+  const commands = (radius2, scale = '[1,1,1]') => `{"schema":"blr-scene-commands-v1","objects":[{"kind":"cone","name":"C","radius2":${radius2},"scale":${scale}}]}`;
+
+  assert.throws(() => validateSceneCommands(commands('0.00005')), /effective minimum primitive feature/);
+  assert.throws(() => validateSceneCommands(commands('0.0002', '[0.49,1,1]')), /effective minimum primitive feature/);
+  assert.doesNotThrow(() => validateSceneCommands(commands('0')));
+  assert.doesNotThrow(() => validateSceneCommands(commands('0.0001')));
+  assert.doesNotThrow(() => validateSceneCommands(commands('0.0002', '[0.5,1,1]')));
+});
+
 test('browser preflight rejects unpaired surrogates and deeply nested JSON', () => {
   assert.throws(() => validateSceneCommands('{"schema":"blr-scene-commands-v1","objects":[{"kind":"cube","name":"\\ud800"}]}'));
   const nested = '['.repeat(130) + '0' + ']'.repeat(130);

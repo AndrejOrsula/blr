@@ -5,10 +5,7 @@
 #[cfg(test)]
 mod tests {
     use blr::prelude::*;
-    use blr::{
-        MeshCoordinateSpace, MeshSnapshotNormals, MeshSnapshotOptions, MeshSnapshotSource,
-        Modifier_type, Object,
-    };
+    use blr::{MeshCoordinateSpace, MeshSnapshotNormals, MeshSnapshotOptions, MeshSnapshotSource};
     use pyo3::{intern, prelude::*, types::PyDict};
 
     fn cube(access: SessionAccess<'_, '_>) -> Object {
@@ -41,7 +38,7 @@ mod tests {
                 .bind(py)
                 .setattr(intern!(py, "scale"), [-2.0_f32, 3.0, 4.0])
                 .expect("reflected nonuniform scale");
-            let depsgraph = blr::bpy::evaluated_depsgraph_get(py).expect("depsgraph");
+            let depsgraph = bpy::evaluated_depsgraph_get(py).expect("depsgraph");
 
             let original = object
                 .mesh_snapshot(
@@ -85,6 +82,10 @@ mod tests {
                 world.mirrored,
                 "negative determinant must report reflection"
             );
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "expected cube coordinates are small and finite; f32 is the snapshot type"
+            )]
             for (local, world) in evaluated.positions.iter().zip(&world.positions) {
                 assert!((world[0] - (-2.0 * f64::from(local[0]) + 10.0) as f32).abs() < 1e-4);
                 assert!((world[1] - (3.0 * f64::from(local[1]) - 3.0) as f32).abs() < 1e-4);
@@ -187,7 +188,7 @@ mod tests {
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
             let object = cube(access);
-            let depsgraph = blr::bpy::evaluated_depsgraph_get(py)?;
+            let depsgraph = bpy::evaluated_depsgraph_get(py)?;
             let snapshot = object.mesh_snapshot(
                 access,
                 MeshSnapshotSource::Evaluated(&depsgraph),
@@ -216,7 +217,7 @@ mod tests {
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
             let object = cube(access);
-            let depsgraph = blr::bpy::evaluated_depsgraph_get(py)?;
+            let depsgraph = bpy::evaluated_depsgraph_get(py)?;
             let missing = object.mesh_snapshot(
                 access,
                 MeshSnapshotSource::Evaluated(&depsgraph),
@@ -246,7 +247,7 @@ mod tests {
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
             let object = cube(access);
-            let depsgraph = blr::bpy::evaluated_depsgraph_get(py)?;
+            let depsgraph = bpy::evaluated_depsgraph_get(py)?;
             let mut held = object.evaluated_mesh(access, &depsgraph)?;
 
             let invalid = object.mesh_snapshot(
@@ -274,7 +275,7 @@ mod tests {
             let access = session.access(py)?;
             let mesh = cube(access);
             let non_mesh = Object::new_empty(access, [1.0, 2.0, 3.0], [0.0; 3])?;
-            let depsgraph = blr::bpy::evaluated_depsgraph_get(py)?;
+            let depsgraph = bpy::evaluated_depsgraph_get(py)?;
             let mut held = mesh.evaluated_mesh(access, &depsgraph)?;
             let context = py.import(intern!(py, "bpy"))?.getattr(intern!(py, "context"))?;
             let view_layer = context.getattr(intern!(py, "view_layer"))?;

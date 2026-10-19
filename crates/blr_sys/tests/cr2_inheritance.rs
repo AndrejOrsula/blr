@@ -6,7 +6,7 @@
 //! (and the synthetic `PyObjectBase` root). The members called below are declared on
 //! the *ancestor* types only (verified against the schema), not on the descendants.
 #![cfg(feature = "python")]
-#![allow(unused)]
+#![expect(unused, reason = "compile-only schema checks are never called")]
 
 // Bringing the ancestor traits into scope makes their (default-bodied) methods
 // callable on a descendant, because `ObjectMethods: IDMethods` and the depth-3

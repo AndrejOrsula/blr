@@ -15,7 +15,7 @@
 //!
 //! # Requirements
 //!
-//! The runtime activation guard requires CPython 3.10 or newer and exactly Blender 5.2.0's
+//! The runtime activation guard requires `CPython` 3.10 or newer and exactly Blender 5.2.0's
 //! `bpy` module. This guard does not qualify every accepted Python version; the repository
 //! documents the tested source-built and wheel environments. `pyo3` links against the selected
 //! interpreter; adding the crate does not install Blender.
@@ -42,8 +42,10 @@
 //! - The recommended hand-written tier lives in named modules such as [`types`], [`project`],
 //!   [`import`], and [`export`]. The pre-release API may change.
 //! - The convenience tier is the existing crate-root reexports and [`prelude`].
-//! - The explicit escape hatch is [`raw`], which groups generated `blr_sys`, PyO3, and dynamic
-//!   [`bpy`] access. Root-level `blr_sys` and `pyo3` reexports remain compatibility aliases.
+//! - The explicit escape hatch is [`raw`], which groups generated `blr_sys`, `PyO3`, and dynamic
+//!   [`bpy`] access. Root-level `blr_sys`, `pyo3`, and `bpy` paths remain available for compatibility.
+//!   The prelude also retains generated property traits. Their methods take a raw Python token;
+//!   importing them does not give them the hand layer's session or document checks.
 //!
 //! # Example
 //!
@@ -55,8 +57,10 @@
 //!     let session = BlenderSession::initialize()?;
 //!     let project = BlendProject::empty(&session)?;
 //!     session.with_python(|access| {
-//!         Object::new_mesh_primitive_cube(
-//!             access, 1.0, true, [0.0; 3], [0.0; 3], [1.0; 3],
+//!         Object::new_mesh_primitive(
+//!             access,
+//!             MeshPrimitive::Cube { size: 1.0, calc_uvs: true },
+//!             PrimitivePlacement::default(),
 //!         )?;
 //!         Ok(())
 //!     })?;
@@ -83,7 +87,7 @@ pub mod observation;
 #[doc(hidden)]
 pub mod perf;
 pub mod project;
-/// Explicit escape hatch for generated bindings, PyO3, and dynamic `bpy` helpers.
+/// Explicit escape hatch for generated bindings, `PyO3`, and dynamic `bpy` helpers.
 ///
 /// Prefer the hand-written modules for application code. These reexports expose implementation
 /// details whose compatibility follows their upstream crates and Blender's Python API.
@@ -95,9 +99,17 @@ pub mod runtime;
 pub mod types;
 pub mod utils;
 
-/// Prelude module for the blr crate that re-exports the most commonly used items.
+/// Common hand-layer items and compatibility imports for generated Blender properties.
+///
+/// Checked extension methods take [`SessionAccess`]. Generated `*Methods`
+/// traits and dynamic [`bpy`] helpers use raw Python access and retain the limits of
+/// that tier. For selective imports, keep checked traits under [`types`] and import
+/// a generated property trait explicitly, for example
+/// `blr::raw::blr_sys::bpy::types::IDMethods` for generated ID properties such as `name`.
 pub mod prelude {
-    pub use crate::bmesh::{Affect, BMesh, BmGeom, BmVert, DeleteContext, NgonMethod, QuadMethod};
+    pub use crate::bmesh::{
+        Affect, BMesh, BMeshScope, BmGeom, BmVert, DeleteContext, NgonMethod, QuadMethod,
+    };
     pub use crate::bpy;
     pub use crate::domain::{OperatorArguments, OperatorId, OperatorRequest, OperatorValue};
     pub use crate::enums::{OriginCenter, OriginType};
@@ -120,22 +132,23 @@ pub mod prelude {
         GeometryNodeRepeatOutputExt, GeometryNodeSimulationInputExt,
         GeometryNodeSimulationOutputExt, IdExt, Image, ImageExt, ImageFormatSettings_file_format,
         Key, Light_type, LightExt, MaterialExt, MeshAttributeExt, MeshExt, MeshGeometryExt,
-        MeshPrimitivesExt, Modifier_type, ModifierExt, NodeClosureInputExt, NodeClosureOutputExt,
-        NodeCombineBundleExt, NodeEvaluateClosureExt, NodeExt, NodeItemCollection, NodeItemKey,
-        NodeSeparateBundleExt, NodeTreeClosureExt, NodeTreeExt, NodeTreeInterfaceExt,
-        NodeTreeInterfaceSocket_attribute_domain, NodeTreeInterfaceSocket_default_input,
-        NodeTreeInterfaceSocketExt, NodeTreeNewExt, NodeTreeRepeatExt, NodeTreeSimulationExt,
-        NodesModifier_bake_target, NodesModifierBake_bake_mode, NodesModifierBake_bake_target,
-        NodesModifierExt, Object, Object_mode, Object_rotation_mode, ObjectExt, ObjectPhysicsExt,
+        MeshPrimitive, MeshPrimitivesExt, Modifier_type, ModifierExt, NodeClosureInputExt,
+        NodeClosureOutputExt, NodeCombineBundleExt, NodeEvaluateClosureExt, NodeExt,
+        NodeItemCollection, NodeItemKey, NodeSeparateBundleExt, NodeTreeClosureExt, NodeTreeExt,
+        NodeTreeInterfaceExt, NodeTreeInterfaceSocket_attribute_domain,
+        NodeTreeInterfaceSocket_default_input, NodeTreeInterfaceSocketExt, NodeTreeNewExt,
+        NodeTreeRepeatExt, NodeTreeSimulationExt, NodesModifier_bake_target,
+        NodesModifierBake_bake_mode, NodesModifierBake_bake_target, NodesModifierExt, NurbsOptions,
+        Object, Object_mode, Object_rotation_mode, ObjectExt, ObjectPhysicsExt,
         ObjectPrimitivesExt, ParticleSettings, ParticleSettings_emit_from,
         ParticleSettings_physics_type, ParticleSettings_render_type, ParticleSettings_type,
-        ParticleSpec, ParticleSystem, Pose, PoseBone, PoseBoneExt, RigidBodyConstraint,
-        RigidBodyConstraint_type, RigidBodyConstraintSpec, RigidBodyObject,
-        RigidBodyObject_collision_shape, RigidBodyObject_mesh_source, RigidBodyObject_type,
-        RigidBodySpec, RigidBodyWorld, SceneExt, ShapeKey, ShapeKeyExt,
+        ParticleSpec, ParticleSystem, Pose, PoseBone, PoseBoneExt, PrimitiveFill,
+        PrimitivePlacement, RigidBodyConstraint, RigidBodyConstraint_type, RigidBodyConstraintSpec,
+        RigidBodyObject, RigidBodyObject_collision_shape, RigidBodyObject_mesh_source,
+        RigidBodyObject_type, RigidBodySpec, RigidBodyWorld, SceneExt, ShapeKey, ShapeKeyExt,
         SimulationStateItem_attribute_domain, SocketItemType, SoftBodySettings, SoftBodySpec,
-        StructureType, TempOverride, TextCurveExt, VertexGroup, VertexGroupAssign, VertexGroupExt,
-        VertexGroups, ViewLayerExt, WorldExt,
+        StructureType, TempOverride, TextCurveExt, TorusRadii, VertexGroup, VertexGroupAssign,
+        VertexGroupExt, VertexGroups, ViewLayerExt, WorldExt,
     };
     // Generated per-type method traits (the getters/setters) for the safe newtypes the ergonomics
     // above hand back. Dynamic node-item collections are deliberately omitted: their generated
@@ -200,8 +213,11 @@ pub use nalgebra;
 pub use pyo3;
 // Re-export semver because `bpy_version` exposes `semver::Version` in its public signature.
 pub use semver;
+// Re-export derive_builder because the public `BlError` API exposes its
+// `UninitializedFieldError` payload.
+pub use derive_builder;
 
-pub use bmesh::{Affect, BMesh, BmGeom, BmVert, DeleteContext, NgonMethod, QuadMethod};
+pub use bmesh::{Affect, BMesh, BMeshScope, BmGeom, BmVert, DeleteContext, NgonMethod, QuadMethod};
 pub use enums::*;
 pub use project::BlendProject;
 pub use runtime::{BlenderSession, SessionAccess};
@@ -214,10 +230,14 @@ pub use utils::{
     thread_safety,
 };
 
-// Compile-gates the root README's `rust,no_run` example. `build.rs` stages the README in OUT_DIR
-// so this same source path works in the workspace and in an extracted package; the item exists
-// only while rustdoc collects doctests, so the README never appears in rendered documentation or
-// normal builds, but `cargo test --doc` fails if the example stops compiling.
+// Compile-gates the package and checkout README examples. `build.rs` stages both files in OUT_DIR;
+// the checkout README is empty in extracted archives, where that repository-only file is absent.
+// These items exist only while rustdoc collects doctests, so neither README appears in rendered
+// crate documentation or normal builds.
 #[cfg(doctest)]
 #[doc = include_str!(concat!(env!("OUT_DIR"), "/README.md"))]
-struct ReadmeDoctests;
+struct PackageReadmeDoctests;
+
+#[cfg(doctest)]
+#[doc = include_str!(concat!(env!("OUT_DIR"), "/ROOT_README.md"))]
+struct RootReadmeDoctests;

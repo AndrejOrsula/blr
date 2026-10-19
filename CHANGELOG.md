@@ -8,6 +8,156 @@ All notable changes to this project are documented here. The format is based on
 
 ### Changed
 
+- Vertex-group assignment rejects non-finite weights before calling Blender, preventing NaN
+  weights from entering mesh data. Finite weights retain Blender's existing `[0, 1]` clamping.
+- Bone-plan validation compares head and tail after Blender float storage, accepting distinct
+  short endpoints while rejecting coordinates that round to the same point. Blender may adjust
+  very short bones when leaving Edit Mode; the previous arbitrary `1e-7` cutoff is removed.
+- Boolean mesh-attribute reads reject buffers with an unexpected length, matching integer and
+  floating-point readback validation.
+- Material color/PBR and world background setters reject non-finite requests before accessing
+  shader nodes, avoiding writes, rollback calls and cache invalidation for invalid input.
+- The browser playground downloads and loads portable JSON drafts with their example, language
+  and Rust entrypoint. Imports validate before mutation and preserve other drafts. Keyboard
+  reverse navigation follows editor controls, and streaming diagnostics no longer form a live
+  announcement region.
+- The private bridge includes a cone's positive top radius in its existing minimum world-feature
+  check, retaining zero-radius tips. This source change does not update the deployed runtime.
+- Node-group assignment walks nested groups with explicit iterator frames, so a deeply nested
+  group chain can no longer overflow the Rust stack and abort the process. Lazy node iteration,
+  visited pruning and error propagation are unchanged.
+- Fixed-width mesh, shape-key, attribute and observation rows decode through `slice::as_chunks`.
+  Node-item property setters share one borrowed helper, and transaction rollbacks borrow state
+  captured before the transaction instead of cloning it. Behavior and diagnostics are unchanged.
+- The workspace retires all 31 of its pedantic Clippy allowances. Public fallible functions
+  document their failures under `# Errors`, widening casts use `From`, and each remaining
+  deliberate heuristic finding carries a local `#[expect]` with its reason. Generated bindings
+  scope their allowances on their own module.
+- The workspace also enables rustc's `rust_2018_idioms`, `unused_qualifications`,
+  `redundant_imports` and `missing_debug_implementations` lints. Hidden lifetimes are spelled
+  `'_`, and redundant path qualifications and imports are removed. Name resolution and
+  signatures are unchanged.
+- Operator `StringSet` arguments convert to Python by borrow instead of cloning each set, and
+  observed glTF export validates its exporter once instead of twice; error order is unchanged.
+- Pure getters and consuming builders are marked `#[must_use]`. This is additive: discarding
+  such a result now warns, and no signature changes.
+- Exporter and importer configurations generate `T::builder()`, `T::configure(self)` and
+  `From<T> for TBuilder` through a crate-local declarative macro instead of the
+  `builder_derive_more::IntoBuilder` derive, so the `builder_derive_more` dependency is removed.
+  Names, signatures and behavior are unchanged; both methods are now documented and
+  `#[must_use]`.
+- EXR pass decoding borrows fixed channel arrays instead of allocating a name map, retaining
+  channel ordering and validation errors. Collection exclusion walks use explicit traversal state
+  so deep hierarchies do not grow the Rust call stack; eager child validation and write ordering
+  remain unchanged. `DirectionXYZ` Python conversion now uses its static signed-axis tokens.
+- The standalone package consumer owns an exclusive temporary directory and cleans it on early
+  failure or unwind. Package qualification runs its tests in both feature modes and separates
+  Cargo metadata JSON from diagnostic output.
+- The private bridge propagates failed Blender ID identity reads instead of accepting an incomplete
+  inventory. Cleanup rejects an unreadable inventory before deletion. This source change does not
+  update the deployed browser runtime.
+- The private bridge and browser guest sources follow the workspace lint standard: pedantic
+  Clippy, the four rustc idiom lints and reasoned local expectations. Checked integer
+  conversions replace truncating casts in the native examples. The committed guest library is
+  rebuilt from the changed shared domain sources; its API, scene commands and wire format are
+  unchanged.
+- Library name conversions run once before opening Blender's load context, so a panicking custom
+  `AsRef<str>` cannot leave that context entered. Names retain their order and borrowed contents.
+- Internal enum conversions use static tokens when creating Python strings. Modifier and particle
+  removal reuse identity snapshots, bone-plan validation reuses completed parent chains, and
+  node-creation validation counts identity multiplicities while preserving ordered diagnostics.
+  Private NURBS plans derive their point count from their validated input.
+- The private browser bridge resolves and validates primitive defaults once before scene creation,
+  preserving the v1 protocol, limits and lease cleanup behavior. This source change does not update
+  the deployed browser runtime.
+- Active validated finite import/export choices are now enum-typed in public fields and builders;
+  `FbxExporter::object_types` is a `HashSet<FbxObjectType>`. `VertexColorMode` is shared by FBX
+  and PLY; `PlyImportColors` remains an alias. Evaluation modes retain distinct scene and
+  dependency-graph types and serialize to the same Blender tokens. Enum fields in direct struct
+  literals and builder calls need the corresponding enum values; parse external tokens with
+  `FromStr`; `FbxApplyScaleMode` uses `None`/`Units`/`Custom`/`All`, and
+  `UsdTextureImportMode` uses `None`/`Pack`/`Copy`. Defaults and wire tokens are unchanged.
+  Shape-specific primitive constructors and appenders remain available; their circle/cylinder/cone
+  fill parameters now take `PrimitiveFill`, and their torus methods take `TorusRadii` instead of a
+  string mode and four radius arguments. These are pre-release source migrations; see the root
+  README for examples.
+- Library append/link methods accept borrowed slices of string-like names, including `&[String]`
+  and `&[&str]`; generic empty slices need an explicit element type. `BMesh::with` consumes a
+  BMesh and passes a borrowed `BMeshScope` editing view to the callback. It checks cleanup after
+  the callback, preserves callback plus cleanup errors on normal return, and attempts cleanup while
+  unwinding panics; writeback remains explicit. Node trees add optional name and typed-node lookup.
+  `OperatorArguments` adds borrowed/owned iteration, `Extend` and `FromIterator`, retaining the
+  original key position on replacement and the last value.
+- Object translation, Euler rotation, quaternion composition and resize reject computed setter
+  values outside Blender's finite `f32` range before mutation; Euler rejection happens before a
+  rotation-mode change. Finite translation or Euler increments and resize factors may exceed the
+  `f32` range when the computed setter value fits.
+- Import/export configurations are borrowed by project operations, extension traits and observed
+  GLB workflows. `BlendImporter`/`BlendExporter` also provide borrowed `operator_request`
+  forwarding for wire-neutral inspection. Migrate custom `BlendImport`/`BlendExport`
+  implementations to `&self` and pass `&config` to project calls. The glTF export format, image
+  format, material mode and animation mode, plus PLY import color handling, are now closed enums
+  in struct literals and builders; parse external tokens with `FromStr`. `OperatorValue` now
+  accepts `i64`, `u64` and `f64` without narrowing. `ObjectExt::try_from_name` and
+  `SceneExt::try_world` distinguish absence from lookup failure without creating a world. Repeat
+  and closure zones are typed for geometry and shader trees, while simulation zones are typed for
+  geometry trees; all three retain the dynamically typed base `NodeTree` handle. See the root
+  README's migration notes for examples and exact behavior.
+- Browser Rust examples now use native `blr::domain::{SceneRecipe, MeshRecipe}` values and the
+  existing named primitive/placement types. A privately compiled, integrity-checked WASI adapter
+  submits those values to the existing v1 bridge; native implementation source remains excluded
+  from the demo. Explicit scene-function/full-program entrypoints preserve legacy Rust drafts,
+  while the same four Python examples remain available.
+- Native scene recipes support owner-checked instantiation, common value validation and complete
+  primitive preflight. Primitive values now live in the PyO3-free domain; existing public type
+  paths remain compatibility reexports. Recipes contain descriptions, not Blender handles or
+  browser replacement leases.
+- Material textures can borrow an existing image through `set_base_color_image`, retaining the
+  caller's datablock and colorspace while reusing checked graph creation and cleanup. The
+  procedural recipe uses its generated image directly instead of reloading its saved PNG.
+- `ImageExt::pack_into_blend` exposes Blender's no-argument packing operation without a raw
+  Python call or a collision with generated `ImageMethods::pack`. Attempted-call failures retain
+  their cause as partial mutations; packing does not itself save a `.blend` file.
+- Format-dispatch `BlendImporter` and `BlendExporter` implement `Clone` and `Debug` for reusable
+  application configurations. `derive_builder` is reexported so a downstream crate depending only
+  on `blr` can name the existing builder-error payload in `BlError`.
+- NURBS spline methods now take `NurbsOptions { order, cyclic, endpoint }` in place of the three
+  positional arguments. This pre-release signature change makes the two boolean choices explicit;
+  both weighted and unweighted methods share the same options type.
+- `SceneExt::current`, `active_camera` and borrowed `set_active_camera` keep scene/camera setup on
+  the session capability. Camera assignment rejects non-camera objects before mutation, accepts
+  cameras outside the scene, and verifies exact identity with checked restoration on failure.
+- Nodes provide typed positional `input_at_as` for duplicate socket names; node trees expose
+  optional `group_interface` access without requiring a raw Python token.
+- Material Base Color assignment now verifies readback and attempts restoration of the prior exact
+  socket value on failure, preserving paired cleanup errors through the PBR transaction machinery.
+- Curve and bone numeric preflight rejects finite values outside Blender's float representation.
+  Raw axis-angle conversion normalizes finite nonzero axes robustly even at extreme magnitudes.
+- `BMesh::to_mesh` preserves evaluated-mesh reservations on method-lookup failures. Attempted
+  writes invalidate reservations and retain errors as `PartialMutation` with the original cause.
+- Force-field distance limits, rigid-body margins and constraint breaking have symmetric boolean
+  builders; toggling the flag retains its configured numeric value.
+- Native primitive creation and mesh append use named `MeshPrimitive` inputs, typed fill and
+  torus-radius choices, and shared placement. Shape-specific methods remain available with the
+  typed fill and torus-radius arguments described above.
+  `MeshExt::replace_geometry` borrows geometry buffers and returns unit; legacy `from_data` retains
+  its signature and diagnostics.
+- Captured object inventory fields are private; migrate to `scope()`, `objects()`, `is_complete()`
+  and consuming `into_objects()`. This pre-release source change protects captured uniqueness
+  evidence while detached snapshots remain editable. Typed node/socket APIs reject unrelated RNA
+  types at compile time using their existing generated trait bounds.
+- `TempOverride::with` provides checked scoped cleanup and preserves paired body/cleanup errors.
+  Thread-query documentation distinguishes owner reservation from successful runtime activation.
+- Import/export retain typed rejected outcomes even when the executor returns a status set
+  successfully. Node default setters retain dispatch uncertainty in `PartialMutation`, and
+  clearing modifiers retains the count of earlier successful removals and the underlying failure.
+- GLB import observations use stable RNA identity instead of Python-wrapper addresses.
+  `GlbConversionError::stage` distinguishes preflight, operation, observation and document
+  validation failures; downstream struct literals need the new field. Partial reports remain
+  available, and stage classification does not certify retry safety.
+- BMesh vertex insertion rejects nonfinite and Blender-float-overflow coordinates before mutation.
+  Supported physics specs expose pure numeric validation and repeat it before mutation, preserving
+  existing Blender range clamping and defaults. Fluid remains quarantined.
 - The browser demo centers the runnable Rust/Python editor and scene preview, with portfolio
   demo-kit v1 light/dark styling, a header scheme toggle (dark by default) and a local pinned
   font.
@@ -316,6 +466,22 @@ worktree, not release benchmarks.
 
 ### Added
 
+- `MeshRecipe::with_location`, `with_rotation` and `with_scale` consuming setters change one
+  placement component, and `SceneRecipe::try_extend` adds many recipes with `add`'s checks,
+  reserving from the iterator's lower size bound. The first invalid recipe restores the original
+  recipe and stops consumption. The four browser Rust examples drop their local placement helpers
+  and keep byte-identical scene commands.
+- `SceneRecipe::iter()` and borrowed/consuming `IntoIterator` implementations support ordinary
+  Rust iterator consumers while preserving insertion order and moving owned recipes without clones.
+- `MeshSnapshot::polygon_indices()` checks public loop spans and returns double-ended, exact-size,
+  fused iteration over borrowed vertex-index slices without allocating per-polygon vectors.
+- `GlbObjectDescription::matrix_world_rows()` provides a checked fixed-size row array for the
+  existing nalgebra/glam conversion helpers while preserving the public nested-vector field.
+- `BoneSpec` implements `PartialEq` for equality-based application configuration and tests.
+- `Debug` for `BMesh`, `BmGeom`, `BMeshScope`, `BlenderOperatorExecutor`, `SessionAccess`,
+  `NodeItemCollection`, `NodeItemKey`, `EvaluatedMesh` and `TempOverride`. Formatting shows
+  only plain Rust state (identities, generations, counts, closed and cleanup flags, or raw
+  pointers). It never calls Python `repr` or affects cleanup.
 - Project-bound owned object inventories, opaque document/UID selectors and typed unique-name
   selection. Checked absolute local-transform edits validate RNA precision, reject stale expected
   state, verify readback and recognize already-applied targets without another write. The

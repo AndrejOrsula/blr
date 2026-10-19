@@ -1,15 +1,18 @@
 //! Helpers for running `bpy` Python code and scripts from Rust.
 use crate::{BlError, result::Result, runtime::SessionAccess};
-use pyo3::{
-    prelude::*,
-    types::{PyDict, PyModule},
-};
+use pyo3::{prelude::*, types::PyDict};
 use std::{ffi::CString, fs::read_to_string, path::Path};
 
 /// Run Python code that uses the Python API of Blender (`bpy`).
 ///
 /// Code from a Python script can either be included at compile time using the
 /// `std::include_str!` macro or at runtime using `std::fs::read_to_string` function.
+///
+/// # Errors
+///
+/// Returns [`BlError::ValueError`] when `code` contains an interior NUL byte, and
+/// [`BlError::PyError`] when `bpy` cannot be imported or the code raises a Python exception,
+/// including a `SyntaxError`.
 ///
 /// # Examples
 ///
@@ -56,6 +59,12 @@ pub fn run_bpy_code(access: SessionAccess<'_, '_>, code: &str) -> Result<()> {
 /// Run a Python script that uses the Python API of Blender (`bpy`).
 ///
 /// The script is read from the given file path at runtime.
+///
+/// # Errors
+///
+/// Returns [`BlError::ValueError`] when `filepath` is not an existing file and
+/// [`BlError::IoError`] when it cannot be read as UTF-8 text; otherwise returns the errors of
+/// [`run_bpy_code`] for the script contents.
 ///
 /// # Examples
 ///

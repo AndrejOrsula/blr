@@ -90,7 +90,7 @@ fn committed_blr_rs_matches_pinned_schema() {
     );
 }
 
-/// Fixture gate for the `sanitize_variant` mirror (build_schema_ir.py) vs pyo3_bindgen's
+/// Fixture gate for the `sanitize_variant` mirror (`build_schema_ir.py`) vs `pyo3_bindgen`'s
 /// `enum_variant_ident`. The provider must drop/dedup exactly the members the generator would,
 /// because the enum builder HARD-REJECTS a colliding or unrepresentable member (aborting the whole
 /// emit) rather than silently dropping it. If the mirror diverged it would either lose a variant the
@@ -173,7 +173,7 @@ fn enum_variant_mirror_matches_generator() {
     variants.sort();
     let mut expected: Vec<String> = ["Alpha", "Beta", "AlPha", "V3gamma", "VSelf"]
         .iter()
-        .map(|s| s.to_string())
+        .map(ToString::to_string)
         .collect();
     expected.sort();
     assert_eq!(

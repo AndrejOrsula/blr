@@ -3,9 +3,9 @@
 
 #[cfg(test)]
 mod tests {
+    use blr::Mesh;
     use blr::prelude::*;
-    use blr::{Mesh, Modifier_type, Object};
-    use pyo3::{intern, prelude::*, types::PyAny};
+    use pyo3::{intern, prelude::*};
     use std::panic::{AssertUnwindSafe, catch_unwind};
 
     fn rna_pointer(value: &Bound<'_, PyAny>) -> BlResult<usize> {
@@ -51,7 +51,7 @@ mod tests {
                 .setattr("scale", [2.0_f32, 3.0, 4.0])
                 .expect("scale object");
 
-            let depsgraph = blr::bpy::evaluated_depsgraph_get(py).expect("depsgraph");
+            let depsgraph = bpy::evaluated_depsgraph_get(py).expect("depsgraph");
 
             // Evaluated view: modifier applied -> more than 8 vertices.
             let mut evaluated = cube
@@ -122,7 +122,7 @@ mod tests {
             let _blend = BlendProject::empty(&session).expect("factory reset");
             let access = session.access(py).expect("access");
             let empty = Object::new_mesh(access, [0.0; 3], [0.0; 3]).expect("empty mesh object");
-            let depsgraph = blr::bpy::evaluated_depsgraph_get(py).expect("depsgraph");
+            let depsgraph = bpy::evaluated_depsgraph_get(py).expect("depsgraph");
             let mut evaluated = empty
                 .evaluated_mesh(access, &depsgraph)
                 .expect("evaluated empty mesh");
@@ -152,13 +152,13 @@ mod tests {
             let edge_count: usize = attributes
                 .call_method1("domain_size", ("EDGE",))
                 .expect("edge domain size")
-                .extract::<i64>()
-                .expect("edge count") as usize;
+                .extract::<usize>()
+                .expect("edge count");
             let face_count: usize = attributes
                 .call_method1("domain_size", ("FACE",))
                 .expect("face domain size")
-                .extract::<i64>()
-                .expect("face count") as usize;
+                .extract::<usize>()
+                .expect("face count");
             assert_eq!(edge_count, 12);
             assert_eq!(face_count, 6);
 
@@ -225,7 +225,7 @@ mod tests {
             let _blend = BlendProject::empty(&session).expect("factory reset");
             let access = session.access(py).expect("access");
             let empty = Object::new_empty(access, [0.0; 3], [0.0; 3]).expect("empty");
-            let depsgraph = blr::bpy::evaluated_depsgraph_get(py).expect("depsgraph");
+            let depsgraph = bpy::evaluated_depsgraph_get(py).expect("depsgraph");
 
             // Empty objects do not provide mesh geometry. `to_mesh` may fail before returning a
             // mesh (or return a non-mesh value depending on Blender's Python wrapper); either
@@ -258,7 +258,7 @@ mod tests {
             let cube =
                 Object::new_mesh_primitive_cube(access, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])
                     .expect("cube");
-            let depsgraph = blr::bpy::evaluated_depsgraph_get(py).expect("depsgraph");
+            let depsgraph = bpy::evaluated_depsgraph_get(py).expect("depsgraph");
 
             let panic_result = catch_unwind(AssertUnwindSafe(|| {
                 cube.with_evaluated_mesh(
@@ -396,7 +396,14 @@ mod tests {
 
             // Act: add a 32-vertex circle into the mesh.
             mesh.add_primitive_circle(
-                access, 32, 1.0, "NOTHING", false, [0.0; 3], [0.0; 3], [1.0; 3],
+                access,
+                32,
+                1.0,
+                PrimitiveFill::Nothing,
+                false,
+                [0.0; 3],
+                [0.0; 3],
+                [1.0; 3],
             )
             .expect("add_primitive_circle");
 
@@ -448,16 +455,15 @@ mod tests {
                 [0.0; 3],
                 8,
                 6,
-                "MAJOR_MINOR",
-                1.0,
-                0.25,
-                1.25,
-                0.75,
+                TorusRadii::MajorMinor {
+                    major_radius: 1.0,
+                    minor_radius: 0.25,
+                },
                 false,
             )
             .expect("add torus in Edit mode");
 
-            let depsgraph = blr::bpy::evaluated_depsgraph_get(py).expect("depsgraph");
+            let depsgraph = bpy::evaluated_depsgraph_get(py).expect("depsgraph");
             let mut evaluated = object
                 .evaluated_mesh(access, &depsgraph)
                 .expect("evaluated torus mesh");
@@ -489,7 +495,7 @@ mod tests {
             let cube =
                 Object::new_mesh_primitive_cube(access, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])
                     .expect("cube");
-            let depsgraph = blr::bpy::evaluated_depsgraph_get(py).expect("depsgraph");
+            let depsgraph = bpy::evaluated_depsgraph_get(py).expect("depsgraph");
 
             let mut outer = cube.evaluated_mesh(access, &depsgraph).expect("outer mesh");
             let nested = cube.evaluated_mesh(access, &depsgraph);
@@ -565,8 +571,8 @@ mod tests {
                 [1.0; 3],
             )
             .expect("transform route cube");
-            let depsgraph = blr::bpy::evaluated_depsgraph_get(py).expect("depsgraph");
-            let scene = blr::bpy::context::scene(py)
+            let depsgraph = bpy::evaluated_depsgraph_get(py).expect("depsgraph");
+            let scene = bpy::context::scene(py)
                 .expect("context scene query")
                 .expect("active scene");
 

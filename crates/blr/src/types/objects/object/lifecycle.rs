@@ -1,9 +1,11 @@
 //! Object construction, lookup, deletion, and typed data access.
 
-use blr_sys::PyObjectBase;
-use blr_sys::bpy::types::{
-    BlendDataMethods, Camera, Collection, IDMethods, Light, Light_type, Object, Object_type,
-    ObjectMethods,
+use blr_sys::{
+    PyCollection, PyObjectBase,
+    bpy::types::{
+        BlendDataMethods, Camera, Collection, IDMethods, Light, Light_type, Object, Object_type,
+        ObjectMethods,
+    },
 };
 use pyo3::{intern, prelude::*, types::PyDict};
 
@@ -21,11 +23,11 @@ use crate::{
 
 use super::context;
 
-fn transform_kwargs<'py>(
-    py: Python<'py>,
+fn transform_kwargs(
+    py: Python<'_>,
     location: [f64; 3],
     rotation: [f64; 3],
-) -> Result<Bound<'py, PyDict>> {
+) -> Result<Bound<'_, PyDict>> {
     let kwargs = PyDict::new(py);
     kwargs.set_item(intern!(py, "align"), Alignment::World)?;
     kwargs.set_item(intern!(py, "location"), location)?;
@@ -47,7 +49,7 @@ fn with_object_transform_preflight<T>(
 }
 
 fn data_contains_object(
-    objects: &blr_sys::PyCollection<Object>,
+    objects: &PyCollection<Object>,
     py: Python<'_>,
     requested_pointer: usize,
     requested_uid: i64,
@@ -165,11 +167,22 @@ pub(super) fn new_volume(
     })
 }
 
-pub(super) fn from_name(access: SessionAccess<'_, '_>, name: &str) -> Result<Object> {
+fn get_object_by_name(
+    objects: &PyCollection<Object>,
+    py: Python<'_>,
+    name: &str,
+) -> Result<Option<Object>> {
+    Ok(objects.get_by_key(py, name)?)
+}
+
+pub(super) fn try_from_name(access: SessionAccess<'_, '_>, name: &str) -> Result<Option<Object>> {
     let py = access.raw_python();
-    bpy::data(py)?
-        .objects(py)?
-        .get_by_key(py, name)?
+    let objects = bpy::data(py)?.objects(py)?;
+    get_object_by_name(&objects, py, name)
+}
+
+pub(super) fn from_name(access: SessionAccess<'_, '_>, name: &str) -> Result<Object> {
+    try_from_name(access, name)?
         .ok_or_else(|| BlError::ValueError(format!("There is no object named '{name}'")))
 }
 
@@ -177,6 +190,10 @@ pub(super) fn try_from_active(access: SessionAccess<'_, '_>) -> Result<Option<Ob
     bpy::context_manifest::active_object(access.raw_python())
 }
 
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "consumes the handle to mirror the public `ObjectExt::delete(self)` contract"
+)]
 pub(super) fn delete(object: Object, access: SessionAccess<'_, '_>) -> Result<()> {
     let token = context::token_for_access(&object, access)?;
     let py = access.raw_python();
@@ -266,9 +283,12 @@ pub(super) fn new_armature(
 
 #[cfg(test)]
 mod tests {
-    use super::with_object_transform_preflight;
+    use super::{get_object_by_name, with_object_transform_preflight};
     use crate::error::BlError;
+    use blr_sys::{PyCollection, bpy::types::Object};
+    use pyo3::{ffi::c_str, prelude::*, types::PyDict};
     use std::cell::Cell;
+    use std::process::Command;
 
     #[test]
     fn constructor_transform_validation_precedes_the_side_effect_closure() {
@@ -297,5 +317,68 @@ mod tests {
         })
         .expect("finite in-range transform should reach the constructor");
         assert!(called.get());
+    }
+
+    #[test]
+    fn object_name_lookup_errors_and_absence_do_not_import_bpy() {
+        const CHILD: &str = "BLR_OBJECT_LOOKUP_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            Python::initialize();
+            Python::attach(|py| {
+                let audit = PyModule::from_code(
+                    py,
+                    c_str!("attempts = []\ndef hook(event, args):\n    if event == 'import' and args and (args[0] == 'bpy' or args[0].startswith('bpy.')):\n        attempts.append(args[0])\n        raise RuntimeError('blocked bpy import')\n"),
+                    c_str!("lookup_import_guard.py"),
+                    c_str!("lookup_import_guard"),
+                )
+                .unwrap();
+                py.import("sys")
+                    .unwrap()
+                    .call_method1("addaudithook", (audit.getattr("hook").unwrap(),))
+                    .unwrap();
+
+                let values = PyDict::new(py);
+                let objects =
+                    PyCollection::<Object>::__from_obj(values.clone().unbind().into_any());
+                assert!(
+                    get_object_by_name(&objects, py, "missing")
+                        .unwrap()
+                        .is_none()
+                );
+
+                let failing_lookup = PyModule::from_code(
+                    py,
+                    c_str!("class BrokenLookup(dict):\n    def __getitem__(self, key):\n        raise RuntimeError('lookup failed')\n"),
+                    c_str!("lookup_failure.py"),
+                    c_str!("lookup_failure"),
+                )
+                .unwrap()
+                .getattr("BrokenLookup")
+                .unwrap()
+                .call0()
+                .unwrap();
+                let objects =
+                    PyCollection::<Object>::__from_obj(failing_lookup.unbind().into_any());
+                let error = get_object_by_name(&objects, py, "broken")
+                    .expect_err("Python lookup failure must propagate");
+                assert!(matches!(error, BlError::PyError(_)));
+                assert_eq!(audit.getattr("attempts").unwrap().len().unwrap(), 0);
+                println!("BLR_LOOKUP_NO_BPY_IMPORT");
+            });
+            return;
+        }
+
+        let executable = std::env::current_exe().unwrap();
+        let ordinary = Command::new(&executable)
+            .args(["--exact", "types::objects::object::lifecycle::tests::object_name_lookup_errors_and_absence_do_not_import_bpy", "--nocapture"])
+            .env(CHILD, "ordinary")
+            .output()
+            .expect("lookup probe child should run");
+        assert!(
+            ordinary.status.success(),
+            "{}",
+            String::from_utf8_lossy(&ordinary.stderr)
+        );
+        assert!(String::from_utf8_lossy(&ordinary.stdout).contains("BLR_LOOKUP_NO_BPY_IMPORT"));
     }
 }

@@ -1,4 +1,7 @@
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "this target uses only part of the included example, never its `main`"
+)]
 #[path = "../examples/camera_turntable.rs"]
 mod recipe;
 mod workflow_support;

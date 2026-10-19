@@ -1,4 +1,4 @@
-//! Link configuration for embedding a relocated, statically-built CPython (Blender's
+//! Link configuration for embedding a relocated, statically-built `CPython` (Blender's
 //! bundled `python3.13`, whose `libpython3.13.a` is built without `-fPIC`).
 //!
 //! This mirrors `blr_sys`'s build script, but for `blr`'s OWN test executables. Cargo's
@@ -28,6 +28,7 @@ fn main() {
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR should be set by Cargo"));
 
     stage_readme(&readme_source(&manifest_dir), &out_dir.join("README.md"));
+    stage_root_readme(&manifest_dir, &out_dir.join("ROOT_README.md"));
     emit_build_identity();
 
     println!("cargo:rerun-if-env-changed=BLR_SYS_PYLIB_DIR");
@@ -98,16 +99,52 @@ fn stage_readme(source: &Path, destination: &Path) {
     println!("cargo:rerun-if-changed={}", source.display());
     let bytes = fs::read(source).unwrap_or_else(|error| {
         panic!(
-            "failed to read root README for doctests '{}': {error}",
+            "failed to read package README for doctests '{}': {error}",
             source.display()
         )
     });
     fs::write(destination, bytes).unwrap_or_else(|error| {
         panic!(
-            "failed to stage root README for doctests '{}': {error}",
+            "failed to stage README for doctests '{}': {error}",
             destination.display()
         )
     });
+}
+
+fn stage_root_readme(manifest_dir: &Path, destination: &Path) {
+    if let Some(source) = workspace_root_readme(manifest_dir) {
+        stage_readme(&source, destination);
+    } else {
+        // Extracted crates can have unrelated files two parents above their manifest. Do not treat
+        // such a README as repository documentation; keep its compile-time include empty instead.
+        fs::write(destination, "").unwrap_or_else(|error| {
+            panic!(
+                "failed to stage empty root README for doctests '{}': {error}",
+                destination.display()
+            )
+        });
+    }
+}
+
+fn workspace_root_readme(manifest_dir: &Path) -> Option<PathBuf> {
+    let root = manifest_dir.join("../..").canonicalize().ok()?;
+    let workspace_manifest = root.join("Cargo.toml");
+    let member_manifest = root.join("crates/blr/Cargo.toml");
+    if member_manifest.canonicalize().ok()?
+        != manifest_dir.join("Cargo.toml").canonicalize().ok()?
+    {
+        return None;
+    }
+
+    let manifest = fs::read_to_string(workspace_manifest).ok()?;
+    if !manifest.lines().any(|line| line.trim() == "[workspace]")
+        || !manifest.contains("\"crates/blr\"")
+    {
+        return None;
+    }
+
+    let readme = root.join("README.md");
+    readme.is_file().then_some(readme)
 }
 
 fn embed_nopie_enabled() -> bool {
@@ -132,7 +169,60 @@ fn parse_embed_nopie(value: Option<&str>) -> Result<bool, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_embed_nopie;
+    use super::{parse_embed_nopie, workspace_root_readme};
+    use std::{
+        fs,
+        path::PathBuf,
+        sync::atomic::{AtomicUsize, Ordering},
+    };
+
+    static NEXT_FIXTURE: AtomicUsize = AtomicUsize::new(0);
+
+    fn fixture_root() -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "blr-build-readme-{}-{}",
+            std::process::id(),
+            NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed)
+        ))
+    }
+
+    #[test]
+    fn root_readme_requires_the_blr_workspace_member_identity() {
+        let root = fixture_root();
+        let package = root.join("crates/blr");
+        fs::create_dir_all(&package).expect("create workspace fixture");
+        fs::write(
+            root.join("Cargo.toml"),
+            "[workspace]\nmembers = [\"crates/blr\"]\n",
+        )
+        .expect("write workspace manifest");
+        fs::write(package.join("Cargo.toml"), "[package]\nname = \"blr\"\n")
+            .expect("write package manifest");
+        fs::write(root.join("README.md"), "workspace docs").expect("write workspace README");
+        assert_eq!(
+            workspace_root_readme(&package),
+            Some(root.join("README.md"))
+        );
+
+        let extracted_root = root.join("extracted");
+        let extracted_package = extracted_root.join("blr");
+        fs::create_dir_all(&extracted_package).expect("create extracted package fixture");
+        fs::write(
+            extracted_root.join("Cargo.toml"),
+            "unrelated parent manifest",
+        )
+        .expect("write unrelated parent manifest");
+        fs::write(extracted_root.join("README.md"), "unrelated parent README")
+            .expect("write unrelated parent README");
+        fs::write(
+            extracted_package.join("Cargo.toml"),
+            "[package]\nname = \"blr\"\n",
+        )
+        .expect("write extracted package manifest");
+        assert_eq!(workspace_root_readme(&extracted_package), None);
+
+        fs::remove_dir_all(root).expect("remove README staging fixture");
+    }
 
     #[test]
     fn embed_nopie_values_are_explicit() {

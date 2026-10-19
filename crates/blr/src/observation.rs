@@ -19,6 +19,10 @@ const DEFAULT_MAX_PIXELS: usize = 4_194_304;
 
 /// Selects the render passes copied into an owned [`RenderObservation`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "public options mirror independent per-pass toggles that may be combined freely"
+)]
 pub struct ObservationPasses {
     /// Scene-linear premultiplied RGBA.
     pub color: bool,
@@ -166,6 +170,10 @@ struct ValidatedRenderSettings {
 }
 
 /// Renders selected passes together and returns only owned Rust buffers.
+#[expect(
+    clippy::too_many_lines,
+    reason = "snapshot, render, readback and validation must stay one ordered transaction"
+)]
 pub(crate) fn capture_scene(
     scene: &Scene,
     access: SessionAccess<'_, '_>,
@@ -338,7 +346,7 @@ pub(crate) fn capture_scene(
 
     let cleanup = cleanup_capture(
         py,
-        CaptureCleanup {
+        &CaptureCleanup {
             scene,
             layer: &layer,
             access,
@@ -612,10 +620,7 @@ fn to_rgba(values: Vec<f32>, pixels: usize) -> Result<Vec<[f32; 4]>> {
             "color pass sample count mismatch".to_owned(),
         ));
     }
-    Ok(values
-        .chunks_exact(4)
-        .map(|v| [v[0], v[1], v[2], v[3]])
-        .collect())
+    Ok(values.as_chunks::<4>().0.to_vec())
 }
 
 fn to_xyz(values: Vec<f32>, pixels: usize) -> Result<Vec<[f32; 3]>> {
@@ -625,7 +630,7 @@ fn to_xyz(values: Vec<f32>, pixels: usize) -> Result<Vec<[f32; 3]>> {
             "normal pass sample count mismatch".to_owned(),
         ));
     }
-    Ok(values.chunks_exact(3).map(|v| [v[0], v[1], v[2]]).collect())
+    Ok(values.as_chunks::<3>().0.to_vec())
 }
 
 fn to_indices(values: Vec<f32>) -> Result<Vec<u32>> {
@@ -638,7 +643,17 @@ fn to_indices(values: Vec<f32>) -> Result<Vec<u32>> {
                     "object-index pass contains a non-integral or out-of-range value {value}"
                 )));
             }
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "value was checked above to be a finite integer in 0..2^32"
+            )]
             let index = value as u32;
+            #[expect(
+                clippy::float_cmp,
+                clippy::cast_precision_loss,
+                reason = "an exact round-trip back to f32 is the deliberate representability check"
+            )]
             if index as f32 != value {
                 return Err(BlError::ValueError(format!(
                     "object-index pass cannot be represented exactly as u32: {value}"
@@ -671,6 +686,10 @@ fn validate_scene_snapshot(
     } else {
         Some(rna_pointer(&camera)?)
     };
+    #[expect(
+        clippy::float_cmp,
+        reason = "subframe is re-read from the same Blender property, so any difference is a change"
+    )]
     if rna_pointer(scene)? != before.scene
         || camera_pointer != before.camera
         || scene
@@ -733,9 +752,13 @@ struct CaptureCleanup<'a, 'session, 'py> {
     expected_epoch: u64,
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "each restore step must run and collect its error in a fixed order"
+)]
 fn cleanup_capture(
     py: Python<'_>,
-    state: CaptureCleanup<'_, '_, '_>,
+    state: &CaptureCleanup<'_, '_, '_>,
     temp_dir: TempDir,
 ) -> Result<()> {
     let mut errors = Vec::new();

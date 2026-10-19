@@ -7,13 +7,13 @@
 
 #[cfg(test)]
 mod tests {
+    use blr::GeometryNodeTree;
     use blr::blr_sys::bpy::types::GeometryNodeSetPosition;
     use blr::prelude::*;
     use blr::types::{
         GeometryNodeClosureToList, NodeClosureOutput, NodeCombineBundle, NodeEvaluateClosure,
-        NodeGroupInput, NodeGroupOutput, NodeSeparateBundle, SocketItemType, StructureType,
+        NodeGroupInput, NodeGroupOutput, NodeSeparateBundle,
     };
-    use blr::{GeometryNodeTree, Object};
     use pyo3::prelude::*;
 
     #[test]
@@ -337,7 +337,7 @@ mod tests {
             )?;
 
             // Baseline: the cube's own max-Z before any geometry-nodes modifier is attached.
-            let baseline_depsgraph = blr::bpy::evaluated_depsgraph_get(py)?;
+            let baseline_depsgraph = bpy::evaluated_depsgraph_get(py)?;
             let baseline_max_z =
                 cube.with_evaluated_mesh(access, &baseline_depsgraph, false, |access, mesh| {
                     Ok(mesh
@@ -382,7 +382,7 @@ mod tests {
 
             // Derived-value assertion: the closure's Z offset reaches the evaluated mesh. A fresh
             // depsgraph is fetched after the modifier is attached (the baseline one predates it).
-            let depsgraph = blr::bpy::evaluated_depsgraph_get(py)?;
+            let depsgraph = bpy::evaluated_depsgraph_get(py)?;
             let max_z = cube.with_evaluated_mesh(access, &depsgraph, false, |access, mesh| {
                 Ok(mesh
                     .positions(access)?

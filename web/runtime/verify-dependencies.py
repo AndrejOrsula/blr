@@ -114,13 +114,30 @@ def production_source_closure_sha256() -> str:
     return digest.hexdigest()
 
 
-def run(*args: str) -> str:
+def run(
+    *args: str,
+    stderr_to_stdout: bool = True,
+    env: dict[str, str] | None = None,
+) -> str:
     try:
-        return subprocess.check_output(
-            args, text=True, stderr=subprocess.STDOUT
-        ).strip()
+        stderr = subprocess.STDOUT if stderr_to_stdout else None
+        return subprocess.check_output(args, text=True, stderr=stderr, env=env).strip()
     except (OSError, subprocess.CalledProcessError) as exc:
         fail(f"command failed: {args[0]} ({exc})")
+
+
+def require_emcc_version(
+    emcc_path: Path, pinned_version: str, em_config_path: Path
+) -> None:
+    expected = (
+        "emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) "
+        + pinned_version
+    )
+    env = os.environ.copy()
+    env["EM_CONFIG"] = str(em_config_path)
+    actual = run(str(emcc_path), "--version", stderr_to_stdout=False, env=env)
+    if not actual.splitlines() or actual.splitlines()[0] != expected:
+        fail("Emscripten compiler version mismatch")
 
 
 def canonical(path: str, label: str, *, directory: bool | None = None) -> Path:
@@ -371,11 +388,11 @@ def main() -> None:
         != em["node_version"]
     ):
         fail("Emscripten Node version mismatch")
-    if run(str(emsdk / "upstream/emscripten/emcc"), "--version").splitlines()[0] != (
-        "emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) "
-        + em["emcc_version"]
-    ):
-        fail("Emscripten compiler version mismatch")
+    require_emcc_version(
+        emsdk / "upstream/emscripten/emcc",
+        em["emcc_version"],
+        emsdk / ".emscripten",
+    )
     clang_version = run(str(emsdk / "upstream/bin/clang"), "--version").splitlines()[0]
     wasm_ld_version = run(
         str(emsdk / "upstream/bin/wasm-ld"), "--version"

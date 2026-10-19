@@ -39,15 +39,15 @@ fn main() {
 
 #[cfg(blr_perf_probe)]
 mod probe {
+    use blr::Mesh;
     use blr::bpy::perf_probe as perf05_probe;
     use blr::domain::OperatorOutcome;
     use blr::perf::{perf01, perf02, perf04, perf06, perf07, rss_hwm_kb};
     use blr::prelude::*;
-    use blr::{BMesh, BlendProject, BlenderSession, Image, Mesh, Object};
     use pyo3::{
         intern,
         prelude::*,
-        types::{PyAny, PyDict, PyList, PySet},
+        types::{PyDict, PyList, PySet},
     };
     use std::time::Instant;
 
@@ -306,26 +306,27 @@ mod probe {
             return false;
         }
         match (scenario.receiver, scenario.active, scenario.membership) {
-            (Perf04Receiver::Selected, Perf04Active::Receiver, Perf04Membership::Member) => {
-                selected_count > 0
-            }
+            (
+                Perf04Receiver::Selected,
+                Perf04Active::Receiver | Perf04Active::None,
+                Perf04Membership::Member,
+            ) => selected_count > 0,
             (Perf04Receiver::Selected, Perf04Active::Other, Perf04Membership::Member) => {
                 selected_count > 0 && object_count > 1
             }
-            (Perf04Receiver::Selected, Perf04Active::None, Perf04Membership::Member) => {
-                selected_count > 0
-            }
-            (Perf04Receiver::Unselected, Perf04Active::Receiver, Perf04Membership::Member) => {
-                selected_count < object_count
-            }
+            (
+                Perf04Receiver::Unselected,
+                Perf04Active::Receiver | Perf04Active::None,
+                Perf04Membership::Member,
+            ) => selected_count < object_count,
             (Perf04Receiver::Unselected, Perf04Active::Other, Perf04Membership::Member) => {
                 selected_count < object_count && object_count > 1
             }
-            (Perf04Receiver::Unselected, Perf04Active::None, Perf04Membership::Member) => {
-                selected_count < object_count
-            }
-            (Perf04Receiver::Absent, Perf04Active::Other, Perf04Membership::NonMember) => true,
-            (Perf04Receiver::Absent, Perf04Active::None, Perf04Membership::NonMember) => true,
+            (
+                Perf04Receiver::Absent,
+                Perf04Active::Other | Perf04Active::None,
+                Perf04Membership::NonMember,
+            ) => true,
             _ => false,
         }
     }
@@ -411,6 +412,10 @@ mod probe {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one measurement matrix reads clearest as a single sequence"
+    )]
     fn native_catalog() -> Vec<NativeCell> {
         let mut cells = Vec::with_capacity(300);
         add_native_cells(
@@ -543,7 +548,6 @@ mod probe {
 
     fn parse_args(args: &[String]) -> Result<Command, String> {
         match args {
-            [] => Err(USAGE.to_owned()),
             [flag] if flag == "--list-cells" => Ok(Command::List(None)),
             [flag, row] if flag == "--list-cells" => catalog_row(row)
                 .map(|row| Command::List(Some(row)))
@@ -656,7 +660,10 @@ mod probe {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "measurement helpers take each recorded dimension explicitly"
+    )]
     fn emit(
         context: &Context,
         row: &str,
@@ -681,7 +688,10 @@ mod probe {
         value.map_or_else(|| "null".to_owned(), |value| value.to_string())
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "measurement helpers take each recorded dimension explicitly"
+    )]
     fn emit_perf01_observation(
         context: &Context,
         workload: &str,
@@ -769,6 +779,10 @@ mod probe {
 
     /// Fixed FNV-1a over length-delimited UTF-8 values. The delimiters make both content and
     /// ordering part of the sample checksum without adding a hashing dependency or random seed.
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "the checksum deliberately folds the 64-bit hash to the platform word"
+    )]
     fn perf07_content_checksum(values: &[&str]) -> usize {
         let mut hash = 0xcbf2_9ce4_8422_2325u64;
         for value in values {
@@ -903,6 +917,10 @@ mod probe {
     /// argument shape. The fixture is disjoint unit quads with alternating winding, so every
     /// vertex has a specified +Z or -Z normal. Expected values are independent of both
     /// implementations; exact equality is checked before warmups and after every operation.
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "fixture indices stay far below 2^24, so the float conversion is exact"
+    )]
     fn perf01_fixture_position(index: usize) -> [f32; 3] {
         let quad = index / 4;
         let corner = index % 4;
@@ -924,6 +942,10 @@ mod probe {
         }
     }
 
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "fixture indices stay far below 2^24, so the float conversion is exact"
+    )]
     fn perf01_expected_mesh(workload: &str, count: usize) -> Vec<f32> {
         match workload {
             "positions" => (0..count).flat_map(perf01_fixture_position).collect(),
@@ -941,6 +963,10 @@ mod probe {
         }
     }
 
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "fixture indices stay far below 2^24, so the float conversion is exact"
+    )]
     fn perf01_expected_image(count: usize) -> Vec<f32> {
         (0..count)
             .map(|index| (index % 251) as f32 / 251.0)
@@ -985,7 +1011,7 @@ mod probe {
 
     fn perf01_retained_bytes(retained: &[Vec<f32>]) -> usize {
         retained.iter().fold(0, |total, values| {
-            total.saturating_add(values.capacity().saturating_mul(std::mem::size_of::<f32>()))
+            total.saturating_add(values.capacity().saturating_mul(size_of::<f32>()))
         })
     }
 
@@ -1005,7 +1031,7 @@ mod probe {
         let expected_bytes = retained
             .len()
             .checked_mul(expected_len)
-            .and_then(|values| values.checked_mul(std::mem::size_of::<f32>()))
+            .and_then(|values| values.checked_mul(size_of::<f32>()))
             .ok_or_else(|| format!("allocation evidence overflows usize for {cell}"))?;
         let allocated_bytes = perf01_retained_bytes(retained);
         if allocated_bytes < expected_bytes {
@@ -1077,7 +1103,7 @@ mod probe {
     fn perf01_mesh_output(
         mesh: &Mesh,
         py: Python<'_>,
-        access: blr::SessionAccess<'_, '_>,
+        access: SessionAccess<'_, '_>,
         workload: &str,
         variant: &str,
         count: usize,
@@ -1130,6 +1156,10 @@ mod probe {
         }
     }
 
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "consumes the handle so it cannot be used after the data-block is removed"
+    )]
     fn perf01_remove_mesh(
         py: Python<'_>,
         mesh: Mesh,
@@ -1174,10 +1204,18 @@ mod probe {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one measurement matrix reads clearest as a single sequence"
+    )]
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "fixture indices stay far below 2^24, so the float conversion is exact"
+    )]
     fn perf01_mesh_fixture(
         context: &Context,
         py: Python<'_>,
-        access: blr::SessionAccess<'_, '_>,
+        access: SessionAccess<'_, '_>,
         workload: &str,
         count: usize,
         selection: Option<NativeCell>,
@@ -1352,33 +1390,37 @@ mod probe {
             .take()
             .map_or(Ok(()), |mesh| perf01_remove_mesh(py, mesh, before, &name));
         let result = perf01_join_cleanup(primary, cleanup);
-        if result.is_ok() {
-            if let Some(observation) = retention_observation {
-                emit_perf01_observation(
-                    context,
-                    workload,
-                    selection.map_or("all-variants", |cell| cell.variant),
-                    &format!("vertices={count}"),
-                    PERF01_MESH_CAPACITY_SCOPE,
-                    observation.result_capacity_bytes,
-                    observation.retained_result_count,
-                    observation.rss_before_kb,
-                    observation.rss_held_kb,
-                    observation.rss_after_release_kb,
-                    rss_hwm_kb().map(|(rss, _)| rss),
-                    before,
-                    before,
-                );
-            }
+        if result.is_ok()
+            && let Some(observation) = retention_observation
+        {
+            emit_perf01_observation(
+                context,
+                workload,
+                selection.map_or("all-variants", |cell| cell.variant),
+                &format!("vertices={count}"),
+                PERF01_MESH_CAPACITY_SCOPE,
+                observation.result_capacity_bytes,
+                observation.retained_result_count,
+                observation.rss_before_kb,
+                observation.rss_held_kb,
+                observation.rss_after_release_kb,
+                rss_hwm_kb().map(|(rss, _)| rss),
+                before,
+                before,
+            );
         }
         result
     }
 
     /// `BLR-PERF-01` image fixtures: square RGBA float images, values = width * height * 4.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one measurement matrix reads clearest as a single sequence"
+    )]
     fn perf01_image_read_matrix(
         context: &Context,
         py: Python<'_>,
-        access: blr::SessionAccess<'_, '_>,
+        access: SessionAccess<'_, '_>,
         selection: Option<NativeCell>,
     ) -> Result<(), String> {
         for &size in PERF01_IMAGES {
@@ -1516,30 +1558,34 @@ mod probe {
                 perf01_remove_image(py, image, before, &name)
             });
             let result = perf01_join_cleanup(primary, cleanup);
-            if result.is_ok() {
-                if let Some(observation) = retention_observation {
-                    emit_perf01_observation(
-                        context,
-                        "image-read",
-                        selection.map_or("all-variants", |cell| cell.variant),
-                        &format!("size={size}"),
-                        PERF01_IMAGE_CAPACITY_SCOPE,
-                        observation.result_capacity_bytes,
-                        observation.retained_result_count,
-                        observation.rss_before_kb,
-                        observation.rss_held_kb,
-                        observation.rss_after_release_kb,
-                        rss_hwm_kb().map(|(rss, _)| rss),
-                        before,
-                        before,
-                    );
-                }
+            if result.is_ok()
+                && let Some(observation) = retention_observation
+            {
+                emit_perf01_observation(
+                    context,
+                    "image-read",
+                    selection.map_or("all-variants", |cell| cell.variant),
+                    &format!("size={size}"),
+                    PERF01_IMAGE_CAPACITY_SCOPE,
+                    observation.result_capacity_bytes,
+                    observation.retained_result_count,
+                    observation.rss_before_kb,
+                    observation.rss_held_kb,
+                    observation.rss_after_release_kb,
+                    rss_hwm_kb().map(|(rss, _)| rss),
+                    before,
+                    before,
+                );
             }
             result?;
         }
         Ok(())
     }
 
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "consumes the handle so it cannot be used after the data-block is removed"
+    )]
     fn perf01_remove_image(
         py: Python<'_>,
         image: Image,
@@ -1570,10 +1616,14 @@ mod probe {
         result.map_err(|error| error.to_string())
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one measurement matrix reads clearest as a single sequence"
+    )]
     fn perf01_write_matrix(
         context: &Context,
         py: Python<'_>,
-        access: blr::SessionAccess<'_, '_>,
+        access: SessionAccess<'_, '_>,
         selection: Option<NativeCell>,
     ) -> Result<(), String> {
         for &size in PERF01_IMAGES {
@@ -1731,24 +1781,24 @@ mod probe {
                 perf01_remove_image(py, image, before, &name)
             });
             let result = perf01_join_cleanup(primary, cleanup);
-            if result.is_ok() {
-                if let Some(observation) = retention_observation {
-                    emit_perf01_observation(
-                        context,
-                        "image-write",
-                        selection.map_or("all-variants", |cell| cell.variant),
-                        &format!("size={size}"),
-                        PERF01_IMAGE_CAPACITY_SCOPE,
-                        observation.result_capacity_bytes,
-                        observation.retained_result_count,
-                        observation.rss_before_kb,
-                        observation.rss_held_kb,
-                        observation.rss_after_release_kb,
-                        rss_hwm_kb().map(|(rss, _)| rss),
-                        before,
-                        before,
-                    );
-                }
+            if result.is_ok()
+                && let Some(observation) = retention_observation
+            {
+                emit_perf01_observation(
+                    context,
+                    "image-write",
+                    selection.map_or("all-variants", |cell| cell.variant),
+                    &format!("size={size}"),
+                    PERF01_IMAGE_CAPACITY_SCOPE,
+                    observation.result_capacity_bytes,
+                    observation.retained_result_count,
+                    observation.rss_before_kb,
+                    observation.rss_held_kb,
+                    observation.rss_after_release_kb,
+                    rss_hwm_kb().map(|(rss, _)| rss),
+                    before,
+                    before,
+                );
             }
             result?;
         }
@@ -1880,8 +1930,7 @@ mod probe {
         })?;
         if actual_loops != expected_loops {
             return Err(format!(
-                "{variant} changed total loop count for {cell}: expected {expected_loops}, got {}",
-                actual_loops
+                "{variant} changed total loop count for {cell}: expected {expected_loops}, got {actual_loops}"
             ));
         }
         for (polygon, face) in faces.iter().enumerate() {
@@ -1906,6 +1955,10 @@ mod probe {
         Ok(())
     }
 
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "consumes the handle so it cannot be used after the data-block is removed"
+    )]
     fn perf02_remove_mesh(
         py: Python<'_>,
         meshes: &Bound<'_, PyAny>,
@@ -2013,6 +2066,14 @@ mod probe {
         Ok(())
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one measurement matrix reads clearest as a single sequence"
+    )]
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "fixture indices stay far below 2^24, so the float conversion is exact"
+    )]
     fn perf02_matrix(context: &Context, selection: Option<NativeCell>) -> Result<(), String> {
         Python::initialize();
         Python::attach(|py| -> Result<(), String> {
@@ -2236,6 +2297,14 @@ mod probe {
         value.map_or_else(|| "null".to_owned(), |value| value.to_string())
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one measurement matrix reads clearest as a single sequence"
+    )]
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "fixture indices stay far below 2^24, so the float conversion is exact"
+    )]
     fn perf03_matrix(context: &Context, selection: Option<NativeCell>) -> Result<(), String> {
         Python::initialize();
         Python::attach(|py| -> Result<(), String> {
@@ -2540,6 +2609,10 @@ mod probe {
         Ok(())
     }
 
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "the checksum deliberately folds the 64-bit hash to the platform word"
+    )]
     fn perf04_state_checksum(state: &Perf04ContextState) -> usize {
         let mut hash = 0xcbf2_9ce4_8422_2325u64;
         let mut mix = |value: i64| {
@@ -2614,7 +2687,6 @@ mod probe {
         Ok(expected)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn perf04_setup_fixture<'py>(
         py: Python<'py>,
         object_count: usize,
@@ -2725,7 +2797,7 @@ mod probe {
 
     fn perf04_validate_operation(
         scenario: Perf04Scenario,
-        result: blr::prelude::BlResult<usize>,
+        result: BlResult<usize>,
         expected_selected: usize,
         cell: &str,
         variant: &str,
@@ -2735,8 +2807,7 @@ mod probe {
                 let restored = result.map_err(|error| error.to_string())?;
                 if restored != expected_selected {
                     return Err(format!(
-                        "PERF-04 {variant} restored {restored} selections for {cell}, expected {}",
-                        expected_selected
+                        "PERF-04 {variant} restored {restored} selections for {cell}, expected {expected_selected}"
                     ));
                 }
             }
@@ -2898,8 +2969,7 @@ mod probe {
                 perf04_cleanup_fixture(py, &fixture, cell.dimensions, cell.variant);
             match (run_result, cleanup_result) {
                 (Ok(()), Ok(())) => Ok(()),
-                (Err(error), Ok(())) => Err(error),
-                (Ok(()), Err(error)) => Err(error),
+                (Err(error), Ok(())) | (Ok(()), Err(error)) => Err(error),
                 (Err(run_error), Err(cleanup_error)) => Err(format!(
                     "PERF-04 operation failed: {run_error}; cleanup failed: {cleanup_error}"
                 )),
@@ -3100,7 +3170,10 @@ mod probe {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "measurement helpers take each recorded dimension explicitly"
+    )]
     fn perf05_real_operation(
         py: Python<'_>,
         access: SessionAccess<'_, '_>,
@@ -3299,7 +3372,7 @@ mod probe {
                 .modules
                 .get_item(intern!(py, "_blr_runtime_handlers"))
                 .map_err(|error| error.to_string())?
-                .map(|registry| registry.unbind());
+                .map(Bound::unbind);
             Ok(())
         }
 
@@ -3361,15 +3434,11 @@ mod probe {
                 None => match (self.previous_registry.take(), registry) {
                     (Some(previous), Some(current))
                         if current.as_ptr() == previous.bind(py).as_ptr() => {}
-                    (Some(_), _) => {
+                    (Some(_), _) | (None, Some(_)) => {
                         self.registry_restored = true;
                         return Err("PERF-05 cleanup found foreign handler registry".to_owned());
                     }
                     (None, None) => {}
-                    (None, Some(_)) => {
-                        self.registry_restored = true;
-                        return Err("PERF-05 cleanup found foreign handler registry".to_owned());
-                    }
                 },
             }
             self.registry_restored = true;
@@ -3396,27 +3465,26 @@ mod probe {
                     };
                 }
             }
-            if !self.registry_restored {
-                if let Some(owned) = self.owned_registry.take() {
-                    let current = self
-                        .modules
-                        .get_item(intern!(py, "_blr_runtime_handlers"))
-                        .ok()
-                        .flatten();
-                    if current
-                        .as_ref()
-                        .is_some_and(|current| current.as_ptr() == owned.bind(py).as_ptr())
-                    {
-                        match self.previous_registry.take() {
-                            Some(previous) => {
-                                let _ = self.modules.set_item(
-                                    intern!(py, "_blr_runtime_handlers"),
-                                    previous.bind(py),
-                                );
-                            }
-                            None => {
-                                let _ = self.modules.del_item(intern!(py, "_blr_runtime_handlers"));
-                            }
+            if !self.registry_restored
+                && let Some(owned) = self.owned_registry.take()
+            {
+                let current = self
+                    .modules
+                    .get_item(intern!(py, "_blr_runtime_handlers"))
+                    .ok()
+                    .flatten();
+                if current
+                    .as_ref()
+                    .is_some_and(|current| current.as_ptr() == owned.bind(py).as_ptr())
+                {
+                    match self.previous_registry.take() {
+                        Some(previous) => {
+                            let _ = self
+                                .modules
+                                .set_item(intern!(py, "_blr_runtime_handlers"), previous.bind(py));
+                        }
+                        None => {
+                            let _ = self.modules.del_item(intern!(py, "_blr_runtime_handlers"));
                         }
                     }
                 }
@@ -3424,7 +3492,7 @@ mod probe {
         }
     }
 
-    fn perf05_install_fake_bpy<'py>(py: Python<'py>) -> Result<Perf05FakeBpy<'py>, String> {
+    fn perf05_install_fake_bpy(py: Python<'_>) -> Result<Perf05FakeBpy<'_>, String> {
         let sys = PyModule::import(py, "sys").map_err(|error| error.to_string())?;
         let modules = sys
             .getattr(intern!(py, "modules"))
@@ -3434,11 +3502,11 @@ mod probe {
         let previous_bpy = modules
             .get_item(intern!(py, "bpy"))
             .map_err(|error| error.to_string())?
-            .map(|value| value.unbind());
+            .map(Bound::unbind);
         let previous_registry = modules
             .get_item(intern!(py, "_blr_runtime_handlers"))
             .map_err(|error| error.to_string())?
-            .map(|value| value.unbind());
+            .map(Bound::unbind);
         let globals = PyDict::new(py);
         let source = std::ffi::CString::new(
             "import sys, types\nfake_bpy = types.ModuleType('bpy')\nfake_bpy.app = types.SimpleNamespace()\nfake_bpy.app.version = (5, 2, 0)\nfake_bpy.app.handlers = types.SimpleNamespace()\nfake_bpy.app.handlers.load_pre = []\nfake_bpy.app.handlers.load_post = []\nfake_bpy.app.handlers.load_post_fail = []\ndef persistent(callback):\n    callback._bpy_persistent = None\n    return callback\nfake_bpy.app.handlers.persistent = persistent\nfake_bpy._blr_perf05_selected = False\nfake_bpy._blr_perf05_active = 'receiver'\nfake_bpy._blr_perf05_members = ['receiver']\nfake_bpy._blr_perf05_call_count = 0\nfake_bpy._blr_perf05_last_kwargs = None\ndef select_all(**kwargs):\n    fake_bpy._blr_perf05_call_count += 1\n    fake_bpy._blr_perf05_last_kwargs = dict(kwargs)\n    if dict(kwargs) != {'action': 'TOGGLE'}:\n        raise AssertionError('PERF-05 fake received unexpected kwargs')\n    fake_bpy._blr_perf05_selected = not fake_bpy._blr_perf05_selected\n    return {'FINISHED'}\nfake_bpy.ops = types.SimpleNamespace(object=types.SimpleNamespace(select_all=select_all))\nsys.modules['bpy'] = fake_bpy\n",
@@ -3516,7 +3584,14 @@ mod probe {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "measurement helpers take each recorded dimension explicitly"
+    )]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one measurement matrix reads clearest as a single sequence"
+    )]
     fn perf05_fake_operation(
         access: SessionAccess<'_, '_>,
         fake: &Bound<'_, PyAny>,
@@ -3838,6 +3913,14 @@ mod probe {
         exit_code == Some(0) && stdout.trim() == PERF06_RUNTIME_MARKER
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one measurement matrix reads clearest as a single sequence"
+    )]
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "generations and cell indices are small probe counters"
+    )]
     fn perf06_matrix(context: &Context) -> Result<(), String> {
         let executable = std::env::current_exe().map_err(|error| error.to_string())?;
         let child = std::process::Command::new(executable)

@@ -1,5 +1,5 @@
 //! Mesh primitive constructors (ergonomics over `bpy.ops.mesh.primitive_*_add`).
-#![allow(clippy::too_many_arguments)]
+use super::inputs::{MeshPrimitive, PrimitiveFill, PrimitivePlacement, TorusRadii};
 use crate::runtime::SessionAccess;
 use crate::types::objects::creation::operator_created_object;
 use crate::{
@@ -125,22 +125,10 @@ fn validate_transform_with_max(
     Ok(())
 }
 
-fn validate_enum(operation: &str, parameter: &str, value: &str, valid: &[&str]) -> Result<()> {
-    if valid.contains(&value) {
-        Ok(())
-    } else {
-        Err(invalid_parameter(
-            operation,
-            parameter,
-            format_args!("must be one of {valid:?} (got '{value}')"),
-        ))
-    }
-}
-
 fn validate_circle(
     vertices: u32,
     radius: f64,
-    fill_type: &str,
+    _fill_type: PrimitiveFill,
     location: [f64; 3],
     rotation: [f64; 3],
     scale: [f64; 3],
@@ -148,21 +136,19 @@ fn validate_circle(
     let operation = "primitive_circle_add";
     validate_count(operation, "vertices", vertices, 3, MESH_ADD_VERTS_MAX)?;
     validate_distance(operation, "radius", radius)?;
-    validate_enum(
-        operation,
-        "fill_type",
-        fill_type,
-        &["NOTHING", "NGON", "TRIFAN"],
-    )?;
     validate_transform(operation, location, rotation, scale)
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "flat parameters mirror the keyword arguments of `bpy.ops.mesh.primitive_*_add`"
+)]
 fn validate_cone(
     vertices: u32,
     radius1: f64,
     radius2: f64,
     depth: f64,
-    end_fill_type: &str,
+    _end_fill_type: PrimitiveFill,
     location: [f64; 3],
     rotation: [f64; 3],
     scale: [f64; 3],
@@ -172,12 +158,6 @@ fn validate_cone(
     validate_distance(operation, "radius1", radius1)?;
     validate_distance(operation, "radius2", radius2)?;
     validate_distance(operation, "depth", depth)?;
-    validate_enum(
-        operation,
-        "end_fill_type",
-        end_fill_type,
-        &["NOTHING", "NGON", "TRIFAN"],
-    )?;
     validate_transform(operation, location, rotation, scale)
 }
 
@@ -185,7 +165,7 @@ fn validate_cylinder(
     vertices: u32,
     radius: f64,
     depth: f64,
-    end_fill_type: &str,
+    _end_fill_type: PrimitiveFill,
     location: [f64; 3],
     rotation: [f64; 3],
     scale: [f64; 3],
@@ -194,12 +174,6 @@ fn validate_cylinder(
     validate_count(operation, "vertices", vertices, 3, MESH_ADD_VERTS_MAX)?;
     validate_distance(operation, "radius", radius)?;
     validate_distance(operation, "depth", depth)?;
-    validate_enum(
-        operation,
-        "end_fill_type",
-        end_fill_type,
-        &["NOTHING", "NGON", "TRIFAN"],
-    )?;
     validate_transform(operation, location, rotation, scale)
 }
 
@@ -284,11 +258,7 @@ fn validate_size(
 fn validate_torus(
     major_segments: u32,
     minor_segments: u32,
-    mode: &str,
-    major_radius: f64,
-    minor_radius: f64,
-    abso_major_rad: f64,
-    abso_minor_rad: f64,
+    radii: TorusRadii,
     location: [f64; 3],
     rotation: [f64; 3],
 ) -> Result<()> {
@@ -307,33 +277,179 @@ fn validate_torus(
         3,
         TORUS_SEGMENTS_MAX,
     )?;
-    validate_enum(operation, "mode", mode, &["MAJOR_MINOR", "EXT_INT"])?;
-    validate_distance_with_max(operation, "major_radius", major_radius, TORUS_RADIUS_MAX)?;
-    validate_distance_with_max(operation, "minor_radius", minor_radius, TORUS_RADIUS_MAX)?;
-    validate_distance_with_max(
-        operation,
-        "abso_major_rad",
-        abso_major_rad,
-        TORUS_RADIUS_MAX,
-    )?;
-    validate_distance_with_max(
-        operation,
-        "abso_minor_rad",
-        abso_minor_rad,
-        TORUS_RADIUS_MAX,
-    )?;
-    if mode == "EXT_INT" && abso_major_rad < abso_minor_rad {
-        return Err(invalid_parameter(
-            operation,
-            "abso_major_rad",
-            format_args!(
-                "must be greater than or equal to abso_minor_rad in EXT_INT mode (got {abso_major_rad} < {abso_minor_rad})"
-            ),
-        ));
+    match radii {
+        TorusRadii::MajorMinor {
+            major_radius,
+            minor_radius,
+        } => {
+            validate_distance_with_max(operation, "major_radius", major_radius, TORUS_RADIUS_MAX)?;
+            validate_distance_with_max(operation, "minor_radius", minor_radius, TORUS_RADIUS_MAX)?;
+        }
+        TorusRadii::ExteriorInterior {
+            exterior_radius,
+            interior_radius,
+        } => {
+            validate_distance_with_max(
+                operation,
+                "abso_major_rad",
+                exterior_radius,
+                TORUS_RADIUS_MAX,
+            )?;
+            validate_distance_with_max(
+                operation,
+                "abso_minor_rad",
+                interior_radius,
+                TORUS_RADIUS_MAX,
+            )?;
+            if exterior_radius < interior_radius {
+                return Err(invalid_parameter(
+                    operation,
+                    "abso_major_rad",
+                    format_args!(
+                        "must be greater than or equal to abso_minor_rad in EXT_INT mode (got {exterior_radius} < {interior_radius})"
+                    ),
+                ));
+            }
+        }
     }
     // Torus has no scale argument in its Blender 5.2 operator. Its AddObjectHelper transform
     // vectors retain FloatVectorProperty's wider float hard bounds.
     validate_transform_with_max(operation, location, rotation, None, TORUS_TRANSFORM_MAX)
+}
+
+#[expect(
+    clippy::float_cmp,
+    reason = "only the exact unit scale is accepted, so identity comparison is the contract"
+)]
+fn validate_named_primitive_placement(
+    primitive: &MeshPrimitive,
+    placement: PrimitivePlacement,
+) -> Result<()> {
+    if matches!(primitive, MeshPrimitive::Torus { .. }) && placement.scale != [1.0; 3] {
+        return Err(invalid_parameter(
+            "primitive_torus_add",
+            "scale",
+            "must be [1.0, 1.0, 1.0] because Blender's torus operator has no scale argument",
+        ));
+    }
+    Ok(())
+}
+
+/// Validates every input used by a whole-object mesh primitive without dispatching Blender.
+///
+/// Torus has no operator scale argument, so its requested scale is checked against Blender's
+/// finite f32 transform range and applied by the caller after construction. All other variants
+/// use the same argument validators as their public constructors.
+pub(crate) fn preflight_mesh_primitive(
+    primitive: MeshPrimitive,
+    placement: PrimitivePlacement,
+) -> Result<()> {
+    let PrimitivePlacement {
+        location,
+        rotation,
+        scale,
+    } = placement;
+    match primitive {
+        MeshPrimitive::Circle {
+            vertices,
+            radius,
+            fill_type,
+            ..
+        } => validate_circle(vertices, radius, fill_type, location, rotation, scale),
+        MeshPrimitive::Cone {
+            vertices,
+            radius1,
+            radius2,
+            depth,
+            end_fill_type,
+            ..
+        } => validate_cone(
+            vertices,
+            radius1,
+            radius2,
+            depth,
+            end_fill_type,
+            location,
+            rotation,
+            scale,
+        ),
+        MeshPrimitive::Cube { size, .. } => {
+            validate_size("primitive_cube_add", size, location, rotation, scale)
+        }
+        MeshPrimitive::Cylinder {
+            vertices,
+            radius,
+            depth,
+            end_fill_type,
+            ..
+        } => validate_cylinder(
+            vertices,
+            radius,
+            depth,
+            end_fill_type,
+            location,
+            rotation,
+            scale,
+        ),
+        MeshPrimitive::Grid {
+            x_subdivisions,
+            y_subdivisions,
+            size,
+            ..
+        } => validate_grid(
+            x_subdivisions,
+            y_subdivisions,
+            size,
+            location,
+            rotation,
+            scale,
+        ),
+        MeshPrimitive::IcoSphere {
+            subdivisions,
+            radius,
+            ..
+        } => validate_ico_sphere(subdivisions, radius, location, rotation, scale),
+        MeshPrimitive::Monkey { size, .. } => {
+            validate_size("primitive_monkey_add", size, location, rotation, scale)
+        }
+        MeshPrimitive::Plane { size, .. } => {
+            validate_size("primitive_plane_add", size, location, rotation, scale)
+        }
+        MeshPrimitive::Torus {
+            major_segments,
+            minor_segments,
+            radii,
+            ..
+        } => {
+            validate_torus(major_segments, minor_segments, radii, location, rotation)?;
+            validate_transform_with_max(
+                "primitive_torus_add",
+                [0.0; 3],
+                [0.0; 3],
+                Some(scale),
+                TORUS_TRANSFORM_MAX,
+            )
+        }
+        MeshPrimitive::UvSphere {
+            segments,
+            ring_count,
+            radius,
+            ..
+        } => validate_uv_sphere(segments, ring_count, radius, location, rotation, scale),
+    }
+}
+
+const fn torus_radii_operator_args(radii: TorusRadii) -> (&'static str, f64, f64, f64, f64) {
+    match radii {
+        TorusRadii::MajorMinor {
+            major_radius,
+            minor_radius,
+        } => ("MAJOR_MINOR", major_radius, minor_radius, 1.25, 0.75),
+        TorusRadii::ExteriorInterior {
+            exterior_radius,
+            interior_radius,
+        } => ("EXT_INT", 1.0, 0.25, exterior_radius, interior_radius),
+    }
 }
 
 fn partial_primitive_failure(error: BlError, completed_steps: usize) -> BlError {
@@ -380,36 +496,207 @@ fn finish_primitive_edit_mode<T>(operator: Result<T>, exit: Result<()>) -> Resul
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one exhaustive match arm forwards each primitive variant to its constructor"
+)]
+fn dispatch_new_primitive(
+    access: SessionAccess<'_, '_>,
+    primitive: MeshPrimitive,
+    placement: PrimitivePlacement,
+) -> Result<Object> {
+    validate_named_primitive_placement(&primitive, placement)?;
+    let PrimitivePlacement {
+        location,
+        rotation,
+        scale,
+    } = placement;
+    match primitive {
+        MeshPrimitive::Circle {
+            vertices,
+            radius,
+            fill_type,
+            calc_uvs,
+        } => Object::new_mesh_primitive_circle(
+            access, vertices, radius, fill_type, calc_uvs, location, rotation, scale,
+        ),
+        MeshPrimitive::Cone {
+            vertices,
+            radius1,
+            radius2,
+            depth,
+            end_fill_type,
+            calc_uvs,
+        } => Object::new_mesh_primitive_cone(
+            access,
+            vertices,
+            radius1,
+            radius2,
+            depth,
+            end_fill_type,
+            calc_uvs,
+            location,
+            rotation,
+            scale,
+        ),
+        MeshPrimitive::Cube { size, calc_uvs } => {
+            Object::new_mesh_primitive_cube(access, size, calc_uvs, location, rotation, scale)
+        }
+        MeshPrimitive::Cylinder {
+            vertices,
+            radius,
+            depth,
+            end_fill_type,
+            calc_uvs,
+        } => Object::new_mesh_primitive_cylinder(
+            access,
+            vertices,
+            radius,
+            depth,
+            end_fill_type,
+            calc_uvs,
+            location,
+            rotation,
+            scale,
+        ),
+        MeshPrimitive::Grid {
+            x_subdivisions,
+            y_subdivisions,
+            size,
+            calc_uvs,
+        } => Object::new_mesh_primitive_grid(
+            access,
+            x_subdivisions,
+            y_subdivisions,
+            size,
+            calc_uvs,
+            location,
+            rotation,
+            scale,
+        ),
+        MeshPrimitive::IcoSphere {
+            subdivisions,
+            radius,
+            calc_uvs,
+        } => Object::new_mesh_primitive_ico_sphere(
+            access,
+            subdivisions,
+            radius,
+            calc_uvs,
+            location,
+            rotation,
+            scale,
+        ),
+        MeshPrimitive::Monkey { size, calc_uvs } => {
+            Object::new_mesh_primitive_monkey(access, size, calc_uvs, location, rotation, scale)
+        }
+        MeshPrimitive::Plane { size, calc_uvs } => {
+            Object::new_mesh_primitive_plane(access, size, calc_uvs, location, rotation, scale)
+        }
+        MeshPrimitive::Torus {
+            major_segments,
+            minor_segments,
+            radii,
+            generate_uvs,
+        } => Object::new_mesh_primitive_torus(
+            access,
+            location,
+            rotation,
+            major_segments,
+            minor_segments,
+            radii,
+            generate_uvs,
+        ),
+        MeshPrimitive::UvSphere {
+            segments,
+            ring_count,
+            radius,
+            calc_uvs,
+        } => Object::new_mesh_primitive_uv_sphere(
+            access, segments, ring_count, radius, calc_uvs, location, rotation, scale,
+        ),
+    }
+}
+
 /// Constructs new objects from mesh primitives (each leaves the new object active).
 ///
 /// Numeric and enum arguments are checked against Blender 5.2's operator bounds before changing
 /// mode or creating a data-block.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "flat parameters mirror the keyword arguments of `bpy.ops.mesh.primitive_*_add`"
+)]
 pub trait ObjectPrimitivesExt: Sized {
+    /// Creates a mesh object from one named primitive and its shared placement.
+    ///
+    /// Primitive operators use world alignment, and rotation uses Euler XYZ radians. Numeric
+    /// inputs are validated before Blender state changes.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] if `primitive` is a torus and `placement.scale` is not
+    /// `[1.0; 3]`, because Blender's torus operator has no scale argument; otherwise returns the
+    /// errors of the matching `new_mesh_primitive_*` constructor.
+    fn new_mesh_primitive(
+        access: SessionAccess<'_, '_>,
+        primitive: MeshPrimitive,
+        placement: PrimitivePlacement,
+    ) -> Result<Object> {
+        dispatch_new_primitive(access, primitive, placement)
+    }
+
     /// Creates a new circle mesh object (`mesh.primitive_circle_add`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] before any Blender state changes if `vertices` is outside
+    /// `3..=10_000_000` or `radius` is non-finite, negative, or above Blender's object-add limit
+    /// (`1e12` rounded to `f32`), or a `location`, `rotation`, or `scale` component is non-finite
+    /// or its magnitude exceeds that limit. Errors from forcing the active object back to Object
+    /// mode are propagated. If the operator fails, or the new active object cannot be resolved or
+    /// is not a new object, the error is [`BlError::PartialMutation`].
     fn new_mesh_primitive_circle(
         access: SessionAccess<'_, '_>,
         vertices: u32,
         radius: f64,
-        fill_type: &str,
+        fill_type: PrimitiveFill,
         calc_uvs: bool,
         location: [f64; 3],
         rotation: [f64; 3],
         scale: [f64; 3],
     ) -> Result<Object>;
     /// Creates a new cone mesh object (`mesh.primitive_cone_add`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] before any Blender state changes if `vertices` is outside
+    /// `3..=10_000_000`, `radius1`, `radius2`, or `depth` is non-finite, negative, or above
+    /// Blender's object-add limit (`1e12` rounded to `f32`), or a `location`, `rotation`, or
+    /// `scale` component is non-finite or its magnitude exceeds that limit. Errors from forcing the
+    /// active object back to Object mode are propagated. If the operator fails, or the new active
+    /// object cannot be resolved or is not a new object, the error is [`BlError::PartialMutation`].
     fn new_mesh_primitive_cone(
         access: SessionAccess<'_, '_>,
         vertices: u32,
         radius1: f64,
         radius2: f64,
         depth: f64,
-        end_fill_type: &str,
+        end_fill_type: PrimitiveFill,
         calc_uvs: bool,
         location: [f64; 3],
         rotation: [f64; 3],
         scale: [f64; 3],
     ) -> Result<Object>;
     /// Creates a new cube mesh object (`mesh.primitive_cube_add`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] before any Blender state changes if `size` is non-finite,
+    /// negative, or above Blender's object-add limit (`1e12` rounded to `f32`), or a `location`,
+    /// `rotation`, or `scale` component is non-finite or its magnitude exceeds that limit. Errors
+    /// from forcing the active object back to Object mode are propagated. If the operator fails, or
+    /// the new active object cannot be resolved or is not a new object, the error is
+    /// [`BlError::PartialMutation`].
     fn new_mesh_primitive_cube(
         access: SessionAccess<'_, '_>,
         size: f64,
@@ -419,18 +706,36 @@ pub trait ObjectPrimitivesExt: Sized {
         scale: [f64; 3],
     ) -> Result<Object>;
     /// Creates a new cylinder mesh object (`mesh.primitive_cylinder_add`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] before any Blender state changes if `vertices` is outside
+    /// `3..=10_000_000`, `radius` or `depth` is non-finite, negative, or above Blender's object-add
+    /// limit (`1e12` rounded to `f32`), or a `location`, `rotation`, or `scale` component is
+    /// non-finite or its magnitude exceeds that limit. Errors from forcing the active object back
+    /// to Object mode are propagated. If the operator fails, or the new active object cannot be
+    /// resolved or is not a new object, the error is [`BlError::PartialMutation`].
     fn new_mesh_primitive_cylinder(
         access: SessionAccess<'_, '_>,
         vertices: u32,
         radius: f64,
         depth: f64,
-        end_fill_type: &str,
+        end_fill_type: PrimitiveFill,
         calc_uvs: bool,
         location: [f64; 3],
         rotation: [f64; 3],
         scale: [f64; 3],
     ) -> Result<Object>;
     /// Creates a new grid mesh object (`mesh.primitive_grid_add`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] before any Blender state changes if `x_subdivisions` or
+    /// `y_subdivisions` is outside `1..=10_000_000`, `size` is non-finite, negative, or above
+    /// Blender's object-add limit (`1e12` rounded to `f32`), or a `location`, `rotation`, or
+    /// `scale` component is non-finite or its magnitude exceeds that limit. Errors from forcing the
+    /// active object back to Object mode are propagated. If the operator fails, or the new active
+    /// object cannot be resolved or is not a new object, the error is [`BlError::PartialMutation`].
     fn new_mesh_primitive_grid(
         access: SessionAccess<'_, '_>,
         x_subdivisions: u32,
@@ -442,6 +747,15 @@ pub trait ObjectPrimitivesExt: Sized {
         scale: [f64; 3],
     ) -> Result<Object>;
     /// Creates a new icosphere mesh object (`mesh.primitive_ico_sphere_add`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] before any Blender state changes if `subdivisions` is
+    /// outside `1..=10`, `radius` is non-finite, negative, or above Blender's object-add limit
+    /// (`1e12` rounded to `f32`), or a `location`, `rotation`, or `scale` component is non-finite
+    /// or its magnitude exceeds that limit. Errors from forcing the active object back to Object
+    /// mode are propagated. If the operator fails, or the new active object cannot be resolved or
+    /// is not a new object, the error is [`BlError::PartialMutation`].
     fn new_mesh_primitive_ico_sphere(
         access: SessionAccess<'_, '_>,
         subdivisions: u32,
@@ -452,6 +766,15 @@ pub trait ObjectPrimitivesExt: Sized {
         scale: [f64; 3],
     ) -> Result<Object>;
     /// Creates a new Suzanne (monkey) mesh object (`mesh.primitive_monkey_add`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] before any Blender state changes if `size` is non-finite,
+    /// negative, or above Blender's object-add limit (`1e12` rounded to `f32`), or a `location`,
+    /// `rotation`, or `scale` component is non-finite or its magnitude exceeds that limit. Errors
+    /// from forcing the active object back to Object mode are propagated. If the operator fails, or
+    /// the new active object cannot be resolved or is not a new object, the error is
+    /// [`BlError::PartialMutation`].
     fn new_mesh_primitive_monkey(
         access: SessionAccess<'_, '_>,
         size: f64,
@@ -461,6 +784,15 @@ pub trait ObjectPrimitivesExt: Sized {
         scale: [f64; 3],
     ) -> Result<Object>;
     /// Creates a new plane mesh object (`mesh.primitive_plane_add`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] before any Blender state changes if `size` is non-finite,
+    /// negative, or above Blender's object-add limit (`1e12` rounded to `f32`), or a `location`,
+    /// `rotation`, or `scale` component is non-finite or its magnitude exceeds that limit. Errors
+    /// from forcing the active object back to Object mode are propagated. If the operator fails, or
+    /// the new active object cannot be resolved or is not a new object, the error is
+    /// [`BlError::PartialMutation`].
     fn new_mesh_primitive_plane(
         access: SessionAccess<'_, '_>,
         size: f64,
@@ -470,20 +802,35 @@ pub trait ObjectPrimitivesExt: Sized {
         scale: [f64; 3],
     ) -> Result<Object>;
     /// Creates a new torus mesh object (`mesh.primitive_torus_add`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] before any Blender state changes if `major_segments` or
+    /// `minor_segments` is outside `3..=256`, a radius in `radii` is non-finite, negative, or above
+    /// `10_000`, the exterior radius is smaller than the interior radius, or a `location` or
+    /// `rotation` component is non-finite or its magnitude exceeds `f32::MAX`. Errors from forcing
+    /// the active object back to Object mode are propagated. If the operator fails, or the new
+    /// active object cannot be resolved or is not a new object, the error is
+    /// [`BlError::PartialMutation`].
     fn new_mesh_primitive_torus(
         access: SessionAccess<'_, '_>,
         location: [f64; 3],
         rotation: [f64; 3],
         major_segments: u32,
         minor_segments: u32,
-        mode: &str,
-        major_radius: f64,
-        minor_radius: f64,
-        abso_major_rad: f64,
-        abso_minor_rad: f64,
+        radii: TorusRadii,
         generate_uvs: bool,
     ) -> Result<Object>;
     /// Creates a new UV sphere mesh object (`mesh.primitive_uv_sphere_add`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] before any Blender state changes if `segments` or
+    /// `ring_count` is outside `3..=100_000`, `radius` is non-finite, negative, or above Blender's
+    /// object-add limit (`1e12` rounded to `f32`), or a `location`, `rotation`, or `scale`
+    /// component is non-finite or its magnitude exceeds that limit. Errors from forcing the active
+    /// object back to Object mode are propagated. If the operator fails, or the new active object
+    /// cannot be resolved or is not a new object, the error is [`BlError::PartialMutation`].
     fn new_mesh_primitive_uv_sphere(
         access: SessionAccess<'_, '_>,
         segments: u32,
@@ -501,7 +848,7 @@ impl ObjectPrimitivesExt for Object {
         access: SessionAccess<'_, '_>,
         vertices: u32,
         radius: f64,
-        fill_type: &str,
+        fill_type: PrimitiveFill,
         calc_uvs: bool,
         location: [f64; 3],
         rotation: [f64; 3],
@@ -511,7 +858,7 @@ impl ObjectPrimitivesExt for Object {
         let py = access.raw_python();
         Self::force_object_mode(access)?;
         let kwargs = kw!(py {
-            "vertices": vertices, "radius": radius, "fill_type": fill_type,
+            "vertices": vertices, "radius": radius, "fill_type": fill_type.as_rna_value(),
             "calc_uvs": calc_uvs, "enter_editmode": false, "align": Alignment::World,
             "location": location, "rotation": rotation, "scale": scale,
         });
@@ -524,7 +871,7 @@ impl ObjectPrimitivesExt for Object {
         radius1: f64,
         radius2: f64,
         depth: f64,
-        end_fill_type: &str,
+        end_fill_type: PrimitiveFill,
         calc_uvs: bool,
         location: [f64; 3],
         rotation: [f64; 3],
@@ -544,7 +891,7 @@ impl ObjectPrimitivesExt for Object {
         Self::force_object_mode(access)?;
         let kwargs = kw!(py {
             "vertices": vertices, "radius1": radius1, "radius2": radius2, "depth": depth,
-            "end_fill_type": end_fill_type, "calc_uvs": calc_uvs, "enter_editmode": false,
+            "end_fill_type": end_fill_type.as_rna_value(), "calc_uvs": calc_uvs, "enter_editmode": false,
             "align": Alignment::World, "location": location, "rotation": rotation, "scale": scale,
         });
         operator_created_object(access, "mesh", "primitive_cone_add", &kwargs)
@@ -573,7 +920,7 @@ impl ObjectPrimitivesExt for Object {
         vertices: u32,
         radius: f64,
         depth: f64,
-        end_fill_type: &str,
+        end_fill_type: PrimitiveFill,
         calc_uvs: bool,
         location: [f64; 3],
         rotation: [f64; 3],
@@ -591,7 +938,7 @@ impl ObjectPrimitivesExt for Object {
         let py = access.raw_python();
         Self::force_object_mode(access)?;
         let kwargs = kw!(py {
-            "vertices": vertices, "radius": radius, "depth": depth, "end_fill_type": end_fill_type,
+            "vertices": vertices, "radius": radius, "depth": depth, "end_fill_type": end_fill_type.as_rna_value(),
             "calc_uvs": calc_uvs, "enter_editmode": false, "align": Alignment::World,
             "location": location, "rotation": rotation, "scale": scale,
         });
@@ -688,24 +1035,12 @@ impl ObjectPrimitivesExt for Object {
         rotation: [f64; 3],
         major_segments: u32,
         minor_segments: u32,
-        mode: &str,
-        major_radius: f64,
-        minor_radius: f64,
-        abso_major_rad: f64,
-        abso_minor_rad: f64,
+        radii: TorusRadii,
         generate_uvs: bool,
     ) -> Result<Object> {
-        validate_torus(
-            major_segments,
-            minor_segments,
-            mode,
-            major_radius,
-            minor_radius,
-            abso_major_rad,
-            abso_minor_rad,
-            location,
-            rotation,
-        )?;
+        validate_torus(major_segments, minor_segments, radii, location, rotation)?;
+        let (mode, major_radius, minor_radius, abso_major_rad, abso_minor_rad) =
+            torus_radii_operator_args(radii);
         let py = access.raw_python();
         Self::force_object_mode(access)?;
         let kwargs = kw!(py {
@@ -751,14 +1086,11 @@ fn add_primitive_in_edit_mode<'py>(
 ) -> Result<()> {
     let py = access.raw_python();
     // Resolve the parent object before entering edit mode so we can exit it unconditionally.
-    let parent = match mesh.find_parent_object(access)? {
-        Some(parent) => parent,
-        None => {
-            let name = mesh.name(py)?;
-            return Err(BlError::ValueError(format!(
-                "Mesh '{name}' has no parent object"
-            )));
-        }
+    let Some(parent) = mesh.find_parent_object(access)? else {
+        let name = mesh.name(py)?;
+        return Err(BlError::ValueError(format!(
+            "Mesh '{name}' has no parent object"
+        )));
     };
     let entry = mesh.set_edit_mode(access);
     if let Err(error) = entry {
@@ -787,20 +1119,181 @@ fn add_primitive_in_edit_mode<'py>(
 /// are retained. If mode entry itself reports an uncertain structural failure, the helper attempts
 /// an Object-mode transition so Blender can commit/close the edit mesh and restore the deferred
 /// selection/active-object snapshot; a cleanup failure is retained alongside the entry error.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "flat parameters mirror the keyword arguments of `bpy.ops.mesh.primitive_*_add`"
+)]
 pub trait MeshPrimitivesExt: Sized {
+    /// Appends a named primitive to this mesh using the supplied placement.
+    ///
+    /// Primitive operators use world alignment, and placement rotation is expressed as Euler XYZ
+    /// radians. Numeric inputs are checked against Blender 5.2's operator bounds before the
+    /// receiver changes mode.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] if `primitive` is a torus and `placement.scale` is not
+    /// `[1.0; 3]`, because Blender's torus operator has no scale argument; otherwise returns the
+    /// errors of the matching `add_primitive_*` method.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one exhaustive match arm forwards each primitive variant to its method"
+    )]
+    fn add_primitive(
+        &self,
+        access: SessionAccess<'_, '_>,
+        primitive: MeshPrimitive,
+        placement: PrimitivePlacement,
+    ) -> Result<()> {
+        validate_named_primitive_placement(&primitive, placement)?;
+        let PrimitivePlacement {
+            location,
+            rotation,
+            scale,
+        } = placement;
+        match primitive {
+            MeshPrimitive::Circle {
+                vertices,
+                radius,
+                fill_type,
+                calc_uvs,
+            } => self.add_primitive_circle(
+                access, vertices, radius, fill_type, calc_uvs, location, rotation, scale,
+            ),
+            MeshPrimitive::Cone {
+                vertices,
+                radius1,
+                radius2,
+                depth,
+                end_fill_type,
+                calc_uvs,
+            } => self.add_primitive_cone(
+                access,
+                vertices,
+                radius1,
+                radius2,
+                depth,
+                end_fill_type,
+                calc_uvs,
+                location,
+                rotation,
+                scale,
+            ),
+            MeshPrimitive::Cube { size, calc_uvs } => {
+                self.add_primitive_cube(access, size, calc_uvs, location, rotation, scale)
+            }
+            MeshPrimitive::Cylinder {
+                vertices,
+                radius,
+                depth,
+                end_fill_type,
+                calc_uvs,
+            } => self.add_primitive_cylinder(
+                access,
+                vertices,
+                radius,
+                depth,
+                end_fill_type,
+                calc_uvs,
+                location,
+                rotation,
+                scale,
+            ),
+            MeshPrimitive::Grid {
+                x_subdivisions,
+                y_subdivisions,
+                size,
+                calc_uvs,
+            } => self.add_primitive_grid(
+                access,
+                x_subdivisions,
+                y_subdivisions,
+                size,
+                calc_uvs,
+                location,
+                rotation,
+                scale,
+            ),
+            MeshPrimitive::IcoSphere {
+                subdivisions,
+                radius,
+                calc_uvs,
+            } => self.add_primitive_ico_sphere(
+                access,
+                subdivisions,
+                radius,
+                calc_uvs,
+                location,
+                rotation,
+                scale,
+            ),
+            MeshPrimitive::Monkey { size, calc_uvs } => {
+                self.add_primitive_monkey(access, size, calc_uvs, location, rotation, scale)
+            }
+            MeshPrimitive::Plane { size, calc_uvs } => {
+                self.add_primitive_plane(access, size, calc_uvs, location, rotation, scale)
+            }
+            MeshPrimitive::Torus {
+                major_segments,
+                minor_segments,
+                radii,
+                generate_uvs,
+            } => self.add_primitive_torus(
+                access,
+                location,
+                rotation,
+                major_segments,
+                minor_segments,
+                radii,
+                generate_uvs,
+            ),
+            MeshPrimitive::UvSphere {
+                segments,
+                ring_count,
+                radius,
+                calc_uvs,
+            } => self.add_primitive_uv_sphere(
+                access, segments, ring_count, radius, calc_uvs, location, rotation, scale,
+            ),
+        }
+    }
+
     /// Adds a circle primitive to this mesh, entering the parent object's edit mode first.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] before any Blender state changes if `vertices` is outside
+    /// `3..=10_000_000` or `radius` is non-finite, negative, or above Blender's object-add limit
+    /// (`1e12` rounded to `f32`), or a `location`, `rotation`, or `scale` component is non-finite
+    /// or its magnitude exceeds that limit. Returns [`BlError::ValueError`] if this mesh has no
+    /// parent object visible in the current view layer, and propagates Edit-mode entry errors; an
+    /// uncertain entry becomes [`BlError::PartialMutation`] after an Object-mode cleanup attempt.
+    /// Once Edit mode is entered, an operator or mode-exit failure is [`BlError::PartialMutation`],
+    /// retaining both diagnostics when both fail.
     fn add_primitive_circle(
         &self,
         access: SessionAccess<'_, '_>,
         vertices: u32,
         radius: f64,
-        fill_type: &str,
+        fill_type: PrimitiveFill,
         calc_uvs: bool,
         location: [f64; 3],
         rotation: [f64; 3],
         scale: [f64; 3],
     ) -> Result<()>;
     /// Adds a cone primitive to this mesh, entering the parent object's edit mode first.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] before any Blender state changes if `vertices` is outside
+    /// `3..=10_000_000`, `radius1`, `radius2`, or `depth` is non-finite, negative, or above
+    /// Blender's object-add limit (`1e12` rounded to `f32`), or a `location`, `rotation`, or
+    /// `scale` component is non-finite or its magnitude exceeds that limit. Returns
+    /// [`BlError::ValueError`] if this mesh has no parent object visible in the current view layer,
+    /// and propagates Edit-mode entry errors; an uncertain entry becomes
+    /// [`BlError::PartialMutation`] after an Object-mode cleanup attempt. Once Edit mode is
+    /// entered, an operator or mode-exit failure is [`BlError::PartialMutation`], retaining both
+    /// diagnostics when both fail.
     fn add_primitive_cone(
         &self,
         access: SessionAccess<'_, '_>,
@@ -808,13 +1301,24 @@ pub trait MeshPrimitivesExt: Sized {
         radius1: f64,
         radius2: f64,
         depth: f64,
-        end_fill_type: &str,
+        end_fill_type: PrimitiveFill,
         calc_uvs: bool,
         location: [f64; 3],
         rotation: [f64; 3],
         scale: [f64; 3],
     ) -> Result<()>;
     /// Adds a cube primitive to this mesh, entering the parent object's edit mode first.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] before any Blender state changes if `size` is non-finite,
+    /// negative, or above Blender's object-add limit (`1e12` rounded to `f32`), or a `location`,
+    /// `rotation`, or `scale` component is non-finite or its magnitude exceeds that limit. Returns
+    /// [`BlError::ValueError`] if this mesh has no parent object visible in the current view layer,
+    /// and propagates Edit-mode entry errors; an uncertain entry becomes
+    /// [`BlError::PartialMutation`] after an Object-mode cleanup attempt. Once Edit mode is
+    /// entered, an operator or mode-exit failure is [`BlError::PartialMutation`], retaining both
+    /// diagnostics when both fail.
     fn add_primitive_cube(
         &self,
         access: SessionAccess<'_, '_>,
@@ -825,19 +1329,42 @@ pub trait MeshPrimitivesExt: Sized {
         scale: [f64; 3],
     ) -> Result<()>;
     /// Adds a cylinder primitive to this mesh, entering the parent object's edit mode first.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] before any Blender state changes if `vertices` is outside
+    /// `3..=10_000_000`, `radius` or `depth` is non-finite, negative, or above Blender's object-add
+    /// limit (`1e12` rounded to `f32`), or a `location`, `rotation`, or `scale` component is
+    /// non-finite or its magnitude exceeds that limit. Returns [`BlError::ValueError`] if this mesh
+    /// has no parent object visible in the current view layer, and propagates Edit-mode entry
+    /// errors; an uncertain entry becomes [`BlError::PartialMutation`] after an Object-mode cleanup
+    /// attempt. Once Edit mode is entered, an operator or mode-exit failure is
+    /// [`BlError::PartialMutation`], retaining both diagnostics when both fail.
     fn add_primitive_cylinder(
         &self,
         access: SessionAccess<'_, '_>,
         vertices: u32,
         radius: f64,
         depth: f64,
-        end_fill_type: &str,
+        end_fill_type: PrimitiveFill,
         calc_uvs: bool,
         location: [f64; 3],
         rotation: [f64; 3],
         scale: [f64; 3],
     ) -> Result<()>;
     /// Adds a grid primitive to this mesh, entering the parent object's edit mode first.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] before any Blender state changes if `x_subdivisions` or
+    /// `y_subdivisions` is outside `1..=10_000_000`, `size` is non-finite, negative, or above
+    /// Blender's object-add limit (`1e12` rounded to `f32`), or a `location`, `rotation`, or
+    /// `scale` component is non-finite or its magnitude exceeds that limit. Returns
+    /// [`BlError::ValueError`] if this mesh has no parent object visible in the current view layer,
+    /// and propagates Edit-mode entry errors; an uncertain entry becomes
+    /// [`BlError::PartialMutation`] after an Object-mode cleanup attempt. Once Edit mode is
+    /// entered, an operator or mode-exit failure is [`BlError::PartialMutation`], retaining both
+    /// diagnostics when both fail.
     fn add_primitive_grid(
         &self,
         access: SessionAccess<'_, '_>,
@@ -850,6 +1377,17 @@ pub trait MeshPrimitivesExt: Sized {
         scale: [f64; 3],
     ) -> Result<()>;
     /// Adds an icosphere primitive to this mesh, entering the parent object's edit mode first.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] before any Blender state changes if `subdivisions` is
+    /// outside `1..=10`, `radius` is non-finite, negative, or above Blender's object-add limit
+    /// (`1e12` rounded to `f32`), or a `location`, `rotation`, or `scale` component is non-finite
+    /// or its magnitude exceeds that limit. Returns [`BlError::ValueError`] if this mesh has no
+    /// parent object visible in the current view layer, and propagates Edit-mode entry errors; an
+    /// uncertain entry becomes [`BlError::PartialMutation`] after an Object-mode cleanup attempt.
+    /// Once Edit mode is entered, an operator or mode-exit failure is [`BlError::PartialMutation`],
+    /// retaining both diagnostics when both fail.
     fn add_primitive_ico_sphere(
         &self,
         access: SessionAccess<'_, '_>,
@@ -861,6 +1399,17 @@ pub trait MeshPrimitivesExt: Sized {
         scale: [f64; 3],
     ) -> Result<()>;
     /// Adds a Suzanne (monkey) primitive to this mesh, entering the parent object's edit mode first.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] before any Blender state changes if `size` is non-finite,
+    /// negative, or above Blender's object-add limit (`1e12` rounded to `f32`), or a `location`,
+    /// `rotation`, or `scale` component is non-finite or its magnitude exceeds that limit. Returns
+    /// [`BlError::ValueError`] if this mesh has no parent object visible in the current view layer,
+    /// and propagates Edit-mode entry errors; an uncertain entry becomes
+    /// [`BlError::PartialMutation`] after an Object-mode cleanup attempt. Once Edit mode is
+    /// entered, an operator or mode-exit failure is [`BlError::PartialMutation`], retaining both
+    /// diagnostics when both fail.
     fn add_primitive_monkey(
         &self,
         access: SessionAccess<'_, '_>,
@@ -871,6 +1420,17 @@ pub trait MeshPrimitivesExt: Sized {
         scale: [f64; 3],
     ) -> Result<()>;
     /// Adds a plane primitive to this mesh, entering the parent object's edit mode first.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] before any Blender state changes if `size` is non-finite,
+    /// negative, or above Blender's object-add limit (`1e12` rounded to `f32`), or a `location`,
+    /// `rotation`, or `scale` component is non-finite or its magnitude exceeds that limit. Returns
+    /// [`BlError::ValueError`] if this mesh has no parent object visible in the current view layer,
+    /// and propagates Edit-mode entry errors; an uncertain entry becomes
+    /// [`BlError::PartialMutation`] after an Object-mode cleanup attempt. Once Edit mode is
+    /// entered, an operator or mode-exit failure is [`BlError::PartialMutation`], retaining both
+    /// diagnostics when both fail.
     fn add_primitive_plane(
         &self,
         access: SessionAccess<'_, '_>,
@@ -881,6 +1441,18 @@ pub trait MeshPrimitivesExt: Sized {
         scale: [f64; 3],
     ) -> Result<()>;
     /// Adds a torus primitive to this mesh, entering the parent object's edit mode first.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] before any Blender state changes if `major_segments` or
+    /// `minor_segments` is outside `3..=256`, a radius in `radii` is non-finite, negative, or above
+    /// `10_000`, the exterior radius is smaller than the interior radius, or a `location` or
+    /// `rotation` component is non-finite or its magnitude exceeds `f32::MAX`. Returns
+    /// [`BlError::ValueError`] if this mesh has no parent object visible in the current view layer,
+    /// and propagates Edit-mode entry errors; an uncertain entry becomes
+    /// [`BlError::PartialMutation`] after an Object-mode cleanup attempt. Once Edit mode is
+    /// entered, an operator or mode-exit failure is [`BlError::PartialMutation`], retaining both
+    /// diagnostics when both fail.
     fn add_primitive_torus(
         &self,
         access: SessionAccess<'_, '_>,
@@ -888,14 +1460,21 @@ pub trait MeshPrimitivesExt: Sized {
         rotation: [f64; 3],
         major_segments: u32,
         minor_segments: u32,
-        mode: &str,
-        major_radius: f64,
-        minor_radius: f64,
-        abso_major_rad: f64,
-        abso_minor_rad: f64,
+        radii: TorusRadii,
         generate_uvs: bool,
     ) -> Result<()>;
     /// Adds a UV sphere primitive to this mesh, entering the parent object's edit mode first.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] before any Blender state changes if `segments` or
+    /// `ring_count` is outside `3..=100_000`, `radius` is non-finite, negative, or above Blender's
+    /// object-add limit (`1e12` rounded to `f32`), or a `location`, `rotation`, or `scale`
+    /// component is non-finite or its magnitude exceeds that limit. Returns [`BlError::ValueError`]
+    /// if this mesh has no parent object visible in the current view layer, and propagates
+    /// Edit-mode entry errors; an uncertain entry becomes [`BlError::PartialMutation`] after an
+    /// Object-mode cleanup attempt. Once Edit mode is entered, an operator or mode-exit failure is
+    /// [`BlError::PartialMutation`], retaining both diagnostics when both fail.
     fn add_primitive_uv_sphere(
         &self,
         access: SessionAccess<'_, '_>,
@@ -915,7 +1494,7 @@ impl MeshPrimitivesExt for Mesh {
         access: SessionAccess<'_, '_>,
         vertices: u32,
         radius: f64,
-        fill_type: &str,
+        fill_type: PrimitiveFill,
         calc_uvs: bool,
         location: [f64; 3],
         rotation: [f64; 3],
@@ -924,7 +1503,7 @@ impl MeshPrimitivesExt for Mesh {
         validate_circle(vertices, radius, fill_type, location, rotation, scale)?;
         let py = access.raw_python();
         let kwargs = kw!(py {
-            "vertices": vertices, "radius": radius, "fill_type": fill_type,
+            "vertices": vertices, "radius": radius, "fill_type": fill_type.as_rna_value(),
             "calc_uvs": calc_uvs, "enter_editmode": false, "align": Alignment::World,
             "location": location, "rotation": rotation, "scale": scale,
         });
@@ -938,7 +1517,7 @@ impl MeshPrimitivesExt for Mesh {
         radius1: f64,
         radius2: f64,
         depth: f64,
-        end_fill_type: &str,
+        end_fill_type: PrimitiveFill,
         calc_uvs: bool,
         location: [f64; 3],
         rotation: [f64; 3],
@@ -957,7 +1536,7 @@ impl MeshPrimitivesExt for Mesh {
         let py = access.raw_python();
         let kwargs = kw!(py {
             "vertices": vertices, "radius1": radius1, "radius2": radius2, "depth": depth,
-            "end_fill_type": end_fill_type, "calc_uvs": calc_uvs, "enter_editmode": false,
+            "end_fill_type": end_fill_type.as_rna_value(), "calc_uvs": calc_uvs, "enter_editmode": false,
             "align": Alignment::World, "location": location, "rotation": rotation, "scale": scale,
         });
         add_primitive_in_edit_mode(self, access, "primitive_cone_add", &kwargs)
@@ -987,7 +1566,7 @@ impl MeshPrimitivesExt for Mesh {
         vertices: u32,
         radius: f64,
         depth: f64,
-        end_fill_type: &str,
+        end_fill_type: PrimitiveFill,
         calc_uvs: bool,
         location: [f64; 3],
         rotation: [f64; 3],
@@ -1004,7 +1583,7 @@ impl MeshPrimitivesExt for Mesh {
         )?;
         let py = access.raw_python();
         let kwargs = kw!(py {
-            "vertices": vertices, "radius": radius, "depth": depth, "end_fill_type": end_fill_type,
+            "vertices": vertices, "radius": radius, "depth": depth, "end_fill_type": end_fill_type.as_rna_value(),
             "calc_uvs": calc_uvs, "enter_editmode": false, "align": Alignment::World,
             "location": location, "rotation": rotation, "scale": scale,
         });
@@ -1102,24 +1681,12 @@ impl MeshPrimitivesExt for Mesh {
         rotation: [f64; 3],
         major_segments: u32,
         minor_segments: u32,
-        mode: &str,
-        major_radius: f64,
-        minor_radius: f64,
-        abso_major_rad: f64,
-        abso_minor_rad: f64,
+        radii: TorusRadii,
         generate_uvs: bool,
     ) -> Result<()> {
-        validate_torus(
-            major_segments,
-            minor_segments,
-            mode,
-            major_radius,
-            minor_radius,
-            abso_major_rad,
-            abso_minor_rad,
-            location,
-            rotation,
-        )?;
+        validate_torus(major_segments, minor_segments, radii, location, rotation)?;
+        let (mode, major_radius, minor_radius, abso_major_rad, abso_minor_rad) =
+            torus_radii_operator_args(radii);
         let py = access.raw_python();
         let kwargs = kw!(py {
             "align": Alignment::World, "location": location, "rotation": rotation,
@@ -1158,6 +1725,131 @@ mod tests {
     use super::*;
 
     #[test]
+    fn named_torus_requires_unit_scale_before_dispatch() {
+        let torus = MeshPrimitive::Torus {
+            major_segments: 12,
+            minor_segments: 6,
+            radii: TorusRadii::MajorMinor {
+                major_radius: 1.0,
+                minor_radius: 0.25,
+            },
+            generate_uvs: true,
+        };
+        assert!(validate_named_primitive_placement(&torus, PrimitivePlacement::default()).is_ok());
+        for scale in [[2.0, 1.0, 1.0], [f64::NAN, 1.0, 1.0], [0.0; 3]] {
+            assert!(matches!(
+                validate_named_primitive_placement(
+                    &torus,
+                    PrimitivePlacement {
+                        scale,
+                        ..PrimitivePlacement::default()
+                    }
+                ),
+                Err(BlError::ValueError(message)) if message.contains("scale")
+            ));
+        }
+    }
+
+    #[test]
+    fn whole_primitive_preflight_checks_all_operator_inputs() {
+        let valid = PrimitivePlacement::default();
+        assert!(
+            preflight_mesh_primitive(
+                MeshPrimitive::Cube {
+                    size: 1.0,
+                    calc_uvs: true,
+                },
+                valid,
+            )
+            .is_ok()
+        );
+        assert!(matches!(
+            preflight_mesh_primitive(
+                MeshPrimitive::Cube {
+                    size: f64::NAN,
+                    calc_uvs: true,
+                },
+                valid,
+            ),
+            Err(BlError::ValueError(message)) if message.contains("size")
+        ));
+        assert!(matches!(
+            preflight_mesh_primitive(
+                MeshPrimitive::Grid {
+                    x_subdivisions: 0,
+                    y_subdivisions: 2,
+                    size: 1.0,
+                    calc_uvs: true,
+                },
+                valid,
+            ),
+            Err(BlError::ValueError(message)) if message.contains("x_subdivisions")
+        ));
+    }
+
+    #[test]
+    fn recipe_torus_preflight_accepts_requested_scale_then_checks_representability() {
+        let torus = MeshPrimitive::Torus {
+            major_segments: 16,
+            minor_segments: 8,
+            radii: TorusRadii::MajorMinor {
+                major_radius: 1.0,
+                minor_radius: 0.25,
+            },
+            generate_uvs: true,
+        };
+        assert!(
+            preflight_mesh_primitive(
+                torus,
+                PrimitivePlacement {
+                    scale: [2.0, 0.5, -1.25],
+                    ..PrimitivePlacement::default()
+                },
+            )
+            .is_ok()
+        );
+        assert!(matches!(
+            preflight_mesh_primitive(
+                torus,
+                PrimitivePlacement {
+                    scale: [f64::MAX, 1.0, 1.0],
+                    ..PrimitivePlacement::default()
+                },
+            ),
+            Err(BlError::ValueError(message)) if message.contains("scale")
+        ));
+    }
+
+    #[test]
+    fn named_torus_dispatch_supplies_valid_inactive_radius_pair() {
+        assert_eq!(PrimitiveFill::Nothing.as_rna_value(), "NOTHING");
+        assert_eq!(PrimitiveFill::Ngon.as_rna_value(), "NGON");
+        assert_eq!(PrimitiveFill::TriFan.as_rna_value(), "TRIFAN");
+        assert_eq!(
+            torus_radii_operator_args(TorusRadii::MajorMinor {
+                major_radius: 1.0,
+                minor_radius: 0.25,
+            }),
+            ("MAJOR_MINOR", 1.0, 0.25, 1.25, 0.75)
+        );
+        assert_eq!(
+            torus_radii_operator_args(TorusRadii::ExteriorInterior {
+                exterior_radius: 1.25,
+                interior_radius: 0.75,
+            }),
+            ("EXT_INT", 1.0, 0.25, 1.25, 0.75)
+        );
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "boundary checks for every primitive limit read clearest as one table of asserts"
+    )]
+    #[expect(
+        clippy::float_cmp,
+        reason = "the constant must equal Blender's f32-rounded limit bit for bit"
+    )]
     fn primitive_validation_matches_blender_hard_bounds() {
         let object_transform_next = f64::from_bits(OBJECT_ADD_SIZE_MAX.to_bits() + 1);
         let torus_transform_next = f64::from_bits(TORUS_TRANSFORM_MAX.to_bits() + 1);
@@ -1229,11 +1921,10 @@ mod tests {
             validate_torus(
                 256,
                 256,
-                "MAJOR_MINOR",
-                10_000.0,
-                10_000.0,
-                10_000.0,
-                10_000.0,
+                TorusRadii::MajorMinor {
+                    major_radius: 10_000.0,
+                    minor_radius: 10_000.0
+                },
                 [TORUS_TRANSFORM_MAX; 3],
                 [-TORUS_TRANSFORM_MAX; 3]
             )
@@ -1243,11 +1934,7 @@ mod tests {
             validate_torus(
                 256,
                 256,
-                "MAJOR_MINOR",
-                10_000.0,
-                10_000.0,
-                10_000.0,
-                10_000.0,
+                TorusRadii::MajorMinor { major_radius: 10_000.0, minor_radius: 10_000.0 },
                 [torus_transform_next; 3],
                 [0.0; 3]
             ),
@@ -1257,11 +1944,7 @@ mod tests {
             validate_torus(
                 256,
                 256,
-                "MAJOR_MINOR",
-                10_000.0,
-                10_000.0,
-                10_000.0,
-                10_000.0,
+                TorusRadii::MajorMinor { major_radius: 10_000.0, minor_radius: 10_000.0 },
                 [0.0; 3],
                 [torus_transform_next; 3]
             ),
@@ -1271,23 +1954,21 @@ mod tests {
             validate_torus(
                 256,
                 256,
-                "MAJOR_MINOR",
-                torus_radius_next,
-                0.25,
-                1.25,
-                0.75,
+                TorusRadii::MajorMinor { major_radius: torus_radius_next, minor_radius: 0.25 },
                 [0.0; 3],
                 [0.0; 3]
             ),
             Err(BlError::ValueError(message)) if message.contains("major_radius")
         ));
 
-        assert!(validate_circle(3, 0.0, "NOTHING", [0.0; 3], [0.0; 3], [0.0; 3]).is_ok());
+        assert!(
+            validate_circle(3, 0.0, PrimitiveFill::Nothing, [0.0; 3], [0.0; 3], [0.0; 3]).is_ok()
+        );
         assert!(
             validate_circle(
                 MESH_ADD_VERTS_MAX,
                 1.0,
-                "NOTHING",
+                PrimitiveFill::Nothing,
                 [0.0; 3],
                 [0.0; 3],
                 [1.0; 3]
@@ -1298,7 +1979,7 @@ mod tests {
             validate_circle(
                 MESH_ADD_VERTS_MAX - 1,
                 1.0,
-                "NOTHING",
+                PrimitiveFill::Nothing,
                 [0.0; 3],
                 [0.0; 3],
                 [1.0; 3]
@@ -1328,26 +2009,18 @@ mod tests {
             Err(BlError::ValueError(message)) if message.contains("segments")
         ));
         assert!(matches!(
-            validate_circle(2, 1.0, "NOTHING", [0.0; 3], [0.0; 3], [1.0; 3]),
+            validate_circle(2, 1.0, PrimitiveFill::Nothing, [0.0; 3], [0.0; 3], [1.0; 3]),
             Err(BlError::ValueError(message)) if message.contains("vertices")
         ));
         assert!(matches!(
-            validate_circle(3, f64::NAN, "NOTHING", [0.0; 3], [0.0; 3], [1.0; 3]),
+            validate_circle(3, f64::NAN, PrimitiveFill::Nothing, [0.0; 3], [0.0; 3], [1.0; 3]),
             Err(BlError::ValueError(message)) if message.contains("radius")
-        ));
-        assert!(matches!(
-            validate_circle(3, 1.0, "UNKNOWN", [0.0; 3], [0.0; 3], [1.0; 3]),
-            Err(BlError::ValueError(message)) if message.contains("fill_type")
         ));
         assert!(matches!(
             validate_torus(
                 2,
                 3,
-                "MAJOR_MINOR",
-                1.0,
-                0.25,
-                1.25,
-                0.75,
+                TorusRadii::MajorMinor { major_radius: 1.0, minor_radius: 0.25 },
                 [0.0; 3],
                 [0.0; 3]
             ),
@@ -1357,11 +2030,7 @@ mod tests {
             validate_torus(
                 257,
                 3,
-                "MAJOR_MINOR",
-                1.0,
-                0.25,
-                1.25,
-                0.75,
+                TorusRadii::MajorMinor { major_radius: 1.0, minor_radius: 0.25 },
                 [0.0; 3],
                 [0.0; 3]
             ),
@@ -1370,6 +2039,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "inline case tables for every numeric field and transform keep coverage auditable"
+    )]
     fn primitive_validation_table_covers_numeric_fields_and_transforms() {
         type CountValidator = fn(u32) -> Result<()>;
         type DistanceValidator = fn(f64) -> Result<()>;
@@ -1381,21 +2054,51 @@ mod tests {
                 "vertices",
                 3,
                 MESH_ADD_VERTS_MAX,
-                |value| validate_circle(value, 1.0, "NOTHING", [0.0; 3], [0.0; 3], [1.0; 3]),
+                |value| {
+                    validate_circle(
+                        value,
+                        1.0,
+                        PrimitiveFill::Nothing,
+                        [0.0; 3],
+                        [0.0; 3],
+                        [1.0; 3],
+                    )
+                },
             ),
             (
                 "cone vertices",
                 "vertices",
                 3,
                 MESH_ADD_VERTS_MAX,
-                |value| validate_cone(value, 1.0, 0.5, 2.0, "NGON", [0.0; 3], [0.0; 3], [1.0; 3]),
+                |value| {
+                    validate_cone(
+                        value,
+                        1.0,
+                        0.5,
+                        2.0,
+                        PrimitiveFill::Ngon,
+                        [0.0; 3],
+                        [0.0; 3],
+                        [1.0; 3],
+                    )
+                },
             ),
             (
                 "cylinder vertices",
                 "vertices",
                 3,
                 MESH_ADD_VERTS_MAX,
-                |value| validate_cylinder(value, 1.0, 2.0, "NGON", [0.0; 3], [0.0; 3], [1.0; 3]),
+                |value| {
+                    validate_cylinder(
+                        value,
+                        1.0,
+                        2.0,
+                        PrimitiveFill::Ngon,
+                        [0.0; 3],
+                        [0.0; 3],
+                        [1.0; 3],
+                    )
+                },
             ),
             (
                 "grid x subdivisions",
@@ -1441,11 +2144,10 @@ mod tests {
                     validate_torus(
                         value,
                         6,
-                        "MAJOR_MINOR",
-                        1.0,
-                        0.25,
-                        1.25,
-                        0.75,
+                        TorusRadii::MajorMinor {
+                            major_radius: 1.0,
+                            minor_radius: 0.25,
+                        },
                         [0.0; 3],
                         [0.0; 3],
                     )
@@ -1460,11 +2162,10 @@ mod tests {
                     validate_torus(
                         8,
                         value,
-                        "MAJOR_MINOR",
-                        1.0,
-                        0.25,
-                        1.25,
-                        0.75,
+                        TorusRadii::MajorMinor {
+                            major_radius: 1.0,
+                            minor_radius: 0.25,
+                        },
                         [0.0; 3],
                         [0.0; 3],
                     )
@@ -1492,25 +2193,75 @@ mod tests {
 
         let distance_cases: &[(&str, &str, f64, DistanceValidator)] = &[
             ("circle radius", "radius", OBJECT_ADD_SIZE_MAX, |value| {
-                validate_circle(8, value, "NOTHING", [0.0; 3], [0.0; 3], [1.0; 3])
+                validate_circle(
+                    8,
+                    value,
+                    PrimitiveFill::Nothing,
+                    [0.0; 3],
+                    [0.0; 3],
+                    [1.0; 3],
+                )
             }),
             ("cone radius1", "radius1", OBJECT_ADD_SIZE_MAX, |value| {
-                validate_cone(8, value, 0.5, 2.0, "NGON", [0.0; 3], [0.0; 3], [1.0; 3])
+                validate_cone(
+                    8,
+                    value,
+                    0.5,
+                    2.0,
+                    PrimitiveFill::Ngon,
+                    [0.0; 3],
+                    [0.0; 3],
+                    [1.0; 3],
+                )
             }),
             ("cone radius2", "radius2", OBJECT_ADD_SIZE_MAX, |value| {
-                validate_cone(8, 1.0, value, 2.0, "NGON", [0.0; 3], [0.0; 3], [1.0; 3])
+                validate_cone(
+                    8,
+                    1.0,
+                    value,
+                    2.0,
+                    PrimitiveFill::Ngon,
+                    [0.0; 3],
+                    [0.0; 3],
+                    [1.0; 3],
+                )
             }),
             ("cone depth", "depth", OBJECT_ADD_SIZE_MAX, |value| {
-                validate_cone(8, 1.0, 0.5, value, "NGON", [0.0; 3], [0.0; 3], [1.0; 3])
+                validate_cone(
+                    8,
+                    1.0,
+                    0.5,
+                    value,
+                    PrimitiveFill::Ngon,
+                    [0.0; 3],
+                    [0.0; 3],
+                    [1.0; 3],
+                )
             }),
             ("cube size", "size", OBJECT_ADD_SIZE_MAX, |value| {
                 validate_size("primitive_cube_add", value, [0.0; 3], [0.0; 3], [1.0; 3])
             }),
             ("cylinder radius", "radius", OBJECT_ADD_SIZE_MAX, |value| {
-                validate_cylinder(8, value, 2.0, "NGON", [0.0; 3], [0.0; 3], [1.0; 3])
+                validate_cylinder(
+                    8,
+                    value,
+                    2.0,
+                    PrimitiveFill::Ngon,
+                    [0.0; 3],
+                    [0.0; 3],
+                    [1.0; 3],
+                )
             }),
             ("cylinder depth", "depth", OBJECT_ADD_SIZE_MAX, |value| {
-                validate_cylinder(8, 1.0, value, "NGON", [0.0; 3], [0.0; 3], [1.0; 3])
+                validate_cylinder(
+                    8,
+                    1.0,
+                    value,
+                    PrimitiveFill::Ngon,
+                    [0.0; 3],
+                    [0.0; 3],
+                    [1.0; 3],
+                )
             }),
             ("grid size", "size", OBJECT_ADD_SIZE_MAX, |value| {
                 validate_grid(4, 4, value, [0.0; 3], [0.0; 3], [1.0; 3])
@@ -1535,11 +2286,10 @@ mod tests {
                     validate_torus(
                         8,
                         6,
-                        "MAJOR_MINOR",
-                        value,
-                        0.25,
-                        1.25,
-                        0.75,
+                        TorusRadii::MajorMinor {
+                            major_radius: value,
+                            minor_radius: 0.25,
+                        },
                         [0.0; 3],
                         [0.0; 3],
                     )
@@ -1553,11 +2303,10 @@ mod tests {
                     validate_torus(
                         8,
                         6,
-                        "MAJOR_MINOR",
-                        1.0,
-                        value,
-                        1.25,
-                        0.75,
+                        TorusRadii::MajorMinor {
+                            major_radius: 1.0,
+                            minor_radius: value,
+                        },
                         [0.0; 3],
                         [0.0; 3],
                     )
@@ -1571,11 +2320,10 @@ mod tests {
                     validate_torus(
                         8,
                         6,
-                        "MAJOR_MINOR",
-                        1.0,
-                        0.25,
-                        value,
-                        0.75,
+                        TorusRadii::ExteriorInterior {
+                            exterior_radius: value,
+                            interior_radius: 0.0,
+                        },
                         [0.0; 3],
                         [0.0; 3],
                     )
@@ -1589,11 +2337,10 @@ mod tests {
                     validate_torus(
                         8,
                         6,
-                        "MAJOR_MINOR",
-                        1.0,
-                        0.25,
-                        1.25,
-                        value,
+                        TorusRadii::ExteriorInterior {
+                            exterior_radius: TORUS_RADIUS_MAX,
+                            interior_radius: value,
+                        },
                         [0.0; 3],
                         [0.0; 3],
                     )
@@ -1629,7 +2376,7 @@ mod tests {
                 OBJECT_ADD_SIZE_MAX,
                 true,
                 |location, rotation, scale| {
-                    validate_circle(8, 1.0, "NOTHING", location, rotation, scale)
+                    validate_circle(8, 1.0, PrimitiveFill::Nothing, location, rotation, scale)
                 },
             ),
             (
@@ -1637,7 +2384,16 @@ mod tests {
                 OBJECT_ADD_SIZE_MAX,
                 true,
                 |location, rotation, scale| {
-                    validate_cone(8, 1.0, 0.5, 2.0, "NGON", location, rotation, scale)
+                    validate_cone(
+                        8,
+                        1.0,
+                        0.5,
+                        2.0,
+                        PrimitiveFill::Ngon,
+                        location,
+                        rotation,
+                        scale,
+                    )
                 },
             ),
             (
@@ -1653,7 +2409,7 @@ mod tests {
                 OBJECT_ADD_SIZE_MAX,
                 true,
                 |location, rotation, scale| {
-                    validate_cylinder(8, 1.0, 2.0, "NGON", location, rotation, scale)
+                    validate_cylinder(8, 1.0, 2.0, PrimitiveFill::Ngon, location, rotation, scale)
                 },
             ),
             (
@@ -1692,11 +2448,10 @@ mod tests {
                     validate_torus(
                         8,
                         6,
-                        "MAJOR_MINOR",
-                        1.0,
-                        0.25,
-                        1.25,
-                        0.75,
+                        TorusRadii::MajorMinor {
+                            major_radius: 1.0,
+                            minor_radius: 0.25,
+                        },
                         location,
                         rotation,
                     )
@@ -1764,68 +2519,35 @@ mod tests {
     }
 
     #[test]
-    fn primitive_validation_table_covers_enum_fields() {
-        type EnumValidator = fn(&str) -> Result<()>;
-        let enum_cases: &[(&str, &str, &[&str], EnumValidator)] = &[
-            (
-                "circle fill_type",
-                "fill_type",
-                &["NOTHING", "NGON", "TRIFAN"],
-                |value| validate_circle(8, 1.0, value, [0.0; 3], [0.0; 3], [1.0; 3]),
-            ),
-            (
-                "cone end_fill_type",
-                "end_fill_type",
-                &["NOTHING", "NGON", "TRIFAN"],
-                |value| validate_cone(8, 1.0, 0.5, 2.0, value, [0.0; 3], [0.0; 3], [1.0; 3]),
-            ),
-            (
-                "cylinder end_fill_type",
-                "end_fill_type",
-                &["NOTHING", "NGON", "TRIFAN"],
-                |value| validate_cylinder(8, 1.0, 2.0, value, [0.0; 3], [0.0; 3], [1.0; 3]),
-            ),
-            ("torus mode", "mode", &["MAJOR_MINOR", "EXT_INT"], |value| {
-                validate_torus(8, 6, value, 1.0, 0.25, 1.25, 0.75, [0.0; 3], [0.0; 3])
-            }),
-        ];
-        for &(label, parameter, valid_values, validate) in enum_cases {
-            for &value in valid_values {
-                assert!(
-                    validate(value).is_ok(),
-                    "{label} token {value} must be accepted"
-                );
-            }
-            assert!(
-                matches!(
-                    validate("INVALID"),
-                    Err(BlError::ValueError(message)) if message.contains(parameter)
-                ),
-                "{label} unknown token must be rejected"
-            );
-        }
-    }
-
-    #[test]
     fn torus_ext_int_requires_outer_radius_not_below_inner_radius() {
-        let valid = |mode: &str, abso_major_rad: f64, abso_minor_rad: f64| {
+        assert!(
             validate_torus(
                 8,
                 6,
-                mode,
-                1.0,
-                0.25,
-                abso_major_rad,
-                abso_minor_rad,
+                TorusRadii::ExteriorInterior {
+                    exterior_radius: 1.25,
+                    interior_radius: 1.25
+                },
                 [0.0; 3],
-                [0.0; 3],
+                [0.0; 3]
             )
-        };
-
-        assert!(valid("EXT_INT", 1.25, 1.25).is_ok());
-        assert!(valid("MAJOR_MINOR", 0.75, 1.25).is_ok());
+            .is_ok()
+        );
+        assert!(
+            validate_torus(
+                8,
+                6,
+                TorusRadii::MajorMinor {
+                    major_radius: 0.75,
+                    minor_radius: 1.25
+                },
+                [0.0; 3],
+                [0.0; 3]
+            )
+            .is_ok()
+        );
         assert!(matches!(
-            valid("EXT_INT", 0.75, 1.25),
+            validate_torus(8, 6, TorusRadii::ExteriorInterior { exterior_radius: 0.75, interior_radius: 1.25 }, [0.0; 3], [0.0; 3]),
             Err(BlError::ValueError(message))
                 if message.contains("abso_major_rad") && message.contains("EXT_INT")
         ));

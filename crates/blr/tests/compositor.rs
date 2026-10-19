@@ -1,5 +1,5 @@
 //! Runtime integration for the compositor + texture slice: build a compositor node group on the
-//! node core, assign it to the scene via SceneExt, and smoke-test texture-tree creation.
+//! node core, assign it to the scene via `SceneExt`, and smoke-test texture-tree creation.
 //!
 //! `#[ignore]`d because it needs a live embedded `bpy`; run with
 //! `bash scripts/run_live_tests.sh --only compositor` in the bpy container.

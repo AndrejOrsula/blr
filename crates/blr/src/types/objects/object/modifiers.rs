@@ -149,16 +149,35 @@ fn remove_modifier_exact(
     remove_modifier(object, access, &modifier)
 }
 
-fn ensure_modifier_member(object: &Object, py: Python<'_>, modifier: &Modifier) -> Result<()> {
-    let requested = rna_pointer(modifier.bind(py).as_any())?;
-    for candidate in object.modifiers(py)?.iter(py)? {
-        if rna_pointer(candidate.bind(py).as_any())? == requested {
-            return Ok(());
+fn has_partial_mutation(error: &BlError) -> bool {
+    match error {
+        BlError::PartialMutation { .. } => true,
+        BlError::PrimaryAndCleanup { primary, cleanup } => {
+            has_partial_mutation(primary) || has_partial_mutation(cleanup)
+        }
+        BlError::PrimaryAndValidation {
+            primary,
+            validation,
+        } => has_partial_mutation(primary) || has_partial_mutation(validation),
+        _ => false,
+    }
+}
+
+fn clear_modifier_sequence<I, F>(modifiers: I, mut remove: F) -> Result<()>
+where
+    I: IntoIterator,
+    F: FnMut(I::Item) -> Result<()>,
+{
+    for (completed_steps, modifier) in modifiers.into_iter().enumerate() {
+        if let Err(source) = remove(modifier) {
+            return Err(if completed_steps > 0 || has_partial_mutation(&source) {
+                partial("clear modifiers", completed_steps, source)
+            } else {
+                source
+            });
         }
     }
-    Err(BlError::ValueError(
-        "modifier does not belong to this object".to_owned(),
-    ))
+    Ok(())
 }
 
 pub(super) fn add_modifier(
@@ -208,11 +227,8 @@ pub(super) fn add_modifier(
         // The exact ordered delta proves ownership of only this pointer. Register that inverse
         // before any candidate lookup or RNA readback, so every later uncertain path cleans this
         // exact identity and never resolves a potentially colliding name.
-        let rollback_object = object.clone_ref(py);
         transaction::run("add modifier", |runner| {
-            runner.register_rollback(move || {
-                remove_modifier_exact(&rollback_object, access, pointer)
-            });
+            runner.register_rollback(move || remove_modifier_exact(object, access, pointer));
             if let Err(source) = operator {
                 return Err(partial("add modifier", 0, source));
             }
@@ -299,9 +315,13 @@ pub(super) fn remove_modifier(
     modifier: &Modifier,
 ) -> Result<()> {
     let py = access.raw_python();
-    ensure_modifier_member(object, py, modifier)?;
-    let before = modifier_pointers(object, py)?;
     let expected = rna_pointer(modifier.bind(py).as_any())?;
+    let before = modifier_pointers(object, py)?;
+    if !before.contains(&expected) {
+        return Err(BlError::ValueError(
+            "modifier does not belong to this object".to_owned(),
+        ));
+    }
     let document_epoch = crate::runtime::current_document_epoch()?;
     let owner_session_uid = object.session_uid(py)?;
     let bound = object.bind(py);
@@ -348,10 +368,9 @@ pub(super) fn remove_modifier(
 pub(super) fn clear_modifiers(object: &Object, access: SessionAccess<'_, '_>) -> Result<()> {
     let py = access.raw_python();
     let modifiers = object.modifiers(py)?.iter(py)?;
-    for modifier in modifiers {
-        remove_modifier(object, access, &modifier)?;
-    }
-    Ok(())
+    clear_modifier_sequence(modifiers, |modifier| {
+        remove_modifier(object, access, &modifier)
+    })
 }
 
 fn make_evaluated_mesh(
@@ -459,10 +478,78 @@ mod tests {
     use super::*;
 
     #[test]
+    fn clear_modifier_sequence_counts_success_and_stops_at_failure() {
+        let mut attempted = Vec::new();
+        let error = clear_modifier_sequence(["first", "second", "third"], |modifier| {
+            attempted.push(modifier);
+            if modifier == "second" {
+                Err(BlError::ValueError("second removal preflight".to_owned()))
+            } else {
+                Ok(())
+            }
+        })
+        .expect_err("the second removal should stop the sequence");
+
+        assert_eq!(attempted, ["first", "second"]);
+        assert!(matches!(
+            error,
+            BlError::PartialMutation {
+                operation: "clear modifiers",
+                completed_steps: 1,
+                source,
+            } if matches!(&*source, BlError::ValueError(message) if message == "second removal preflight")
+        ));
+    }
+
+    #[test]
+    fn clear_modifier_sequence_preserves_first_preflight_error() {
+        let mut attempted = Vec::new();
+        let error = clear_modifier_sequence(["first", "second"], |modifier| {
+            attempted.push(modifier);
+            Err(BlError::ValueError("modifier is not a member".to_owned()))
+        })
+        .expect_err("the first removal should fail preflight");
+
+        assert_eq!(attempted, ["first"]);
+        assert!(matches!(
+            error,
+            BlError::ValueError(message) if message == "modifier is not a member"
+        ));
+    }
+
+    #[test]
+    fn clear_modifier_sequence_retains_zero_step_dispatched_failure() {
+        let mut attempted = Vec::new();
+        let error = clear_modifier_sequence(["first", "second"], |modifier| {
+            attempted.push(modifier);
+            Err(partial(
+                "remove modifier",
+                0,
+                BlError::ValueError("dispatched removal failed".to_owned()),
+            ))
+        })
+        .expect_err("a dispatched first removal remains uncertain");
+
+        assert_eq!(attempted, ["first"]);
+        assert!(matches!(
+            error,
+            BlError::PartialMutation {
+                operation: "clear modifiers",
+                completed_steps: 0,
+                source,
+            } if matches!(&*source, BlError::PartialMutation {
+                operation: "remove modifier",
+                completed_steps: 0,
+                source,
+            } if matches!(&**source, BlError::ValueError(message) if message == "dispatched removal failed"))
+        ));
+    }
+
+    #[test]
     fn evaluated_mesh_callback_cleanup_trace_omits_path() {
         let secret_path = "/private/users/alice/evaluated.blend";
         let error = BlError::ValueError(format!("cleanup failed at {secret_path}"));
-        let (_, capture) = crate::utils::test_tracing::with_capture(|| {
+        let ((), capture) = crate::utils::test_tracing::with_capture(|| {
             log_evaluated_mesh_cleanup_after_callback_panic(&error);
         });
         let event = capture.events_named("evaluated mesh cleanup failed after callback panic")[0];
@@ -475,8 +562,7 @@ mod tests {
     use crate::types::objects::mesh_geometry::MeshGeometryExt;
     use crate::types::objects::object::ObjectExt;
     use blr_sys::bpy::types::Collection;
-    use pyo3::types::{PyDict, PyDictMethods};
-    use std::{ffi::CString, process::Command};
+    use std::ffi::CString;
 
     #[test]
     fn modifier_addition_requires_exact_ordered_before_sequence() {
@@ -501,16 +587,6 @@ mod tests {
             exact_modifier_addition(&before, &[11, 22, 11]).is_none(),
             "a reused pre-existing pointer is not a new identity"
         );
-    }
-
-    fn run_child(test_name: &str, variable: &str) {
-        let status = Command::new(std::env::current_exe().expect("test binary path"))
-            .arg(test_name)
-            .arg("--nocapture")
-            .env(variable, "1")
-            .status()
-            .expect("child test process should start");
-        assert!(status.success(), "child test process failed: {status}");
     }
 
     fn install_fake_bpy(py: Python<'_>) -> Result<Bound<'_, PyDict>> {
@@ -678,9 +754,10 @@ mod tests {
     fn to_mesh_failure_attempts_exactly_one_cleanup() {
         const CHILD: &str = "BLR_EVALUATED_MESH_TO_MESH_FAILURE_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child(
+            crate::utils::test_child::run_exact_child(
                 "types::objects::object::modifiers::tests::to_mesh_failure_attempts_exactly_one_cleanup",
                 CHILD,
+                "1",
             );
             return;
         }
@@ -719,9 +796,10 @@ mod tests {
     fn extraction_failure_attempts_cleanup_and_releases_slot() {
         const CHILD: &str = "BLR_EVALUATED_MESH_EXTRACTION_FAILURE_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child(
+            crate::utils::test_child::run_exact_child(
                 "types::objects::object::modifiers::tests::extraction_failure_attempts_cleanup_and_releases_slot",
                 CHILD,
+                "1",
             );
             return;
         }
@@ -759,9 +837,10 @@ mod tests {
     fn drop_success_clears_exactly_once_and_releases_slot() {
         const CHILD: &str = "BLR_EVALUATED_MESH_DROP_SUCCESS_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child(
+            crate::utils::test_child::run_exact_child(
                 "types::objects::object::modifiers::tests::drop_success_clears_exactly_once_and_releases_slot",
                 CHILD,
+                "1",
             );
             return;
         }
@@ -792,9 +871,10 @@ mod tests {
     fn to_mesh_and_cleanup_failures_preserve_both_errors() {
         const CHILD: &str = "BLR_EVALUATED_MESH_DUAL_FAILURE_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child(
+            crate::utils::test_child::run_exact_child(
                 "types::objects::object::modifiers::tests::to_mesh_and_cleanup_failures_preserve_both_errors",
                 CHILD,
+                "1",
             );
             return;
         }
@@ -852,9 +932,10 @@ mod tests {
     fn explicit_clear_failure_is_not_retried_by_drop() {
         const CHILD: &str = "BLR_EVALUATED_MESH_CLOSE_FAILURE_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child(
+            crate::utils::test_child::run_exact_child(
                 "types::objects::object::modifiers::tests::explicit_clear_failure_is_not_retried_by_drop",
                 CHILD,
+                "1",
             );
             return;
         }
@@ -898,9 +979,10 @@ mod tests {
     fn nested_acquisition_is_rejected_before_slot_replacement() {
         const CHILD: &str = "BLR_EVALUATED_MESH_NESTED_ACQUISITION_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child(
+            crate::utils::test_child::run_exact_child(
                 "types::objects::object::modifiers::tests::nested_acquisition_is_rejected_before_slot_replacement",
                 CHILD,
+                "1",
             );
             return;
         }
@@ -936,9 +1018,10 @@ mod tests {
     fn unrelated_collection_unlink_invalidates_evaluated_reservation() {
         const CHILD: &str = "BLR_EVALUATED_MESH_UNRELATED_UNLINK_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child(
+            crate::utils::test_child::run_exact_child(
                 "types::objects::object::modifiers::tests::unrelated_collection_unlink_invalidates_evaluated_reservation",
                 CHILD,
+                "1",
             );
             return;
         }
@@ -983,9 +1066,10 @@ mod tests {
     fn rejected_collection_unlink_preserves_evaluated_reservation() {
         const CHILD: &str = "BLR_EVALUATED_MESH_REJECTED_UNLINK_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child(
+            crate::utils::test_child::run_exact_child(
                 "types::objects::object::modifiers::tests::rejected_collection_unlink_preserves_evaluated_reservation",
                 CHILD,
+                "1",
             );
             return;
         }
@@ -1012,11 +1096,10 @@ mod tests {
                     BlError::ValueError(message) if message.contains("not a member")
                 ));
 
-                let nested = match object.evaluated_mesh(access, &depsgraph) {
-                    Ok(_) => panic!(
+                let Err(nested) = object.evaluated_mesh(access, &depsgraph) else {
+                    panic!(
                         "a proven preflight rejection must preserve the outstanding reservation"
-                    ),
-                    Err(error) => error,
+                    );
                 };
                 assert!(matches!(
                     nested,
@@ -1038,9 +1121,10 @@ mod tests {
     fn rejected_delete_preserves_evaluated_reservation() {
         const CHILD: &str = "BLR_EVALUATED_MESH_REJECTED_DELETE_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child(
+            crate::utils::test_child::run_exact_child(
                 "types::objects::object::modifiers::tests::rejected_delete_preserves_evaluated_reservation",
                 CHILD,
+                "1",
             );
             return;
         }
@@ -1067,11 +1151,8 @@ mod tests {
                     BlError::ValueError(message) if message.contains("not present")
                 ));
 
-                let nested = match object.evaluated_mesh(access, &depsgraph) {
-                    Ok(_) => panic!(
-                        "a proven delete preflight rejection must preserve the outstanding reservation"
-                    ),
-                    Err(error) => error,
+                let Err(nested) = object.evaluated_mesh(access, &depsgraph) else {
+                    panic!("a proven delete preflight rejection must preserve the outstanding reservation");
                 };
                 assert!(matches!(
                     nested,
@@ -1093,9 +1174,10 @@ mod tests {
     fn collection_unlink_poison_owner_evaluated_reservation() {
         const CHILD: &str = "BLR_EVALUATED_MESH_OWNER_UNLINK_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child(
+            crate::utils::test_child::run_exact_child(
                 "types::objects::object::modifiers::tests::collection_unlink_poison_owner_evaluated_reservation",
                 CHILD,
+                "1",
             );
             return;
         }
@@ -1143,9 +1225,10 @@ mod tests {
 
         const CHILD: &str = "BLR_EVALUATED_MESH_CONCURRENT_RESERVATION_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child(
+            crate::utils::test_child::run_exact_child(
                 "types::objects::object::modifiers::tests::concurrent_slot_reservations_are_exclusive",
                 CHILD,
+                "1",
             );
             return;
         }
@@ -1191,9 +1274,10 @@ mod tests {
     fn non_mesh_and_cleanup_failures_poison_slot_without_retry() {
         const CHILD: &str = "BLR_EVALUATED_MESH_NON_MESH_DUAL_FAILURE_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child(
+            crate::utils::test_child::run_exact_child(
                 "types::objects::object::modifiers::tests::non_mesh_and_cleanup_failures_poison_slot_without_retry",
                 CHILD,
+                "1",
             );
             return;
         }
@@ -1236,9 +1320,10 @@ mod tests {
     fn callback_and_cleanup_failures_preserve_both_errors_and_poison_slot() {
         const CHILD: &str = "BLR_EVALUATED_MESH_CALLBACK_DUAL_FAILURE_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child(
+            crate::utils::test_child::run_exact_child(
                 "types::objects::object::modifiers::tests::callback_and_cleanup_failures_preserve_both_errors_and_poison_slot",
                 CHILD,
+                "1",
             );
             return;
         }
@@ -1283,9 +1368,10 @@ mod tests {
     fn document_epoch_blocks_pointer_reuse_from_clearing_new_slot() {
         const CHILD: &str = "BLR_EVALUATED_MESH_EPOCH_POINTER_REUSE_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child(
+            crate::utils::test_child::run_exact_child(
                 "types::objects::object::modifiers::tests::document_epoch_blocks_pointer_reuse_from_clearing_new_slot",
                 CHILD,
+                "1",
             );
             return;
         }
@@ -1352,9 +1438,10 @@ mod tests {
     fn deleted_owner_poison_prevents_same_epoch_pointer_reuse() {
         const CHILD: &str = "BLR_EVALUATED_MESH_DELETED_OWNER_REUSE_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child(
+            crate::utils::test_child::run_exact_child(
                 "types::objects::object::modifiers::tests::deleted_owner_poison_prevents_same_epoch_pointer_reuse",
                 CHILD,
+                "1",
             );
             return;
         }

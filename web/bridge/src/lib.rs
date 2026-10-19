@@ -1,13 +1,16 @@
 use blr::{
     BlError, BlResult,
-    prelude::{BlenderSession, Object, ObjectExt, ObjectPrimitivesExt, PyTypeMarker},
+    prelude::{
+        BlenderSession, MeshPrimitive, Object, ObjectExt, ObjectPrimitivesExt, PrimitiveFill,
+        PrimitivePlacement, PyTypeMarker, TorusRadii,
+    },
     raw::blr_sys::PyObjectBase,
     raw::pyo3::{
         create_exception,
         exceptions::PyRuntimeError,
         ffi,
         prelude::*,
-        types::{PyDict, PyList, PyModule},
+        types::{PyDict, PyList},
         wrap_pyfunction,
     },
     types::{MeshCoordinateSpace, MeshSnapshot, MeshSnapshotOptions, MeshSnapshotSource},
@@ -47,7 +50,7 @@ static MODULE_OWNER_THREAD: Mutex<Option<std::thread::ThreadId>> = Mutex::new(No
 ///
 /// # Safety
 ///
-/// Call exactly once, serially, before Python initialization. CPython inittab registration is a
+/// Call exactly once, serially, before Python initialization. `CPython` inittab registration is a
 /// process-startup operation and is not safe to race with another registration or interpreter
 /// initialization.
 #[unsafe(no_mangle)]
@@ -111,6 +114,16 @@ fn run_cube_probe_inner(py: Python<'_>, size: f64) -> BlResult<(f64, usize, usiz
 }
 
 /// Executes the validated cube recipe from an initialized session.
+///
+/// # Errors
+///
+/// Returns an error when an earlier cube cleanup was uncertain, `size` is outside the accepted
+/// range, Blender rejects the creation or snapshot, the observed geometry differs from a cube,
+/// or cleanup fails; a cleanup failure after an earlier error is reported with both errors.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one transaction creates, observes and removes the cube with exact-identity rollback"
+)]
 pub fn run_cube_recipe(
     session: &BlenderSession,
     size: f64,
@@ -267,11 +280,10 @@ fn id_inventories(data: &Bound<'_, PyAny>) -> BlResult<IdInventories> {
         let mut ids = HashSet::new();
         for item in collection.try_iter()? {
             let item = item?;
-            if let Ok(uid) = item
+            let uid = item
                 .getattr("session_uid")
-                .and_then(|value| value.extract::<i64>())
-                && !ids.insert(uid)
-            {
+                .and_then(|value| value.extract::<i64>())?;
+            if !ids.insert(uid) {
                 return Err(BlError::ValueError(format!(
                     "duplicate Blender ID session_uid {uid} in bpy.data.{name}"
                 )));
@@ -568,6 +580,10 @@ fn validate_cube(
         )));
     }
 
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "Blender stores vertex positions as f32, so the expected corners use that precision"
+    )]
     let half_size = (size / 2.0) as f32;
     let expected = [-half_size, half_size];
     for x in expected {
@@ -633,6 +649,19 @@ struct SceneObjectCommand {
     minor_segments: Option<u32>,
     major_radius: Option<f64>,
     minor_radius: Option<f64>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct ValidatedScene {
+    objects: Vec<ValidatedSceneObject>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct ValidatedSceneObject {
+    name: String,
+    primitive: MeshPrimitive,
+    placement: PrimitivePlacement,
+    color: [f32; 4],
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]
@@ -764,6 +793,10 @@ impl BoundedOutput {
         Ok(text.chars().count())
     }
 
+    #[expect(
+        clippy::unused_self,
+        reason = "Python's file protocol calls flush as a bound method on the stream"
+    )]
     fn flush(&self) {}
 }
 
@@ -988,8 +1021,9 @@ fn run_scene(py: Python<'_>, json_text: &str) -> PyResult<String> {
     }
     let command: SceneCommand = serde_json::from_str(json_text)
         .map_err(|error| PyRuntimeError::new_err(format!("invalid scene command: {error}")))?;
-    validate_scene(&command).map_err(|error| PyRuntimeError::new_err(error.to_string()))?;
-    match catch_unwind(AssertUnwindSafe(|| run_scene_inner(py, &command))) {
+    let scene =
+        normalize_scene(&command).map_err(|error| PyRuntimeError::new_err(error.to_string()))?;
+    match catch_unwind(AssertUnwindSafe(|| run_scene_inner(py, &scene))) {
         Ok(result) => result.map_err(Into::into),
         Err(payload) => {
             RUNTIME_CLEANUP_UNCERTAIN.store(true, Ordering::Release);
@@ -1016,7 +1050,8 @@ fn create_gui_scene(py: Python<'_>, json_text: &str) -> PyResult<String> {
     }
     let command: SceneCommand = serde_json::from_str(json_text)
         .map_err(|error| PyRuntimeError::new_err(format!("invalid scene command: {error}")))?;
-    validate_scene(&command).map_err(|error| PyRuntimeError::new_err(error.to_string()))?;
+    let scene =
+        normalize_scene(&command).map_err(|error| PyRuntimeError::new_err(error.to_string()))?;
     let _operation = GuiOperationGuard::acquire()?;
     let epoch = GUI_LEASE_EPOCH.load(Ordering::Acquire);
     let previous = GUI_LEASE
@@ -1029,7 +1064,7 @@ fn create_gui_scene(py: Python<'_>, json_text: &str) -> PyResult<String> {
     let token = next_gui_lease_token()
         .ok_or_else(|| PyRuntimeError::new_err("GUI scene lease token space is exhausted"))?;
     match catch_unwind(AssertUnwindSafe(|| {
-        create_gui_scene_inner(py, &command, token, epoch)
+        create_gui_scene_inner(py, &scene, token, epoch)
     })) {
         Ok(Ok((json, lease))) => {
             if GUI_LEASE_EPOCH.load(Ordering::Acquire) != epoch {
@@ -1094,6 +1129,10 @@ fn create_gui_scene(py: Python<'_>, json_text: &str) -> PyResult<String> {
 
 /// Execute real Python against Blender and atomically replace the persistent GUI scene lease.
 #[pyfunction]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the lease replacement keeps every validation, rollback and epoch check in one order"
+)]
 fn run_python_gui_scene(py: Python<'_>, source: &str) -> PyResult<String> {
     if RUNTIME_CLEANUP_UNCERTAIN.load(Ordering::Acquire) {
         return Err(gui_runtime_uncertain(
@@ -1449,7 +1488,11 @@ fn ensure_gui_reset_mode(py: Python<'_>) -> BlResult<()> {
     })
 }
 
-fn validate_scene(command: &SceneCommand) -> BlResult<()> {
+#[expect(
+    clippy::too_many_lines,
+    reason = "one pass validates every object field and primitive variant against the command limits"
+)]
+fn normalize_scene(command: &SceneCommand) -> BlResult<ValidatedScene> {
     if command.schema != "blr-scene-commands-v1" {
         return Err(BlError::ValueError(
             "unsupported scene command schema".into(),
@@ -1460,6 +1503,7 @@ fn validate_scene(command: &SceneCommand) -> BlResult<()> {
     }
     let mut names = HashSet::new();
     let (mut vertices, mut triangles) = (0usize, 0usize);
+    let mut objects = Vec::with_capacity(command.objects.len());
     for item in &command.objects {
         reject_unused_parameters(item)?;
         if item.name.is_empty() || item.name.len() > 128 || item.name.contains('\0') {
@@ -1515,81 +1559,133 @@ fn validate_scene(command: &SceneCommand) -> BlResult<()> {
                 )))
             }
         };
-        let (v, t) = match item.kind {
+        let (v, t, primitive, primitive_radius, minimum_feature) = match item.kind {
             PrimitiveKind::Cube => {
-                positive(item.size, 1.0, "size")?;
-                (8, 12)
+                let size = positive(item.size, 1.0, "size")?;
+                (
+                    8,
+                    12,
+                    MeshPrimitive::Cube {
+                        size,
+                        calc_uvs: true,
+                    },
+                    size * 3.0_f64.sqrt() / 2.0,
+                    size,
+                )
             }
             PrimitiveKind::Plane => {
-                positive(item.size, 2.0, "size")?;
-                (4, 2)
+                let size = positive(item.size, 2.0, "size")?;
+                (
+                    4,
+                    2,
+                    MeshPrimitive::Plane {
+                        size,
+                        calc_uvs: true,
+                    },
+                    size / 2.0_f64.sqrt(),
+                    size,
+                )
             }
             PrimitiveKind::UvSphere => {
-                let s = count(item.segments, 16, 3, 64, "segments")? as usize;
-                let r = count(item.ring_count, 8, 3, 64, "ring_count")? as usize;
-                positive(item.radius, 1.0, "radius")?;
+                let segments = count(item.segments, 16, 3, 64, "segments")?;
+                let ring_count = count(item.ring_count, 8, 3, 64, "ring_count")?;
+                let radius = positive(item.radius, 1.0, "radius")?;
                 // Conservative upper bounds across Blender 5.2's pole/ring conventions.
-                (s * r + 2, 2 * s * r)
+                (
+                    segments as usize * ring_count as usize + 2,
+                    2 * segments as usize * ring_count as usize,
+                    MeshPrimitive::UvSphere {
+                        segments,
+                        ring_count,
+                        radius,
+                        calc_uvs: true,
+                    },
+                    radius,
+                    radius,
+                )
             }
             PrimitiveKind::Cylinder => {
-                let n = count(item.segments, 32, 3, 128, "segments")? as usize;
-                positive(item.radius, 1.0, "radius")?;
-                positive(item.depth, 2.0, "depth")?;
-                (2 * n, 4 * n - 4)
+                let segments = count(item.segments, 32, 3, 128, "segments")?;
+                let radius = positive(item.radius, 1.0, "radius")?;
+                let depth = positive(item.depth, 2.0, "depth")?;
+                let n = segments as usize;
+                (
+                    2 * n,
+                    4 * n - 4,
+                    MeshPrimitive::Cylinder {
+                        vertices: segments,
+                        radius,
+                        depth,
+                        end_fill_type: PrimitiveFill::Ngon,
+                        calc_uvs: true,
+                    },
+                    radius.hypot(depth / 2.0),
+                    radius.min(depth),
+                )
             }
             PrimitiveKind::Cone => {
-                let n = count(item.segments, 32, 3, 128, "segments")? as usize;
-                positive(item.radius1, 1.0, "radius1")?;
-                positive(item.depth, 2.0, "depth")?;
+                let segments = count(item.segments, 32, 3, 128, "segments")?;
+                let radius1 = positive(item.radius1, 1.0, "radius1")?;
+                let depth = positive(item.depth, 2.0, "depth")?;
                 let r2 = item.radius2.unwrap_or(0.0);
                 if !r2.is_finite() || !(0.0..=1000.0).contains(&r2) {
                     return Err(BlError::ValueError(
                         "radius2 must be finite and within 0..=1000".into(),
                     ));
                 }
-                if r2 == 0.0 {
+                let n = segments as usize;
+                let counts = if r2 == 0.0 {
                     (n + 1, 2 * n - 2)
                 } else {
                     (2 * n, 4 * n - 4)
-                }
+                };
+                let minimum_feature = if r2 > 0.0 {
+                    radius1.min(r2).min(depth)
+                } else {
+                    radius1.min(depth)
+                };
+                (
+                    counts.0,
+                    counts.1,
+                    MeshPrimitive::Cone {
+                        vertices: segments,
+                        radius1,
+                        radius2: r2,
+                        depth,
+                        end_fill_type: PrimitiveFill::Ngon,
+                        calc_uvs: true,
+                    },
+                    radius1.max(r2).hypot(depth / 2.0),
+                    minimum_feature,
+                )
             }
             PrimitiveKind::Torus => {
-                let m = count(item.major_segments, 32, 3, 64, "major_segments")? as usize;
-                let n = count(item.minor_segments, 12, 3, 64, "minor_segments")? as usize;
-                positive(item.major_radius, 1.0, "major_radius")?;
-                positive(item.minor_radius, 0.25, "minor_radius")?;
-                if item.minor_radius.unwrap_or(0.25) >= item.major_radius.unwrap_or(1.0) {
+                let major_segments = count(item.major_segments, 32, 3, 64, "major_segments")?;
+                let minor_segments = count(item.minor_segments, 12, 3, 64, "minor_segments")?;
+                let major_radius = positive(item.major_radius, 1.0, "major_radius")?;
+                let minor_radius = positive(item.minor_radius, 0.25, "minor_radius")?;
+                if minor_radius >= major_radius {
                     return Err(BlError::ValueError(
                         "minor_radius must be less than major_radius".into(),
                     ));
                 }
-                (m * n, 2 * m * n)
+                let (m, n) = (major_segments as usize, minor_segments as usize);
+                (
+                    m * n,
+                    2 * m * n,
+                    MeshPrimitive::Torus {
+                        major_segments,
+                        minor_segments,
+                        radii: TorusRadii::MajorMinor {
+                            major_radius,
+                            minor_radius,
+                        },
+                        generate_uvs: true,
+                    },
+                    major_radius + minor_radius,
+                    minor_radius,
+                )
             }
-        };
-        let primitive_radius = match item.kind {
-            PrimitiveKind::Cube => item.size.unwrap_or(1.0) * 3.0_f64.sqrt() / 2.0,
-            PrimitiveKind::Plane => item.size.unwrap_or(2.0) / 2.0_f64.sqrt(),
-            PrimitiveKind::UvSphere => item.radius.unwrap_or(1.0),
-            PrimitiveKind::Cylinder => item
-                .radius
-                .unwrap_or(1.0)
-                .hypot(item.depth.unwrap_or(2.0) / 2.0),
-            PrimitiveKind::Cone => item
-                .radius1
-                .unwrap_or(1.0)
-                .max(item.radius2.unwrap_or(0.0))
-                .hypot(item.depth.unwrap_or(2.0) / 2.0),
-            PrimitiveKind::Torus => {
-                item.major_radius.unwrap_or(1.0) + item.minor_radius.unwrap_or(0.25)
-            }
-        };
-        let minimum_feature = match item.kind {
-            PrimitiveKind::Cube => item.size.unwrap_or(1.0),
-            PrimitiveKind::Plane => item.size.unwrap_or(2.0),
-            PrimitiveKind::UvSphere => item.radius.unwrap_or(1.0),
-            PrimitiveKind::Cylinder => item.radius.unwrap_or(1.0).min(item.depth.unwrap_or(2.0)),
-            PrimitiveKind::Cone => item.radius1.unwrap_or(1.0).min(item.depth.unwrap_or(2.0)),
-            PrimitiveKind::Torus => item.minor_radius.unwrap_or(0.25),
         };
         let min_scale = item
             .scale
@@ -1623,8 +1719,18 @@ fn validate_scene(command: &SceneCommand) -> BlResult<()> {
         if vertices > MAX_SCENE_VERTICES || triangles > MAX_SCENE_TRIANGLES {
             return Err(BlError::ValueError("scene exceeds geometry limits".into()));
         }
+        objects.push(ValidatedSceneObject {
+            name: item.name.clone(),
+            primitive,
+            placement: PrimitivePlacement {
+                location: item.location,
+                rotation: item.rotation,
+                scale: item.scale,
+            },
+            color: item.color,
+        });
     }
-    Ok(())
+    Ok(ValidatedScene { objects })
 }
 
 fn reject_unused_parameters(item: &SceneObjectCommand) -> BlResult<()> {
@@ -1662,28 +1768,28 @@ fn reject_unused_parameters(item: &SceneObjectCommand) -> BlResult<()> {
     Ok(())
 }
 
-fn run_scene_inner(py: Python<'_>, command: &SceneCommand) -> BlResult<String> {
+fn run_scene_inner(py: Python<'_>, scene: &ValidatedScene) -> BlResult<String> {
     if RUNTIME_CLEANUP_UNCERTAIN.load(Ordering::Acquire) {
         return Err(BlError::DependencyError(
             "previous scene cleanup was uncertain; restart Blender".into(),
         ));
     }
     let session = BlenderSession::from_attached(py)?;
-    run_scene_recipe(&session, command)
+    run_scene_recipe(&session, scene)
 }
 
 fn create_gui_scene_inner(
     py: Python<'_>,
-    command: &SceneCommand,
+    scene: &ValidatedScene,
     token: u64,
     epoch: u64,
 ) -> BlResult<(String, GuiLease)> {
     let session = BlenderSession::from_attached(py)?;
-    let (scene, objects) = create_gui_scene_recipe(&session, command, epoch)?;
+    let (scene_output, objects) = create_gui_scene_recipe(&session, scene, epoch)?;
     let output = GuiSceneOutput {
         schema: "blr-gui-scene-v1",
         lease_token: format!("gui-{token}"),
-        scene,
+        scene: scene_output,
         missing: Vec::new(),
     };
     let json = serde_json::to_string(&output).map_err(|error| {
@@ -1699,6 +1805,10 @@ fn create_gui_scene_inner(
     ))
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one owner-thread transaction executes, observes and rolls back the GUI scene in order"
+)]
 fn run_python_gui_scene_inner(
     py: Python<'_>,
     source: &str,
@@ -1958,6 +2068,10 @@ fn run_python_gui_scene_inner(
     result
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one owner-thread transaction executes, observes and rolls back the Python scene in order"
+)]
 fn run_python_scene_inner(py: Python<'_>, source: &str) -> BlResult<String> {
     let epoch = GUI_LEASE_EPOCH.load(Ordering::Acquire);
     let session = BlenderSession::from_attached(py)?;
@@ -2395,12 +2509,15 @@ fn recover_after_python_bridge_error(
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one owner-thread transaction creates every object and rolls back on the first failure"
+)]
 fn create_gui_scene_recipe(
     session: &BlenderSession,
-    command: &SceneCommand,
+    scene: &ValidatedScene,
     epoch: u64,
 ) -> BlResult<(SceneOutput, Vec<GuiObjectIdentity>)> {
-    validate_scene(command)?;
     session.with_python(|access| {
         ensure_gui_epoch(epoch)?;
         let py = access.raw_python();
@@ -2415,12 +2532,12 @@ fn create_gui_scene_recipe(
         ensure_gui_epoch(epoch)?;
         let mut owned = Vec::new();
         let mut identities = Vec::new();
-        let mut output = Vec::with_capacity(command.objects.len());
+        let mut output = Vec::with_capacity(scene.objects.len());
         let (mut actual_vertices, mut actual_triangles) = (0usize, 0usize);
         let mut primary = context_before.leave_edit_mode(py, epoch).err();
         ensure_gui_epoch(epoch)?;
         if primary.is_none() {
-            for item in &command.objects {
+            for item in &scene.objects {
                 let object = match catch_unwind(AssertUnwindSafe(|| create_primitive(access, item)))
                 {
                     Ok(Ok(object)) => object,
@@ -2520,7 +2637,9 @@ fn create_gui_scene_recipe(
                         break;
                     }
                 };
-                let resized = catch_unwind(AssertUnwindSafe(|| object.resize(access, item.scale)));
+                let resized = catch_unwind(AssertUnwindSafe(|| {
+                    object.resize(access, item.placement.scale)
+                }));
                 ensure_gui_epoch(epoch)?;
                 match resized {
                     Ok(Ok(())) => {}
@@ -2732,8 +2851,7 @@ fn snapshot_gui_scene_inner(py: Python<'_>, lease: &GuiLease, epoch: u64) -> BlR
                 primary: Box::new(primary),
                 cleanup: Box::new(restore),
             }),
-            (Some(error), Ok(())) => Err(error),
-            (None, Err(error)) => Err(error),
+            (Some(error), Ok(())) | (None, Err(error)) => Err(error),
             (None, Ok(())) => Ok((output, missing)),
         }
     })?;
@@ -2919,8 +3037,11 @@ fn reset_gui_scene_inner(py: Python<'_>, lease: &GuiLease, epoch: u64) -> BlResu
 }
 
 /// Runs a previously validated recipe on the session owner thread.
-fn run_scene_recipe(session: &BlenderSession, command: &SceneCommand) -> BlResult<String> {
-    validate_scene(command)?;
+#[expect(
+    clippy::too_many_lines,
+    reason = "one owner-thread transaction creates, observes and removes the scene with exact rollback"
+)]
+fn run_scene_recipe(session: &BlenderSession, scene: &ValidatedScene) -> BlResult<String> {
     let epoch = GUI_LEASE_EPOCH.load(Ordering::Acquire);
     session.with_python(|access| {
         ensure_gui_epoch(epoch)?;
@@ -2934,10 +3055,10 @@ fn run_scene_recipe(session: &BlenderSession, command: &SceneCommand) -> BlResul
         let meshes_before = id_session_uids(&meshes)?;
         let materials_before = id_session_uids(&materials)?;
         let mut owned = Vec::new();
-        let mut output = Vec::with_capacity(command.objects.len());
+        let mut output = Vec::with_capacity(scene.objects.len());
         let (mut actual_vertices, mut actual_triangles) = (0usize, 0usize);
         let mut primary = None;
-        for item in &command.objects {
+        for item in &scene.objects {
             let created = catch_unwind(AssertUnwindSafe(|| create_primitive(access, item)));
             if let Err(error) = ensure_gui_epoch(epoch) {
                 RUNTIME_CLEANUP_UNCERTAIN.store(true, Ordering::Release);
@@ -3017,7 +3138,9 @@ fn run_scene_recipe(session: &BlenderSession, command: &SceneCommand) -> BlResul
                 break;
             }
             let (object_uid, mesh_uid) = (object_uid.unwrap(), mesh_uid.unwrap());
-            let resized = catch_unwind(AssertUnwindSafe(|| object.resize(access, item.scale)));
+            let resized = catch_unwind(AssertUnwindSafe(|| {
+                object.resize(access, item.placement.scale)
+            }));
             match resized {
                 Ok(Ok(())) => {}
                 Ok(Err(error)) => {
@@ -3233,76 +3356,38 @@ fn run_scene_recipe(session: &BlenderSession, command: &SceneCommand) -> BlResul
 
 fn create_primitive(
     access: blr::prelude::SessionAccess<'_, '_>,
-    item: &SceneObjectCommand,
+    item: &ValidatedSceneObject,
 ) -> BlResult<Object> {
-    let (location, rotation, scale) = (item.location, item.rotation, [1.0; 3]);
-    Ok(match item.kind {
-        PrimitiveKind::Cube => Object::new_mesh_primitive_cube(
+    match item.primitive {
+        MeshPrimitive::Torus {
+            major_segments,
+            minor_segments,
+            radii,
+            generate_uvs,
+        } => Object::new_mesh_primitive_torus(
             access,
-            item.size.unwrap_or(1.0),
-            true,
-            location,
-            rotation,
-            scale,
-        )?,
-        PrimitiveKind::Plane => Object::new_mesh_primitive_plane(
+            item.placement.location,
+            item.placement.rotation,
+            major_segments,
+            minor_segments,
+            radii,
+            generate_uvs,
+        ),
+        primitive => Object::new_mesh_primitive(
             access,
-            item.size.unwrap_or(2.0),
-            true,
-            location,
-            rotation,
-            scale,
-        )?,
-        PrimitiveKind::UvSphere => Object::new_mesh_primitive_uv_sphere(
-            access,
-            item.segments.unwrap_or(16),
-            item.ring_count.unwrap_or(8),
-            item.radius.unwrap_or(1.0),
-            true,
-            location,
-            rotation,
-            scale,
-        )?,
-        PrimitiveKind::Cylinder => Object::new_mesh_primitive_cylinder(
-            access,
-            item.segments.unwrap_or(32),
-            item.radius.unwrap_or(1.0),
-            item.depth.unwrap_or(2.0),
-            "NGON",
-            true,
-            location,
-            rotation,
-            scale,
-        )?,
-        PrimitiveKind::Cone => Object::new_mesh_primitive_cone(
-            access,
-            item.segments.unwrap_or(32),
-            item.radius1.unwrap_or(1.0),
-            item.radius2.unwrap_or(0.0),
-            item.depth.unwrap_or(2.0),
-            "NGON",
-            true,
-            location,
-            rotation,
-            scale,
-        )?,
-        PrimitiveKind::Torus => Object::new_mesh_primitive_torus(
-            access,
-            location,
-            rotation,
-            item.major_segments.unwrap_or(32),
-            item.minor_segments.unwrap_or(12),
-            "MAJOR_MINOR",
-            item.major_radius.unwrap_or(1.0),
-            item.minor_radius.unwrap_or(0.25),
-            1.0,
-            0.25,
-            true,
-        )?,
-    })
+            primitive,
+            PrimitivePlacement {
+                scale: [1.0; 3],
+                ..item.placement
+            },
+        ),
+    }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "cleanup takes each Blender collection with its pre-scene inventory and the lease epoch"
+)]
 fn cleanup_scene<'py>(
     mut owned: Vec<OwnedSceneObject>,
     access: blr::prelude::SessionAccess<'_, 'py>,
@@ -3374,8 +3459,7 @@ fn cleanup_scene<'py>(
                     }
                 }
             }
-            Ok(Some(_)) => {}
-            Ok(None) => {}
+            Ok(_) => {}
             Err(error) => {
                 record_cleanup_error(&mut first_error, error);
             }
@@ -3445,8 +3529,14 @@ fn _blr_browser_probe(module: &Bound<'_, PyModule>) -> PyResult<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_SCENE_TEXT, SceneCommand, validate_scene};
+    use super::{
+        GUI_LEASE_EPOCH, MAX_SCENE_TEXT, MeshPrimitive, PrimitiveFill, PrimitivePlacement,
+        SceneCommand, TorusRadii, id_inventories, normalize_scene, remove_created_ids,
+    };
+    use blr::BlError;
+    use pyo3::{exceptions::PyTypeError, prelude::*, types::PyDict};
     use serde::Deserialize;
+    use std::{collections::HashMap, ffi::CString};
 
     #[derive(Deserialize)]
     struct Fixtures {
@@ -3490,7 +3580,7 @@ mod tests {
             let accepted = command_text.len() <= MAX_SCENE_TEXT
                 && serde_json::from_str::<SceneCommand>(&command_text)
                     .map_err(|_| ())
-                    .and_then(|command| validate_scene(&command).map_err(|_| ()))
+                    .and_then(|command| normalize_scene(&command).map_err(|_| ()))
                     .is_ok();
             assert_eq!(
                 accepted, fixture.bridge_accept,
@@ -3498,5 +3588,381 @@ mod tests {
                 fixture.id
             );
         }
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        clippy::float_cmp,
+        reason = "one fixture checks every primitive; its values round-trip exactly through JSON"
+    )]
+    fn normalization_resolves_defaults_and_explicit_values_for_every_primitive() {
+        let command: SceneCommand = serde_json::from_str(
+            r#"{"schema":"blr-scene-commands-v1","objects":[
+                {"kind":"cube","name":"cube"},
+                {"kind":"plane","name":"plane"},
+                {"kind":"uv_sphere","name":"sphere"},
+                {"kind":"cylinder","name":"cylinder"},
+                {"kind":"cone","name":"cone"},
+                {"kind":"torus","name":"torus"},
+                {"kind":"cube","name":"cube-explicit","size":2.5,"location":[1,2,3],"rotation":[0.1,0.2,0.3],"scale":[2,3,4],"color":[0.1,0.2,0.3,0.4]},
+                {"kind":"plane","name":"plane-explicit","size":3.5},
+                {"kind":"uv_sphere","name":"sphere-explicit","segments":20,"ring_count":9,"radius":1.5},
+                {"kind":"cylinder","name":"cylinder-explicit","segments":24,"radius":0.75,"depth":3.5},
+                {"kind":"cone","name":"cone-explicit","segments":18,"radius1":1.25,"radius2":0.5,"depth":4.5},
+                {"kind":"torus","name":"torus-explicit","major_segments":40,"minor_segments":16,"major_radius":1.5,"minor_radius":0.4,"location":[4,5,6],"rotation":[0.3,0.2,0.1],"scale":[2,3,4]}
+            ]}"#,
+        )
+        .expect("normalized-value command must deserialize");
+        let scene = normalize_scene(&command).expect("all six primitive kinds must normalize");
+        let defaults = &scene.objects[..6];
+        let explicit = &scene.objects[6..];
+
+        assert_eq!(
+            defaults[0].primitive,
+            MeshPrimitive::Cube {
+                size: 1.0,
+                calc_uvs: true
+            }
+        );
+        assert_eq!(
+            defaults[1].primitive,
+            MeshPrimitive::Plane {
+                size: 2.0,
+                calc_uvs: true
+            }
+        );
+        assert_eq!(
+            defaults[2].primitive,
+            MeshPrimitive::UvSphere {
+                segments: 16,
+                ring_count: 8,
+                radius: 1.0,
+                calc_uvs: true
+            }
+        );
+        assert_eq!(
+            defaults[3].primitive,
+            MeshPrimitive::Cylinder {
+                vertices: 32,
+                radius: 1.0,
+                depth: 2.0,
+                end_fill_type: PrimitiveFill::Ngon,
+                calc_uvs: true
+            }
+        );
+        assert_eq!(
+            defaults[4].primitive,
+            MeshPrimitive::Cone {
+                vertices: 32,
+                radius1: 1.0,
+                radius2: 0.0,
+                depth: 2.0,
+                end_fill_type: PrimitiveFill::Ngon,
+                calc_uvs: true
+            }
+        );
+        assert_eq!(
+            defaults[5].primitive,
+            MeshPrimitive::Torus {
+                major_segments: 32,
+                minor_segments: 12,
+                radii: TorusRadii::MajorMinor {
+                    major_radius: 1.0,
+                    minor_radius: 0.25
+                },
+                generate_uvs: true
+            }
+        );
+        assert!(
+            defaults
+                .iter()
+                .all(|item| item.placement == PrimitivePlacement::default())
+        );
+        assert!(defaults.iter().all(|item| item.color == [1.0; 4]));
+
+        assert_eq!(
+            explicit[0].primitive,
+            MeshPrimitive::Cube {
+                size: 2.5,
+                calc_uvs: true
+            }
+        );
+        assert_eq!(
+            explicit[1].primitive,
+            MeshPrimitive::Plane {
+                size: 3.5,
+                calc_uvs: true
+            }
+        );
+        assert_eq!(
+            explicit[2].primitive,
+            MeshPrimitive::UvSphere {
+                segments: 20,
+                ring_count: 9,
+                radius: 1.5,
+                calc_uvs: true
+            }
+        );
+        assert_eq!(
+            explicit[3].primitive,
+            MeshPrimitive::Cylinder {
+                vertices: 24,
+                radius: 0.75,
+                depth: 3.5,
+                end_fill_type: PrimitiveFill::Ngon,
+                calc_uvs: true
+            }
+        );
+        assert_eq!(
+            explicit[4].primitive,
+            MeshPrimitive::Cone {
+                vertices: 18,
+                radius1: 1.25,
+                radius2: 0.5,
+                depth: 4.5,
+                end_fill_type: PrimitiveFill::Ngon,
+                calc_uvs: true
+            }
+        );
+        assert_eq!(
+            explicit[5].primitive,
+            MeshPrimitive::Torus {
+                major_segments: 40,
+                minor_segments: 16,
+                radii: TorusRadii::MajorMinor {
+                    major_radius: 1.5,
+                    minor_radius: 0.4
+                },
+                generate_uvs: true
+            }
+        );
+        assert_eq!(
+            explicit[0].placement,
+            PrimitivePlacement {
+                location: [1.0, 2.0, 3.0],
+                rotation: [0.1, 0.2, 0.3],
+                scale: [2.0, 3.0, 4.0]
+            }
+        );
+        assert_eq!(explicit[0].color, [0.1, 0.2, 0.3, 0.4]);
+        assert_eq!(
+            explicit[5].placement,
+            PrimitivePlacement {
+                location: [4.0, 5.0, 6.0],
+                rotation: [0.3, 0.2, 0.1],
+                scale: [2.0, 3.0, 4.0]
+            }
+        );
+    }
+
+    #[test]
+    fn normalization_preserves_error_precedence() {
+        let command: SceneCommand = serde_json::from_str(
+            r#"{"schema":"unsupported","objects":[{"kind":"cube","name":"","radius":-1}] }"#,
+        )
+        .expect("raw command must parse");
+        assert_eq!(
+            normalize_scene(&command).unwrap_err().to_string(),
+            "Value error: unsupported scene command schema"
+        );
+
+        let command: SceneCommand = serde_json::from_str(
+            r#"{"schema":"blr-scene-commands-v1","objects":[{"kind":"cube","name":"","radius":-1}] }"#,
+        )
+        .expect("raw command must parse");
+        assert_eq!(
+            normalize_scene(&command).unwrap_err().to_string(),
+            "Value error: parameter 'radius' does not apply to Cube"
+        );
+    }
+
+    #[test]
+    fn cone_top_radius_obeys_scaled_minimum_feature_and_keeps_tip() {
+        for command_text in [
+            r#"{"schema":"blr-scene-commands-v1","objects":[{"kind":"cone","name":"tiny-top","radius2":0.00005}]}"#,
+            r#"{"schema":"blr-scene-commands-v1","objects":[{"kind":"cone","name":"scaled-tiny-top","radius2":0.0002,"scale":[0.49,1,1]}]}"#,
+        ] {
+            let command: SceneCommand =
+                serde_json::from_str(command_text).expect("cone command must deserialize");
+            assert_eq!(
+                normalize_scene(&command).unwrap_err().to_string(),
+                "Value error: effective minimum primitive feature must be at least 0.0001 world units"
+            );
+        }
+
+        for command_text in [
+            r#"{"schema":"blr-scene-commands-v1","objects":[{"kind":"cone","name":"tip","radius2":0}]}"#,
+            r#"{"schema":"blr-scene-commands-v1","objects":[{"kind":"cone","name":"unit-boundary","radius2":0.0001}]}"#,
+            r#"{"schema":"blr-scene-commands-v1","objects":[{"kind":"cone","name":"scaled-boundary","radius2":0.0002,"scale":[0.5,1,1]}]}"#,
+        ] {
+            let command: SceneCommand =
+                serde_json::from_str(command_text).expect("valid cone command must deserialize");
+            assert!(normalize_scene(&command).is_ok());
+        }
+    }
+
+    fn fake_data<'py>(py: Python<'py>, source: &str) -> PyResult<Bound<'py, PyAny>> {
+        let globals = PyDict::new(py);
+        let source = CString::new(source).expect("fake Python source has no NUL");
+        py.run(source.as_c_str(), Some(&globals), None)?;
+        globals
+            .get_item("data")?
+            .ok_or_else(|| PyTypeError::new_err("fake bpy.data was not created"))
+    }
+
+    fn assert_python_error(error: BlError, py: Python<'_>, expected: &Bound<'_, PyAny>) {
+        let BlError::PyError(error) = error else {
+            panic!("expected original Python exception, got {error:?}");
+        };
+        assert!(error.is_instance(py, expected));
+    }
+
+    #[test]
+    fn id_inventory_propagates_iterator_getter_and_extraction_errors() {
+        Python::initialize();
+        Python::attach(|py| {
+            for source in [
+                r"
+class BrokenIterator:
+    def __iter__(self): return self
+    def __next__(self): raise LookupError('iterator failed')
+class Property:
+    type = 'COLLECTION'
+    identifier = 'objects'
+class Rna:
+    properties = BrokenIterator()
+class Data:
+    bl_rna = Rna()
+data = Data()
+",
+                r"
+class Item:
+    @property
+    def session_uid(self): raise LookupError('getter failed')
+class Property:
+    type = 'COLLECTION'
+    identifier = 'objects'
+class Rna:
+    properties = [Property()]
+class Data:
+    bl_rna = Rna()
+    objects = [Item()]
+data = Data()
+",
+                r"
+class Item:
+    session_uid = 'not an integer'
+class Property:
+    type = 'COLLECTION'
+    identifier = 'objects'
+class Rna:
+    properties = [Property()]
+class Data:
+    bl_rna = Rna()
+    objects = [Item()]
+data = Data()
+",
+            ] {
+                let data = fake_data(py, source).unwrap();
+                let error = id_inventories(&data).unwrap_err();
+                let expected = if source.contains("not an integer") {
+                    py.get_type::<PyTypeError>().into_any()
+                } else {
+                    py.get_type::<pyo3::exceptions::PyLookupError>().into_any()
+                };
+                assert_python_error(error, py, &expected);
+            }
+        });
+    }
+
+    #[test]
+    fn id_inventory_keeps_duplicate_diagnostic_and_includes_healthy_ids() {
+        Python::initialize();
+        Python::attach(|py| {
+            let data = fake_data(
+                py,
+                r"
+class Item:
+    def __init__(self, uid): self.session_uid = uid
+class Property:
+    type = 'COLLECTION'
+    identifier = 'objects'
+class Rna:
+    properties = [Property()]
+class Data:
+    bl_rna = Rna()
+    objects = [Item(17)]
+data = Data()
+",
+            )
+            .unwrap();
+            let inventory = id_inventories(&data).unwrap();
+            assert_eq!(inventory["objects"], [17].into_iter().collect());
+
+            let duplicate_data = fake_data(
+                py,
+                r"
+class Item:
+    session_uid = 17
+class Property:
+    type = 'COLLECTION'
+    identifier = 'objects'
+class Rna:
+    properties = [Property()]
+class Data:
+    bl_rna = Rna()
+    objects = [Item(), Item()]
+data = Data()
+",
+            )
+            .unwrap();
+            let error = id_inventories(&duplicate_data).unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                "Value error: duplicate Blender ID session_uid 17 in bpy.data.objects"
+            );
+        });
+    }
+
+    #[test]
+    fn cleanup_inventory_failure_precedes_all_deletion() {
+        Python::initialize();
+        Python::attach(|py| {
+            let data = fake_data(
+                py,
+                r"
+class Item:
+    @property
+    def session_uid(self): raise LookupError('post-inventory failed')
+class Property:
+    type = 'COLLECTION'
+    identifier = 'objects'
+class Rna:
+    properties = [Property()]
+class Collection(list):
+    removals = 0
+    def remove(self, *args, **kwargs):
+        type(self).removals += 1
+class Data:
+    bl_rna = Rna()
+    objects = Collection([Item()])
+data = Data()
+",
+            )
+            .unwrap();
+            let epoch = GUI_LEASE_EPOCH.load(std::sync::atomic::Ordering::Acquire);
+            let error = remove_created_ids(&data, &HashMap::default(), epoch).unwrap_err();
+            let expected = py.get_type::<pyo3::exceptions::PyLookupError>().into_any();
+            assert_python_error(error, py, &expected);
+            let removals = data
+                .getattr("objects")
+                .unwrap()
+                .getattr("removals")
+                .unwrap()
+                .extract::<usize>()
+                .unwrap();
+            assert_eq!(removals, 0, "incomplete inventory must block deletion");
+        });
     }
 }
