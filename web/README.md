@@ -168,11 +168,12 @@ guarantee. The public example bodies necessarily remain editable/readable.
 
 Use Node 24.21.0, Rust 1.92.0, and the selected Python from the private
 [web workflow](../.github/workflows/web.yml). `PYO3_PYTHON` must name that Python for the bridge
-check. From the repository root:
+check. `RUSTUP_TOOLCHAIN` selects Rust 1.92.0 over the repository's `rust-toolchain.toml`. From
+the repository root:
 
 ```bash
 npm ci --prefix web/build --ignore-scripts --no-audit --no-fund
-node web/check.mjs
+RUSTUP_TOOLCHAIN=1.92.0 node web/check.mjs
 ```
 
 This checks maintained JavaScript syntax, the source lock, guest examples and protocol fixtures,

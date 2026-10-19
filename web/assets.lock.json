@@ -1688,14 +1688,14 @@
     {
       "source": "site:vendor/model-viewer.min.js",
       "target": "vendor/model-viewer.min.js",
-      "size": 1068903,
-      "sha256": "283b0672384614b4847636c306fc93fe4b1fcadc76d668b4e47f0ca76bcf033b"
+      "size": 1069272,
+      "sha256": "18b2e711035aa4705ee281530a55dc2338ff05eed3d70ae16d54105282a75ed5"
     },
     {
       "source": "notices:vendor/NOTICE.html",
       "target": "vendor/NOTICE.html",
       "size": 1939,
-      "sha256": "067be48cdf73c11270d09201209a29e6e207e3d04f8f33e0455e825ea321f391"
+      "sha256": "1c5ef34efced799f531f1507f8856d9332628704d409337a6cf9bb80bbfe36c0"
     }
   ]
 }

@@ -85,9 +85,12 @@ if (( $# > 0 )); then
             ;;
     esac
 fi
+## The image installs only its MSRV compiler; pinning it keeps the mounted repository's
+## rust-toolchain.toml (the CI stable compiler) from making rustup download another toolchain.
 exec "${SCRIPT_DIR}/run.bash" \
     "${DEV_CONFIRM_ARGS[@]}" \
     -e "HOME=${DEV_VOLUME_DOCKER_DIR}/.home" \
     -e "CARGO_HOME=${DEV_VOLUME_DOCKER_DIR}/.cargo" \
+    -e "RUSTUP_TOOLCHAIN=1.92.0" \
     -v "${DEV_VOLUME_HOST_DIR}:${DEV_VOLUME_DOCKER_DIR}:rw" \
     "$@"

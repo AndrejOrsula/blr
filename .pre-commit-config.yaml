@@ -21,7 +21,7 @@ repos:
         always_run: true
 
   - repo: https://github.com/pre-commit/pre-commit-hooks
-    rev: 2c9f875913ee60ca25ce70243dc24d5b6415598c # v4.6.0
+    rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c # v6.0.0
     hooks:
       - id: check-ast
       - id: check-builtin-literals
@@ -74,7 +74,7 @@ repos:
       - id: black
 
   - repo: https://github.com/codespell-project/codespell
-    rev: 6e41aba91fb32e9feb741a6258eefeb9c6e4a482 # v2.2.6
+    rev: 57b21406f092110c18776e39b0bda50d37c945c8 # v2.4.3
     hooks:
       - id: codespell
         # `unparseable` is the spelling used throughout the drift/provenance docs and messages;
@@ -87,7 +87,7 @@ repos:
         args: ["--ignore-words-list", "crate,unparseable"]
 
   - repo: https://github.com/hadolint/hadolint
-    rev: 742b76e3b9b4d45d6716771b0f1fae2fa0069104 # v2.13.0-beta
+    rev: 2eece55955ced00200be9729e9728cb7dacca505 # v2.15.1
     hooks:
       - id: hadolint-docker
         # DL3008 (pin apt versions) is waived for the Blender build toolchain. DL3059
@@ -110,7 +110,7 @@ repos:
         exclude: ^(web/notices/|web/site/compiler/browser-wasi-shim/|web/site/compiler/notices/|web/site/vendor/)
 
   - repo: https://github.com/AndrejOrsula/pre-commit-cargo
-    rev: 67040d6a664d4431d07bea87683a1f916f8a8437 # 0.3.0
+    rev: 33ae92ed9b1a4392c8ac5fdef46887640d866e1e # 0.5.0
     hooks:
       - id: cargo-fmt
       - id: cargo-update
