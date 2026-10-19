@@ -9,6 +9,22 @@ use std::{fs, path::PathBuf, process::Command};
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 
+// Cargo never runs a build script's own `#[cfg(test)]` module. Compiling both build scripts into
+// this harness runs those unit tests (`*_build_script::tests::*`), including the Linux-only
+// `BLR_SYS_EMBED_NOPIE` link-directive contract; `main` stays Cargo's entry point.
+#[expect(
+    dead_code,
+    reason = "the build-script entry points run only under Cargo"
+)]
+#[path = "../build.rs"]
+mod blr_build_script;
+#[expect(
+    dead_code,
+    reason = "the build-script entry points run only under Cargo"
+)]
+#[path = "../../blr_sys/build.rs"]
+mod blr_sys_build_script;
+
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
@@ -204,6 +220,39 @@ fn embedded_nopie_truth_table_is_pinned() {
             source.contains("must be `0` or `1`"),
             "{file}: invalid NOPIE values must fail closed"
         );
+    }
+}
+
+#[test]
+fn embedded_nopie_link_flags_have_one_target_gated_source() {
+    for file in ["crates/blr/build.rs", "crates/blr_sys/build.rs"] {
+        let source = read(file);
+        let production = source
+            .split("#[cfg(test)]")
+            .next()
+            .expect("split yields the leading production section");
+        for directive in [
+            "\"cargo:rustc-link-arg=-no-pie\"",
+            "\"cargo:rustc-link-arg=-Wl,--export-dynamic\"",
+            "\"cargo:rustc-link-lib=dylib={lib}\"",
+        ] {
+            assert_eq!(
+                production.matches(directive).count(),
+                1,
+                "{file}: {directive} must be produced only by embed_nopie_link_directives"
+            );
+        }
+        for needle in [
+            "fn embed_nopie_link_directives(target_os: &str) -> Result<Vec<String>, String>",
+            "if target_os != \"linux\"",
+            "env::var(\"CARGO_CFG_TARGET_OS\")",
+            "embed_nopie_link_directives(&target_os()).unwrap_or_else(|error| panic!(\"{error}\"))",
+        ] {
+            assert!(
+                production.contains(needle),
+                "{file}: NOPIE link flags must stay gated on the Cargo target OS ({needle})"
+            );
+        }
     }
 }
 

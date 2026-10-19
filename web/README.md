@@ -217,8 +217,15 @@ verified compiler cache and built runtime. It checks the exact source inventory,
 receipt, raw/gzip agreement, public-path policy and final artifact contents. The runtime input
 contains exactly `blender.js`, `blender.wasm`, `blender.wasm.gz` and `runtime-input.json`. The
 runtime build records its pinned compressor and checks repeated output; assembly verifies the
-supplied gzip decompresses to the pinned raw Wasm. The output path must be new. For example, after
-preparing those inputs:
+supplied gzip decompresses to the pinned raw Wasm. Each pinned source is read once, and the hashed
+bytes are the bytes written. The output path must be new. Assembly stages in an owned
+`.<output>.assemble-<pid>-<random>` directory beside the output, claims the output with `mkdir` and
+renames the complete stage onto that empty claim, so an interrupted run leaves the output absent,
+empty or complete. The next run for the same output removes a staging directory only when its owner
+record matches the current process's hostname, boot ID, user ID and PID namespace and
+`kill(pid, 0)` reports that the recorded PID does not exist; it then also releases an empty output
+claim that the stage recorded. Any other matching directory, including one whose scope fields are
+missing or unreadable, is retained and reported. For example, after preparing those inputs:
 
 ```bash
 node web/build/assemble.mjs \

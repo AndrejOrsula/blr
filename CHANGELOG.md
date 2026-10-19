@@ -13,6 +13,10 @@ All notable changes to this project are documented here. The format is based on
   documented 10,000,000-vertex grid budget, with `BlError::ValueError` before any Blender state
   changes. Each count keeps Blender's own `1..=10_000_000` range; previously two in-range counts
   could request about 10^14 vertices. A grid at the budget still takes several GiB to build.
+- `BLR_SYS_EMBED_NOPIE=1` is accepted only for Linux targets, in the `blr` and `blr_sys` build
+  scripts and with or without the `python` feature. For any other target OS the build script now
+  fails with a message naming `CARGO_CFG_TARGET_OS`, instead of emitting `-no-pie`,
+  `-Wl,--export-dynamic` and Linux system libraries. Unset values and `0` are unchanged.
 - Vertex-group assignment rejects non-finite weights before calling Blender, preventing NaN
   weights from entering mesh data. Finite weights retain Blender's existing `[0, 1]` clamping.
 - Bone-plan validation compares head and tail after Blender float storage, accepting distinct
@@ -213,6 +217,11 @@ All notable changes to this project are documented here. The format is based on
   preview path during `.blend` saves while retaining scene serialization.
 - Browser assembly rejects output roots that overlap its inputs. Browser acceptance verifies all
   artifact hashes and served bytes, bounds the complete run, and checks owned-container cleanup.
+- Browser assembly writes the exact bytes it hashed for each pinned source instead of reopening
+  the file after verification. It publishes the staged artifact with one rename onto an empty
+  `mkdir` claim, so an interrupted run no longer leaves a partial output; the next run removes
+  staging directories whose owner is provably gone (same host, boot, user and PID namespace) and
+  the empty claim they recorded.
 - Headless runtime recipes accept the documented shared sysroot and verify a separate writable
   Emscripten cache after SDK activation. The source gate includes the new ownership regressions.
 - Release preparation isolates candidate validation on ephemeral runners and keeps candidate code
@@ -294,6 +303,9 @@ All notable changes to this project are documented here. The format is based on
   static GLB export with portable manifest paths.
 - Package staging and publisher cleanup preserve primary failures and fail successful runs when
   owned temporary paths cannot be removed or remain after a reported successful removal.
+- The supply-chain gate requires every job in a workflow outside the named runner policies to
+  declare the approved hosted-runner literal `ubuntu-24.04`; expressions, label lists, runner
+  groups, other labels and a missing `runs-on` are rejected.
 - `ObjectExt::rotate_euler` converts every non-XYZ rotation mode to XYZ before adding Euler
   components. Quaternion composition remains `current * rotation`, a local-frame increment.
 - FBX, glTF and USD importers validate documented string enum tokens in builders and direct

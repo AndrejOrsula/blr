@@ -71,6 +71,7 @@ async function main() {
   run(selectedPython, ['web/runtime/gui/dependencies/archive-export-fixture-test.py']);
   run(selectedPython, ['web/runtime/gui/dependencies/path-remap-fixture-test.py', '--guard-only']);
   run('bash', ['web/runtime/check-path-guards.sh']);
+  run(selectedPython, ['web/tests/guest_validators_test.py']);
   run(selectedPython, ['web/guest/tests/check_examples.py']);
   run(selectedPython, ['web/tests/gui_driver_test.py']);
 

@@ -182,6 +182,9 @@ HOSTED_FALLBACK_RUNNER = (
     'fromJSON(\'["self-hosted","Linux","X64","ubuntu-latest"]\') '
     "|| fromJSON('[\"ubuntu-24.04\"]') }}"
 )
+# A workflow outside the named runner policies may select only one of these GitHub-hosted labels,
+# written as a single literal.
+APPROVED_HOSTED_RUNNERS = frozenset({"ubuntu-24.04"})
 
 
 class Policy:
@@ -1530,8 +1533,12 @@ class Policy:
         """Keep untrusted workflows on hosted runners and trusted jobs isolated.
 
         The canonical release workflow keeps only its two input-guard jobs on the
-        trusted runner. Every other protected workflow uses one exact
-        repository/event/ref expression.
+        trusted runner.
+        Every other protected workflow uses one exact repository/event/ref
+        expression. Every job of any other workflow must declare one approved
+        hosted-runner literal, so a new workflow cannot select a persistent
+        runner through an expression, a label list, a runner group or a label
+        that merely avoids the text ``self-hosted``.
         """
 
         jobs = self.mapping_value(workflow, "jobs")
@@ -1553,19 +1560,7 @@ class Policy:
                         f"job {job_name!r} must use the exact trusted-hosted runner expression",
                     )
             else:
-                value_text = " ".join(self.scalar_values(runner))
-                if "self-hosted" in value_text:
-                    self.error(
-                        path,
-                        line,
-                        f"job {job_name!r} introduces an unapproved persistent runner",
-                    )
-                elif "ubuntu-latest" in value_text:
-                    self.error(
-                        path,
-                        line,
-                        f"job {job_name!r} uses the colliding ubuntu-latest runner label",
-                    )
+                self.hosted_runner_literal(path, line, job_name, runner)
 
         if workflow_name != "rust.yml":
             return
@@ -1604,6 +1599,50 @@ class Policy:
             self.error(
                 path, None, "rust.yml must keep its repository-pinned cache step"
             )
+
+    def hosted_runner_literal(
+        self, path: Path, line: int, job_name: str, runner: Node | None
+    ) -> None:
+        """Require one approved hosted-runner literal outside the named policies.
+
+        Only an exact allowlisted scalar passes. Diagnostics name the most
+        specific hazard; runner labels are case-insensitive, so the persistent
+        and colliding labels are detected after case folding.
+        """
+
+        if self.scalar(runner) in APPROVED_HOSTED_RUNNERS:
+            return
+        approved = ", ".join(sorted(APPROVED_HOSTED_RUNNERS))
+        if runner is None:
+            self.error(
+                path,
+                line,
+                f"job {job_name!r} must declare runs-on as an approved "
+                f"hosted-runner literal ({approved})",
+            )
+            return
+        value_text = " ".join(self.scalar_values(runner))
+        folded = value_text.casefold()
+        if "self-hosted" in folded:
+            message = "introduces an unapproved persistent runner"
+        elif "ubuntu-latest" in folded:
+            message = "uses the colliding ubuntu-latest runner label"
+        elif "${{" in value_text:
+            message = (
+                "selects its runner with an expression; use an approved "
+                f"hosted-runner literal ({approved})"
+            )
+        elif not isinstance(runner, ScalarNode):
+            message = (
+                f"must select one approved hosted-runner literal ({approved}), "
+                "not a label list or runner group"
+            )
+        else:
+            message = (
+                f"runner {value_text!r} is not an approved hosted-runner "
+                f"literal ({approved})"
+            )
+        self.error(path, line, f"job {job_name!r} {message}")
 
     def release_runner_policy(
         self, path: Path, workflow: Node, jobs: MappingNode
