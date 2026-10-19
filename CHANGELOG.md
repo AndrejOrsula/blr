@@ -626,6 +626,9 @@ worktree, not release benchmarks.
   Surface removal preflight, and reject `ForceFieldSpec::kind(None)` in favor of `clear_force_field`.
   Direct raw field/modifier mutation remains outside the same-epoch ownership guarantee; callers
   must reattach after a document transition before returning to the safe facade.
+- Force-field rollback no longer panics when Blender removes the facade-owned `Surface` modifier
+  and the restore does not recreate it. `set_force_field` and `clear_force_field` return the
+  primary error paired with the cleanup error reporting that the owned modifier was not restored.
 - Direct `NodeGroupInstance::assign_node_tree` calls now prevalidate owner, family, and recursion;
   snapshot the prior assignment; invalidate evaluated-mesh reservations at dispatch; and require
   exact RNA-identity readback. Failed, unreadable, or mismatched post-dispatch assignments receive a

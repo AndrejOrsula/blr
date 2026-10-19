@@ -66,6 +66,56 @@ fn install_failing_strength_setter<'py>(
     Ok((rna_type, original_setattr, state))
 }
 
+/// Fails the first forward `strength` write, then fails the rollback's final non-TEXTURE `type`
+/// restore. Rollback first stages the field through TEXTURE, which makes Blender remove the owned
+/// Surface modifier; the failed final type restore leaves no replacement modifier.
+fn install_failing_surface_rollback_setter<'py>(
+    py: Python<'py>,
+    field: &FieldSettings,
+) -> BlResult<(Bound<'py, PyAny>, Bound<'py, PyAny>, Bound<'py, PyAny>)> {
+    let rna_type = field.bind(py).get_type().into_any();
+    let original_setattr = rna_type.getattr(intern!(py, "__setattr__"))?;
+    let globals = PyDict::new(py);
+    globals.set_item(intern!(py, "_field_type"), &rna_type)?;
+    globals.set_item(intern!(py, "_original_setattr"), &original_setattr)?;
+    let code = CString::new(concat!(
+        "_failure_state = {'strength_failed': False, 'type_failed': False, 'types': []}\n",
+        "def _injected_field_setattr(self, name, value):\n",
+        "    if name == 'type':\n",
+        "        _failure_state['types'].append(str(value))\n",
+        "        if (_failure_state['strength_failed'] and not _failure_state['type_failed']\n",
+        "                and str(value) != 'TEXTURE'):\n",
+        "            _failure_state['type_failed'] = True\n",
+        "            raise RuntimeError('injected force-field type restore failure')\n",
+        "    _original_setattr(self, name, value)\n",
+        "    if name == 'strength' and not _failure_state['strength_failed']:\n",
+        "        _failure_state['strength_failed'] = True\n",
+        "        raise RuntimeError('injected force-field strength setter failure')\n",
+        "_field_type.__setattr__ = _injected_field_setattr\n",
+    ))
+    .expect("failing Surface-rollback setter source has no interior NUL");
+    py.run(code.as_c_str(), Some(&globals), None)?;
+    let state = globals
+        .get_item(intern!(py, "_failure_state"))?
+        .ok_or_else(|| BlError::ValueError("force-field injection state missing".to_owned()))?;
+    Ok((rna_type, original_setattr, state))
+}
+
+fn surface_modifier_pointers(object: &Object, py: Python<'_>) -> BlResult<Vec<usize>> {
+    object
+        .modifiers(py)?
+        .iter(py)?
+        .into_iter()
+        .filter(|modifier| matches!(modifier.r#type(py), Ok(Modifier_type::Surface)))
+        .map(|modifier| {
+            Ok(modifier
+                .bind(py)
+                .call_method0(intern!(py, "as_pointer"))?
+                .extract::<usize>()?)
+        })
+        .collect()
+}
+
 #[test]
 #[ignore = "requires a Blender runtime"]
 #[expect(
@@ -373,6 +423,90 @@ fn force_field_injected_setter_failure_restores_prior_values() {
         Ok(())
     })
     .expect("injected force-field setter rollback proof must complete");
+}
+
+#[test]
+#[ignore = "requires a Blender runtime"]
+fn force_field_surface_rollback_without_replacement_reports_cleanup_error() {
+    Python::initialize();
+    Python::attach(|py| -> BlResult<()> {
+        let session = BlenderSession::from_attached(py)?;
+        let access = session.access(py)?;
+        let object =
+            Object::new_mesh_primitive_cube(access, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
+        let field = object.set_force_field(
+            access,
+            &ForceFieldSpec::default()
+                .strength(2.0)
+                .shape(FieldSettings_shape::Surface),
+        )?;
+        let owned_before = surface_modifier_pointers(&object, py)?;
+        assert_eq!(
+            owned_before.len(),
+            1,
+            "facade must own exactly one Surface modifier"
+        );
+
+        let (rna_type, original_setattr, failure_state) =
+            install_failing_surface_rollback_setter(py, &field)?;
+        let result = object.set_force_field(
+            access,
+            &ForceFieldSpec::default()
+                .strength(8.0)
+                .shape(FieldSettings_shape::Surface),
+        );
+        rna_type.setattr(intern!(py, "__setattr__"), &original_setattr)?;
+
+        // The rollback reached the injected restore failure: forward FORCE, staged TEXTURE, then
+        // the failed final FORCE restore.
+        let types = failure_state
+            .call_method1(intern!(py, "__getitem__"), ("types",))?
+            .extract::<Vec<String>>()?;
+        assert_eq!(types, ["FORCE", "TEXTURE", "FORCE"]);
+        let error = result.expect_err("injected forward and rollback failures must be reported");
+        let BlError::PrimaryAndCleanup { primary, cleanup } = &error else {
+            panic!("expected primary and cleanup diagnostics, got {error:?}");
+        };
+        assert!(
+            matches!(&**primary, BlError::PartialMutation { .. }),
+            "unexpected primary error: {primary:?}"
+        );
+        assert!(
+            primary
+                .to_string()
+                .contains("injected force-field strength setter failure"),
+            "unexpected primary error: {primary}"
+        );
+        let cleanup = cleanup.to_string();
+        assert!(
+            cleanup.contains("injected force-field type restore failure"),
+            "unexpected cleanup error: {cleanup}"
+        );
+        assert!(
+            cleanup.contains("force-field rollback did not restore its owned Surface modifier"),
+            "unexpected cleanup error: {cleanup}"
+        );
+
+        // Truthful partial state: the owned modifier is gone and no replacement was claimed.
+        assert!(surface_modifier_pointers(&object, py)?.is_empty());
+        let retained = object
+            .field(py)?
+            .ok_or_else(|| BlError::ValueError("force-field settings disappeared".to_owned()))?;
+        assert!(matches!(retained.r#type(py)?, FieldSettings_type::Texture));
+
+        // The cleared owner record does not block recovery: a new Surface field owns its new
+        // modifier and can be cleared again.
+        object.set_force_field(
+            access,
+            &ForceFieldSpec::default().shape(FieldSettings_shape::Surface),
+        )?;
+        assert_eq!(surface_modifier_pointers(&object, py)?.len(), 1);
+        object.clear_force_field(access)?;
+        assert!(surface_modifier_pointers(&object, py)?.is_empty());
+        assert!(object.force_field(access)?.is_none());
+        Ok(())
+    })
+    .expect("Surface rollback cleanup proof must complete");
 }
 
 #[test]

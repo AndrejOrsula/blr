@@ -506,6 +506,33 @@ fn record_surface_modifier_owner(
     }
 }
 
+/// Selects the Surface modifier a rollback keeps as the facade-owned modifier.
+///
+/// Restoring a Surface field may recreate the modifier after Blender removed the old one. Keep
+/// the previous owner when it survived, otherwise exactly one newly created replacement; every
+/// other delta is removed by the caller. `None` means no owner was restored, which the caller
+/// reports as a rollback error when an owned Surface modifier was expected.
+fn surface_rollback_replacement(
+    expected_surface: bool,
+    previous_owner: Option<usize>,
+    after_pointers: &BTreeSet<usize>,
+    created: &[usize],
+) -> Option<usize> {
+    if !expected_surface {
+        return None;
+    }
+    let previous_owner = previous_owner?;
+    if after_pointers.contains(&previous_owner) {
+        return Some(previous_owner);
+    }
+    // Match the slice instead of indexing it: Blender may not recreate the modifier at all, and
+    // an empty delta must reach the caller's cleanup error rather than panic.
+    match created {
+        [replacement] => Some(*replacement),
+        _ => None,
+    }
+}
+
 fn restore_surface_modifier_owner(
     object: &Object,
     access: SessionAccess<'_, '_>,
@@ -519,19 +546,8 @@ fn restore_surface_modifier_owner(
     let after_pointers: BTreeSet<_> = after.iter().map(|(pointer, _)| *pointer).collect();
     let created: Vec<_> = after_pointers.difference(before).copied().collect();
 
-    // Restoring a Surface field may recreate the modifier after Blender removed the old one. Keep
-    // exactly one such replacement and make it the new owner; remove only other deltas.
-    let replacement = expected_surface
-        .then(|| {
-            previous_owner.and_then(|pointer| {
-                if after_pointers.contains(&pointer) {
-                    Some(pointer)
-                } else {
-                    (created.len() == 1).then_some(created[0])
-                }
-            })
-        })
-        .flatten();
+    let replacement =
+        surface_rollback_replacement(expected_surface, previous_owner, &after_pointers, &created);
     let mut cleanup = Ok(());
     for (_, modifier) in after
         .into_iter()
@@ -1076,6 +1092,50 @@ mod tests {
             .expect_err("None is a clear operation, not an enable spec");
         assert!(
             matches!(error, BlError::ValueError(message) if message.contains("clear_force_field"))
+        );
+    }
+
+    #[test]
+    fn surface_rollback_without_replacement_reports_no_owner() {
+        // Rollback can remove the owned Surface modifier (for example through the TEXTURE
+        // staging write) and then fail to recreate it. The empty delta must yield no owner so the
+        // caller returns its cleanup error instead of indexing an empty slice.
+        let after = BTreeSet::new();
+        assert_eq!(
+            surface_rollback_replacement(true, Some(17), &after, &[]),
+            None
+        );
+        let unrelated = BTreeSet::from([23_usize]);
+        assert_eq!(
+            surface_rollback_replacement(true, Some(17), &unrelated, &[]),
+            None
+        );
+    }
+
+    #[test]
+    fn surface_rollback_keeps_surviving_owner_or_exactly_one_replacement() {
+        let surviving = BTreeSet::from([17_usize, 29]);
+        assert_eq!(
+            surface_rollback_replacement(true, Some(17), &surviving, &[29]),
+            Some(17)
+        );
+        let replaced = BTreeSet::from([29_usize]);
+        assert_eq!(
+            surface_rollback_replacement(true, Some(17), &replaced, &[29]),
+            Some(29)
+        );
+        let ambiguous = BTreeSet::from([29_usize, 31]);
+        assert_eq!(
+            surface_rollback_replacement(true, Some(17), &ambiguous, &[29, 31]),
+            None
+        );
+        assert_eq!(
+            surface_rollback_replacement(true, None, &replaced, &[29]),
+            None
+        );
+        assert_eq!(
+            surface_rollback_replacement(false, Some(17), &replaced, &[29]),
+            None
         );
     }
 }
