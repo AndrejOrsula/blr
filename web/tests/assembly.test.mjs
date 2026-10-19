@@ -21,6 +21,8 @@ const buildLib = pathToFileURL(path.join(buildRoot, 'lib.mjs')).href;
 const showcase = path.resolve(import.meta.dirname, '../site/showcase/index.html');
 const showcaseCss = path.resolve(import.meta.dirname, '../site/site.css');
 const sha = (data) => createHash('sha256').update(data).digest('hex');
+// The fixture vendors the real demo-kit files, so it carries the real lock's manifest record.
+const demoKitRecord = JSON.parse(await readFile(path.resolve(import.meta.dirname, '../assets.lock.json'), 'utf8')).inputs.demoKit;
 
 function wasmSection(name, contents = Buffer.alloc(0)) {
   const nameBytes = Buffer.from(name);
@@ -214,7 +216,7 @@ async function fixture({ gui = false } = {}) {
       'blender.wasm': pins['runtime/blender.wasm'],
       'blender.wasm.gz': pins['runtime/blender.wasm.gz'],
       compression,
-    } },
+    }, demoKit: demoKitRecord },
     downloads: [{
       url: 'https://assets.invalid/compiler.wasm.br', path: 'assets/compiler.wasm.br',
       ...pins['compiler/assets/compiler.wasm.br'],

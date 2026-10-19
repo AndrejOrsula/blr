@@ -354,6 +354,19 @@ test('runBlenderScene abort before dispatch, during isolation and during a run c
   assert.equal(isolating.active.size, 0, 'isolation wait removed its abort listener');
   assert.equal(runtime.frames.length, 0, 'aborted isolation created no runtime frame');
 
+  // The status callback runs before the isolation wait registers its listener, so its abort
+  // dispatches no event the wait could observe; the still-pending isolation must not hide it.
+  const fromStatus = trackedSignal();
+  const statusAbort = runBlenderScene(validCommands, {
+    signal: fromStatus.signal,
+    onStatus: () => fromStatus.controller.abort(),
+  });
+  const statusState = track(statusAbort);
+  await settle(() => statusState.settled, 'abort raised by onStatus did not settle the run');
+  await assert.rejects(statusAbort, { name: 'AbortError' });
+  assert.equal(fromStatus.active.size, 0, 'status abort left an abort listener');
+  assert.equal(runtime.frames.length, 0, 'status abort created no runtime frame');
+
   releaseIsolation();
   const running = trackedSignal();
   const progress = [];

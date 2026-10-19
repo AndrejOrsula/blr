@@ -5,6 +5,7 @@ import { lstat, mkdir, open, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { generatedPins } from './cache-pins.mjs';
 import { transformApplicationGraph } from './app-graph.mjs';
+import { validateLockDemoKit } from './demo-kit.mjs';
 import {
   MAX_ARTIFACT_FILE, assertRealDirectory, createOwnedStage, digestFile, listRegularFiles, parseArgs, publishOwnedStage, readJson,
   readPinnedFile, recoverStaleStages, requireNewOutput, safeRelative, verifyFile, verifyGzipExpansion,
@@ -237,6 +238,7 @@ async function main() {
       : '--gui-runtime-input and --gui-build-receipt require GUI runtime pins');
   }
   if (guiEnabled) validateGuiPins(lock.inputs.guiRuntime);
+  validateLockDemoKit(lock);
   const output = path.resolve(args.out);
   // An empty output left by an interrupted publication is accepted here and released below.
   await requireNewOutput(output, { allowInterruptedClaim: true });
