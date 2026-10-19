@@ -5,7 +5,9 @@ real Blender `bpy`; building its source/dependencies requires network access. Th
 steps run locally without fetching data.
 
 - `dump_rna.py` uses `_rna_info.BuildRNAInfo()` and fails on introspection errors rather than
-  publishing an incomplete dump.
+  publishing an incomplete dump. It imports `_rna_info` from `bpy`'s script paths; otherwise it
+  falls back to `$BLR_BLENDER_SOURCE_DIR/scripts/modules`, which the dump command below sets to
+  the mounted Blender source tree, and fails with that guidance when neither provides it.
 - `build_schema_ir.py` reduces that dump for the generic generator. Its keep-set, type/enum
   validation, reserved-output protocol and durable publication contract are documented once in
   [generated/README.md](../generated/README.md).
@@ -77,8 +79,8 @@ docker run --rm \
   blr-bpy-builder bash -c '
   BIN=/work/bpy-bin
   PYBIN=/work/blender-v5.2/lib/linux_x64/python/bin/python3.13
-  LD_LIBRARY_PATH="$BIN/lib:$BIN" PYTHONPATH="$BIN" "$PYBIN" \
-    /work/dump_rna.py /work/output/rna_5_2.json'
+  LD_LIBRARY_PATH="$BIN/lib:$BIN" PYTHONPATH="$BIN" BLR_BLENDER_SOURCE_DIR=/work/blender-v5.2 \
+    "$PYBIN" /work/dump_rna.py /work/output/rna_5_2.json'
 cp "$schema_output/rna_5_2.json" "$WS/blr/crates/blr_sys/schema/rna_5_2.json"
 
 # 3. (optional) regenerate + self-check the generic IR.

@@ -4,6 +4,31 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Compatibility policy
+
+This policy defines the `blr` API that Semantic Versioning applies to. Before 1.0, a breaking
+change increments the minor version.
+
+- **Facade tiers.** Named hand-written modules such as `blr::types`, `blr::enums` and
+  `blr::domain` are the stable tier. The crate root and `blr::prelude` are convenience paths, and
+  `blr::raw` is the explicit escape hatch to the generated bindings.
+- **Crate root.** The root names every re-exported hand-layer item explicitly and has no glob
+  re-exports, so adding a public item to a module does not change the root.
+  `crates/blr/tests/facade_contract.rs` pins the complete root namespace and requires every public
+  `enums`/`types` name to be either re-exported or reviewed as reachable only through its module.
+  Every root addition or removal is recorded in this changelog.
+- **Dependency aliases.** `blr::{blr_sys, derive_builder, nalgebra, pyo3, semver}` and, with the
+  `glam` feature, `blr::glam` expose those crates at the versions `blr` depends on. Their versions
+  are part of the `blr` API: a semver-incompatible update of any of them, including a `blr_sys`
+  regenerated for another Blender release, is a breaking `blr` release.
+- **Enum exhaustiveness.** Enums whose variants spell the pinned Blender release's enum tokens
+  change only with that pin, and enums that partition a closed set (`OperatorExecutionError`,
+  `OperatorOutcomeError`, `GlbConversionStage`, `ObjectNameSelection`, `CameraProjection` and
+  `RecipeError`) stay exhaustive so a `match` can rely on every case; changing their variants is
+  breaking. Error enums that grow with new failure shapes (`BlError`, `BlErrorKind`) and open
+  value families (`OperatorValue`, `MeshAttributeData`) are `#[non_exhaustive]`: adding a variant
+  is not breaking, and matches outside `blr` need a wildcard arm.
+
 ## blr \[0.2.0\] - unreleased
 
 ### Changed
@@ -17,6 +42,34 @@ All notable changes to this project are documented here. The format is based on
   scripts and with or without the `python` feature. For any other target OS the build script now
   fails with a message naming `CARGO_CFG_TARGET_OS`, instead of emitting `-no-pie`,
   `-Wl,--export-dynamic` and Linux system libraries. Unset values and `0` are unchanged.
+- **Breaking:** The crate root re-exports hand-layer items through explicit lists instead of
+  `pub use enums::*` and `pub use types::*`; every item name previously reachable at the root is
+  still re-exported. The globs also exposed module paths that are now reachable only through their
+  parent: the `enums` submodules `alignment`, `direction_xyz`, `io`, `origin_center`,
+  `origin_type` and `ply_import_colors`, and the `types` submodules `armature`, `collection`,
+  `curve`, `id`, `image`, `material`, `nodes`, `objects`, `scene` and `temp_override`. Replace
+  `blr::objects::…` with `blr::types::objects::…` and `blr::io::…` with `blr::enums::io::…`. A new
+  facade contract test pins the root namespace.
+- **Breaking:** `BlError` is `#[non_exhaustive]`, matching `BlErrorKind`. Its variants grew
+  throughout 0.2.0, and later failure shapes no longer break downstream matches; a `match` outside
+  `blr` needs a wildcard arm, or can branch on `BlError::kind`.
+- The crate documentation lists the dependency re-exports and states that their versions are part
+  of the `blr` API.
+- The package-gate consumer fixture declares its own `[workspace]`, so Cargo commands run from
+  `scripts/package_gate_consumer` no longer fail by attaching it to the repository workspace. The
+  repository now documents its three Cargo workspaces. Dependabot keeps no entry for the fixture:
+  it commits no lockfile, and its only dependency is the `blr` release under test.
+- `crates/blr_sys/tools/dump_rna.py` no longer hard-codes `/ext/blender-v5.2/scripts/modules`
+  when bpy's script paths lack `_rna_info`. It falls back to
+  `$BLR_BLENDER_SOURCE_DIR/scripts/modules` and otherwise fails with an error naming that
+  variable; the documented Docker dump sets it.
+- The opt-in generated drift and enum-mirror tests write a visible `SKIPPED` line to stderr,
+  bypassing libtest output capture, when `BLR_CHECK_GENERATED` is unset.
+- Documentation corrections: the container's default read-only `/etc/localtime` bind and
+  form-only digest check, the trusted-local Docker command for the nested-document quarantine
+  probe, the browser diagnostics panel's 48 Ki UTF-16 code-unit history limit beside the
+  bridge's 64 KiB output caps, the IO operators that use `DirectionXYZ` rather than `AxisEnum`,
+  and native scene recipes in the crate README.
 - Vertex-group assignment rejects non-finite weights before calling Blender, preventing NaN
   weights from entering mesh data. Finite weights retain Blender's existing `[0, 1]` clamping.
 - Bone-plan validation compares head and tail after Blender float storage, accepting distinct
@@ -178,8 +231,8 @@ All notable changes to this project are documented here. The format is based on
 - Operator outcome failures retain their typed domain value through `BlError`. Public error kinds,
   primary-first cause traversal and distinct cleanup/validation pairs support structured recovery;
   custom executors can explicitly certify preflight or mark dispatched failures. Existing Rust
-  diagnostics and Python exception text remain stable for prior variants; new variants affect
-  exhaustive matches in the pre-release API.
+  diagnostics and Python exception text remain stable for prior variants. `BlError` is
+  `#[non_exhaustive]`, so a `match` outside `blr` needs a wildcard arm.
 - Object constructors reject nonfinite and unrepresentable transform inputs before changing mode.
   Legacy transform keyframing reports confirmed prior steps and preserves its failure cause.
   Render-observation budget preflight preserves held evaluated meshes when no synchronization is

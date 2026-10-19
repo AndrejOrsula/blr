@@ -39,6 +39,10 @@ pub enum BlErrorKind {
 }
 
 /// Error type returned by fallible `blr` operations.
+///
+/// The enum is `#[non_exhaustive]`, like [`BlErrorKind`]: new failure shapes can be added without
+/// a breaking release, so a `match` outside `blr` needs a wildcard arm.
+#[non_exhaustive]
 #[derive(Error, Debug)]
 pub enum BlError {
     /// A required `derive_builder`-generated builder field was not set before building.

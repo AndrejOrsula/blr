@@ -28,10 +28,22 @@ and has no quarantined test binary. Do not recursively load a document from a ra
 `load_post` handler: callback tracking in `blr` cannot prevent this native crash, and the runtime
 cannot be recovered in the same process after a crash. Start a fresh process for further work.
 
-Run in the Docker image:
+The image copies only `mantaflow_fluid_crash.py` from this directory, so mount this probe
+read-only into a locally built image. The caller bind and the local image tag are both
+trusted-local capabilities of [`.docker/run.bash`](../../.docker/run.bash). Only its default
+read-only `/etc/localtime` bind and a digest-qualified `IMAGE_NAME` need no confirmation, and the
+wrapper checks only that digest's form, not that it names an approved registry manifest. Set one
+image namespace for both commands: otherwise the build infers the logged-in Docker Hub user while
+the run defaults to `andrejorsula`, and `latest` would then not name the image just built. From the
+checkout root:
 
 ```bash
-"$PYO3_PYTHON" scripts/quarantine/nested_document_load_crash.py
+export DOCKERHUB_USER=andrejorsula
+.docker/build.bash latest
+BLR_TRUSTED_LOCAL=true BLR_CONTAINER_INTERACTIVE=false .docker/run.bash \
+  --trusted-local-confirm I_UNDERSTAND \
+  -v "$PWD/scripts/quarantine/nested_document_load_crash.py:/tmp/nested_document_load_crash.py:ro" \
+  latest bash -c '"$PYO3_PYTHON" /tmp/nested_document_load_crash.py'
 ```
 
 On Blender 5.2.0, expect `nested load entered` and `nested load returned`, then a nonzero process

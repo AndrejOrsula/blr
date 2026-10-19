@@ -10,3 +10,7 @@ blr = { version = "0.2.0", default-features = false }
 [features]
 default = []
 glam = ["blr/glam"]
+
+# A standalone workspace root: this fixture is not a member of the repository workspace, so Cargo
+# and tooling run from this directory do not attach it to `../../Cargo.toml`.
+[workspace]

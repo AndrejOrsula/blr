@@ -373,6 +373,40 @@ fn extracted_package_gate_compiles_a_blr_only_downstream_consumer() {
     }
 }
 
+/// Without its own `[workspace]` table, Cargo attaches the fixture to the repository
+/// workspace and every in-place `cargo metadata` (and tools built on it) fails.
+#[test]
+fn package_gate_consumer_is_its_own_workspace_root() {
+    require_repo_meta!();
+    let consumer = repo_root().join("scripts/package_gate_consumer");
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let output = Command::new(cargo)
+        .args([
+            "metadata",
+            "--no-deps",
+            "--offline",
+            "--format-version",
+            "1",
+        ])
+        .arg("--manifest-path")
+        .arg(consumer.join("Cargo.toml"))
+        .output()
+        .expect("failed to spawn cargo metadata for the package gate consumer");
+    assert!(
+        output.status.success(),
+        "cargo metadata rejected the package gate consumer ({}):\n{}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr),
+    );
+    let metadata = String::from_utf8(output.stdout).expect("cargo metadata emits UTF-8 JSON");
+    let root = consumer.to_str().expect("UTF-8 repository path");
+    let escaped = root.replace('\\', "\\\\").replace('"', "\\\"");
+    assert!(
+        metadata.contains(&format!("\"workspace_root\":\"{escaped}\"")),
+        "package gate consumer must be its own workspace root ({root}):\n{metadata}"
+    );
+}
+
 #[test]
 fn release_artifact_fixture_contract_is_executable() {
     require_repo_meta!();
