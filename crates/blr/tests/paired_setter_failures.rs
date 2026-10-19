@@ -66,7 +66,7 @@ def injected(self, name, value):
 
     #[test]
     #[ignore = "requires live Blender 5.2; run one test per process in the bpy image"]
-    #[expect(
+    #[allow(
         clippy::float_cmp,
         reason = "f32-representable camera values round-trip unchanged through Blender storage"
     )]
@@ -125,7 +125,7 @@ def injected(self, name, value):
 
     #[test]
     #[ignore = "requires live Blender 5.2; run one test per process in the bpy image"]
-    #[expect(
+    #[allow(
         clippy::float_cmp,
         reason = "a failed quaternion write must leave the previously stored floats bit-identical"
     )]

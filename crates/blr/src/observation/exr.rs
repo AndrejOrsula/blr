@@ -593,7 +593,7 @@ mod tests {
     }
 
     #[test]
-    #[expect(
+    #[allow(
         clippy::float_cmp,
         reason = "decoded EXR samples must equal the independently inspected native values exactly"
     )]

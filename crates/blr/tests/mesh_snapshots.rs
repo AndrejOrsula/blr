@@ -17,7 +17,7 @@ mod tests {
         clippy::too_many_lines,
         reason = "linear live-Blender snapshot scenario reads clearest as one sequence"
     )]
-    #[expect(
+    #[allow(
         clippy::float_cmp,
         reason = "corner normals of differently oriented faces must not be bitwise equal"
     )]

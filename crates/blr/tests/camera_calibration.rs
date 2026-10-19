@@ -30,7 +30,7 @@ fn calibration(projection: CameraProjection) -> CameraCalibration {
 }
 
 #[test]
-#[expect(
+#[allow(
     clippy::float_cmp,
     reason = "identity-pose projections of these inputs are exact binary fractions"
 )]
@@ -55,7 +55,7 @@ fn perspective_projection_uses_pixel_centers_and_reports_depth_membership() {
 }
 
 #[test]
-#[expect(
+#[allow(
     clippy::float_cmp,
     reason = "orthographic projections of these inputs are exact binary fractions"
 )]
@@ -232,9 +232,9 @@ fn projection_rejects_invalid_camera_transforms() {
             camera.world_to_camera[3][0] = 0.01;
         }),
         ("uniformly scaled basis", |camera| {
-            for row in 0..3 {
-                for column in 0..3 {
-                    camera.world_to_camera[row][column] *= 2.0;
+            for row in camera.world_to_camera.iter_mut().take(3) {
+                for value in row.iter_mut().take(3) {
+                    *value *= 2.0;
                 }
             }
         }),
@@ -270,7 +270,7 @@ fn projection_rejects_invalid_camera_transforms() {
 }
 
 #[test]
-#[expect(
+#[allow(
     clippy::float_cmp,
     reason = "axis-aligned rigid transforms of these inputs project to exact binary fractions"
 )]
@@ -359,7 +359,7 @@ fn projection_accepts_affine_rigid_transforms_and_constructor_tolerance() {
 }
 
 #[test]
-#[expect(
+#[allow(
     clippy::float_cmp,
     reason = "limit-case projections land exactly on the -0.5 pixel origin and depth -1"
 )]

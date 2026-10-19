@@ -811,7 +811,7 @@ mod tests {
     }
 
     #[test]
-    #[expect(
+    #[allow(
         clippy::float_cmp,
         reason = "canonicalization must yield exactly the f32-rounded value"
     )]

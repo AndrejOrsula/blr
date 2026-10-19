@@ -11,7 +11,7 @@ fn component(matrix: &[Vec<f64>], row: usize, column: usize) -> f64 {
     clippy::too_many_lines,
     reason = "linear live-Blender export, import and readback scenario reads best as one sequence"
 )]
-#[expect(
+#[allow(
     clippy::float_cmp,
     reason = "the default unit scale 1.0 is stored exactly, so exact equality is the contract"
 )]

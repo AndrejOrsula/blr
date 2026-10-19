@@ -342,7 +342,7 @@ mod tests {
     use std::{cell::RefCell, collections::BTreeMap};
 
     #[test]
-    #[expect(
+    #[allow(
         clippy::float_cmp,
         reason = "the default head and tail are distinct literals, so exact inequality is the check"
     )]
@@ -476,7 +476,7 @@ mod tests {
     }
 
     #[test]
-    #[expect(
+    #[allow(
         clippy::float_cmp,
         reason = "the regression checks exact f64 endpoints before Blender's f32 conversion"
     )]

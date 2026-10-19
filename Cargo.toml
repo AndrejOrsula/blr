@@ -14,7 +14,6 @@ description = "Rust interface for Blender"
 edition = "2024"
 keywords = ["3D", "blend", "blender"]
 license = "MIT OR Apache-2.0"
-readme = "README.md"
 repository = "https://github.com/AndrejOrsula/blr"
 homepage = "https://andrejorsula.github.io/blr/"
 rust-version = "1.92"
@@ -50,6 +49,10 @@ missing_debug_implementations = "warn"
 [workspace.lints.clippy]
 # Pedantic coverage has no workspace exception. Deliberate heuristic findings carry a local
 # `#[expect(..., reason = "...")]`; generated bindings scope theirs on their module.
+# Exception: an exact float comparison that only appears inside `assert_eq!`/`assert_ne!` carries
+# `#[allow(clippy::float_cmp, reason = "...")]`. Clippy 1.92 (the MSRV) lints those macros and
+# 1.99+ does not, so no `#[expect]` is fulfilled on every gated toolchain; `float_cmp` sites with a
+# bare `==` keep `#[expect]`. Restore `#[expect]` or drop these attributes once the MSRV is 1.99+.
 pedantic = { level = "warn", priority = -1 }
 
 # Current library code is clean under these restrictions. Integration tests

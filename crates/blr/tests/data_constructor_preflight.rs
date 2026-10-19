@@ -126,7 +126,7 @@ mod tests {
 
     #[test]
     #[ignore = "requires a live bpy interpreter; run in the bpy container"]
-    #[expect(
+    #[allow(
         clippy::float_cmp,
         reason = "the requested coordinates are exact in f32, so Blender stores them unchanged"
     )]

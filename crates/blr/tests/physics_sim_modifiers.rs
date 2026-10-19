@@ -8,7 +8,7 @@ use std::ffi::CString;
 
 #[test]
 #[ignore = "requires a Blender runtime"]
-#[expect(
+#[allow(
     clippy::float_cmp,
     reason = "0.5, 3.0 and 1.5 are exact in f32, so Blender's float storage returns them unchanged"
 )]

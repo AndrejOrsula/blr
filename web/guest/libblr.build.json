@@ -9,7 +9,7 @@
   "output": {
     "file": "libblr.rlib",
     "bytes": 541440,
-    "sha256": "5122b5df49be6f1b347733c9cbb1078a94fbe18b547229968a77a799f0feb35b"
+    "sha256": "47d054fca3d5c019bbe261962af05bb975937664fb0b8e97a57c9370222ec02b"
   },
   "inputs": [
     {
@@ -24,8 +24,8 @@
     },
     {
       "path": "crates/blr/src/domain/scene.rs",
-      "size": 13118,
-      "sha256": "f4f034019f85e6c55a7158b8f0287233014bb15984b2714049b8b3de5374af83"
+      "size": 13117,
+      "sha256": "a76bd1a560cbeb4f742538fd2676687b6d13942e9561cea931ea7b3b8bb37c5a"
     },
     {
       "path": "web/guest/blr_demo.rs",
@@ -38,7 +38,7 @@
       "sha256": "ecdc364438de1be0e6f049b05311760448996dc96062643281656194a321f18a"
     }
   ],
-  "sourceDigest": "f26afcca79457db25eb1fceb30f167557a644361ec8c352587e438a7518d0c10",
+  "sourceDigest": "434fd2abe270943b4ca4e8414bf83bfb58da155b31e6086067924d3955a8cdaa",
   "compilerRawSha256": "bfa0423877e4f9821f728524aaa8c0eec252cf6aec7ce1fafaf281fc063a0f67",
   "args": [
     "rustc",

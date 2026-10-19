@@ -107,7 +107,7 @@ mod tests {
 
     #[test]
     #[ignore = "requires a live bpy interpreter; run in the bpy container"]
-    #[expect(
+    #[allow(
         clippy::float_cmp,
         reason = "a rejected preflight must leave Blender's stored transform floats bit-identical"
     )]
@@ -159,7 +159,7 @@ mod tests {
 
     #[test]
     #[ignore = "requires a live bpy interpreter; run in the bpy container"]
-    #[expect(
+    #[allow(
         clippy::float_cmp,
         reason = "unchanged floats after rejection and exact ±f32::MAX results are the contract"
     )]

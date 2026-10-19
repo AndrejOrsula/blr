@@ -130,7 +130,7 @@ fn assert_linear_midpoint(mesh: &EvaluatedMesh) {
 
 #[test]
 #[ignore = "requires the pinned live Blender runtime"]
-#[expect(
+#[allow(
     clippy::float_cmp,
     reason = "a fresh document's unit scale is exactly Blender's 1.0 default"
 )]

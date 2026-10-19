@@ -707,7 +707,7 @@ mod calibration_tests {
     use super::*;
 
     #[test]
-    #[expect(
+    #[allow(
         clippy::float_cmp,
         reason = "unit-normalized columns and the negated translation are exact in binary floats"
     )]
@@ -728,7 +728,7 @@ mod calibration_tests {
     }
 
     #[test]
-    #[expect(
+    #[allow(
         clippy::float_cmp,
         reason = "an axis-aligned column normalizes to exactly -1.0, so equality is the contract"
     )]

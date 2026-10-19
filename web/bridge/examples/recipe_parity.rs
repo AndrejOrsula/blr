@@ -19,10 +19,6 @@ const TRANSFORM_TOLERANCE: f64 = 1.0e-6;
 const COLOR_TOLERANCE: f64 = 1.0e-7;
 
 #[path = "../../guest/examples/mixed_primitives.rs"]
-#[expect(
-    clippy::too_many_lines,
-    reason = "the browser demo lists its scene objects in one readable declaration"
-)]
 mod mixed_primitives;
 #[path = "../../guest/examples/orbiting_ring.rs"]
 mod orbiting_ring;

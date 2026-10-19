@@ -255,7 +255,7 @@ mod tests {
 
     #[test]
     #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
-    #[expect(
+    #[allow(
         clippy::float_cmp,
         reason = "a 0.25 translation of these quad coordinates is exact in f32 and f64"
     )]

@@ -2181,7 +2181,7 @@ mod snapshot_tests {
     }
 
     #[test]
-    #[expect(
+    #[allow(
         clippy::float_cmp,
         reason = "exactly representable inputs transform to exactly representable f32 results"
     )]
@@ -2211,7 +2211,7 @@ mod snapshot_tests {
     }
 
     #[test]
-    #[expect(
+    #[allow(
         clippy::float_cmp,
         reason = "exactly representable inputs transform to exactly representable f32 results"
     )]
