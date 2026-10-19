@@ -15,7 +15,9 @@
 //! checkout is at the wrong revision or dirty, or when a `PYO3_BINDGEN_BIN`
 //! override is not explicitly acknowledged via `PYO3_BINDGEN_BIN_UNPINNED_OK=1`.
 //!
-//! NOTE: because it is opt-in, ordinary `cargo test` and PR CI do NOT verify drift.
+//! NOTE: because it is opt-in, ordinary `cargo test` and PR CI do NOT verify drift. A skipped
+//! gate still passes, so each test writes a `SKIPPED` line straight to the process stderr, which
+//! libtest does not capture, to keep a local run from reading as freshness proof.
 //! The separate drift workflow checks trusted pushes to `main` and `dev` (and manual
 //! dispatch); release CI also checks it. A mis-regenerated `generated/blr.rs` is therefore
 //! caught on trusted branch pushes and at release, but not on every PR.
@@ -29,12 +31,27 @@
 #[path = "support/provenance.rs"]
 mod provenance;
 
-use std::{env, path::PathBuf, process::Command};
+use std::{
+    env,
+    io::{self, Write as _},
+    path::PathBuf,
+    process::Command,
+};
+
+/// Reports a skipped opt-in gate on the process stderr. libtest captures `eprintln!` output from a
+/// passing test, which would make a skipped gate look the same as a verified one.
+fn report_skipped(gate: &str) {
+    // A failed diagnostic write must not fail the skipped test; the skip itself is the result.
+    let _ = writeln!(
+        io::stderr().lock(),
+        "SKIPPED {gate}: generated freshness was NOT verified; set BLR_CHECK_GENERATED=1 to enforce it"
+    );
+}
 
 #[test]
 fn committed_blr_rs_matches_pinned_schema() {
     if env::var_os("BLR_CHECK_GENERATED").is_none() {
-        eprintln!("skipping drift gate: set BLR_CHECK_GENERATED=1 to enforce it");
+        report_skipped("drift gate");
         return;
     }
 
@@ -104,7 +121,7 @@ fn committed_blr_rs_matches_pinned_schema() {
 #[test]
 fn enum_variant_mirror_matches_generator() {
     if env::var_os("BLR_CHECK_GENERATED").is_none() {
-        eprintln!("skipping enum-mirror gate: set BLR_CHECK_GENERATED=1 to enforce it");
+        report_skipped("enum-mirror gate");
         return;
     }
 

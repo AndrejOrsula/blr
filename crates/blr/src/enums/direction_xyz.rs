@@ -2,7 +2,11 @@
 use crate::{BlError, result::Result};
 use std::fmt;
 
-/// Signed axis direction used in IO operator arguments such as `forward_axis`/`up_axis`.
+/// Signed axis direction for IO operator arguments that spell negative axes `-X`, such as the
+/// FBX and X3D `axis_forward`/`axis_up` and FBX bone-axis fields.
+///
+/// The C++ IO operators' `forward_axis`/`up_axis` fields take [`AxisEnum`] instead, which wraps a
+/// `DirectionXYZ` and emits the `NEGATIVE_X` spelling those operators require.
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DirectionXYZ {

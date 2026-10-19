@@ -42,7 +42,9 @@ except Exception as e:  # noqa
     print("FATAL: import bpy failed:", repr(e))
     raise
 
-# _rna_info lives in scripts/modules; bpy normally puts it on sys.path. Fallbacks:
+# _rna_info lives in scripts/modules; bpy normally puts it on sys.path. Fallbacks: bpy's own
+# script paths, then the scripts/modules directory of the Blender source tree configured through
+# BLR_BLENDER_SOURCE_DIR (the documented dump mounts it at /work/blender-v5.2).
 try:
     import _rna_info
 except ImportError:
@@ -54,8 +56,16 @@ except ImportError:
                 sys.path.append(p)
     except Exception:
         pass
-    sys.path.append("/ext/blender-v5.2/scripts/modules")
-    import _rna_info
+    blender_source_dir = os.environ.get("BLR_BLENDER_SOURCE_DIR")
+    if blender_source_dir:
+        sys.path.append(os.path.join(blender_source_dir, "scripts", "modules"))
+    try:
+        import _rna_info
+    except ImportError as exc:
+        raise RuntimeError(
+            "_rna_info is not importable from bpy's script paths; set BLR_BLENDER_SOURCE_DIR "
+            "to the Blender source tree whose scripts/modules provides it"
+        ) from exc
 
 print("bpy:", bpy.app.version_string, "| building RNA info ...")
 structs, funcs, ops, _ = _rna_info.BuildRNAInfo()

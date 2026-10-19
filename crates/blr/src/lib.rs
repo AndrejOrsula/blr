@@ -41,11 +41,22 @@
 //!
 //! - The recommended hand-written tier lives in named modules such as [`types`], [`project`],
 //!   [`import`], and [`export`]. The pre-release API may change.
-//! - The convenience tier is the existing crate-root reexports and [`prelude`].
+//! - The convenience tier is the crate-root re-export list and [`prelude`]. The root names each
+//!   re-exported hand-layer item explicitly, with no glob re-exports, so a new item reaches the
+//!   root only through a reviewed change to that list. Submodules of [`types`] and [`enums`] are
+//!   reachable only through those module paths.
 //! - The explicit escape hatch is [`raw`], which groups generated `blr_sys`, `PyO3`, and dynamic
 //!   [`bpy`] access. Root-level `blr_sys`, `pyo3`, and `bpy` paths remain available for compatibility.
 //!   The prelude also retains generated property traits. Their methods take a raw Python token;
 //!   importing them does not give them the hand layer's session or document checks.
+//!
+//! # Dependency re-exports
+//!
+//! The crate root re-exports `blr_sys`, `pyo3`, `nalgebra`, `semver`, `derive_builder` and, with
+//! the `glam` feature, `glam`, because their types appear in `blr` signatures. Name those types
+//! through these aliases instead of a separately version-matched dependency. The aliased versions
+//! are part of the `blr` API: a semver-incompatible update of any of them is a breaking `blr`
+//! release.
 //!
 //! # Example
 //!
@@ -200,28 +211,113 @@ pub mod prelude {
     pub use pyo3;
 }
 
+/// Generated raw bindings whose newtypes and property traits appear in `blr` signatures.
+///
+/// Its version is part of the `blr` API; see the crate-level dependency re-export policy.
 pub use blr_sys;
-// Re-export the math backends whose types appear in public signatures (e.g.
-// `ObjectExt::rotate_quaternion` takes `nalgebra::UnitQuaternion`), so downstream crates can
-// name them without carrying a version-matched dependency of their own.
+/// `derive_builder`, whose `UninitializedFieldError` is the payload of
+/// [`BlError::BuilderUninitializedFieldError`].
+///
+/// Its version is part of the `blr` API; see the crate-level dependency re-export policy.
+pub use derive_builder;
+/// `glam` (f64) math types accepted by the [`math::glam_conv`] helpers.
+///
+/// Its version is part of the `blr` API; see the crate-level dependency re-export policy.
 #[cfg(feature = "glam")]
 #[cfg_attr(docsrs, doc(cfg(feature = "glam")))]
 pub use glam;
+/// `nalgebra` math types used in public signatures, for example the
+/// `nalgebra::UnitQuaternion` taken by `ObjectExt::rotate_quaternion`.
+///
+/// Its version is part of the `blr` API; see the crate-level dependency re-export policy.
 pub use nalgebra;
-// Re-export pyo3 so downstream crates inherit the exact version and the
-// abi3 / no-auto-initialize contract without declaring their own dependency.
+/// `PyO3`, re-exported so downstream crates inherit the exact version and the abi3 /
+/// no-auto-initialize contract without declaring their own dependency.
+///
+/// Its version is part of the `blr` API; see the crate-level dependency re-export policy.
 pub use pyo3;
-// Re-export semver because `bpy_version` exposes `semver::Version` in its public signature.
+/// `semver`, whose `Version` is returned by [`bpy_version`].
+///
+/// Its version is part of the `blr` API; see the crate-level dependency re-export policy.
 pub use semver;
-// Re-export derive_builder because the public `BlError` API exposes its
-// `UninitializedFieldError` payload.
-pub use derive_builder;
 
+// Convenience re-exports. Each list is explicit, so adding a public item to a hand-layer module
+// does not change the crate root. `tests/facade_contract.rs` pins the complete root namespace and
+// requires every public `enums`/`types` name to be either listed here or reviewed as module-only.
 pub use bmesh::{Affect, BMesh, BMeshScope, BmGeom, BmVert, DeleteContext, NgonMethod, QuadMethod};
-pub use enums::*;
+pub use enums::{
+    AlembicNgonMethod, AlembicQuadMethod, Alignment, AxisEnum, DependencyGraphEvaluationMode,
+    DirectionXYZ, ExportPathMode, FbxApplyScaleMode, FbxArmatureNodeType, FbxBatchMode,
+    FbxMeshSmoothMode, FbxObjectType, GltfAnimationMode, GltfBoneHeuristic, GltfFormat,
+    GltfImageFormat, GltfImportShading, GltfLightingMode, GltfMaterialMode, GltfNegativeFrameMode,
+    GltfUiTab, GltfVertexColorMode, OriginCenter, OriginType, PlyImportColors, SceneEvaluationMode,
+    UsdMaterialCollisionMode, UsdTextureCollisionMode, UsdTextureExportMode, UsdTextureImportMode,
+    VertexColorMode,
+};
 pub use project::BlendProject;
 pub use runtime::{BlenderSession, SessionAccess};
-pub use types::*;
+pub use types::{
+    ActionConstraint, AreaLight, Armature, ArmatureConstraint, ArrayModifier, Attribute,
+    Attribute_data_type, Attribute_domain, BevelModifier, BezierPoint, Bone, BoneMethods, BoneSpec,
+    BooleanModifier, Camera, Camera_type, CameraCalibration, CameraExt, CameraProjectedPoint,
+    CameraProjection, CameraSolverConstraint, CastModifier, ChildOfConstraint, ClampToConstraint,
+    ClothCollisionSettings, ClothCollisionSettingsMethods, ClothModifier, ClothModifierMethods,
+    ClothSettings, ClothSettingsMethods, ClothSpec, Collection, CollectionExt, CollisionSettings,
+    CollisionSettingsMethods, CollisionSpec, CompositorNodeGroup, CompositorNodeTree, Constraint,
+    Constraint_type, ConstraintExt, CopyLocationConstraint, CopyRotationConstraint,
+    CopyScaleConstraint, CopyTransformsConstraint, Curve, Curve_dimensions, CurveExt,
+    DampedTrackConstraint, DecimateModifier, Depsgraph, DisplaceModifier, EditBone, EvaluatedMesh,
+    FieldSettings, FieldSettings_shape, FieldSettings_type, FieldSettingsMethods, FloorConstraint,
+    FluidDomainSettings, FluidDomainSettings_cache_type, FluidDomainSettings_domain_type,
+    FluidDomainSettingsMethods, FluidDomainSpec, FluidEffectorSettings,
+    FluidEffectorSettings_effector_type, FluidEffectorSettingsMethods, FluidEffectorSpec,
+    FluidFlowSettings, FluidFlowSettings_flow_behavior, FluidFlowSettings_flow_type,
+    FluidFlowSettingsMethods, FluidFlowSpec, FluidModifier, FluidModifier_fluid_type,
+    FluidModifierMethods, FollowPathConstraint, FollowTrackConstraint, ForceFieldSpec,
+    GeometryAttributeConstraint, GeometryNodeClosureToList, GeometryNodeClosureToListExt,
+    GeometryNodeGetGeometryBundle, GeometryNodeGroup, GeometryNodeRepeatInput,
+    GeometryNodeRepeatInputExt, GeometryNodeRepeatOutput, GeometryNodeRepeatOutputExt,
+    GeometryNodeSetGeometryBundle, GeometryNodeSimulationInput, GeometryNodeSimulationInputExt,
+    GeometryNodeSimulationOutput, GeometryNodeSimulationOutputExt, GeometryNodeTree, IdExt, Image,
+    ImageExt, ImageFormatSettings_file_format, Key, KeyframeTransformOutcome, KinematicConstraint,
+    Light, Light_type, LightExt, LimitDistanceConstraint, LimitLocationConstraint,
+    LimitRotationConstraint, LimitScaleConstraint, LockedTrackConstraint, MaintainVolumeConstraint,
+    Material, MaterialExt, Mesh, MeshAttributeData, MeshAttributeExt, MeshAttributeInfo,
+    MeshAttributeSnapshot, MeshCoordinateSpace, MeshExt, MeshGeometryExt, MeshPolygonRange,
+    MeshPrimitive, MeshPrimitivesExt, MeshSnapshot, MeshSnapshotNormals, MeshSnapshotOptions,
+    MeshSnapshotSource, MirrorModifier, ModeAwareKeyframeTransformOutcome, Modifier, Modifier_type,
+    ModifierExt, Node, NodeClosureInput, NodeClosureInputExt, NodeClosureOutput,
+    NodeClosureOutputExt, NodeCombineBundle, NodeCombineBundleExt, NodeEvaluateClosure,
+    NodeEvaluateClosureExt, NodeExt, NodeGetBundleItem, NodeGetNestedBundlePaths, NodeGroupInput,
+    NodeGroupInstance, NodeGroupOutput, NodeItemCollection, NodeItemKey, NodeJoinBundle, NodeLink,
+    NodeLinks, NodeSeparateBundle, NodeSeparateBundleExt, NodeSocket, NodeSocketBool,
+    NodeSocketBundle, NodeSocketClosure, NodeSocketColor, NodeSocketFloat, NodeSocketFloatFactor,
+    NodeSocketGeometry, NodeSocketInt, NodeSocketString, NodeSocketVector, NodeStoreBundleItem,
+    NodeTree, NodeTreeClosureExt, NodeTreeExt, NodeTreeInterface, NodeTreeInterfaceExt,
+    NodeTreeInterfaceSocket, NodeTreeInterfaceSocket_attribute_domain,
+    NodeTreeInterfaceSocket_default_input, NodeTreeInterfaceSocketExt, NodeTreeNewExt,
+    NodeTreeRepeatExt, NodeTreeSimulationExt, Nodes, NodesModifier, NodesModifier_bake_target,
+    NodesModifierBake, NodesModifierBake_bake_mode, NodesModifierBake_bake_target,
+    NodesModifierExt, NurbsOptions, Object, Object_mode, Object_rotation_mode, Object_type,
+    ObjectExt, ObjectPhysicsExt, ObjectPrimitivesExt, ObjectSolverConstraint, ParticleSettings,
+    ParticleSettings_emit_from, ParticleSettings_physics_type, ParticleSettings_render_type,
+    ParticleSettings_type, ParticleSettingsMethods, ParticleSpec, ParticleSystem,
+    ParticleSystemMethods, PivotConstraint, PointLight, Pose, PoseBone, PoseBoneExt,
+    PoseBoneMethods, PoseMethods, PrimitiveFill, PrimitivePlacement, RemeshModifier,
+    RigidBodyConstraint, RigidBodyConstraint_type, RigidBodyConstraintMethods,
+    RigidBodyConstraintSpec, RigidBodyObject, RigidBodyObject_collision_shape,
+    RigidBodyObject_mesh_source, RigidBodyObject_type, RigidBodyObjectMethods, RigidBodySpec,
+    RigidBodyWorld, RigidBodyWorldMethods, Scene, SceneExt, Screen, ShaderNodeGroup,
+    ShaderNodeTree, ShapeKey, ShapeKeyExt, ShapeKeyMethods, ShrinkwrapConstraint,
+    ShrinkwrapModifier, SimpleDeformModifier, SimulationStateItem_attribute_domain, SocketItemType,
+    SoftBodySettings, SoftBodySettingsMethods, SoftBodySpec, SolidifyModifier, SpaceView3D,
+    SplineIKConstraint, SpotLight, StretchToConstraint, StructureType, SubsurfModifier, SunLight,
+    TempOverride, TextCurve, TextCurve_align_x, TextCurveExt, TextureNodeTree, TorusRadii,
+    TrackToConstraint, TrackToConstraint_track_axis, TrackToConstraint_up_axis,
+    TransformCacheConstraint, TransformConstraint, VertexGroup, VertexGroupAssign, VertexGroupExt,
+    VertexGroupMethods, VertexGroups, ViewLayer, ViewLayerExt, WaveModifier, WeldModifier, Window,
+    WireframeModifier, World, WorldExt,
+};
 pub(crate) use utils::macros;
 pub use utils::version::{bpy_version, bpy_version_major, bpy_version_minor, bpy_version_patch};
 pub use utils::{

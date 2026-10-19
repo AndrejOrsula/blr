@@ -117,7 +117,9 @@ canceled headless run discards its active guest or runtime frame before retry.
 Rust and Python examples run through either the persistent Blender editor or the headless GLB
 workflow. Each of the four examples has both languages, with separate per-example drafts. Python
 executes real `bpy` code on Blender's owner thread in a fresh `playground.py` namespace. Source is
-limited to 256 KiB; stdout, stderr and traceback are each capped at 64 KiB. The result uses the
+limited to 256 KiB; stdout, stderr and traceback are each capped at 64 KiB of UTF-8 by the bridge.
+The page's diagnostics panel separately keeps only the newest 48 Ki (49,152) characters of its
+combined history, counted as JavaScript UTF-16 code units rather than bytes. The result uses the
 `blr-python-scene-v1` envelope. Headless Python runs discard their isolated frame after snapshotting.
 Python is trusted code with access to the current Blender process, not a sandbox; source and output
 limits do not constrain arbitrary Blender, filesystem or process side effects.

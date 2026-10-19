@@ -271,6 +271,9 @@ run_consumer() {
   local log_root="${WORK_DIR}/consumer-logs"
   local -a prefix=("${CARGO_BIN}")
   mkdir -p -- "${consumer_root}/src" "${log_root}"
+  # The fixture manifest is its own workspace root (`[workspace]`), yet the gate still runs a copy:
+  # the copy receives the extracted archive's Cargo.lock without writing a lockfile into the
+  # checkout, and its space-containing path exercises argument and TOML quoting.
   cp -- "${REPO_ROOT}/scripts/package_gate_consumer/Cargo.toml" "${consumer_root}/Cargo.toml"
   cp -- "${REPO_ROOT}/scripts/package_gate_consumer/src/main.rs" "${consumer_root}/src/main.rs"
   [[ -f "${blr_root}/Cargo.lock" ]] || {

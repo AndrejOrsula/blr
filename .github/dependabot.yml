@@ -13,14 +13,16 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    # The root lockfile also pins the standalone `scripts/package_gate_consumer` workspace:
+    # `scripts/package_gate.sh` seeds that fixture's lock from the packaged `blr` archive, whose
+    # `Cargo.lock` comes from this one. The fixture has no entry of its own because it commits no
+    # lockfile and its only dependency is the unpublished `blr` release under test, whose version
+    # must stay equal to the workspace's.
     groups:
       workspace-cargo:
         patterns: ["*"]
 
   # The browser bridge is its own Cargo workspace with its own lockfile.
-  # scripts/package_gate_consumer is not listed: it has no [workspace] table yet
-  #, so Cargo resolves it into the root workspace and an update run
-  # there fails before reading its manifest.
   - package-ecosystem: "cargo"
     directory: "/web/bridge"
     schedule:

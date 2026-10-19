@@ -280,6 +280,76 @@ fn dump_rna_fails_when_required_function_field_is_missing() {
     assert_eq!(contents, b"sentinel", "failed dump replaced the old output");
 }
 
+/// When `bpy` exposes no script path for `_rna_info`, the dumper falls back to the configured
+/// Blender source tree instead of a hard-coded path outside the documented layout.
+#[test]
+fn dump_rna_falls_back_to_the_configured_blender_source_tree() {
+    let fixture = fixture_dir("dump_source_fallback");
+    let modules = fixture.join("modules");
+    fs::create_dir(&modules).expect("create fake Python module directory");
+    // A plain module, so `import bpy.utils` fails and only the source-tree fallback remains.
+    fs::write(
+        modules.join("bpy.py"),
+        "class App:\n    version = (5, 2, 0)\n    version_string = '5.2.0 LTS'\napp = App()\n",
+    )
+    .expect("write fake bpy module");
+    let source_tree = fixture.join("blender source");
+    let source_modules = source_tree.join("scripts").join("modules");
+    fs::create_dir_all(&source_modules).expect("create fake Blender scripts/modules");
+    fs::write(
+        source_modules.join("_rna_info.py"),
+        "def BuildRNAInfo():\n    return ({}, {}, {}, None)\n",
+    )
+    .expect("write fake RNA provider into the source tree");
+    let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tools/dump_rna.py");
+    let dump = |output: &std::path::Path, source_dir: Option<&std::path::Path>| {
+        let mut command = Command::new(python_bin());
+        command
+            .env("PYTHONPATH", &modules)
+            .env_remove("BLR_BLENDER_SOURCE_DIR");
+        if let Some(source_dir) = source_dir {
+            command.env("BLR_BLENDER_SOURCE_DIR", source_dir);
+        }
+        command
+            .arg(&script)
+            .arg(output)
+            .output()
+            .expect("spawn dump_rna.py with fake bpy modules")
+    };
+
+    let unconfigured_output = fixture.join("unconfigured.json");
+    let unconfigured = dump(&unconfigured_output, None);
+    let configured_output = fixture.join("configured.json");
+    let configured = dump(&configured_output, Some(&source_tree));
+    let unconfigured_written = unconfigured_output.exists();
+    let configured_json = fs::read_to_string(&configured_output);
+    let _ = fs::remove_dir_all(&fixture);
+
+    let unconfigured_stderr = String::from_utf8_lossy(&unconfigured.stderr);
+    assert!(
+        !unconfigured.status.success() && unconfigured_stderr.contains("BLR_BLENDER_SOURCE_DIR"),
+        "dump_rna.py must name BLR_BLENDER_SOURCE_DIR when _rna_info is unavailable \
+         ({}):\n{unconfigured_stderr}",
+        unconfigured.status,
+    );
+    assert!(
+        !unconfigured_written,
+        "a failed import must not write an output"
+    );
+    assert!(
+        configured.status.success()
+            && String::from_utf8_lossy(&configured.stdout).contains("=== RNA DUMP OK"),
+        "dump_rna.py did not use $BLR_BLENDER_SOURCE_DIR/scripts/modules ({}):\n{}",
+        configured.status,
+        String::from_utf8_lossy(&configured.stderr),
+    );
+    let configured_json = configured_json.expect("read the configured dump");
+    assert!(
+        configured_json.contains("\"blender_version_string\": \"5.2.0 LTS\""),
+        "configured dump lacks the fake Blender version:\n{configured_json}"
+    );
+}
+
 #[test]
 fn dump_rna_fails_on_duplicate_type_identifiers() {
     let fixture = fixture_dir("dump_duplicate_type");

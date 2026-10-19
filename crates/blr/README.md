@@ -72,7 +72,11 @@ and Rust defaults. For example, use `GltfFormat::Glb` in exporter fields and bui
 parse external tokens with `FromStr`. Primitive construction accepts `MeshPrimitive` and
 `PrimitivePlacement`; shape-specific methods also remain available. Their circle, cylinder and
 cone fill parameters take `PrimitiveFill`, and their torus methods take `TorusRadii` instead of a
-string mode and four radius arguments.
+string mode and four radius arguments. To describe several meshes as plain data, collect named
+`blr::domain::MeshRecipe` values (primitive, placement and display color) in a `SceneRecipe`,
+which validates names, placements and colors on insertion and owns no Blender handles.
+`SceneRecipe::instantiate` creates the objects through `SessionAccess` after checking every
+primitive, and attempts to remove the objects and meshes it created when a later step fails.
 
 ## Release status
 
