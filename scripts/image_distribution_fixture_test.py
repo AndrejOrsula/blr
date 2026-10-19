@@ -20,6 +20,13 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+# A commit hook in a linked worktree exports an absolute GIT_DIR and GIT_INDEX_FILE; the
+# fixture repositories below must never resolve to the caller's repository.
+for _variable in subprocess.run(
+    ["git", "rev-parse", "--local-env-vars"], check=True, capture_output=True, text=True
+).stdout.split():
+    os.environ.pop(_variable, None)
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 image_distribution = importlib.import_module("image_distribution")
 

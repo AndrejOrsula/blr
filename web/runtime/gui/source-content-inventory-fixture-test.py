@@ -8,6 +8,13 @@ import sys
 import tempfile
 from pathlib import Path
 
+# A commit hook in a linked worktree exports an absolute GIT_DIR and GIT_INDEX_FILE; the
+# fixture repositories below must never resolve to the caller's repository.
+for _variable in subprocess.run(
+    ["git", "rev-parse", "--local-env-vars"], check=True, capture_output=True, text=True
+).stdout.split():
+    os.environ.pop(_variable, None)
+
 SCRIPT = Path(__file__).with_name("source-content-inventory.py")
 
 

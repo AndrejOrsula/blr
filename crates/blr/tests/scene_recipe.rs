@@ -454,4 +454,54 @@ mod tests {
             Ok(())
         })
     }
+
+    #[test]
+    #[ignore = "requires live Blender bpy; run with the native Blender test gate"]
+    fn over_budget_grid_fails_before_any_object_or_mesh_creation() -> BlResult<()> {
+        Python::initialize();
+        Python::attach(|py| -> BlResult<()> {
+            let session = BlenderSession::from_attached(py)?;
+            let _project = BlendProject::empty(&session)?;
+            let access = session.access(py)?;
+            let before = collection_counts(py)?;
+            let mut recipe = SceneRecipe::new();
+            recipe
+                .add(MeshRecipe::new(
+                    "would-have-been-created",
+                    MeshPrimitive::Cube {
+                        size: 1.0,
+                        calc_uvs: true,
+                    },
+                ))
+                .expect("valid first recipe");
+            // Each count is inside Blender's own `1..=10_000_000` property range, but the grid
+            // would have (5_000_000 + 1) * (1 + 1) = 10,000,002 vertices, just above the budget.
+            recipe
+                .add(MeshRecipe::new(
+                    "over-budget-grid",
+                    MeshPrimitive::Grid {
+                        x_subdivisions: 5_000_000,
+                        y_subdivisions: 1,
+                        size: 2.0,
+                        calc_uvs: false,
+                    },
+                ))
+                .expect("primitive inputs receive native preflight during instantiate");
+
+            let Err(error) = recipe.instantiate(access) else {
+                panic!("an over-budget grid must be rejected before dispatch");
+            };
+            assert!(
+                matches!(
+                    &error,
+                    BlError::ValueError(message)
+                        if message.contains("would create 10000002 vertices")
+                            && message.contains("grid vertex budget of 10000000")
+                ),
+                "unexpected error: {error:?}"
+            );
+            assert_eq!(collection_counts(py)?, before);
+            Ok(())
+        })
+    }
 }

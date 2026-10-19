@@ -278,13 +278,17 @@ pub(crate) fn with_capture<R>(f: impl FnOnce() -> R) -> (R, CaptureLog) {
     install_router();
 
     // Nested captures would silently steal each other's events; the harness has no such use.
-    let state = Arc::new(Mutex::new(CaptureState::default()));
-    let previous = SINK.with(|sink| sink.replace(Some(Arc::clone(&state))));
-    assert!(previous.is_none(), "captures must not nest on one thread");
+    // Check before touching the sink, so a caught nesting panic leaves the outer capture
+    // recording.
+    let nested = SINK.with(|sink| sink.borrow().is_some());
+    assert!(!nested, "captures must not nest on one thread");
 
-    // Restore the sink even if `f` unwinds, so one failing assertion cannot leave this thread
-    // recording into a dead capture for the rest of the test binary.
+    // Create the guard before installing the sink, so the sink is cleared even if `f` (or the
+    // installation itself) unwinds and one failing assertion cannot leave this thread recording
+    // into a dead capture for the rest of the test binary.
     let restore = SinkGuard;
+    let state = Arc::new(Mutex::new(CaptureState::default()));
+    SINK.with(|sink| *sink.borrow_mut() = Some(Arc::clone(&state)));
     let value = f();
     drop(restore);
 
@@ -370,5 +374,27 @@ mod tests {
         });
         tracing::info!("outside");
         assert_eq!(log.event_messages(), ["inside"]);
+    }
+
+    #[test]
+    fn caught_nested_capture_panic_keeps_the_outer_sink() {
+        let ((), log) = with_capture(|| {
+            tracing::info!("before nested");
+            let nested = std::panic::catch_unwind(|| {
+                with_capture(|| tracing::info!("nested must not record"))
+            });
+            let payload = nested.expect_err("a nested capture must panic");
+            let message = payload
+                .downcast_ref::<&str>()
+                .copied()
+                .or_else(|| payload.downcast_ref::<String>().map(String::as_str));
+            assert_eq!(message, Some("captures must not nest on one thread"));
+            tracing::info!("after nested");
+        });
+        assert_eq!(log.event_messages(), ["before nested", "after nested"]);
+
+        // The outer capture still cleared the sink on exit.
+        let ((), log) = with_capture(|| tracing::info!("next capture"));
+        assert_eq!(log.event_messages(), ["next capture"]);
     }
 }

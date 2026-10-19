@@ -37,6 +37,18 @@ const OBJECT_ADD_SIZE_MAX: f64 = 1.0e12_f32 as f64;
 const TORUS_TRANSFORM_MAX: f64 = f32::MAX as f64;
 const EDIT_PRIMITIVE_OPERATION: &str = "add mesh primitive in Edit mode";
 
+/// blr's budget for the vertices one grid primitive may create, checked against the grid's actual
+/// vertex count rather than per axis. Unlike the limits above, Blender declares no such bound.
+///
+/// Blender 5.2 bounds `x_subdivisions` and `y_subdivisions` at `MESH_ADD_VERTS_MAX` each, and
+/// `primitive_grid_add` creates `(x_subdivisions + 1) * (y_subdivisions + 1)` vertices (verified on
+/// the pinned runtime: x=3, y=4 creates 20), so the largest pair Blender itself accepts asks for
+/// about 10^14 vertices. The budget applies that same per-primitive ceiling, which also bounds the
+/// circle, cone and cylinder vertex counts, to the grid as a whole. A grid at the budget still
+/// completes on Blender 5.2, but its construction peaks at several GiB of memory (about 9 GiB for
+/// a 3161 x 3161 grid, 9,998,244 vertices, in one host measurement).
+const GRID_VERTICES_MAX: u32 = MESH_ADD_VERTS_MAX;
+
 fn invalid_parameter(operation: &str, parameter: &str, reason: impl std::fmt::Display) -> BlError {
     BlError::ValueError(format!("{operation} parameter '{parameter}' {reason}"))
 }
@@ -177,6 +189,21 @@ fn validate_cylinder(
     validate_transform(operation, location, rotation, scale)
 }
 
+/// Rejects a grid whose actual Blender vertex count exceeds [`GRID_VERTICES_MAX`].
+fn validate_grid_vertices(operation: &str, x_subdivisions: u32, y_subdivisions: u32) -> Result<()> {
+    let vertices = (u64::from(x_subdivisions) + 1).checked_mul(u64::from(y_subdivisions) + 1);
+    if vertices.is_some_and(|vertices| vertices <= u64::from(GRID_VERTICES_MAX)) {
+        return Ok(());
+    }
+    let vertices = vertices.map_or_else(|| format!("more than {}", u64::MAX), |v| v.to_string());
+    Err(BlError::ValueError(format!(
+        "{operation} parameters 'x_subdivisions' and 'y_subdivisions' would create {vertices} \
+         vertices ((x_subdivisions + 1) * (y_subdivisions + 1)), above the grid vertex budget of \
+         {GRID_VERTICES_MAX} (got x_subdivisions={x_subdivisions}, \
+         y_subdivisions={y_subdivisions})"
+    )))
+}
+
 fn validate_grid(
     x_subdivisions: u32,
     y_subdivisions: u32,
@@ -200,6 +227,7 @@ fn validate_grid(
         1,
         MESH_ADD_VERTS_MAX,
     )?;
+    validate_grid_vertices(operation, x_subdivisions, y_subdivisions)?;
     validate_distance(operation, "size", size)?;
     validate_transform(operation, location, rotation, scale)
 }
@@ -731,11 +759,14 @@ pub trait ObjectPrimitivesExt: Sized {
     /// # Errors
     ///
     /// Returns [`BlError::ValueError`] before any Blender state changes if `x_subdivisions` or
-    /// `y_subdivisions` is outside `1..=10_000_000`, `size` is non-finite, negative, or above
-    /// Blender's object-add limit (`1e12` rounded to `f32`), or a `location`, `rotation`, or
-    /// `scale` component is non-finite or its magnitude exceeds that limit. Errors from forcing the
-    /// active object back to Object mode are propagated. If the operator fails, or the new active
-    /// object cannot be resolved or is not a new object, the error is [`BlError::PartialMutation`].
+    /// `y_subdivisions` is outside `1..=10_000_000`, the grid's vertex count
+    /// `(x_subdivisions + 1) * (y_subdivisions + 1)` exceeds the 10,000,000-vertex grid budget
+    /// (grids near the budget still take several GiB of Blender memory to build), `size` is
+    /// non-finite, negative, or above Blender's object-add limit (`1e12` rounded to `f32`), or a
+    /// `location`, `rotation`, or `scale` component is non-finite or its magnitude exceeds that
+    /// limit. Errors from forcing the active object back to Object mode are propagated. If the
+    /// operator fails, or the new active object cannot be resolved or is not a new object, the
+    /// error is [`BlError::PartialMutation`].
     fn new_mesh_primitive_grid(
         access: SessionAccess<'_, '_>,
         x_subdivisions: u32,
@@ -1357,11 +1388,13 @@ pub trait MeshPrimitivesExt: Sized {
     /// # Errors
     ///
     /// Returns [`BlError::ValueError`] before any Blender state changes if `x_subdivisions` or
-    /// `y_subdivisions` is outside `1..=10_000_000`, `size` is non-finite, negative, or above
-    /// Blender's object-add limit (`1e12` rounded to `f32`), or a `location`, `rotation`, or
-    /// `scale` component is non-finite or its magnitude exceeds that limit. Returns
-    /// [`BlError::ValueError`] if this mesh has no parent object visible in the current view layer,
-    /// and propagates Edit-mode entry errors; an uncertain entry becomes
+    /// `y_subdivisions` is outside `1..=10_000_000`, the grid's vertex count
+    /// `(x_subdivisions + 1) * (y_subdivisions + 1)` exceeds the 10,000,000-vertex grid budget
+    /// (grids near the budget still take several GiB of Blender memory to build), `size` is
+    /// non-finite, negative, or above Blender's object-add limit (`1e12` rounded to `f32`), or a
+    /// `location`, `rotation`, or `scale` component is non-finite or its magnitude exceeds that
+    /// limit. Returns [`BlError::ValueError`] if this mesh has no parent object visible in the
+    /// current view layer, and propagates Edit-mode entry errors; an uncertain entry becomes
     /// [`BlError::PartialMutation`] after an Object-mode cleanup attempt. Once Edit mode is
     /// entered, an operator or mode-exit failure is [`BlError::PartialMutation`], retaining both
     /// diagnostics when both fail.
@@ -1751,6 +1784,67 @@ mod tests {
     }
 
     #[test]
+    fn grid_bounds_its_actual_vertex_count_by_the_documented_budget() {
+        // Blender 5.2 creates `(x_subdivisions + 1) * (y_subdivisions + 1)` grid vertices (the
+        // live `scene_recipe` test pins x=3, y=4 to 20); the documented budget is 10,000,000.
+        let grid = |x, y| validate_grid(x, y, 2.0, [0.0; 3], [0.0; 3], [1.0; 3]);
+        for (x, y) in [
+            (1, 1),
+            (4_999_999, 1),
+            (1, 4_999_999),
+            (1_999_999, 4),
+            (3161, 3161),
+        ] {
+            assert!(
+                grid(x, y).is_ok(),
+                "a grid of at most 10,000,000 vertices must be accepted (x={x}, y={y})"
+            );
+        }
+        for (x, y, vertices) in [
+            (5_000_000, 1, 10_000_002_u64),
+            (1, 5_000_000, 10_000_002),
+            (3162, 3161, 10_001_406),
+            (MESH_ADD_VERTS_MAX, MESH_ADD_VERTS_MAX, 100_000_020_000_001),
+        ] {
+            assert!(
+                matches!(
+                    grid(x, y),
+                    Err(BlError::ValueError(message))
+                        if message.contains("x_subdivisions")
+                            && message.contains("y_subdivisions")
+                            && message.contains(&format!("{vertices} vertices"))
+                            && message.contains("budget of 10000000")
+                ),
+                "a grid above the vertex budget must be rejected (x={x}, y={y})"
+            );
+        }
+        // Each axis keeps Blender's own property bound and its per-parameter diagnostic.
+        assert!(matches!(
+            grid(MESH_ADD_VERTS_MAX + 1, 1),
+            Err(BlError::ValueError(message))
+                if message.contains("'x_subdivisions' must be in the range 1..=10000000")
+        ));
+        assert!(matches!(
+            grid(1, 0),
+            Err(BlError::ValueError(message))
+                if message.contains("'y_subdivisions' must be in the range 1..=10000000")
+        ));
+        // Whole-primitive preflight (the scene-recipe path) applies the same budget.
+        assert!(matches!(
+            preflight_mesh_primitive(
+                MeshPrimitive::Grid {
+                    x_subdivisions: 5_000_000,
+                    y_subdivisions: 1,
+                    size: 1.0,
+                    calc_uvs: false,
+                },
+                PrimitivePlacement::default(),
+            ),
+            Err(BlError::ValueError(message)) if message.contains("vertex budget")
+        ));
+    }
+
+    #[test]
     fn whole_primitive_preflight_checks_all_operator_inputs() {
         let valid = PrimitivePlacement::default();
         assert!(
@@ -2104,15 +2198,17 @@ mod tests {
                 "grid x subdivisions",
                 "x_subdivisions",
                 1,
-                MESH_ADD_VERTS_MAX,
-                |value| validate_grid(value, 4, 2.0, [0.0; 3], [0.0; 3], [1.0; 3]),
+                // The vertex budget, not the per-axis bound, limits a grid with one row of cells.
+                GRID_VERTICES_MAX / 2 - 1,
+                |value| validate_grid(value, 1, 2.0, [0.0; 3], [0.0; 3], [1.0; 3]),
             ),
             (
                 "grid y subdivisions",
                 "y_subdivisions",
                 1,
-                MESH_ADD_VERTS_MAX,
-                |value| validate_grid(4, value, 2.0, [0.0; 3], [0.0; 3], [1.0; 3]),
+                // The vertex budget, not the per-axis bound, limits a grid with one row of cells.
+                GRID_VERTICES_MAX / 2 - 1,
+                |value| validate_grid(1, value, 2.0, [0.0; 3], [0.0; 3], [1.0; 3]),
             ),
             (
                 "icosphere subdivisions",

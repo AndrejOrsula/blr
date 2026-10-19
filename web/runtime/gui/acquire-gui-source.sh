@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# A caller inside git (a hook, `git rebase -x`) may export an absolute GIT_DIR and GIT_INDEX_FILE;
+# the repositories below must never resolve to the caller's repository.
+while IFS= read -r variable; do unset "$variable"; done < <(git rev-parse --local-env-vars)
 umask 077
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"

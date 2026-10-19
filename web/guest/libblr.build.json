@@ -8,8 +8,8 @@
   },
   "output": {
     "file": "libblr.rlib",
-    "bytes": 541440,
-    "sha256": "47d054fca3d5c019bbe261962af05bb975937664fb0b8e97a57c9370222ec02b"
+    "bytes": 541788,
+    "sha256": "d8eb1c45327777d2426f63a312e375314566c69fcfca894550b04e3b88d93fb4"
   },
   "inputs": [
     {
@@ -19,8 +19,8 @@
     },
     {
       "path": "crates/blr/src/domain/primitives.rs",
-      "size": 5813,
-      "sha256": "b6e8ecfc30c0f3e44995eed825c984bdbfcc1a37abac904d6a4b720650bf8af6"
+      "size": 6144,
+      "sha256": "2d2a7d7a89a7d735d8bfe6b1019b1f3da64b14c5c00968114fa74d9758a27398"
     },
     {
       "path": "crates/blr/src/domain/scene.rs",
@@ -38,7 +38,7 @@
       "sha256": "ecdc364438de1be0e6f049b05311760448996dc96062643281656194a321f18a"
     }
   ],
-  "sourceDigest": "434fd2abe270943b4ca4e8414bf83bfb58da155b31e6086067924d3955a8cdaa",
+  "sourceDigest": "cc4e56759856de99ff348ff2523fde14671446224fb970c0312dfabd98d3c21a",
   "compilerRawSha256": "bfa0423877e4f9821f728524aaa8c0eec252cf6aec7ce1fafaf281fc063a0f67",
   "args": [
     "rustc",

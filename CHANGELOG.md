@@ -8,6 +8,11 @@ All notable changes to this project are documented here. The format is based on
 
 ### Changed
 
+- Grid primitive creation (`new_mesh_primitive_grid`, `add_primitive_grid` and grid recipes)
+  rejects a grid whose vertex count `(x_subdivisions + 1) * (y_subdivisions + 1)` exceeds the
+  documented 10,000,000-vertex grid budget, with `BlError::ValueError` before any Blender state
+  changes. Each count keeps Blender's own `1..=10_000_000` range; previously two in-range counts
+  could request about 10^14 vertices. A grid at the budget still takes several GiB to build.
 - Vertex-group assignment rejects non-finite weights before calling Blender, preventing NaN
   weights from entering mesh data. Finite weights retain Blender's existing `[0, 1]` clamping.
 - Bone-plan validation compares head and tail after Blender float storage, accepting distinct
