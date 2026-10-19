@@ -13,3 +13,62 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    groups:
+      workspace-cargo:
+        patterns: ["*"]
+
+  # The browser bridge is its own Cargo workspace with its own lockfile.
+  # scripts/package_gate_consumer is not listed: it has no [workspace] table yet
+  #, so Cargo resolves it into the root workspace and an update run
+  # there fails before reading its manifest.
+  - package-ecosystem: "cargo"
+    directory: "/web/bridge"
+    schedule:
+      interval: "weekly"
+    groups:
+      bridge-cargo:
+        patterns: ["*"]
+
+  - package-ecosystem: "npm"
+    directory: "/scripts/asset_tools"
+    schedule:
+      interval: "weekly"
+    groups:
+      asset-tools-npm:
+        patterns: ["*"]
+
+  - package-ecosystem: "npm"
+    directory: "/web/build"
+    schedule:
+      interval: "weekly"
+    groups:
+      web-build-npm:
+        patterns: ["*"]
+
+  # Holds the three hashed requirement sets (bpy wheels, the pre-commit runner, the
+  # supply-chain parser) and the advisory auditor's. Dependabot rewrites the --hash
+  # lines with each pin; scripts/check_supply_chain.sh rejects an unhashed record.
+  - package-ecosystem: "pip"
+    directory: "/scripts"
+    schedule:
+      interval: "weekly"
+    groups:
+      python-requirements:
+        patterns: ["*"]
+
+  # Base images are pinned by tag and digest; updates rewrite both.
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      source-image:
+        patterns: ["*"]
+
+  - package-ecosystem: "docker"
+    directory: "/.docker"
+    schedule:
+      interval: "weekly"
+    groups:
+      wheel-image:
+        patterns: ["*"]

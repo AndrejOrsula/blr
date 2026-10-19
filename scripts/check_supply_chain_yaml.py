@@ -149,6 +149,7 @@ APPROVED_TOOLCHAIN_EXPRESSIONS = {
 APPROVED_PYTHON_EXPRESSIONS = {"${{ env.PYTHON_VERSION }}"}
 
 RUNNER_POLICY_WORKFLOWS = {
+    "advisory.yml",
     "docker.yml",
     "drift.yml",
     "pre-commit.yml",
@@ -160,6 +161,7 @@ RELEASE_CANDIDATE_JOBS = {
     "coverage-line",
     "coverage-branch",
     "deny",
+    "docsrs",
     "drift",
     "package",
     "live",
@@ -986,10 +988,13 @@ class Policy:
                 self.error(
                     path, line + offset, "opaque shell -c execution is not reviewed"
                 )
+            # Inline-program options are short clusters (``-c``, ``-Ic``, ``-ne``) or the
+            # spelled-out ``--command``/``--eval``. Other long options, such as Cargo's
+            # ``--verbose`` after the ``python`` feature name, carry no program text.
             if re.search(
                 r"(?<![A-Za-z0-9_-])(?:[^;&|\s]*/)?(?:python3?|perl|ruby)"
                 r"(?:\s+[^;&|]*)*\s+"
-                r"(?:-[^\s;&|]*[ce]|--(?:command|eval))(?=\s|$)",
+                r"(?:-(?!-)[^\s;&|]*[ce]|--(?:command|eval))(?=\s|$)",
                 clean,
             ):
                 self.error(
@@ -2211,6 +2216,13 @@ class Policy:
             return
         self.check_hashed_requirements(path, "PyYAML", "supply-chain parser")
 
+    def check_advisory_requirements(self) -> None:
+        path = self.root / "scripts" / "advisory_requirements.txt"
+        if not path.is_file():
+            self.error(path, None, "pinned advisory auditor requirements are missing")
+            return
+        self.check_hashed_requirements(path, "pip-audit", "advisory auditor")
+
     def check_git_hook_installer(self) -> None:
         installer = self.root / ".git_hooks" / "install.bash"
         requirements = self.root / "scripts" / "pre_commit_requirements.txt"
@@ -2362,6 +2374,7 @@ class Policy:
         self.check_precommit()
         self.check_git_hook_installer()
         self.check_parser_requirements()
+        self.check_advisory_requirements()
         self.check_scripts()
         for error in self.errors:
             print(f"ERROR: {error}", file=sys.stderr)

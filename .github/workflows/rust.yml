@@ -226,6 +226,84 @@ jobs:
         run: |
           echo "host (${{ matrix.toolchain }}): **${{ job.status == 'success' && 'PASS' || 'FAIL' }}** — fmt/check/test/doc on the host toolchain; live bpy, generated drift, and advisories are separate gates" >> "$GITHUB_STEP_SUMMARY"
 
+  # docs.rs builds each crate from its `[package.metadata.docs.rs]` table on nightly with
+  # `--cfg docsrs`; run both configurations on the pinned nightly so a docs.rs-only break fails.
+  docsrs:
+    needs: rustfmt
+    runs-on: ${{ github.repository == 'AndrejOrsula/blr' && github.event.repository.private == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && fromJSON('["self-hosted","Linux","X64","ubuntu-latest"]') || fromJSON('["ubuntu-24.04"]') }}
+    env:
+      RUSTUP_TOOLCHAIN: nightly-2026-07-26
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Select Cargo installation directory
+        run: |
+          set -euo pipefail
+          rust_root="$(mktemp -d "${RUNNER_TEMP:?}/blr-rust.XXXXXX")"
+          export CARGO_HOME="${rust_root}/cargo"
+          export RUSTUP_HOME="${rust_root}/rustup"
+          mkdir -p "${CARGO_HOME}/bin" "${RUSTUP_HOME}"
+          ambient_rustup="$(type -P rustup || true)"
+          if [[ -n "${ambient_rustup}" && -x "${ambient_rustup}" ]]; then
+            ln -s "${ambient_rustup}" "${CARGO_HOME}/bin/rustup"
+            for proxy in cargo rustc rustdoc cargo-clippy clippy-driver rustfmt cargo-fmt; do
+              ln -s "${CARGO_HOME}/bin/rustup" "${CARGO_HOME}/bin/${proxy}"
+            done
+          fi
+          printf 'CARGO_HOME=%s\nRUSTUP_HOME=%s\n' "${CARGO_HOME}" "${RUSTUP_HOME}" >> "$GITHUB_ENV"
+          export PATH="${CARGO_HOME}/bin:${PATH}"
+          echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
+          printf 'PATH=%s\n' "${PATH}" >> "$GITHUB_ENV"
+          echo "RUSTUP_TOOLCHAIN=$RUSTUP_TOOLCHAIN" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # master, pinned 2026-09-03
+        with:
+          toolchain: nightly-2026-07-26
+      - name: Verify Rustup proxies
+        run: |
+          set -euo pipefail
+          cargo_home="${CARGO_HOME:?}"
+          rustup_bin="${cargo_home}/bin"
+          for proxy in cargo rustc rustup; do
+            actual="$(type -P "${proxy}" || true)"
+            [[ "${actual}" == "${rustup_bin}/${proxy}" ]] || {
+              printf 'Rust proxy did not resolve through CARGO_HOME: %s -> %s\n' "${proxy}" "${actual}" >&2
+              exit 1
+            }
+          done
+          selected_toolchain="${RUSTUP_TOOLCHAIN:?}"
+          for tool in cargo rustc; do
+            inherited_version="$("${tool}" --version)"
+            selected_version="$(rustup run "${selected_toolchain}" "${tool}" --version)"
+            [[ "${inherited_version}" == "${selected_version}" ]] || {
+              printf 'inherited %s toolchain is wrong: %s != %s\n' "${tool}" "${inherited_version}" "${selected_version}" >&2
+              exit 1
+            }
+          done
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Bind PyO3 to selected Python
+        run: |
+          echo "PYO3_PYTHON=${pythonLocation}/bin/python" >> "$GITHUB_ENV"
+          echo "LIBRARY_PATH=${pythonLocation}/lib${LIBRARY_PATH:+:${LIBRARY_PATH}}" >> "$GITHUB_ENV"
+          python --version
+          libname="python${PYTHON_VERSION%.*}"
+          printf 'extern const char *Py_GetVersion(void); int main(void) { return Py_GetVersion() == 0; }\n' | cc -x c - -L"${pythonLocation}/lib" -l"${libname}" -o "${RUNNER_TEMP}/blr-python-link-probe"
+          "${RUNNER_TEMP}/blr-python-link-probe"
+      - name: docs.rs | blr (all features)
+        env:
+          RUSTDOCFLAGS: "--cfg docsrs -D warnings"
+        run: cargo doc --locked -p blr --all-features --no-deps --verbose
+      - name: docs.rs | blr_sys (python feature)
+        env:
+          RUSTDOCFLAGS: "--cfg docsrs -D warnings"
+        run: cargo doc --locked -p blr_sys --features python --no-deps --verbose
+      - name: docs.rs outcome → step summary
+        if: ${{ always() }}
+        run: |
+          echo "docs.rs (nightly-2026-07-26): **${{ job.status == 'success' && 'PASS' || 'FAIL' }}** — both crate metadata configurations with --cfg docsrs and warnings denied" >> "$GITHUB_STEP_SUMMARY"
+
   coverage-line:
     needs: rustfmt
     runs-on: ${{ github.repository == 'AndrejOrsula/blr' && github.event.repository.private == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && fromJSON('["self-hosted","Linux","X64","ubuntu-latest"]') || fromJSON('["ubuntu-24.04"]') }}
