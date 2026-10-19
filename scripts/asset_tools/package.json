@@ -10,8 +10,8 @@
     "node": "24.21.0"
   },
   "devDependencies": {
-    "@google/model-viewer": "4.3.1",
+    "@google/model-viewer": "4.4.0",
     "gltf-validator": "2.0.0-dev.3.10",
-    "playwright": "1.63.0"
+    "playwright": "1.64.1"
   }
 }

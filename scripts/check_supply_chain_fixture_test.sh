@@ -26,7 +26,7 @@ if spec is None or spec.loader is None:
 parser = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(parser)
 
-CHECKOUT = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7"
+CHECKOUT = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1"
 SETUP_PYTHON = "actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7"
 VALID_WORKFLOW = f"""\
 name: fixture
@@ -938,7 +938,7 @@ permissions:
 jobs:
   check:
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: AndrejOrsula/pyo3_bindgen
           ref: 7c748b39d4d927ea56dad3be20859297df0c23ba

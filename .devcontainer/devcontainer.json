@@ -9,6 +9,9 @@
     }
   },
   "workspaceFolder": "/workspace",
+  "containerEnv": {
+    "RUSTUP_TOOLCHAIN": "1.92.0"
+  },
   "workspaceMount": "type=bind,source=${localWorkspaceFolder},target=/workspace",
   "runArgs": [
     "--network=bridge",

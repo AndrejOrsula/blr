@@ -1017,6 +1017,49 @@ fn docker_toolchain_recipes_stay_in_sync() {
     }
 }
 
+/// SR-5a: both images install only their MSRV compiler, and the two development containers
+/// that mount the repository pin it through `RUSTUP_TOOLCHAIN`, which outranks the mounted
+/// `rust-toolchain.toml`; without the pin rustup would download the CI stable compiler.
+#[cfg(unix)]
+#[test]
+fn development_containers_pin_the_image_compiler() {
+    let root = repo_root();
+    let Some(dockerfile) = read_docker_recipe(&root.join("Dockerfile"), "Dockerfile") else {
+        return;
+    };
+    let Some(wheel) =
+        read_docker_recipe(&root.join(".docker/Dockerfile.wheel"), "Dockerfile.wheel")
+    else {
+        return;
+    };
+    let Some(dev) = read_docker_recipe(&root.join(".docker/dev.bash"), "dev.bash") else {
+        return;
+    };
+    let Some(devcontainer) = read_docker_recipe(
+        &root.join(".devcontainer/devcontainer.json"),
+        "devcontainer.json",
+    ) else {
+        return;
+    };
+    let image = dockerfile
+        .split("--default-toolchain \"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .expect("Dockerfile rustup --default-toolchain");
+    assert!(
+        wheel.contains(&format!("\"--default-toolchain\", \"{image}\"")),
+        "Dockerfile.wheel installs a different default toolchain than Dockerfile ({image})"
+    );
+    assert!(
+        dev.contains(&format!("    -e \"RUSTUP_TOOLCHAIN={image}\" \\\n")),
+        "dev.bash must pin RUSTUP_TOOLCHAIN to the image compiler {image}"
+    );
+    assert!(
+        devcontainer.contains(&format!("\"RUSTUP_TOOLCHAIN\": \"{image}\"")),
+        "devcontainer.json must pin RUSTUP_TOOLCHAIN to the image compiler {image}"
+    );
+}
+
 /// The standalone generator instructions must not turn the host's whole workspace or
 /// `external/` tree into a Docker bind. `make bpy` needs the checkout and its sibling build
 /// cache, while the dumper only needs the built `bin` tree; each is mounted explicitly.
