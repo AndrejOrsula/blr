@@ -485,6 +485,12 @@ worktree, not release benchmarks.
   artifacts only after host, advisory, drift, extracted-package and live gates. No registry or image
   publication is enabled. Live runners enforce nonzero discovery and strict quarantine metadata;
   coverage jobs retain revision-bound host line/branch evidence.
+- The private web workflow's `guest-compiler` job rebuilds the browser authoring library from the
+  shared `domain` sources with the pinned in-browser rustc 1.83.0-dev (`wasm32-wasip1`, edition
+  2021\) and its consumer probe through `web/build/verify-authoring-library.mjs`. Compiler errors
+  and committed library or receipt bytes that differ from the rebuild fail the job. The builder
+  now attaches the guest compiler's diagnostic when that compiler aborts after a compile error;
+  its receipt records the new builder identity, and `libblr.rlib` is unchanged.
 
 ### Added
 

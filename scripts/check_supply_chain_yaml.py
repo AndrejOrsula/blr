@@ -1873,7 +1873,7 @@ class Policy:
                 "release credential workflows are forbidden; use workflow_dispatch",
             )
         elif "push" in triggers:
-            if triggers - {"push", "workflow_dispatch"}:
+            if triggers - {"push", "workflow_dispatch", "schedule"}:
                 self.error(
                     path,
                     None,
@@ -1902,6 +1902,7 @@ class Policy:
                     "GITHUB_REF",
                     "push",
                     "workflow_dispatch",
+                    "schedule",
                     "refs/heads/main|refs/heads/dev",
                 ),
             )

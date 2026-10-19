@@ -1,8 +1,12 @@
 name: Private web source checks
 
-# This gate checks authored source on Rust 1.92.0. It does not qualify the Rust 1.83 guest MSRV
-# or build/run the actual Wasm browser runtime; those require the separately pinned large assets
-# and remain an explicit manual acceptance gate.
+# `source-checks` checks authored source on Rust 1.92.0. `guest-compiler` rebuilds the browser
+# authoring library from the shared `domain` sources with the exact pinned in-browser rustc
+# 1.83.0-dev (wasm32-wasip1, edition 2021) and its consumer probe, then requires the committed
+# library and receipt to match the rebuild byte-for-byte. It downloads the size/SHA-256-pinned
+# compiler inputs and drives the hosted runner's Google Chrome through the locked Playwright
+# package. Neither job builds or runs the Emscripten Blender runtime; that remains an explicit
+# manual acceptance gate.
 
 on:
   push:
@@ -72,3 +76,41 @@ jobs:
         run: npm ci --prefix web/build --ignore-scripts --no-audit --no-fund
       - name: Run maintained web source checks
         run: node web/check.mjs
+
+  guest-compiler:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          check-latest: false
+          package-manager-cache: false
+      - name: Verify selected Node and browser
+        run: |
+          set -euo pipefail
+          node --version | grep -Fx "v${NODE_VERSION}"
+          test -x /usr/bin/google-chrome
+          /usr/bin/google-chrome --version
+      - name: Acquire pinned guest compiler inputs
+        run: node web/build/acquire.mjs --lock web/assets.lock.json --cache-root "${RUNNER_TEMP}/blr-compiler-cache"
+      - name: Install locked Playwright
+        run: npm ci --prefix scripts/asset_tools --ignore-scripts --no-audit --no-fund
+      - name: Rebuild authoring library with the pinned guest compiler
+        run: |
+          set -euo pipefail
+          node web/build/verify-authoring-library.mjs \
+            --compiler-cache "${RUNNER_TEMP}/blr-compiler-cache" \
+            --node-modules scripts/asset_tools/node_modules \
+            --chrome-executable /usr/bin/google-chrome
+          status="$(git status --porcelain --untracked-files=all)"
+          if [[ -n "${status}" ]]; then
+            printf '%s\n' "${status}" >&2
+            echo "guest compiler gate changed the checkout" >&2
+            exit 1
+          fi

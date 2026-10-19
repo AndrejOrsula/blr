@@ -17,6 +17,7 @@ const receiptSchema = "blr-browser-authoring-library-v1";
 const receiptName = "libblr.build.json";
 const libraryName = "libblr.rlib";
 const maxLibraryBytes = 16 * 1024 * 1024;
+const maxDiagnosticBytes = 64 * 1024;
 const sourcePaths = [
   "web/guest/adapter.rs",
   "crates/blr/src/domain/primitives.rs",
@@ -287,18 +288,35 @@ async function compileAndProbe(options, pinInfo, cacheAssets, inputs) {
       const consumerArgs = ${JSON.stringify(consumerArgs)};
       let stage = "pinned-inputs";
       window.buildResult = { stage };
+      // The pinned compiler aborts with a Wasm trap after it reports a compile error, so keep
+      // its streamed output and attach that diagnostic to either failure form.
+      const compile = async (label, options) => {
+        const capture = { stdout: "", stderr: "" };
+        // Keep at most the diagnostic budget per stream, so a runaway diagnostic cannot exhaust memory.
+        const onOutput = ({ stream, text }) => {
+          if (stream === "stdout" || stream === "stderr") capture[stream] += text.slice(0, Math.max(0, ${maxDiagnosticBytes} - capture[stream].length));
+        };
+        const diagnostic = () => (capture.stderr + capture.stdout).slice(0, ${maxDiagnosticBytes});
+        let build;
+        try {
+          build = await runWasiTool({ ...options, onOutput });
+        } catch (error) {
+          throw new Error(label + " compiler failed: " + (error?.message || String(error)) + "\\n" + diagnostic());
+        }
+        if (build.exitCode !== 0) throw new Error(label + " compiler exit " + build.exitCode + ": " + diagnostic());
+        return build;
+      };
       try {
         if (PINNED_TOOLCHAIN.compilerVersion !== ${JSON.stringify(toolchainVersion)} || PINNED_TOOLCHAIN.target !== ${JSON.stringify(target)}) throw new Error("unexpected browser toolchain identity");
         const inputs = await loadPinnedInputs({ exampleInputs: bootstrapInputs });
         stage = "authoring-library"; window.buildResult = { stage };
         const sourceVfs = { ...inputs.sysrootFiles };
         for (const [name, encoded] of Object.entries(sourceFiles)) sourceVfs[name] = decode(encoded);
-        const libraryBuild = await runWasiTool({
+        const libraryBuild = await compile("rlib", {
           moduleBytes: inputs.rustcBytes, args: libraryArgs, files: sourceVfs,
           timeoutMs: 180000, memory: { initialPages: 399, maximumPages: 16384 },
         });
         const library = libraryBuild.files["/target/libblr.rlib"];
-        if (libraryBuild.exitCode !== 0) throw new Error("rlib compiler exit " + libraryBuild.exitCode + ": " + libraryBuild.stderr);
         if (!(library instanceof Uint8Array) || library.byteLength === 0 || library.byteLength > ${maxLibraryBytes}) throw new Error("rlib output missing or outside size limit");
         if (new TextDecoder().decode(library.subarray(0, 8)) !== "!<arch>\\n") throw new Error("rlib output is not an archive");
         const archiveStrings = new TextDecoder("latin1").decode(library).match(/[\\x20-\\x7e]{5,}/g) || [];
@@ -310,11 +328,10 @@ async function compileAndProbe(options, pinInfo, cacheAssets, inputs) {
         if (sourceAudit.remappedPaths.length === 0 || sourceAudit.unremappedRepoPaths.length > 0 || sourceAudit.containsDebugSectionName) throw new Error("rlib source-path/debug metadata audit failed: " + JSON.stringify(sourceAudit));
         stage = "consumer-build"; window.buildResult = { stage };
         const consumerFiles = { ...inputs.sysrootFiles, "src/main.rs": new TextEncoder().encode(consumerSource), "target/libblr.rlib": library };
-        const consumerBuild = await runWasiTool({
+        const consumerBuild = await compile("consumer", {
           moduleBytes: inputs.rustcBytes, args: consumerArgs, files: consumerFiles,
           timeoutMs: 180000, memory: { initialPages: 399, maximumPages: 16384 },
         });
-        if (consumerBuild.exitCode !== 0) throw new Error("consumer compiler exit " + consumerBuild.exitCode + ": " + consumerBuild.stderr);
         if (Object.keys(consumerFiles).includes("web/guest/adapter.rs") || Object.keys(consumerFiles).includes("crates/blr/src/domain/scene.rs")) throw new Error("private source leaked into consumer VFS");
         stage = "consumer-run"; window.buildResult = { stage };
         const guest = await runGuest(consumerBuild.files["/target/main.wasm"], { timeoutMs: 10000 });
@@ -337,6 +354,7 @@ async function compileAndProbe(options, pinInfo, cacheAssets, inputs) {
     await page.goto(`${origin}/__blr_library_builder__`, { waitUntil: "load", timeout: 30_000 });
     await page.waitForFunction(() => window.buildResult?.stage === "complete" || window.buildResult?.stage === "failed", { timeout: 300_000, polling: 500 });
     const result = await page.evaluate(() => window.buildResult);
+    if (result?.stage === "failed") fail(`pinned guest build failed at ${result.failedAt}:\n${result.error}`);
     assert.equal(result.stage, "complete", JSON.stringify(result));
     assert.equal(result.apiExitCode, 0);
     assert.equal(result.consumerExitCode, 0);
