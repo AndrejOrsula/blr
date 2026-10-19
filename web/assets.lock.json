@@ -8,12 +8,12 @@
         "sha256": "562cce8059f290b3c34459b9ca5c1688a9c9664a317b7bac0efdd2f77f81f217"
       },
       "blender.wasm": {
-        "size": 111255808,
-        "sha256": "af2ae18087630308df460c5e563d4cb6526dfda8301989114b6ec1913ab67a9b"
+        "size": 111256738,
+        "sha256": "b5f3b342e1d1540df1f35a329787e84fc7d6ea5fb368e5eaea8a08f4e574b1a0"
       },
       "blender.wasm.gz": {
-        "size": 33040873,
-        "sha256": "0c81d75d47dce163ff5ea4448811236fd7340b78fb50e807201d058eb8611a1c"
+        "size": 33040621,
+        "sha256": "cd2675bca502b93f94f11d4e721bc31d15f6ef52a72d3b6a8ebf1e950cbec0bc"
       },
       "compression": {
         "tool": "node",
@@ -22,36 +22,36 @@
         "level": 9,
         "mtime": 0,
         "command": "node zlib.gzipSync(level=9,mtime=0)",
-        "raw_sha256": "af2ae18087630308df460c5e563d4cb6526dfda8301989114b6ec1913ab67a9b",
-        "gzip_sha256": "0c81d75d47dce163ff5ea4448811236fd7340b78fb50e807201d058eb8611a1c"
+        "raw_sha256": "b5f3b342e1d1540df1f35a329787e84fc7d6ea5fb368e5eaea8a08f4e574b1a0",
+        "gzip_sha256": "cd2675bca502b93f94f11d4e721bc31d15f6ef52a72d3b6a8ebf1e950cbec0bc"
       }
     },
     "guiRuntime": {
       "blender.js": {
-        "sha256": "105bc0d22173dbcadff6ac83ae5cbca4fa92c2439ba3e4332492dcc98278f145",
+        "sha256": "d1a2ff9e0cfcd1ab7e5708fcd422a8a1f95686e6fdf458d7b26d286d15efa011",
         "size": 317487
       },
       "blender.wasm": {
-        "sha256": "5f3ad8104e2c86ba0d81995452320147850457a1d6d858010578b83c3f8e3188",
-        "size": 147128481
+        "sha256": "58b1fadb3bd508a89cd9bbd79c019f77d9a69cfcae96bb7dfc442049a35ab1ed",
+        "size": 147129404
       },
       "blender.wasm.gz": {
-        "sha256": "18fb4aeff4b9676afbb089b964d84b18495fff95566e5bd273c2a3f8a40b2d4d",
-        "size": 60272857
+        "sha256": "804ee03c9f7002fa0ba6d79e49d9b9813a98813f3e6551d6037cb246bc7ae4ff",
+        "size": 60273249
       },
       "compression": {
         "command": "node zlib.gzipSync(level=9,mtime=0)",
-        "gzip_sha256": "18fb4aeff4b9676afbb089b964d84b18495fff95566e5bd273c2a3f8a40b2d4d",
+        "gzip_sha256": "804ee03c9f7002fa0ba6d79e49d9b9813a98813f3e6551d6037cb246bc7ae4ff",
         "level": 9,
         "mtime": 0,
         "node_version": "v22.16.0",
-        "raw_sha256": "5f3ad8104e2c86ba0d81995452320147850457a1d6d858010578b83c3f8e3188",
+        "raw_sha256": "58b1fadb3bd508a89cd9bbd79c019f77d9a69cfcae96bb7dfc442049a35ab1ed",
         "tool": "node",
         "zlib_version": "1.3.0.1-motley-780819f"
       },
       "buildReceipt": {
-        "size": 22926,
-        "sha256": "6127fba3d2c68dd6fff5245e4fd20fb5b219a8fe16e6bc50a644cc70f2a4b1bb"
+        "size": 19713,
+        "sha256": "0df80512e3d4122cb2f449e01fd260ba200a57e939c9a7594d64799b297b36e5"
       }
     }
   },

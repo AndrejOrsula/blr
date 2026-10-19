@@ -229,6 +229,15 @@ change increments the minor version.
 - Browser dependency and GUI shader builds remap their source paths, including shader headers
   compiled by Blender. Cross-built CPython uses the runtime prefix `/assets` and normalizes its
   generated configuration before packaging. Recipe checks reject missing helpers before building.
+- The browser runtime recipe rebuilds byte-identically from its pins. Cross-built CPython takes
+  `__DATE__` and `__TIME__` from the pinned archive's `SOURCE_DATE_EPOCH`, lists parent path maps
+  before nested ones (Clang applies the last matching map), normalizes its installed build metadata
+  and drops bytecode caches; the sysroot pin hashes the tree with its path replaced by `/assets`.
+  `stage-runtime-assets.py` stages the headless asset root from `runtime-assets.lock.tsv`, and
+  `gui/build-gui-bridge.sh` writes the bridge attestation GUI configure requires. Source acquisition
+  also hydrates the colour-management LFS profiles. The headless and GUI runtimes were rebuilt for
+  the existing Blender 5.2.0 pin, and browser acceptance uses the Playwright 1.64.1 image that
+  matches the probe modules.
 - Operator outcome failures retain their typed domain value through `BlError`. Public error kinds,
   primary-first cause traversal and distinct cleanup/validation pairs support structured recovery;
   custom executors can explicitly certify preflight or mark dispatched failures. Existing Rust

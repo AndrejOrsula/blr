@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { assertArtifactEvidenceDisjoint, loadArtifactInventory } from './artifact-inventory.mjs';
 import { CONTAINER_DEADLINE_MS, DOCKER_COMMAND_DEADLINE_MS, primaryExitCode, runOwnedContainer } from './docker-lifecycle.mjs';
 
-const IMAGE = 'mcr.microsoft.com/playwright@sha256:bc6ab0d6d44ff4826e4cb8c1e6d801e185bfc42bb0753f8e2a30efc70db054c7';
+const IMAGE = 'mcr.microsoft.com/playwright@sha256:bdfda2a8fdf48707c5e50a49bd3e06d8d0c759153dc8ee057d8a81c3450bb3e9';
 const HARNESS = path.dirname(fileURLToPath(import.meta.url));
 const args = {};
 for (let index = 2; index < process.argv.length; index += 2) {

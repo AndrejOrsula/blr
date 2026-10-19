@@ -339,7 +339,7 @@ def main() -> None:
             "blender_revision": source_revision(source),
             "headless_manifest_sha256": sha256(base / "MANIFEST.json"),
             "lfs_fetch_receipt_sha256": sha256(lfs_receipt),
-            "headless_file_count": base_manifest["audit"]["file_count"],
+            "headless_file_count": len(base_manifest["files"]),
             "added_files": sorted(manifest_rows, key=lambda row: row["path"]),
         }
         stage_manifest = temporary_root / "gui-assets-manifest.json"

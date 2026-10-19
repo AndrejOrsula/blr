@@ -45,22 +45,38 @@ The input sequence is:
    under `scripts/presets/keyconfig`; configure and build run `verify-gui-assets.py` to reject
    older stages or changed/missing files. The staged runtime embeds the verified headless tree and
    all selected GUI data under `/assets`.
+
 1. Generate the pending draft patch and receipt from the current GUI candidate, the explicit
    reviewed new-source allowlist, and that GUI additions manifest. Source inventory records stable
    LFS OIDs and sizes rather than embedding or pinning hydrated payload bytes.
+
 1. Acquire a clean exact-base checkout plus that complete candidate delta into a new private source
    path.
+
 1. `hydrate-compiled-lfs.py` uses the staged manifest and same private LFS cache to hydrate only
    the 195 selected source paths consumed by Blender's data compiler; it checks every pointer OID,
    size, and content hash and writes a source-side receipt. Configure rejects a missing or changed
    hydration receipt.
+
 1. Supply the exact Emscripten SDK, Rust toolchain, CPython-native receipt, wasm32 sysroot, current
    Rust GUI bridge archive, standard bridge build receipt and GUI bridge attestation. The bridge
    receipt must match the archive, build script, bridge crate and lockfile, Rust library lockfile,
    and the complete locked production source closure. Its toolchain fields must match maintained
    Rust/Emscripten pins. The attestation must bind that receipt, archive, SDK tree, Rust revision,
    and private-cache environment adapter. The bridge adapter's cache is separate from the GUI
-   build's private `EM_CACHE`; both must remain outside the SDK cache.
+   build's private `EM_CACHE`; both must remain outside the SDK cache. `build-gui-bridge.sh`
+   produces all three: it checks the exact SDK, copies the SDK cache into a new bridge cache
+   outside the cache root, writes the adapter that sources the SDK and then exports that cache,
+   runs the standard `build-bridge-staticlib.sh` through it, and writes
+   `gui-bridge-attestation[-ID].json` with `write-bridge-attestation.py`. The headless build uses
+   the same archive and receipt.
+
+   ```sh
+   web/runtime/gui/build-gui-bridge.sh --cache-root "$CACHE" --emsdk "$EMSDK" \
+     --rust-root "$RUST" --sysroot "$CACHE/wasm-sysroot" \
+     --bridge-em-cache /absolute/path/to/new-bridge-em-cache --build-id "$ID"
+   ```
+
 1. Supply the external dependencies root (containing `shaderc-unified/` and `tint/`), the shaderc
    unified receipt and Tint receipt, and explicit absolute archive paths in receipt order.
    Receipts store portable `path_base` + relative `path` records. `verify-archive-inputs.py`
@@ -69,6 +85,7 @@ The input sequence is:
    archives. The four groups are linked in one rescan group. The legacy combined shaderc archive
    is rejected. The receipts include a successful shaderc-to-Tint Wasm smoke; this is shader
    pipeline evidence only.
+
 1. Run `configure-gui.sh` with every source, cache, tool, archive, bridge, receipt, and asset path
    explicit. It selects the GUI CMake preset and rechecks source, bridge, toolchain, shader
    receipts, and asset manifest. The preset-owned cache is checked entry by entry. Before compiling,

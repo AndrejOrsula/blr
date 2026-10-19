@@ -375,7 +375,7 @@ attested = attestation.get("archive", {})
 recipe_receipt = attestation.get("recipe_receipt", {})
 if attested.get("size") != archive_path.stat().st_size or attested.get("sha256") != sha(archive_path):
     raise SystemExit("GUI bridge attestation does not match selected archive")
-if Path(recipe_receipt.get("path", "")) != bridge_path or recipe_receipt.get("sha256") != sha(bridge_path):
+if Path(recipe_receipt.get("path", "")).resolve() != bridge_path.resolve() or recipe_receipt.get("sha256") != sha(bridge_path):
     raise SystemExit("GUI bridge attestation does not bind current standard build receipt")
 bridge_source_sha = sha(repo / "web/bridge/src/lib.rs")
 if receipt.get("inputs", {}).get("bridge_lib_rs_sha256") != bridge_source_sha:

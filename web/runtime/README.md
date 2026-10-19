@@ -66,10 +66,18 @@ All source, cache, sysroot, build, receipt, and output roots are explicit. Keep 
 
 Set absolute roots for the source checkout, private cache, emsdk checkout, Rust toolchain, staged asset root, and isolated Emscripten cache. `SOURCE`, `CACHE`, `RUST`, `EM_CACHE`, and the pinned SDK must resolve to disjoint external paths. `EM_CACHE` must already be an existing writable directory. The dependency, full CPython, bridge, configure, and Blender build entrypoints use that same `EM_CACHE` environment value; SDK activation may rewrite `EM_CACHE`, so each compiler entry reselects it and verifies `em-config CACHE` before compiler work. CPython `--native-only` does not invoke Emscripten or require this cache. The SDK and its accepted content hashes remain read-only. The pinned emsdk and Rust toolchain must already be available at their exact recorded revisions.
 
-The upstream emsdk procedure reproduces the pinned SDK in a new external directory: on 2026-10-19
-the installed SDK matched every emsdk hash and the release identity in `pins.json`. Keep `EM_CACHE`
-on the isolated cache so installation and activation leave the SDK's own cache untouched; the
-dependency verifier remains the acceptance check.
+The upstream emsdk procedure reproduces the pinned SDK in a new external directory: its release
+identity, tool hashes and activation file match `pins.json`. The `upstream/` and `node/` tree pins
+use the distribution hash of `tree_sha256(..., distribution=True)` in `verify-dependencies.py`: it
+skips `__pycache__` directories, because every `emcc` run writes Python bytecode into the SDK, and
+records each entry as mode 755 or 644 from its owner-execute bit, so the installer's umask does not
+change the hash. A world-writable SDK entry is rejected. A skipped `__pycache__` must be a real
+directory of regular files; a symlinked cache, or a link or subdirectory inside one, could load
+bytecode from outside the hashed tree and is rejected. Regular bytecode files are still outside
+the pin, so the SDK must stay in the owner-private cache. On 2026-10-19 installs made under
+umask 077, 022 and 002 gave the pinned hashes, including one that had already run builds. Keep
+`EM_CACHE` on the isolated cache so installation and activation leave the SDK's own cache untouched;
+the dependency verifier remains the acceptance check.
 
 ```sh
 git clone https://github.com/emscripten-core/emsdk.git "$EMSDK"
@@ -78,12 +86,7 @@ EM_CACHE="$EM_CACHE" "$EMSDK/emsdk" install 6.0.1
 EM_CACHE="$EM_CACHE" "$EMSDK/emsdk" activate 6.0.1
 ```
 
-The staged asset root (`$ASSET_ROOT`, with `MANIFEST.json` beside it) has no producer in this
-repository. It is a private input bound by `runtime-assets.lock.tsv` and the pinned manifest hash,
-and both the headless build and GUI asset staging read it, so a rebuild needs that exact root from
-its owner.
-
-Acquire and patch a clean Blender checkout. The acquisition script checks the commit, patch bytes, exact tracked diff hash, exact changed-path set, and reverse applicability. The tracked-diff digest is computed from `git diff --binary --full-index HEAD`, so object-name abbreviation settings and the checkout's object inventory cannot change the digest. It hydrates only `release/datafiles/startup.blend` from Git LFS into the private cache because Blender CMake requires that file; unrelated test LFS objects are not needed.
+Acquire and patch a clean Blender checkout. The acquisition script checks the commit, patch bytes, exact tracked diff hash, exact changed-path set, and reverse applicability. The tracked-diff digest is computed from `git diff --binary --full-index HEAD`, so object-name abbreviation settings and the checkout's object inventory cannot change the digest. It hydrates only `release/datafiles/startup.blend`, which Blender CMake requires, and the Git LFS files below `release/datafiles/colormanagement/`, whose four ICC profiles are runtime assets, into the private cache, checks each payload against its pointer and lists them in the receipt; unrelated test LFS objects are not needed.
 Before creating cache output or contacting Git, it validates that the optional receipt is an
 absolute, absent path resolving outside both the checkout and the requested source directory.
 Receipt files inside the permitted external cache remain supported. The local boundary fixture
@@ -114,7 +117,29 @@ EM_CACHE="$EM_CACHE" web/runtime/python/build-cpython.sh \
   --sysroot "$CACHE/wasm-sysroot" --jobs 4
 ```
 
-`libexpat.a` and `pyconfig.h` already match.
+A cold dependency and CPython build reproduces the pinned `libpython3.13.a`, `libexpat.a`,
+`pyconfig.h` and sysroot tree. On 2026-10-19 two fresh builds under different cache roots produced
+identical bytes for all three and the same `sysroot_tree_sha256`. The sysroot pin hashes the tree
+with its physical path replaced by `/assets`, because the dependency pkg-config and CMake files name
+that path (see the [CPython recipe](python/README.md)).
+
+Stage the headless asset root once the patched checkout and the CPython sysroot exist.
+`stage-runtime-assets.py` copies exactly the rows of `runtime-assets.lock.tsv`: `5.2/scripts/`,
+`5.2/datafiles/` and `5.2/COPYING` from the checkout's `scripts/`, `release/datafiles/` and
+`COPYING`, and `lib/python3.13/` from the sysroot. It checks each file's size and SHA-256 against
+the lock and writes the canonical `MANIFEST.json` beside `root/`. It refuses an existing output, a
+lock whose hash differs from `pins.json` and a manifest whose hash differs from the pin, runs the
+dependency verifier's asset check on the staged tree and publishes it with one no-replace rename.
+`$ASSET_ROOT` is the published `root/`, which the headless build reads; GUI asset staging reads the
+output directory with its `MANIFEST.json`. A lock row whose checkout file is still a Git LFS pointer
+fails with a message naming the acquisition script. The source gate runs
+`web/runtime/stage-runtime-assets-fixture-test.py`.
+
+```sh
+web/runtime/stage-runtime-assets.py \
+  --blender-source "$SOURCE" --sysroot "$CACHE/wasm-sysroot" \
+  --output "$CACHE/runtime-assets"
+```
 
 Build the native shader generator and the Rust bridge archive in private output roots. The bridge build fetches both the locked bridge crates and the locked Rust `library/Cargo.lock` dependencies required by `-Z build-std=std,panic_abort`. It uses a private `CARGO_HOME` and target directory. Use a new `--build-id` after changing production Rust inputs; use `--resume` only for the same explicitly owned incomplete private build.
 

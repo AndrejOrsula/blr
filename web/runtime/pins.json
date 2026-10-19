@@ -19,8 +19,8 @@
     "llvm_commit": "d0734df2c434c15815b2a9086102f3329dbd0a2a",
     "node_version": "v22.16.0",
     "distribution_tree_sha256": {
-      "upstream": "ffdfb25f5ff093cdae585ce3461ef94222a26e1233198126b175dceba86b1d6e",
-      "node": "f54bd5939864c4ec2da9a192468fe504a216434b957a45043bfd972f9a68067a"
+      "upstream": "521d5c56de9d411f7e659b7c3463f3bab0204429720d570d73383d38bd0e0a99",
+      "node": "1d462e8c09488f15b91a81998a7f40b0dccae64ddba69517858b5ee5df92e50b"
     },
     "activation_config_sha256": "37c9112b5e4491d5c6bd1895a5938fe05b38fb7e7f09138deeab1b3dc9ac452d",
     "tool_sha256": {
@@ -53,22 +53,23 @@
     "version": "3.13.13",
     "archive_url": "https://www.python.org/ftp/python/3.13.13/Python-3.13.13.tar.xz",
     "archive_sha256": "2ab91ff401783ccca64f75d10c882e957bdfd60e2bf5a72f8421793729b78a71",
+    "source_date_epoch": 1775585941,
     "wasm_target": "wasm32-unknown-emscripten",
     "pointer_width": 32,
     "static": true,
     "pthread_abi": true,
     "system_expat": true,
-    "sysroot_tree_sha256": "e5e57b82dcd5dfc2535bda30a15c9d50a0ed474e9c4b6b6946d2a9a760264b66",
+    "sysroot_tree_sha256": "f0e945322f127528005f6072b98bf0ca76fbfd62a355296e6c2286dacd53cf79",
     "verified_wasm_inputs": {
-      "libpython3.13.a": "e717f06a4e381262811a68fea51c7b6e643e949cfe94dfeeadc95c66e10317a6",
+      "libpython3.13.a": "40894253cf7be74ee6948f341038d3da9f8dcf480139a1c106a1b23339c93aa9",
       "libexpat.a": "8c141d09ad48c66e94b83e820e3f9f1b2c427ea3aaa06ea3755d0fe1b03e136b",
       "pyconfig.h": "a121a041c94186f4abbe6bb49c808eef030e1fe0152cf4fa6713d5dc8181140c"
     }
   },
   "runtime_assets": {
     "embed": "--embed-file root@/assets",
-    "manifest_sha256": "91e63bdd96e14646f9ca535edb4b2bcd1ee4798e3208f97884e15aee9f941a5f",
-    "lock_sha256": "63e5fe2c502f08060f7437631b26421e9a4e7c6cfe373208f7e13a378cad3362"
+    "manifest_sha256": "918c6e10a665e8797043258ce66441c4ea34a97646816f5717187a432951372f",
+    "lock_sha256": "c0c0475a78ef9d554c47b99cd0f8afeca2b4c54dd10a891f40a40c30b3f7b424"
   },
   "dependency_manifest_sha256": "20c72d6fe9c173d9b280e7c504d699c8d8ca50b3ba73e1937de253a670436511",
   "host_tools": {
