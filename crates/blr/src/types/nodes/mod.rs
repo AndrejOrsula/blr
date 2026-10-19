@@ -3,8 +3,10 @@
 //!
 //! The generated `blr_sys` layer already provides the full static node surface (552 typed node
 //! newtypes, 82 socket newtypes, the tree/collection/interface types). This module adds the hand
-//! ergonomics on top: typed node creation, socket lookup and linking, group-interface building,
-//! and the Blender 5.2 geometry-nodes modifier input plumbing.
+//! ergonomics on top: typed node creation, named and positional socket lookup (including typed
+//! positional lookup for duplicate names), linking, session-checked group-interface acquisition
+//! and building, and the Blender 5.2 geometry-nodes modifier input plumbing. Generated handles
+//! retain the raw tier's documented document-lifetime limits.
 //!
 //! # Conventions and footguns (Blender 5.2)
 //!
@@ -39,9 +41,9 @@
 //!         )?;
 //!
 //!         let tree = GeometryNodeTree::new(access, "Extrude")?;
-//!         // The interface accessor is an explicit generated-layer operation.
-//!         let py = access.raw_python();
-//!         let iface = tree.interface(py)?.expect("a new node tree has an interface");
+//!         let iface = tree
+//!             .group_interface(access)?
+//!             .expect("a new node tree has an interface");
 //!         iface.add_geometry_io(access)?;
 //!         iface.add_input::<NodeSocketFloat>(access, "Scale")?;
 //!

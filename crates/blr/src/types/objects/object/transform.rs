@@ -5,6 +5,7 @@ use blr_sys::bpy::types::{Object, Object_rotation_mode, ObjectMethods};
 use nalgebra::UnitQuaternion;
 use pyo3::{intern, prelude::*};
 
+use crate::utils::numeric::is_finite_blender_float;
 use crate::utils::transaction::RollbackRunner;
 use crate::{BlError, math, result::Result, runtime::SessionAccess};
 
@@ -19,8 +20,13 @@ fn require_finite(values: &[f64], operation: &str) -> Result<()> {
 }
 
 fn checked_result(values: [f64; 3], operation: &str) -> Result<[f64; 3]> {
-    require_finite(&values, operation)?;
-    Ok(values)
+    if values.iter().copied().all(is_finite_blender_float) {
+        Ok(values)
+    } else {
+        Err(BlError::ValueError(format!(
+            "{operation} computed values outside Blender's finite float range"
+        )))
+    }
 }
 
 pub(super) fn translate(
@@ -144,7 +150,12 @@ pub(super) fn rotate_quaternion(
     let mode = object.rotation_mode(py)?;
     let current = math::quat_from_wxyz(current_rotation_quaternion(object, py, mode)?);
     let composed = math::quat_to_wxyz(&(current * rotation));
-    require_finite(&composed, "Object::rotate_quaternion")?;
+    if !composed.iter().copied().all(is_finite_blender_float) {
+        return Err(BlError::ValueError(
+            "Object::rotate_quaternion computed values outside Blender's finite float range"
+                .to_owned(),
+        ));
+    }
 
     let mut runner = RollbackRunner::new("Object::rotate_quaternion");
     runner.non_restorable_step(|| {

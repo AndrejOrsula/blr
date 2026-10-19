@@ -1,11 +1,6 @@
 //! Live rigid-body round-trip (`#[ignore]`: needs a bpy runtime).
-use blr::Object;
 use blr::prelude::*;
-use pyo3::{
-    intern,
-    prelude::*,
-    types::{PyAny, PyDict},
-};
+use pyo3::{intern, prelude::*, types::PyDict};
 use std::collections::HashSet;
 use std::ffi::CString;
 
@@ -40,7 +35,7 @@ fn select_object(py: Python<'_>, object: &Object, state: bool) -> BlResult<()> {
     Ok(())
 }
 
-fn install_failing_rigidbody_ops<'py>(py: Python<'py>) -> BlResult<Bound<'py, PyAny>> {
+fn install_failing_rigidbody_ops(py: Python<'_>) -> BlResult<Bound<'_, PyAny>> {
     let bpy = py.import(intern!(py, "bpy"))?;
     let original_ops = bpy.getattr(intern!(py, "ops"))?;
     let globals = PyDict::new(py);
@@ -71,7 +66,7 @@ fn install_failing_rigidbody_ops<'py>(py: Python<'py>) -> BlResult<Bound<'py, Py
     Ok(original_ops)
 }
 
-fn install_failing_rigidbody_world_add_ops<'py>(py: Python<'py>) -> BlResult<Bound<'py, PyAny>> {
+fn install_failing_rigidbody_world_add_ops(py: Python<'_>) -> BlResult<Bound<'_, PyAny>> {
     let bpy = py.import(intern!(py, "bpy"))?;
     let original_ops = bpy.getattr(intern!(py, "ops"))?;
     let globals = PyDict::new(py);
@@ -99,7 +94,7 @@ fn install_failing_rigidbody_world_add_ops<'py>(py: Python<'py>) -> BlResult<Bou
     Ok(original_ops)
 }
 
-fn install_failing_rigidbody_remove_ops<'py>(py: Python<'py>) -> BlResult<Bound<'py, PyAny>> {
+fn install_failing_rigidbody_remove_ops(py: Python<'_>) -> BlResult<Bound<'_, PyAny>> {
     let bpy = py.import(intern!(py, "bpy"))?;
     let original_ops = bpy.getattr(intern!(py, "ops"))?;
     let globals = PyDict::new(py);
@@ -138,6 +133,10 @@ fn restore_ops(py: Python<'_>, original_ops: &Bound<'_, PyAny>) -> BlResult<()> 
 
 #[test]
 #[ignore = "requires a Blender runtime"]
+#[expect(
+    clippy::float_cmp,
+    reason = "binary-exact mass, margin and threshold values round-trip unchanged through Blender"
+)]
 fn rigid_body_round_trip() {
     Python::initialize();
     Python::attach(|py| {
@@ -152,7 +151,9 @@ fn rigid_body_round_trip() {
                 &RigidBodySpec::default()
                     .kind(RigidBodyObject_type::Passive)
                     .mass(2.0)
-                    .friction(0.25),
+                    .friction(0.25)
+                    .collision_margin(0.125)
+                    .use_margin(false),
             )
             .unwrap();
         assert!(matches!(
@@ -160,6 +161,8 @@ fn rigid_body_round_trip() {
             RigidBodyObject_type::Passive
         ));
         assert_eq!(rb.mass(py).unwrap(), 2.0);
+        assert!(!rb.use_margin(py).unwrap());
+        assert_eq!(rb.collision_margin(py).unwrap(), 0.125);
         assert!(cube.rigid_body_object(access).unwrap().is_some());
 
         let updated = cube
@@ -167,7 +170,11 @@ fn rigid_body_round_trip() {
                 access,
                 &RigidBodySpec::default()
                     .kind(RigidBodyObject_type::Active)
-                    .mass(3.0),
+                    .mass(3.0)
+                    .use_margin(false)
+                    .collision_margin(0.25)
+                    .use_margin(false)
+                    .use_margin(true),
             )
             .unwrap();
         assert!(matches!(
@@ -175,6 +182,8 @@ fn rigid_body_round_trip() {
             RigidBodyObject_type::Active
         ));
         assert_eq!(updated.mass(py).unwrap(), 3.0);
+        assert!(updated.use_margin(py).unwrap());
+        assert_eq!(updated.collision_margin(py).unwrap(), 0.25);
 
         let other =
             Object::new_mesh_primitive_cube(access, 2.0, true, [3.0, 0.0, 0.0], [0.0; 3], [1.0; 3])
@@ -185,7 +194,10 @@ fn rigid_body_round_trip() {
         let con = cube
             .enable_rigid_body_constraint(
                 access,
-                &RigidBodyConstraintSpec::default().kind(RigidBodyConstraint_type::Hinge),
+                &RigidBodyConstraintSpec::default()
+                    .kind(RigidBodyConstraint_type::Hinge)
+                    .breaking_threshold(12.0)
+                    .use_breaking(false),
                 &cube,
                 &other,
             )
@@ -194,12 +206,19 @@ fn rigid_body_round_trip() {
             con.r#type(py).unwrap(),
             RigidBodyConstraint_type::Hinge
         ));
+        assert!(!con.use_breaking(py).unwrap());
+        assert_eq!(con.breaking_threshold(py).unwrap(), 12.0);
         assert!(cube.rigid_body_constraint_object(access).unwrap().is_some());
 
         let updated_constraint = cube
             .enable_rigid_body_constraint(
                 access,
-                &RigidBodyConstraintSpec::default().kind(RigidBodyConstraint_type::Fixed),
+                &RigidBodyConstraintSpec::default()
+                    .kind(RigidBodyConstraint_type::Fixed)
+                    .use_breaking(false)
+                    .breaking_threshold(18.0)
+                    .use_breaking(false)
+                    .use_breaking(true),
                 &cube,
                 &other,
             )
@@ -208,12 +227,49 @@ fn rigid_body_round_trip() {
             updated_constraint.r#type(py).unwrap(),
             RigidBodyConstraint_type::Fixed
         ));
+        assert!(updated_constraint.use_breaking(py).unwrap());
+        assert_eq!(updated_constraint.breaking_threshold(py).unwrap(), 18.0);
 
         cube.remove_rigid_body_constraint(access).unwrap();
         assert!(cube.rigid_body_constraint_object(access).unwrap().is_none());
         cube.remove_rigid_body(access).unwrap();
         assert!(cube.rigid_body_object(access).unwrap().is_none());
     });
+}
+
+#[test]
+#[ignore = "requires a Blender runtime"]
+fn invalid_rigid_body_numbers_fail_before_role_or_world_creation() {
+    Python::initialize();
+    Python::attach(|py| -> BlResult<()> {
+        let session = BlenderSession::from_attached(py)?;
+        let access = session.access(py)?;
+        let object = Object::new_empty(access, [0.0; 3], [0.0; 3])?;
+        let scene = bpy::context::scene(py)?.expect("live test requires a scene");
+        let world_before = scene.bind(py).getattr(intern!(py, "rigidbody_world"))?;
+
+        let error = object
+            .enable_rigid_body(access, &RigidBodySpec::default().mass(f64::INFINITY))
+            .expect_err("invalid rigid-body mass must fail during preflight");
+        assert!(matches!(error, BlError::ValueError(_)));
+        assert!(object.rigid_body_object(access)?.is_none());
+
+        let other = Object::new_empty(access, [1.0, 0.0, 0.0], [0.0; 3])?;
+        let error = object
+            .enable_rigid_body_constraint(
+                access,
+                &RigidBodyConstraintSpec::default().breaking_threshold(f64::MAX),
+                &object,
+                &other,
+            )
+            .expect_err("invalid constraint threshold must fail during preflight");
+        assert!(matches!(error, BlError::ValueError(_)));
+        assert!(object.rigid_body_constraint_object(access)?.is_none());
+        let world_after = scene.bind(py).getattr(intern!(py, "rigidbody_world"))?;
+        assert_eq!(world_before.is_none(), world_after.is_none());
+        Ok(())
+    })
+    .expect("rigid-body numeric preflight proof must complete");
 }
 
 #[test]
@@ -286,6 +342,10 @@ fn rigid_body_operators_preserve_selection_and_active_on_success_and_failure() {
 
 #[test]
 #[ignore = "requires a Blender runtime"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "linear live-Blender scenario injects each rigid-body operator failure in turn"
+)]
 fn injected_rigid_body_operator_failures_preserve_selection_and_active() {
     Python::initialize();
     Python::attach(|py| -> BlResult<()> {

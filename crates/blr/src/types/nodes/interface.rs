@@ -10,7 +10,7 @@
 use blr_sys::PyObjectBase;
 use blr_sys::PyTypeMarker;
 use blr_sys::bpy::types::{
-    NodeTreeInterface, NodeTreeInterfaceMethods, NodeTreeInterfaceSocket,
+    NodeSocketMethods, NodeTreeInterface, NodeTreeInterfaceMethods, NodeTreeInterfaceSocket,
     NodeTreeInterfaceSocketMethods,
 };
 use std::{cell::Cell, rc::Rc};
@@ -289,7 +289,7 @@ fn create_socket<'a>(
     Ok(socket)
 }
 
-fn add_socket<S: PyTypeMarker>(
+fn add_socket<S: NodeSocketMethods + PyTypeMarker>(
     interface: &NodeTreeInterface,
     access: SessionAccess<'_, '_>,
     name: &str,
@@ -313,13 +313,38 @@ fn add_socket<S: PyTypeMarker>(
 pub trait NodeTreeInterfaceExt {
     /// Declares a new INPUT socket of socket type `S` (e.g. `NodeSocketFloat`) named `name`;
     /// the returned interface item carries the stable `Socket_N` identifier.
-    fn add_input<S: PyTypeMarker>(
+    ///
+    /// # Errors
+    ///
+    /// Propagates the Python error if the current interface sockets cannot be read before creation.
+    /// Once `new_socket` has been dispatched, any failure (Blender raising, no socket returned, an
+    /// unexpected membership change, or a socket whose direction or type differs from the request)
+    /// is reported as [`BlError::PartialMutation`] after the attributable new socket is removed; if
+    /// that removal fails, [`BlError::PrimaryAndCleanup`] retains both errors.
+    ///
+    /// ```compile_fail
+    /// use blr::types::nodes::NodeTreeInterfaceExt;
+    /// use blr::{Mesh, NodeTreeInterface, SessionAccess};
+    ///
+    /// fn reject_non_socket(interface: &NodeTreeInterface, access: SessionAccess<'_, '_>) {
+    ///     let _ = interface.add_input::<Mesh>(access, "Value");
+    /// }
+    /// ```
+    fn add_input<S: NodeSocketMethods + PyTypeMarker>(
         &self,
         access: SessionAccess<'_, '_>,
         name: &str,
     ) -> Result<NodeTreeInterfaceSocket>;
     /// Declares a new OUTPUT socket of socket type `S` named `name`.
-    fn add_output<S: PyTypeMarker>(
+    ///
+    /// # Errors
+    ///
+    /// Propagates the Python error if the current interface sockets cannot be read before creation.
+    /// Once `new_socket` has been dispatched, any failure (Blender raising, no socket returned, an
+    /// unexpected membership change, or a socket whose direction or type differs from the request)
+    /// is reported as [`BlError::PartialMutation`] after the attributable new socket is removed; if
+    /// that removal fails, [`BlError::PrimaryAndCleanup`] retains both errors.
+    fn add_output<S: NodeSocketMethods + PyTypeMarker>(
         &self,
         access: SessionAccess<'_, '_>,
         name: &str,
@@ -327,6 +352,14 @@ pub trait NodeTreeInterfaceExt {
     /// Declares the Geometry INPUT + OUTPUT pair (both named "Geometry"), in that order, and
     /// returns `(input, output)`. Errors if the interface already has items: the NODES modifier
     /// feeds object geometry into the FIRST Geometry input socket, so geometry must come first.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] before mutation if the interface already has items, and
+    /// propagates Python errors from reading the interface. Once the first socket is dispatched,
+    /// any failure creating or verifying either socket is reported as [`BlError::PartialMutation`]
+    /// after the sockets created by this call are removed, or as [`BlError::PrimaryAndCleanup`] if
+    /// that removal fails.
     fn add_geometry_io(
         &self,
         access: SessionAccess<'_, '_>,
@@ -334,7 +367,7 @@ pub trait NodeTreeInterfaceExt {
 }
 
 impl NodeTreeInterfaceExt for NodeTreeInterface {
-    fn add_input<S: PyTypeMarker>(
+    fn add_input<S: NodeSocketMethods + PyTypeMarker>(
         &self,
         access: SessionAccess<'_, '_>,
         name: &str,
@@ -342,7 +375,7 @@ impl NodeTreeInterfaceExt for NodeTreeInterface {
         add_socket::<S>(self, access, name, "INPUT")
     }
 
-    fn add_output<S: PyTypeMarker>(
+    fn add_output<S: NodeSocketMethods + PyTypeMarker>(
         &self,
         access: SessionAccess<'_, '_>,
         name: &str,
@@ -421,6 +454,13 @@ pub trait NodeTreeInterfaceSocketExt {
     /// `NodeTreeInterfaceSocketMethods`: `set_force_non_field` (the "single value" toggle, the
     /// opposite of attribute use), `set_hide_value` (UI), and `set_default_input` (unlinked field
     /// source; socket-type constrained).
+    ///
+    /// # Errors
+    ///
+    /// Propagates the Python error if the current attribute domain or default name cannot be read.
+    /// A failed setter, or a readback that differs from the requested value, is reported as
+    /// [`BlError::PartialMutation`] after the previous values are restored, or as
+    /// [`BlError::PrimaryAndCleanup`] if restoration also fails.
     fn set_attribute(
         &self,
         access: SessionAccess<'_, '_>,
@@ -515,10 +555,7 @@ impl NodeTreeInterfaceSocketExt for NodeTreeInterfaceSocket {
 
 #[cfg(test)]
 mod tests {
-    use std::{
-        cell::{Cell, RefCell},
-        rc::Rc,
-    };
+    use std::cell::RefCell;
 
     use super::*;
 
@@ -567,7 +604,7 @@ mod tests {
                     runner,
                     move || {
                         mutate(&set_domain_state, &set_domain_attempt, fail_at, |state| {
-                            state.domain = "FACE"
+                            state.domain = "FACE";
                         })
                     },
                     move || {
@@ -695,17 +732,17 @@ mod tests {
         // creation itself are structural PartialMutation because Blender may have no returned RNA
         // handle; every later failure removes all handles that are known exactly.
         for fail_at in 0..6 {
-            let state = std::rc::Rc::new(std::cell::RefCell::new(FakeSocketPlan {
+            let state = Rc::new(RefCell::new(FakeSocketPlan {
                 fail_at,
                 ..FakeSocketPlan::default()
             }));
             let result = transaction::run("fake geometry interface", |runner| {
-                let create_state = std::rc::Rc::clone(&state);
+                let create_state = Rc::clone(&state);
                 runner.irreversible_step(|| {
                     let mut state = create_state.borrow_mut();
-                    fake_socket_step(&mut state, "input", true).map(|_| "input")
+                    fake_socket_step(&mut state, "input", true).map(|()| "input")
                 })?;
-                let rollback_state = std::rc::Rc::clone(&state);
+                let rollback_state = Rc::clone(&state);
                 runner.register_rollback(move || {
                     rollback_state
                         .borrow_mut()
@@ -713,21 +750,21 @@ mod tests {
                         .retain(|name| *name != "input");
                     Ok(())
                 });
-                let verify_state = std::rc::Rc::clone(&state);
+                let verify_state = Rc::clone(&state);
                 runner.non_restorable_step(|| {
                     fake_socket_step(&mut verify_state.borrow_mut(), "input", false)
                 })?;
-                let extract_state = std::rc::Rc::clone(&state);
+                let extract_state = Rc::clone(&state);
                 runner.non_restorable_step(|| {
                     fake_socket_step(&mut extract_state.borrow_mut(), "input", false)
                 })?;
 
-                let create_state = std::rc::Rc::clone(&state);
+                let create_state = Rc::clone(&state);
                 runner.irreversible_step(|| {
                     let mut state = create_state.borrow_mut();
-                    fake_socket_step(&mut state, "output", true).map(|_| "output")
+                    fake_socket_step(&mut state, "output", true).map(|()| "output")
                 })?;
-                let rollback_state = std::rc::Rc::clone(&state);
+                let rollback_state = Rc::clone(&state);
                 runner.register_rollback(move || {
                     rollback_state
                         .borrow_mut()
@@ -735,11 +772,11 @@ mod tests {
                         .retain(|name| *name != "output");
                     Ok(())
                 });
-                let verify_state = std::rc::Rc::clone(&state);
+                let verify_state = Rc::clone(&state);
                 runner.non_restorable_step(|| {
                     fake_socket_step(&mut verify_state.borrow_mut(), "output", false)
                 })?;
-                let extract_state = std::rc::Rc::clone(&state);
+                let extract_state = Rc::clone(&state);
                 runner.non_restorable_step(|| {
                     fake_socket_step(&mut extract_state.borrow_mut(), "output", false)
                 })?;
@@ -757,11 +794,15 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the embedded Python fake interface and its checks read clearest as one scenario"
+    )]
     fn production_socket_creation_rolls_back_when_returned_pointer_read_fails() {
         Python::initialize();
         Python::attach(|py| {
             let source = std::ffi::CString::new(
-                r#"
+                r"
 class FakeSocket:
     item_type = 'SOCKET'
     in_out = 'INPUT'
@@ -799,7 +840,7 @@ class FakeInterface:
         self.items_tree.remove(item)
 
 fake_interface = FakeInterface(fail_on_call, fail_remove)
-"#,
+",
             )
             .expect("fake interface source has no interior NUL");
 
@@ -882,7 +923,7 @@ fake_interface = FakeInterface(fail_on_call, fail_remove)
         fail_remove: bool,
     ) -> NodeTreeInterface {
         let source = std::ffi::CString::new(
-            r#"
+            r"
 class FakeSocket:
     item_type = 'SOCKET'
     in_out = 'INPUT'
@@ -934,7 +975,7 @@ class FakeInterface:
         self.items_tree.remove(item)
 
 fake_interface = FakeInterface(fail_on_call, behavior, fail_remove)
-"#,
+",
         )
         .expect("fake interface source has no interior NUL");
         let globals = PyDict::new(py);

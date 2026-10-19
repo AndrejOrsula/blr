@@ -46,7 +46,11 @@ use blr_sys::{PyObjectBase, bpy::types::Object};
 use pyo3::{intern, prelude::*};
 use std::collections::{HashMap, HashSet};
 
-use crate::{error::BlError, result::Result, utils::transaction};
+use crate::{
+    error::BlError,
+    result::Result,
+    utils::{numeric::is_finite_blender_float, transaction},
+};
 
 /// A rest-pose bone to create via [`crate::ObjectExt::add_bones`]. `head`/`tail` are in
 /// armature-local space; `parent` is another bone's name, resolved within the armature.
@@ -56,13 +60,15 @@ use crate::{error::BlError, result::Result, utils::transaction};
 /// `BoneSpec::default()` produces a unit-length bone along +Y (Blender's conventional bone
 /// direction): `head = [0, 0, 0]`, `tail = [0, 1, 0]`; callers must still provide a nonempty
 /// `name`. [`crate::ObjectExt::add_bones`] validates the complete incoming graph before Edit Mode.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct BoneSpec {
     /// The bone's name (unique within the armature).
     pub name: String,
     /// The bone's head (root end) in armature-local space.
     pub head: [f64; 3],
-    /// The bone's tail (tip end) in armature-local space. Must differ from `head`.
+    /// The bone's tail (tip end) in armature-local space. Must differ from `head` after Blender's
+    /// single-precision coordinate storage; Blender may adjust very short bones when leaving
+    /// Edit Mode.
     pub tail: [f64; 3],
     /// The name of this bone's parent, if any.
     pub parent: Option<String>,
@@ -72,7 +78,7 @@ pub struct BoneSpec {
 
 impl Default for BoneSpec {
     /// Returns a unit-length bone along +Y: `head = [0, 0, 0]`, `tail = [0, 1, 0]`.
-    /// Blender silently deletes zero-length bones, so the default is intentionally non-degenerate.
+    /// The default is intentionally non-degenerate after Blender's single-precision storage.
     fn default() -> Self {
         Self {
             name: String::new(),
@@ -84,15 +90,20 @@ impl Default for BoneSpec {
     }
 }
 
-/// Returns `true` if `spec` would produce a zero-length bone that Blender would silently delete.
+/// Returns `true` if Blender's single-precision storage makes the bone endpoints coincide.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "the validated f64 coordinates are intentionally compared at Blender's f32 precision"
+)]
+#[expect(
+    clippy::float_cmp,
+    reason = "stored endpoint equality is the exact degenerate-bone contract"
+)]
 pub(crate) fn is_zero_length(spec: &BoneSpec) -> bool {
-    const EPSILON: f64 = 1e-7;
-    let [hx, hy, hz] = spec.head;
-    let [tx, ty, tz] = spec.tail;
-    let dx = tx - hx;
-    let dy = ty - hy;
-    let dz = tz - hz;
-    dx * dx + dy * dy + dz * dz < EPSILON * EPSILON
+    spec.head
+        .iter()
+        .zip(spec.tail.iter())
+        .all(|(&head, &tail)| (head as f32) == (tail as f32))
 }
 
 /// Validates one complete bone-addition plan before Blender enters Edit Mode.
@@ -100,6 +111,12 @@ pub(crate) fn validate_bone_plan(
     bones: &[BoneSpec],
     existing_names: &HashSet<String>,
 ) -> Result<()> {
+    #[derive(Clone, Copy)]
+    enum ParentVisit {
+        Visiting,
+        Complete,
+    }
+
     let mut incoming_names = HashSet::with_capacity(bones.len());
 
     for spec in bones {
@@ -113,16 +130,16 @@ pub(crate) fn validate_bone_plan(
             .iter()
             .chain(spec.tail.iter())
             .chain(std::iter::once(&spec.roll))
-            .all(|value| value.is_finite())
+            .all(|&value| is_finite_blender_float(value))
         {
             return Err(BlError::ValueError(format!(
-                "bone {:?} has non-finite head, tail, or roll values",
+                "bone {:?} has non-finite or Blender-float-unrepresentable head, tail, or roll values",
                 spec.name
             )));
         }
         if is_zero_length(spec) {
             return Err(BlError::ValueError(format!(
-                "bone {:?} has zero length (head == tail)",
+                "bone {:?} has coincident head and tail after Blender float storage",
                 spec.name
             )));
         }
@@ -144,6 +161,8 @@ pub(crate) fn validate_bone_plan(
         .iter()
         .map(|spec| (spec.name.as_str(), spec.parent.as_deref()))
         .collect();
+    let mut visitation = HashMap::with_capacity(bones.len());
+    let mut path = Vec::new();
     for spec in bones {
         if let Some(parent) = spec.parent.as_deref() {
             if parent == spec.name {
@@ -160,19 +179,34 @@ pub(crate) fn validate_bone_plan(
             }
         }
 
-        let mut path = HashSet::new();
+        // Parent relationships form a functional graph: every incoming bone has at most one
+        // parent. Mark each successfully checked chain complete so later bones that converge on
+        // it do not walk or allocate the same path again.
+        path.clear();
         let mut cursor = spec.name.as_str();
-        while let Some(Some(parent)) = parent_by_name.get(cursor) {
-            if existing_names.contains(*parent) {
+        loop {
+            if existing_names.contains(cursor) {
                 break;
             }
-            if !path.insert(cursor) {
-                return Err(BlError::ValueError(format!(
-                    "bone plan contains a parent cycle involving {:?}",
-                    spec.name
-                )));
+            match visitation.get(cursor) {
+                Some(ParentVisit::Complete) => break,
+                Some(ParentVisit::Visiting) => {
+                    return Err(BlError::ValueError(format!(
+                        "bone plan contains a parent cycle involving {:?}",
+                        spec.name
+                    )));
+                }
+                None => {}
             }
-            cursor = parent;
+            visitation.insert(cursor, ParentVisit::Visiting);
+            path.push(cursor);
+            match parent_by_name.get(cursor) {
+                Some(Some(parent)) if !existing_names.contains(*parent) => cursor = parent,
+                _ => break,
+            }
+        }
+        for &name in &path {
+            visitation.insert(name, ParentVisit::Complete);
         }
     }
 
@@ -308,11 +342,15 @@ mod tests {
     use std::{cell::RefCell, collections::BTreeMap};
 
     #[test]
+    #[expect(
+        clippy::float_cmp,
+        reason = "the default head and tail are distinct literals, so exact inequality is the check"
+    )]
     fn default_bone_spec_is_not_zero_length() {
         let spec = BoneSpec::default();
         assert_ne!(
             spec.head, spec.tail,
-            "BoneSpec::default() must have head != tail to avoid silent Blender deletion"
+            "BoneSpec::default() must have distinct endpoints after Blender float storage"
         );
         assert!(
             !is_zero_length(&spec),
@@ -325,6 +363,13 @@ mod tests {
             name: name.to_owned(),
             parent: parent.map(str::to_owned),
             ..BoneSpec::default()
+        }
+    }
+
+    fn value_error_message(result: Result<()>) -> String {
+        match result {
+            Err(BlError::ValueError(message)) => message,
+            other => panic!("expected value error, got {other:?}"),
         }
     }
 
@@ -343,22 +388,125 @@ mod tests {
         assert!(validate_bone_plan(&[spec("dup", None), spec("dup", None)], &existing).is_err());
         assert!(validate_bone_plan(&[spec("existing", None)], &existing).is_err());
         assert!(validate_bone_plan(&[spec("child", Some("missing"))], &existing).is_err());
-        assert!(validate_bone_plan(&[spec("self", Some("self"))], &existing).is_err());
-        assert!(
-            validate_bone_plan(
+        assert_eq!(
+            value_error_message(validate_bone_plan(&[spec("self", Some("self"))], &existing)),
+            "bone \"self\" cannot parent itself"
+        );
+        assert_eq!(
+            value_error_message(validate_bone_plan(
+                &[spec("child", Some("missing"))],
+                &existing
+            )),
+            "bone \"child\" references unknown parent \"missing\""
+        );
+        assert_eq!(
+            value_error_message(validate_bone_plan(
                 &[spec("left", Some("right")), spec("right", Some("left"))],
                 &existing
+            )),
+            "bone plan contains a parent cycle involving \"left\""
+        );
+
+        // A tail that appears first remains the cycle diagnostic witness, just as in the
+        // original per-bone walk. Earlier cycle errors also retain precedence over later parent
+        // validation failures.
+        assert_eq!(
+            value_error_message(validate_bone_plan(
+                &[
+                    spec("tail", Some("loop_a")),
+                    spec("loop_a", Some("loop_b")),
+                    spec("loop_b", Some("loop_a")),
+                    spec("later", Some("missing")),
+                ],
+                &existing
+            )),
+            "bone plan contains a parent cycle involving \"tail\""
+        );
+        assert_eq!(
+            value_error_message(validate_bone_plan(
+                &[
+                    spec("root", Some("self_loop")),
+                    spec("self_loop", Some("self_loop"))
+                ],
+                &existing
+            )),
+            "bone plan contains a parent cycle involving \"root\""
+        );
+        assert_eq!(
+            value_error_message(validate_bone_plan(
+                &[spec("root", Some("later")), spec("later", Some("missing"))],
+                &existing
+            )),
+            "bone \"later\" references unknown parent \"missing\""
+        );
+
+        assert!(
+            validate_bone_plan(
+                &[
+                    spec("shared", Some("existing")),
+                    spec("branch_a", Some("shared")),
+                    spec("branch_b", Some("shared")),
+                    spec("branch_c", Some("branch_a")),
+                ],
+                &existing
             )
-            .is_err()
+            .is_ok()
         );
 
         let mut non_finite = spec("bad", None);
         non_finite.roll = f64::NAN;
         assert!(validate_bone_plan(&[non_finite], &existing).is_err());
 
+        let too_large = f64::from(f32::MAX) * 2.0;
+        let mut oversized_head = spec("oversized_head", None);
+        oversized_head.head[0] = too_large;
+        assert!(validate_bone_plan(&[oversized_head], &existing).is_err());
+
+        let mut oversized_tail = spec("oversized_tail", None);
+        oversized_tail.tail[0] = too_large;
+        assert!(validate_bone_plan(&[oversized_tail], &existing).is_err());
+
+        let mut oversized_roll = spec("oversized_roll", None);
+        oversized_roll.roll = too_large;
+        assert!(validate_bone_plan(&[oversized_roll], &existing).is_err());
+
         let mut zero = spec("zero", None);
         zero.tail = zero.head;
         assert!(validate_bone_plan(&[zero], &existing).is_err());
+    }
+
+    #[test]
+    #[expect(
+        clippy::float_cmp,
+        reason = "the regression checks exact f64 endpoints before Blender's f32 conversion"
+    )]
+    fn bone_length_uses_blender_float_storage_precision() {
+        let mut tiny = spec("tiny", None);
+        tiny.tail = [0.0, 1e-8, 0.0];
+        assert!(!is_zero_length(&tiny));
+        assert!(validate_bone_plan(&[tiny], &HashSet::new()).is_ok());
+
+        let mut rounded_together = spec("rounded_together", None);
+        rounded_together.head = [1e8, 0.0, 0.0];
+        rounded_together.tail = [1e8 + 1.0, 0.0, 0.0];
+        assert_eq!(rounded_together.head[0], 1e8);
+        assert_ne!(rounded_together.head, rounded_together.tail);
+        assert!(is_zero_length(&rounded_together));
+        assert!(validate_bone_plan(&[rounded_together], &HashSet::new()).is_err());
+    }
+
+    #[test]
+    fn complete_bone_plan_validation_handles_a_deep_chain_iteratively() {
+        let names = (0..20_000)
+            .map(|index| format!("bone_{index}"))
+            .collect::<Vec<_>>();
+        let bones = names
+            .iter()
+            .enumerate()
+            .map(|(index, name)| spec(name, names.get(index + 1).map(String::as_str)))
+            .collect::<Vec<_>>();
+
+        assert!(validate_bone_plan(&bones, &HashSet::new()).is_ok());
     }
 
     #[derive(Clone, Debug, Default, PartialEq)]

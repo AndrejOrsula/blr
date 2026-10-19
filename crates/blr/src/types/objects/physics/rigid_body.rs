@@ -21,6 +21,7 @@ use crate::utils::{
 };
 use crate::{bpy, error::BlError, result::Result};
 
+use super::numeric::validate_f32;
 use super::transactional::configure_existing;
 
 /// Common rigid-body settings, applied by [`crate::ObjectPhysicsExt::enable_rigid_body`].
@@ -69,53 +70,104 @@ impl Default for RigidBodySpec {
 }
 
 impl RigidBodySpec {
+    /// Checks that all configured numbers are finite Blender floats.
+    /// Blender may still clamp values to property-specific hard ranges.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] if `mass`, `friction`, `restitution`, `collision_margin`,
+    /// `linear_damping` or `angular_damping` is not finite or not representable as a Blender
+    /// float.
+    pub fn validate(&self) -> Result<()> {
+        for (name, value) in [
+            ("mass", self.mass),
+            ("friction", self.friction),
+            ("restitution", self.restitution),
+            ("collision_margin", self.collision_margin),
+            ("linear_damping", self.linear_damping),
+            ("angular_damping", self.angular_damping),
+        ] {
+            validate_f32(name, value)?;
+        }
+        Ok(())
+    }
+
     /// Active (driven by the sim) or Passive.
+    #[must_use]
     pub fn kind(mut self, kind: RigidBodyObject_type) -> Self {
         self.kind = kind;
         self
     }
     /// Collision-shape approximation.
+    #[must_use]
     pub fn collision_shape(mut self, shape: RigidBodyObject_collision_shape) -> Self {
         self.collision_shape = shape;
         self
     }
     /// Mass (kg).
+    #[must_use]
     pub fn mass(mut self, mass: f64) -> Self {
         self.mass = mass;
         self
     }
     /// Surface friction.
+    #[must_use]
     pub fn friction(mut self, friction: f64) -> Self {
         self.friction = friction;
         self
     }
     /// Bounciness.
+    #[must_use]
     pub fn restitution(mut self, restitution: f64) -> Self {
         self.restitution = restitution;
         self
     }
     /// Animated body that drives the sim without being driven by it.
+    #[must_use]
     pub fn kinematic(mut self, kinematic: bool) -> Self {
         self.kinematic = kinematic;
         self
     }
+
+    /// Sets whether the collision margin is active without changing its stored value.
+    ///
+    /// [`collision_margin`](Self::collision_margin) enables the margin, so the last of these
+    /// calls sets the final flag. A disabled margin retains its configured value:
+    ///
+    /// ```ignore
+    /// let spec = RigidBodySpec::default()
+    ///     .collision_margin(0.02)
+    ///     .use_margin(false);
+    /// assert_eq!(spec.collision_margin, 0.02);
+    /// assert!(!spec.use_margin);
+    /// ```
+    #[must_use]
+    pub fn use_margin(mut self, on: bool) -> Self {
+        self.use_margin = on;
+        self
+    }
+
     /// Enables the collision margin and sets it.
+    #[must_use]
     pub fn collision_margin(mut self, margin: f64) -> Self {
         self.use_margin = true;
         self.collision_margin = margin;
         self
     }
     /// Translational damping.
+    #[must_use]
     pub fn linear_damping(mut self, damping: f64) -> Self {
         self.linear_damping = damping;
         self
     }
     /// Rotational damping.
+    #[must_use]
     pub fn angular_damping(mut self, damping: f64) -> Self {
         self.angular_damping = damping;
         self
     }
     /// Whether the body may deactivate (sleep) when slow.
+    #[must_use]
     pub fn use_deactivation(mut self, on: bool) -> Self {
         self.use_deactivation = on;
         self
@@ -152,22 +204,56 @@ impl Default for RigidBodyConstraintSpec {
 }
 
 impl RigidBodyConstraintSpec {
+    /// Checks that the breaking threshold is a finite Blender float.
+    /// Blender may still clamp it to its property-specific hard range.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] if `breaking_threshold` is not finite or not representable
+    /// as a Blender float.
+    pub fn validate(&self) -> Result<()> {
+        validate_f32("breaking_threshold", self.breaking_threshold)
+    }
+
     /// Joint type.
+    #[must_use]
     pub fn kind(mut self, kind: RigidBodyConstraint_type) -> Self {
         self.kind = kind;
         self
     }
     /// Whether the constraint is active.
+    #[must_use]
     pub fn enabled(mut self, on: bool) -> Self {
         self.enabled = on;
         self
     }
     /// Disable collisions between the two constrained bodies.
+    #[must_use]
     pub fn disable_collisions(mut self, on: bool) -> Self {
         self.disable_collisions = on;
         self
     }
+
+    /// Sets whether breaking is enabled without changing its stored threshold.
+    ///
+    /// [`breaking_threshold`](Self::breaking_threshold) enables breaking, so the last of these
+    /// calls sets the final flag. A disabled constraint retains its threshold:
+    ///
+    /// ```ignore
+    /// let spec = RigidBodyConstraintSpec::default()
+    ///     .breaking_threshold(12.0)
+    ///     .use_breaking(false);
+    /// assert_eq!(spec.breaking_threshold, 12.0);
+    /// assert!(!spec.use_breaking);
+    /// ```
+    #[must_use]
+    pub fn use_breaking(mut self, on: bool) -> Self {
+        self.use_breaking = on;
+        self
+    }
+
     /// Enables breaking and sets its threshold.
+    #[must_use]
     pub fn breaking_threshold(mut self, threshold: f64) -> Self {
         self.use_breaking = true;
         self.breaking_threshold = threshold;
@@ -278,7 +364,7 @@ fn snapshot_rigid_body(rb: &RigidBodyObject, py: pyo3::Python<'_>) -> Result<Rig
 fn restore_rigid_body(
     rb: &RigidBodyObject,
     py: pyo3::Python<'_>,
-    snapshot: RigidBodySnapshot,
+    snapshot: &RigidBodySnapshot,
 ) -> Result<()> {
     let mut result = rb.set_mass(py, snapshot.mass).map_err(Into::into);
     for step in [
@@ -558,13 +644,14 @@ pub(crate) fn enable_rigid_body(
     access: SessionAccess<'_, '_>,
     spec: &RigidBodySpec,
 ) -> Result<RigidBodyObject> {
+    spec.validate()?;
     let py = access.raw_python();
     if let Some(existing) = rigid_body_object(object, access)? {
         let snapshot = snapshot_rigid_body(&existing, py)?;
         let rollback = existing.clone_ref(py);
         return configure_existing(
             "configure existing rigid body",
-            move || restore_rigid_body(&rollback, py, snapshot),
+            move || restore_rigid_body(&rollback, py, &snapshot),
             |runner| {
                 apply_rigid_body(runner, &existing, access, spec)?;
                 Ok(existing)
@@ -593,10 +680,9 @@ pub(crate) fn enable_rigid_body(
                 "enable rigid body",
             )
         })?;
-        let rollback_object = object.clone_ref(py);
         runner.register_rollback(move || {
             remove_rigidbody_role(
-                &rollback_object,
+                object,
                 access,
                 "object_remove",
                 "rigid_body",
@@ -653,6 +739,7 @@ pub(crate) fn enable_rigid_body_constraint(
     object1: &Object,
     object2: &Object,
 ) -> Result<RigidBodyConstraint> {
+    spec.validate()?;
     let py = access.raw_python();
     if let Some(existing) = rigid_body_constraint_object(object, access)? {
         let snapshot = snapshot_constraint(&existing, py)?;
@@ -688,10 +775,9 @@ pub(crate) fn enable_rigid_body_constraint(
                 "enable rigid-body constraint",
             )
         })?;
-        let rollback_object = object.clone_ref(py);
         runner.register_rollback(move || {
             remove_rigidbody_role(
-                &rollback_object,
+                object,
                 access,
                 "constraint_remove",
                 "rigid_body_constraint",

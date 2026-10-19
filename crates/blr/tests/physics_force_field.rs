@@ -1,14 +1,10 @@
 //! Live force-field round-trip (`#[ignore]`: needs a bpy runtime).
 use blr::blr_sys::bpy::types::{Modifier, Texture};
 use blr::prelude::*;
-use pyo3::{
-    intern,
-    prelude::*,
-    types::{PyAnyMethods, PyDict, PyDictMethods},
-};
+use pyo3::{intern, prelude::*, types::PyDict};
 use std::ffi::CString;
 
-fn install_failing_force_field_ops<'py>(py: Python<'py>) -> BlResult<Bound<'py, PyAny>> {
+fn install_failing_force_field_ops(py: Python<'_>) -> BlResult<Bound<'_, PyAny>> {
     let bpy = py.import(intern!(py, "bpy"))?;
     let original_ops = bpy.getattr(intern!(py, "ops"))?;
     let globals = PyDict::new(py);
@@ -41,8 +37,41 @@ fn restore_ops(py: Python<'_>, original_ops: &Bound<'_, PyAny>) -> BlResult<()> 
     Ok(())
 }
 
+fn install_failing_strength_setter<'py>(
+    py: Python<'py>,
+    field: &FieldSettings,
+) -> BlResult<(Bound<'py, PyAny>, Bound<'py, PyAny>, Bound<'py, PyAny>)> {
+    let rna_type = field.bind(py).get_type().into_any();
+    let original_setattr = rna_type.getattr(intern!(py, "__setattr__"))?;
+    let globals = PyDict::new(py);
+    globals.set_item(intern!(py, "_field_type"), &rna_type)?;
+    globals.set_item(intern!(py, "_original_setattr"), &original_setattr)?;
+    let code = CString::new(concat!(
+        "_failure_state = {'failed': False, 'calls': 0, 'values': []}\n",
+        "def _injected_field_setattr(self, name, value):\n",
+        "    _original_setattr(self, name, value)\n",
+        "    if name == 'strength':\n",
+        "        _failure_state['calls'] += 1\n",
+        "        _failure_state['values'].append(getattr(self, name))\n",
+        "    if name == 'strength' and not _failure_state['failed']:\n",
+        "        _failure_state['failed'] = True\n",
+        "        raise RuntimeError('injected force-field strength setter failure')\n",
+        "_field_type.__setattr__ = _injected_field_setattr\n",
+    ))
+    .expect("failing strength-setter source has no interior NUL");
+    py.run(code.as_c_str(), Some(&globals), None)?;
+    let state = globals
+        .get_item(intern!(py, "_failure_state"))?
+        .ok_or_else(|| BlError::ValueError("force-field injection state missing".to_owned()))?;
+    Ok((rna_type, original_setattr, state))
+}
+
 #[test]
 #[ignore = "requires a Blender runtime"]
+#[expect(
+    clippy::float_cmp,
+    reason = "f32-representable field values round-trip unchanged through Blender"
+)]
 fn force_field_round_trip() {
     Python::initialize();
     Python::attach(|py| {
@@ -56,7 +85,9 @@ fn force_field_round_trip() {
                 access,
                 &ForceFieldSpec::default()
                     .kind(FieldSettings_type::Wind)
-                    .strength(5.0),
+                    .strength(5.0)
+                    .distance_max(12.0)
+                    .use_max_distance(false),
             )
             .unwrap();
         assert!(matches!(
@@ -64,6 +95,8 @@ fn force_field_round_trip() {
             FieldSettings_type::Wind
         ));
         assert_eq!(field.strength(py).unwrap(), 5.0);
+        assert!(!field.use_max_distance(py).unwrap());
+        assert_eq!(field.distance_max(py).unwrap(), 12.0);
         assert!(obj.force_field(access).unwrap().is_some());
 
         let updated = obj
@@ -71,7 +104,11 @@ fn force_field_round_trip() {
                 access,
                 &ForceFieldSpec::default()
                     .kind(FieldSettings_type::Force)
-                    .strength(7.0),
+                    .strength(7.0)
+                    .use_max_distance(false)
+                    .distance_max(18.0)
+                    .use_max_distance(false)
+                    .use_max_distance(true),
             )
             .unwrap();
         assert!(matches!(
@@ -79,6 +116,8 @@ fn force_field_round_trip() {
             FieldSettings_type::Force
         ));
         assert_eq!(updated.strength(py).unwrap(), 7.0);
+        assert!(updated.use_max_distance(py).unwrap());
+        assert_eq!(updated.distance_max(py).unwrap(), 18.0);
 
         obj.clear_force_field(access).unwrap();
         assert!(matches!(
@@ -197,7 +236,11 @@ fn force_field_surface_modifier_round_trip_owns_exact_modifier() {
 
 #[test]
 #[ignore = "requires a Blender runtime"]
-fn force_field_texture_users_restore_after_late_setter_failure() {
+#[expect(
+    clippy::float_cmp,
+    reason = "rejected input must leave the stored strength bit-identical"
+)]
+fn force_field_invalid_seed_is_rejected_before_mutation() {
     Python::initialize();
     Python::attach(|py| -> BlResult<()> {
         let session = BlenderSession::from_attached(py)?;
@@ -225,8 +268,7 @@ fn force_field_texture_users_restore_after_late_setter_failure() {
         let field = object
             .field(py)?
             .ok_or_else(|| BlError::ValueError("force-field settings missing".to_owned()))?;
-        // Raw/generated RNA can legitimately retain a texture on a non-TEXTURE field. The safe
-        // facade must restore this state after a later setter failure as well.
+        // Raw/generated RNA can legitimately retain a texture on a non-TEXTURE field.
         field.set_texture(py, Some(texture))?;
         field.set_type(py, &FieldSettings_type::Force)?;
         assert!(matches!(field.r#type(py)?, FieldSettings_type::Force));
@@ -243,8 +285,8 @@ fn force_field_texture_users_restore_after_late_setter_failure() {
             .extract::<i32>()?;
         assert_eq!(users_before, 1);
 
-        // `seed` is range-checked by Blender after the preceding type/strength writes. Those
-        // writes can defer releasing a texture, so this exercises the actual RNA rollback path.
+        let strength_before = field.strength(py)?;
+        let seed_before = field.seed(py)?;
         let error = object
             .set_force_field(
                 access,
@@ -252,8 +294,8 @@ fn force_field_texture_users_restore_after_late_setter_failure() {
                     .kind(FieldSettings_type::Wind)
                     .seed(i64::MAX),
             )
-            .expect_err("out-of-range seed must fail after dispatch");
-        assert!(matches!(error, BlError::PartialMutation { .. }));
+            .expect_err("out-of-range seed must fail during numeric preflight");
+        assert!(matches!(error, BlError::ValueError(_)));
 
         let restored_field = object
             .field(py)?
@@ -262,6 +304,8 @@ fn force_field_texture_users_restore_after_late_setter_failure() {
             restored_field.r#type(py)?,
             FieldSettings_type::Force
         ));
+        assert_eq!(restored_field.strength(py)?, strength_before);
+        assert_eq!(restored_field.seed(py)?, seed_before);
         let restored_texture = restored_field
             .texture(py)?
             .ok_or_else(|| BlError::ValueError("texture rollback lost pointer".to_owned()))?;
@@ -277,11 +321,66 @@ fn force_field_texture_users_restore_after_late_setter_failure() {
         assert_eq!(users_after, users_before);
         Ok(())
     })
-    .expect("texture user-count rollback proof must complete");
+    .expect("force-field preflight proof must complete");
 }
 
 #[test]
 #[ignore = "requires a Blender runtime"]
+#[expect(
+    clippy::float_cmp,
+    reason = "rollback must restore the exact prior strength value"
+)]
+fn force_field_injected_setter_failure_restores_prior_values() {
+    Python::initialize();
+    Python::attach(|py| -> BlResult<()> {
+        let session = BlenderSession::from_attached(py)?;
+        let access = session.access(py)?;
+        let object = Object::new_empty(access, [0.0; 3], [0.0; 3])?;
+        let field = object.set_force_field(access, &ForceFieldSpec::default().strength(2.0))?;
+        let (rna_type, original_setattr, failure_state) =
+            install_failing_strength_setter(py, &field)?;
+
+        let result = object.set_force_field(
+            access,
+            &ForceFieldSpec::default()
+                .kind(FieldSettings_type::Wind)
+                .strength(8.0),
+        );
+        rna_type.setattr(intern!(py, "__setattr__"), &original_setattr)?;
+        let error = result.expect_err("injected setter failure must be reported");
+        assert!(matches!(error, BlError::PartialMutation { .. }));
+        assert!(
+            error
+                .to_string()
+                .contains("injected force-field strength setter failure")
+        );
+
+        let restored = object
+            .field(py)?
+            .ok_or_else(|| BlError::ValueError("force-field settings disappeared".to_owned()))?;
+        assert!(matches!(restored.r#type(py)?, FieldSettings_type::Force));
+        assert_eq!(restored.strength(py)?, 2.0);
+        assert_eq!(
+            failure_state
+                .call_method1(intern!(py, "__getitem__"), ("calls",))?
+                .extract::<usize>()?,
+            2
+        );
+        let observed_values = failure_state
+            .call_method1(intern!(py, "__getitem__"), ("values",))?
+            .extract::<Vec<f64>>()?;
+        assert_eq!(observed_values, [8.0, 2.0]);
+        Ok(())
+    })
+    .expect("injected force-field setter rollback proof must complete");
+}
+
+#[test]
+#[ignore = "requires a Blender runtime"]
+#[expect(
+    clippy::float_cmp,
+    reason = "collision transitions must leave the stored field strength unchanged"
+)]
 fn force_field_and_collision_roles_survive_shared_pd_transitions() {
     Python::initialize();
     Python::attach(|py| {
@@ -432,7 +531,7 @@ fn force_field_preserves_selected_and_active_objects() {
         let view_layer = bpy::context::view_layer(py).unwrap().unwrap();
 
         let deselect = |object: &Object| {
-            let kwargs = pyo3::types::PyDict::new(py);
+            let kwargs = PyDict::new(py);
             kwargs.set_item(intern!(py, "state"), false).unwrap();
             kwargs
                 .set_item(intern!(py, "view_layer"), view_layer.bind(py))
@@ -446,7 +545,7 @@ fn force_field_preserves_selected_and_active_objects() {
             deselect(&selected);
         }
         let select = |object: &Object| {
-            let kwargs = pyo3::types::PyDict::new(py);
+            let kwargs = PyDict::new(py);
             kwargs.set_item(intern!(py, "state"), true).unwrap();
             kwargs
                 .set_item(intern!(py, "view_layer"), view_layer.bind(py))

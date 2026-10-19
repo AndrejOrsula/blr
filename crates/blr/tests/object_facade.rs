@@ -1,5 +1,8 @@
 //! Compile-only compatibility guard for the capability-split object implementation.
-#![allow(dead_code)]
+#![expect(
+    dead_code,
+    reason = "compile-only guard; its functions are never called"
+)]
 
 fn assert_root<T: blr::ObjectExt + blr::ObjectPhysicsExt>() {}
 

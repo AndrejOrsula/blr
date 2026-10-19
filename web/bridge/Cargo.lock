@@ -40,7 +40,6 @@ name = "blr"
 version = "0.2.0"
 dependencies = [
  "blr_sys",
- "builder_derive_more",
  "derive_builder",
  "exr",
  "nalgebra",
@@ -67,17 +66,6 @@ name = "blr_sys"
 version = "0.1.0"
 dependencies = [
  "pyo3",
-]
-
-[[package]]
-name = "builder_derive_more"
-version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fcd2f19bb19231bf59b4f85f4e48ffd4af80139b8e2d484fd6e75b4f48c5ae88"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.118",
 ]
 
 [[package]]

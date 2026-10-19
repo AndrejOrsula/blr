@@ -6,7 +6,6 @@
 #[cfg(test)]
 mod tests {
     use blr::prelude::*;
-    use blr::{Light_type, Object};
     use pyo3::prelude::*;
 
     #[test]

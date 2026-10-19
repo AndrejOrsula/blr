@@ -1,4 +1,4 @@
-//! Bounded decoding for the single-layer OpenEXR pass files emitted by Blender.
+//! Bounded decoding for the single-layer `OpenEXR` pass files emitted by Blender.
 
 use std::{
     fs::File,
@@ -18,6 +18,10 @@ use crate::{BlError, result::Result};
 
 const MAX_HEADER_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_FILE_OVERHEAD: u64 = 16 * 1024 * 1024;
+const COLOR_CHANNELS: [&str; 4] = ["Image.A", "Image.B", "Image.G", "Image.R"];
+const DEPTH_CHANNELS: [&str; 1] = ["Depth.V"];
+const NORMAL_CHANNELS: [&str; 3] = ["Normal.X", "Normal.Y", "Normal.Z"];
+const OBJECT_INDEX_CHANNELS: [&str; 1] = ["Object Index.V"];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Pass {
@@ -47,10 +51,10 @@ impl Pass {
 
     const fn channel_names(self) -> &'static [&'static str] {
         match self {
-            Self::Color => &["Image.A", "Image.B", "Image.G", "Image.R"],
-            Self::Depth => &["Depth.V"],
-            Self::Normal => &["Normal.X", "Normal.Y", "Normal.Z"],
-            Self::ObjectIndex => &["Object Index.V"],
+            Self::Color => &COLOR_CHANNELS,
+            Self::Depth => &DEPTH_CHANNELS,
+            Self::Normal => &NORMAL_CHANNELS,
+            Self::ObjectIndex => &OBJECT_INDEX_CHANNELS,
         }
     }
 
@@ -106,7 +110,7 @@ pub(super) fn read_pass(
         .checked_mul(pass.component_count())
         .ok_or_else(|| invalid("output sample count overflow".into()))?;
     let output_bytes = output_len
-        .checked_mul(std::mem::size_of::<f32>())
+        .checked_mul(size_of::<f32>())
         .ok_or_else(|| invalid("output byte count overflow".into()))?;
     let max_file_bytes = u64::try_from(output_bytes)
         .ok()
@@ -167,31 +171,28 @@ pub(super) fn read_pass(
 
     match pass {
         Pass::Color => {
-            let channels = channel_arrays(&layer.channel_data, pass).map_err(invalid)?;
-            for ((red, green), (blue, alpha)) in channels["Image.R"]
-                .iter()
-                .zip(channels["Image.G"])
-                .zip(channels["Image.B"].iter().zip(channels["Image.A"]))
-            {
+            let [alpha, blue, green, red] =
+                channel_arrays(&layer.channel_data, COLOR_CHANNELS).map_err(invalid)?;
+            for ((red, green), (blue, alpha)) in red.iter().zip(green).zip(blue.iter().zip(alpha)) {
                 output.extend([*red, *green, *blue, *alpha]);
             }
         }
         Pass::Normal => {
-            let channels = channel_arrays(&layer.channel_data, pass).map_err(invalid)?;
-            for ((x, y), z) in channels["Normal.X"]
-                .iter()
-                .zip(channels["Normal.Y"])
-                .zip(channels["Normal.Z"])
-            {
+            let [x, y, z] =
+                channel_arrays(&layer.channel_data, NORMAL_CHANNELS).map_err(invalid)?;
+            for ((x, y), z) in x.iter().zip(y).zip(z) {
                 output.extend([*x, *y, *z]);
             }
         }
-        Pass::Depth => output.extend_from_slice(
-            channel_arrays(&layer.channel_data, pass).map_err(invalid)?["Depth.V"],
-        ),
-        Pass::ObjectIndex => output.extend_from_slice(
-            channel_arrays(&layer.channel_data, pass).map_err(invalid)?["Object Index.V"],
-        ),
+        Pass::Depth => {
+            let [values] = channel_arrays(&layer.channel_data, DEPTH_CHANNELS).map_err(invalid)?;
+            output.extend_from_slice(values);
+        }
+        Pass::ObjectIndex => {
+            let [values] =
+                channel_arrays(&layer.channel_data, OBJECT_INDEX_CHANNELS).map_err(invalid)?;
+            output.extend_from_slice(values);
+        }
     }
     debug_assert_eq!(output.len(), output_len);
     Ok(output)
@@ -313,21 +314,29 @@ fn validate_decoded_channels(
     Ok(())
 }
 
-fn channel_arrays(
-    channels: &AnyChannels<FlatSamples>,
-    pass: Pass,
-) -> std::result::Result<std::collections::BTreeMap<String, &[f32]>, String> {
-    let mut arrays = std::collections::BTreeMap::new();
+fn channel_arrays<'a, const N: usize>(
+    channels: &'a AnyChannels<FlatSamples>,
+    expected_names: [&str; N],
+) -> std::result::Result<[&'a [f32]; N], String> {
+    let mut slots = [None; N];
     for channel in &channels.list {
         let FlatSamples::F32(samples) = &channel.sample_data else {
             return Err(format!("decoded channel {:?} is not FLOAT", channel.name));
         };
-        arrays.insert(channel.name.to_string(), samples.as_slice());
-    }
-    for expected in pass.channel_names() {
-        if !arrays.contains_key(*expected) {
-            return Err(format!("decoded channel {expected:?} is missing"));
+        if let Some(index) = expected_names
+            .iter()
+            .position(|expected| channel.name == **expected)
+        {
+            // Replacing an occupied slot preserves the former map's last-duplicate-wins rule.
+            slots[index] = Some(samples.as_slice());
         }
+    }
+    let mut arrays: [&'a [f32]; N] = [&[]; N];
+    for (index, expected) in expected_names.iter().enumerate() {
+        let Some(samples) = slots[index] else {
+            return Err(format!("decoded channel {expected:?} is missing"));
+        };
+        arrays[index] = samples;
     }
     Ok(arrays)
 }
@@ -394,6 +403,55 @@ mod tests {
             [
                 10.0, 30.0, 50.0, 11.0, 31.0, 51.0, 20.0, 40.0, 60.0, 21.0, 41.0, 61.0
             ]
+        );
+    }
+
+    #[test]
+    fn decodes_color_and_scalar_pass_shapes_in_expected_channel_order() {
+        let directory = tempfile::tempdir().unwrap();
+
+        let color_path = fixture_path(directory.path(), "color.exr");
+        write_fixture(
+            &color_path,
+            "Image",
+            2,
+            1,
+            vec![
+                float_channel("Image.R", &[1.0, 2.0]),
+                float_channel("Image.G", &[3.0, 4.0]),
+                float_channel("Image.B", &[5.0, 6.0]),
+                float_channel("Image.A", &[7.0, 8.0]),
+            ],
+        );
+        assert_eq!(
+            read_pass(&color_path, Pass::Color, 2, 1, 2).unwrap(),
+            [1.0, 3.0, 5.0, 7.0, 2.0, 4.0, 6.0, 8.0]
+        );
+
+        let depth_path = fixture_path(directory.path(), "depth.exr");
+        write_fixture(
+            &depth_path,
+            "Depth",
+            2,
+            1,
+            vec![float_channel("Depth.V", &[9.0, 10.0])],
+        );
+        assert_eq!(
+            read_pass(&depth_path, Pass::Depth, 2, 1, 2).unwrap(),
+            [9.0, 10.0]
+        );
+
+        let object_index_path = fixture_path(directory.path(), "object-index.exr");
+        write_fixture(
+            &object_index_path,
+            "Object Index",
+            2,
+            1,
+            vec![float_channel("Object Index.V", &[11.0, 12.0])],
+        );
+        assert_eq!(
+            read_pass(&object_index_path, Pass::ObjectIndex, 2, 1, 2).unwrap(),
+            [11.0, 12.0]
         );
     }
 
@@ -497,6 +555,48 @@ mod tests {
     }
 
     #[test]
+    fn borrowed_channel_slots_preserve_duplicate_and_error_order() {
+        let channels = AnyChannels {
+            list: SmallVec::from_vec(vec![
+                AnyChannel::new("Image.R", FlatSamples::F32(vec![1.0])),
+                AnyChannel::new("Image.R", FlatSamples::F32(vec![2.0])),
+                AnyChannel::new("Image.G", FlatSamples::F32(vec![3.0])),
+                AnyChannel::new("Image.B", FlatSamples::F32(vec![4.0])),
+                AnyChannel::new("Image.A", FlatSamples::F32(vec![5.0])),
+            ]),
+        };
+        let [alpha, blue, green, red] =
+            super::channel_arrays(&channels, super::COLOR_CHANNELS).unwrap();
+        assert_eq!(red, [2.0]);
+        assert_eq!(green, [3.0]);
+        assert_eq!(blue, [4.0]);
+        assert_eq!(alpha, [5.0]);
+
+        let missing = AnyChannels {
+            list: SmallVec::new(),
+        };
+        assert_eq!(
+            super::channel_arrays(&missing, super::COLOR_CHANNELS).unwrap_err(),
+            "decoded channel \"Image.A\" is missing"
+        );
+
+        let wrong_type = AnyChannels {
+            list: SmallVec::from_vec(vec![AnyChannel::new(
+                "Other",
+                FlatSamples::F16(vec![f16::from_f32(1.0)]),
+            )]),
+        };
+        assert_eq!(
+            super::channel_arrays(&wrong_type, super::COLOR_CHANNELS).unwrap_err(),
+            "decoded channel exr::Text(\"Other\") is not FLOAT"
+        );
+    }
+
+    #[test]
+    #[expect(
+        clippy::float_cmp,
+        reason = "decoded EXR samples must equal the independently inspected native values exactly"
+    )]
     fn reads_retained_blender_exrs_against_native_samples_when_configured() {
         let Ok(directory) = std::env::var("BLR_E08_EXR_FIXTURES") else {
             return;

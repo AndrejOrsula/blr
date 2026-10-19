@@ -48,7 +48,7 @@ fn lock_mode_context_snapshots()
 -> std::sync::MutexGuard<'static, HashMap<ObjectToken, ObjectContextSnapshot>> {
     mode_context_snapshots()
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 fn set_selected(
@@ -818,24 +818,14 @@ pub(super) fn force_object_mode(access: SessionAccess<'_, '_>) -> Result<()> {
 mod tests {
     use super::*;
     use blr_sys::PyTypeMarker;
-    use std::{ffi::CString, process::Command};
+    use std::ffi::CString;
 
     fn test_guard() -> std::sync::MutexGuard<'static, ()> {
         static TEST_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
         TEST_LOCK
             .get_or_init(|| Mutex::new(()))
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-
-    fn run_child(test_name: &str, variable: &str) {
-        let status = Command::new(std::env::current_exe().expect("test binary path"))
-            .arg(test_name)
-            .arg("--nocapture")
-            .env(variable, "1")
-            .status()
-            .expect("child test process should start");
-        assert!(status.success(), "child test process failed: {status}");
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     #[test]
@@ -1103,6 +1093,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one table of mode-reconciliation outcomes reads clearest as a single sequence"
+    )]
     fn mode_reconciliation_marks_changed_error_as_partial_and_accepts_exact_success() {
         let exact = reconcile_mode_result(
             Object_mode::Object,
@@ -1221,11 +1215,15 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one fake context fixture exercises every selection and active setter failure"
+    )]
     fn selection_and_active_setters_report_failures_after_mutating_fake_context() -> Result<()> {
         Python::initialize();
         Python::attach(|py| -> Result<()> {
             let source = CString::new(
-                r#"class FakeObject:
+                r"class FakeObject:
     def __init__(self):
         self.selected = False
         self.fail_select = False
@@ -1266,7 +1264,7 @@ class FakeObjects:
 class FakeViewLayer:
     def __init__(self):
         self.objects = FakeObjects()
-"#,
+",
             )
             .expect("fake context source has no interior NUL");
             let module = PyModule::from_code(
@@ -1360,9 +1358,13 @@ class FakeViewLayer:
     /// Installs a complete context/override/operator fake so production receiver isolation is
     /// exercised without depending on Blender. Each fault is one-shot: restoration can run after
     /// the injected failure and must leave the original selected set and active object intact.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the embedded Python fake is one self-contained source literal"
+    )]
     fn install_receiver_context_fake(py: Python<'_>) -> Result<()> {
         let source = CString::new(
-            r#"import sys, types
+            r"import sys, types
 
 fake_bpy = types.ModuleType('bpy')
 fake_bpy.__path__ = []
@@ -1535,7 +1537,7 @@ fake_types.Object = FakeObject
 fake_bpy.types = fake_types
 sys.modules['bpy'] = fake_bpy
 sys.modules['bpy.types'] = fake_types
-"#,
+",
         )
         .expect("receiver context fake source has no interior NUL");
         py.run(source.as_c_str(), None, None)?;
@@ -1543,12 +1545,17 @@ sys.modules['bpy.types'] = fake_types
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the receiver fault matrix runs each injected fault against one shared fake"
+    )]
     fn production_receiver_context_faults_restore_exactly_and_retain_dual_errors() {
         const CHILD: &str = "BLR_CONTEXT_FAULT_MATRIX_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child(
-                "production_receiver_context_faults_restore_exactly_and_retain_dual_errors",
+            crate::utils::test_child::run_exact_child(
+                "types::objects::object::context::tests::production_receiver_context_faults_restore_exactly_and_retain_dual_errors",
                 CHILD,
+                "1",
             );
             return;
         }
@@ -1705,9 +1712,10 @@ sys.modules['bpy.types'] = fake_types
     fn production_receiver_context_enter_and_exit_fault_fails_closed() {
         const CHILD: &str = "BLR_CONTEXT_ENTER_EXIT_FAULT_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child(
-                "production_receiver_context_enter_and_exit_fault_fails_closed",
+            crate::utils::test_child::run_exact_child(
+                "types::objects::object::context::tests::production_receiver_context_enter_and_exit_fault_fails_closed",
                 CHILD,
+                "1",
             );
             return;
         }
@@ -1793,7 +1801,11 @@ sys.modules['bpy.types'] = fake_types
     fn production_receiver_context_exit_fault_fails_closed() {
         const CHILD: &str = "BLR_CONTEXT_EXIT_FAULT_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child("production_receiver_context_exit_fault_fails_closed", CHILD);
+            crate::utils::test_child::run_exact_child(
+                "types::objects::object::context::tests::production_receiver_context_exit_fault_fails_closed",
+                CHILD,
+                "1",
+            );
             return;
         }
 

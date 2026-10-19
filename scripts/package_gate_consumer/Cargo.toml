@@ -1,0 +1,12 @@
+[package]
+name = "blr-package-gate-consumer"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+blr = { version = "0.2.0", default-features = false }
+
+[features]
+default = []
+glam = ["blr/glam"]

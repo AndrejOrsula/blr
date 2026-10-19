@@ -8,7 +8,6 @@
 
 #[cfg(test)]
 mod tests {
-    use blr::Object;
     use blr::prelude::*;
     use pyo3::prelude::*;
 
@@ -64,7 +63,7 @@ mod tests {
             assert!(!obj.has_custom_property(access, "flag")?);
 
             // Blanket impl reaches a second datablock: the active Scene.
-            let scene = blr::bpy::context::scene(py)?.expect("context scene");
+            let scene = bpy::context::scene(py)?.expect("context scene");
             scene.set_custom_property(access, "render_id", 42_i64)?;
 
             // Tier-1 nullable context accessor: `area` is unset without a UI area context (e.g.
@@ -72,7 +71,7 @@ mod tests {
             // extraction Err on Python None. (`window`/`screen` are populated in bpy-as-module, so
             // `area` is the reliably-None member to prove the None -> Ok(None) path here.)
             assert!(
-                blr::bpy::context::area(py)?.is_none(),
+                bpy::context::area(py)?.is_none(),
                 "context.area must be None without a UI area context"
             );
             assert_eq!(scene.custom_property::<i64>(access, "render_id")?, Some(42));

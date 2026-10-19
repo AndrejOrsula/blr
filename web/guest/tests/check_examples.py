@@ -2,6 +2,7 @@
 """Compile, run and strictly inspect each std-only Rust scene example."""
 
 import argparse
+import copy
 import hashlib
 import json
 import math
@@ -46,6 +47,10 @@ def parse_record(output, label):
     command = json.loads(
         encoded, object_pairs_hook=strict_object, parse_constant=reject_constant
     )
+    return validate_command(command, label)
+
+
+def validate_command(command, label):
     assert set(command) == {"schema", "objects"}, f"{label}: command keys"
     assert command["schema"] == "blr-scene-commands-v1", f"{label}: schema"
     objects = command["objects"]
@@ -237,6 +242,80 @@ def run_rustc(source: Path, work: Path, name: str):
     return run_result
 
 
+def run_native_example(source: Path, work: Path, name: str):
+    library = work / "libblr.rlib"
+    adapter_result = subprocess.run(
+        [
+            *RUSTC,
+            "--edition=2021",
+            "--crate-name",
+            "blr",
+            "--crate-type=rlib",
+            str(ROOT / "adapter.rs"),
+            "-o",
+            str(library),
+        ],
+        cwd=work,
+        text=True,
+        encoding="utf-8",
+        capture_output=True,
+        check=False,
+    )
+    assert (
+        adapter_result.returncode == 0
+    ), f"{name} browser adapter compile failed:\n{adapter_result.stderr}"
+    assert (
+        "warning:" not in adapter_result.stderr
+    ), f"{name} browser adapter emitted warnings:\n{adapter_result.stderr}"
+    example = work / "example.rs"
+    shutil.copy2(source, example)
+    runner = work / "runner.rs"
+    runner.write_text(
+        '#[path = "example.rs"]\n'
+        "mod example;\n\n"
+        "fn main() {\n"
+        '    let recipe = example::scene().expect("scene recipe");\n'
+        '    blr::browser::submit(&recipe).expect("browser adapter submission");\n'
+        "}\n",
+        encoding="utf-8",
+    )
+    binary = work / name
+    compile_result = subprocess.run(
+        [
+            *RUSTC,
+            "--edition=2021",
+            "--crate-name",
+            name,
+            str(runner),
+            "--extern",
+            f"blr={library}",
+            "-o",
+            str(binary),
+        ],
+        cwd=work,
+        text=True,
+        encoding="utf-8",
+        capture_output=True,
+        check=False,
+    )
+    assert (
+        compile_result.returncode == 0
+    ), f"{name} compile failed:\n{compile_result.stderr}"
+    assert (
+        "warning:" not in compile_result.stderr
+    ), f"{name} compile emitted warnings:\n{compile_result.stderr}"
+    result = subprocess.run(
+        [str(binary)],
+        cwd=work,
+        text=True,
+        encoding="utf-8",
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode == 0, f"{name} run failed:\n{result.stderr}"
+    return result
+
+
 def check_source_diagnostic(work: Path):
     shutil.copy2(ROOT / "blr_demo.rs", work / "blr_demo.rs")
     library = work / "libblr.rlib"
@@ -327,6 +406,7 @@ def normalized_json(value):
 
 
 def check_command_fixture(case_id, command, write_directory=None):
+    """Compare valid v1 commands after filling only omitted protocol defaults."""
     fixture_path = ROOT.parent / "bridge" / "examples" / "commands" / f"{case_id}.json"
     generated = normalized_json(command)
     if write_directory is not None:
@@ -342,10 +422,70 @@ def check_command_fixture(case_id, command, write_directory=None):
         object_pairs_hook=strict_object,
         parse_constant=reject_constant,
     )
-    assert normalized_json(fixture) == generated, (
+    validate_command(fixture, f"{case_id} fixture")
+    assert normalized_json(normalized_command(fixture)) == normalized_json(
+        normalized_command(command)
+    ), (
         f"{case_id}: Rust command differs from committed Rust/Python parity fixture; "
-        f"regenerate from current Rust with `python3 web/guest/tests/check_examples.py "
-        f"--write-command-fixtures <directory>` and review the result"
+        "effective v1 commands differ after applying protocol defaults"
+    )
+
+
+def normalized_command(command):
+    """Normalize omitted defaults so explicit and omitted defaults have equal effect."""
+    return {
+        "schema": command["schema"],
+        "objects": [normalized_object(obj) for obj in command["objects"]],
+    }
+
+
+def check_fixture_comparison_policy():
+    """Prove defaults compare equally while meaningful scene edits stay visible."""
+    recipe = {
+        "schema": "blr-scene-commands-v1",
+        "objects": [
+            {
+                "kind": "uv_sphere",
+                "name": "sample",
+                "location": [0, 0, 0],
+                "rotation": [0, 0, 0],
+                "scale": [1, 1, 1],
+                "color": [1, 1, 1, 1],
+                "segments": 16,
+                "radius": 1,
+            }
+        ],
+    }
+    explicit_defaults = copy.deepcopy(recipe)
+    explicit_defaults["objects"][0]["ring_count"] = 8
+    validate_command(recipe, "omitted-default parity probe")
+    validate_command(explicit_defaults, "explicit-default parity probe")
+    assert normalized_json(normalized_command(recipe)) == normalized_json(
+        normalized_command(explicit_defaults)
+    ), "omitted and explicit protocol defaults must compare equally"
+
+    changes = []
+    changed_count = copy.deepcopy(explicit_defaults)
+    changed_count["objects"][0]["ring_count"] = 9
+    changes.append(("count", changed_count))
+    changed_color = copy.deepcopy(explicit_defaults)
+    changed_color["objects"][0]["color"] = [0.9, 1, 1, 1]
+    changes.append(("color", changed_color))
+    changed_name = copy.deepcopy(explicit_defaults)
+    changed_name["objects"][0]["name"] = "changed"
+    changes.append(("name", changed_name))
+    changed_primitive = copy.deepcopy(explicit_defaults)
+    changed_primitive["objects"][0].update(kind="cube", size=1)
+    for field in ("segments", "ring_count", "radius"):
+        changed_primitive["objects"][0].pop(field)
+    changes.append(("primitive", changed_primitive))
+    for label, changed in changes:
+        validate_command(changed, f"changed {label} parity probe")
+        assert normalized_json(normalized_command(recipe)) != normalized_json(
+            normalized_command(changed)
+        ), f"effective {label} changes must remain visible to parity checks"
+    print(
+        "PASS parity policy: defaults normalize; count/color/name/primitive changes remain visible"
     )
 
 
@@ -466,7 +606,7 @@ def main():
     assert compiler.returncode == 0, f"cannot run RUSTC={RUSTC!r}:\n{compiler.stderr}"
     print(f"Using {compiler.stdout.strip()}")
     manifest = json.loads((ROOT / "examples.json").read_text(encoding="utf-8"))
-    assert manifest["schema"] == "blr-rust-demo-examples-v1"
+    assert manifest["schema"] == "blr-rust-demo-examples-v2"
     assert manifest["compilerTarget"] == "wasm32-wasip1"
     assert manifest["languages"] == ["rust", "python"]
     assert manifest["helperModule"] == "blr_demo.rs"
@@ -474,6 +614,23 @@ def main():
         manifest["helperSha256"]
         == hashlib.sha256((ROOT / "blr_demo.rs").read_bytes()).hexdigest()
     )
+    authoring_library = manifest["authoringLibrary"]
+    assert authoring_library["file"] == "libblr.rlib"
+    assert authoring_library["compilerVersion"] == "rustc 1.83.0-dev"
+    assert authoring_library["target"] == "wasm32-wasip1"
+    assert (
+        authoring_library["rustcAssetSha256"]
+        == "10f06919521c61f177b432ae7fd08cc3d4547efc3b13c2f547560fb53cf05ca6"
+    )
+    assert (
+        authoring_library["sysrootAssetSha256"]
+        == "bf29ba33cbf6267c10a1c1838edfff76d19750287159adfa08ab308db922bfdb"
+    )
+    library_path = ROOT / authoring_library["file"]
+    assert library_path.is_file(), f"missing pinned authoring library: {library_path}"
+    library_bytes = library_path.read_bytes()
+    assert len(library_bytes) == authoring_library["bytes"]
+    assert hashlib.sha256(library_bytes).hexdigest() == authoring_library["sha256"]
     assert len(manifest["examples"]) == 4
     assert len({item["id"] for item in manifest["examples"]}) == len(
         manifest["examples"]
@@ -481,6 +638,7 @@ def main():
     example_names = {path.stem for path in (ROOT / "examples").glob("*.rs")}
     assert example_names == {item["id"] for item in manifest["examples"]}
 
+    check_fixture_comparison_policy()
     with tempfile.TemporaryDirectory(prefix="blr-rust-demo-check-") as temp:
         temp_root = Path(temp)
         for item in manifest["examples"]:
@@ -492,15 +650,15 @@ def main():
             assert item["pythonSource"] == python_path.read_text(
                 encoding="utf-8"
             ), f"{item['id']}: stale Python manifest source"
+            assert item["rustEntryPoint"] == "scene"
+            assert "mod blr_demo;" not in item["source"]
             assert (
-                "mod blr_demo;" not in item["source"]
-            ), f"{item['id']}: unexpected helper module declaration"
-            assert (
-                "blr::Object::" in item["source"] and "blr::Scene::" in item["source"]
-            ), f"{item['id']}: browser helper namespace is not explicit"
+                "pub fn scene() -> Result<SceneRecipe, RecipeError>" in item["source"]
+            )
+            assert "blr::domain::" in item["source"]
             work = temp_root / item["id"]
             work.mkdir()
-            result = run_rustc(source_path, work, item["id"])
+            result = run_native_example(source_path, work, item["id"])
             command = parse_record(result.stdout, item["id"])
             check_command_fixture(item["id"], command, args.write_command_fixtures)
             fixture_status = (

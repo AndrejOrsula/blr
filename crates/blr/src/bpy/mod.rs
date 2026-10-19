@@ -5,7 +5,6 @@
 //! with keyword dictionaries. `app`, `context`, and `utils` remain hand-written, and `context`
 //! additionally carries a Blender-specific dynamic-member manifest ([`context_manifest`]) for
 //! members absent from the RNA `Context` type.
-#![allow(clippy::too_many_arguments)]
 
 pub mod app;
 pub mod context;
@@ -74,12 +73,9 @@ fn log_rejected_operator_status(statuses: &[OperatorStatus]) {
 /// `"filepath expected a string type, not PosixPath"` — so the path must be handed over as a
 /// plain `str`. Errors if the path is not valid UTF-8 (consistent with this crate's other
 /// path handling).
-pub(crate) fn filepath_arg(path: &Path) -> crate::result::Result<&str> {
+pub(crate) fn filepath_arg(path: &Path) -> Result<&str> {
     path.to_str().ok_or_else(|| {
-        crate::error::BlError::ValueError(format!(
-            "Filepath is not valid UTF-8: '{}'",
-            path.display()
-        ))
+        BlError::ValueError(format!("Filepath is not valid UTF-8: '{}'", path.display()))
     })
 }
 
@@ -101,11 +97,11 @@ pub mod perf_probe {
         runtime::{OperatorExecutionError, OperatorResult, SessionAccess},
     };
     use pyo3::prelude::*;
-    use pyo3::{Bound, Python, types::PyDict};
+    use pyo3::types::PyDict;
 
     /// Only the dynamic lookup a call performs: `bpy` -> `ops` -> module -> operator.
-    pub fn resolve_only<'session, 'py>(
-        access: SessionAccess<'session, 'py>,
+    pub fn resolve_only<'py>(
+        access: SessionAccess<'_, 'py>,
         module: &str,
         op: &str,
     ) -> OperatorResult<Bound<'py, PyAny>> {
@@ -116,8 +112,8 @@ pub mod perf_probe {
     ///
     /// Resolution and status parsing deliberately stay outside this seam so the probe can account
     /// for the dispatch boundary independently while retaining production adapter errors.
-    pub fn call_resolved<'session, 'py>(
-        access: SessionAccess<'session, 'py>,
+    pub fn call_resolved<'py>(
+        access: SessionAccess<'_, 'py>,
         function: &Bound<'py, PyAny>,
         kwargs: &Bound<'py, PyDict>,
     ) -> OperatorResult<Bound<'py, PyAny>> {
@@ -126,8 +122,8 @@ pub mod perf_probe {
     }
 
     /// Parses one operator status set and applies the production `FinishedOnly` policy.
-    pub fn outcome_only<'session, 'py>(
-        access: SessionAccess<'session, 'py>,
+    pub fn outcome_only<'py>(
+        access: SessionAccess<'_, 'py>,
         value: &Bound<'py, PyAny>,
     ) -> OperatorResult<OperatorOutcome> {
         let _py = access.raw_python();
@@ -140,8 +136,8 @@ pub mod perf_probe {
     }
 
     /// Converts domain arguments through the production Python kwargs adapter.
-    pub fn kwargs_only<'session, 'py>(
-        access: SessionAccess<'session, 'py>,
+    pub fn kwargs_only<'py>(
+        access: SessionAccess<'_, 'py>,
         arguments: &OperatorArguments,
     ) -> Result<Bound<'py, PyDict>> {
         crate::runtime::arguments_to_kwargs(access.raw_python(), arguments)
@@ -279,18 +275,7 @@ fn parse_operator_outcome(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{ffi::CString, process::Command};
-
-    fn run_child(test_name: &str, variable: &str) {
-        let status = Command::new(std::env::current_exe().expect("test binary path"))
-            .arg(test_name)
-            .arg("--exact")
-            .arg("--nocapture")
-            .env(variable, "1")
-            .status()
-            .expect("child test process should start");
-        assert!(status.success(), "child test process failed: {status}");
-    }
+    use std::ffi::CString;
 
     #[test]
     fn ops_call_enforces_fake_bpy_status_sets() {
@@ -301,10 +286,10 @@ mod tests {
             let sys = py.import("sys")?;
             let modules_object = sys.getattr("modules")?;
             let modules = modules_object
-                .cast::<pyo3::types::PyDict>()
+                .cast::<PyDict>()
                 .map_err(|_| BlError::TypeError("sys.modules was not a dict".to_owned()))?;
             let previous = modules.get_item("bpy")?;
-            let globals = pyo3::types::PyDict::new(py);
+            let globals = PyDict::new(py);
             let code = CString::new(
                 "import types\n\
 fake_bpy = types.SimpleNamespace()\n\
@@ -324,7 +309,7 @@ fake_bpy.ops.test.failed = failed\n",
                 .ok_or_else(|| BlError::ValueError("fake bpy module was not created".to_owned()))?;
             modules.set_item("bpy", fake_bpy)?;
 
-            let kwargs = pyo3::types::PyDict::new(py);
+            let kwargs = PyDict::new(py);
             let finished = ops_call(py, "test", "finished", &kwargs)
                 .map(|outcome| outcome.is_finished())
                 .map_err(|error| error.to_string());
@@ -358,17 +343,22 @@ fake_bpy.ops.test.failed = failed\n",
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one fake-bpy fixture drives every preflight and invoked failure phase in sequence"
+    )]
     fn ops_call_distinguishes_preflight_from_invoked_failures() {
+        use crate::utils::test_tracing::python_test_lock;
+
         const CHILD: &str = "BLR_BPY_OPERATOR_PHASE_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child(
+            crate::utils::test_child::run_exact_child(
                 "bpy::tests::ops_call_distinguishes_preflight_from_invoked_failures",
                 CHILD,
+                "1",
             );
             return;
         }
-
-        use crate::utils::test_tracing::python_test_lock;
 
         let _python = python_test_lock();
         Python::initialize();
@@ -376,10 +366,10 @@ fake_bpy.ops.test.failed = failed\n",
             let sys = py.import("sys")?;
             let modules_object = sys.getattr("modules")?;
             let modules = modules_object
-                .cast::<pyo3::types::PyDict>()
+                .cast::<PyDict>()
                 .map_err(|_| BlError::TypeError("sys.modules was not a dict".to_owned()))?;
             let previous = modules.get_item("bpy")?;
-            let globals = pyo3::types::PyDict::new(py);
+            let globals = PyDict::new(py);
             let code = CString::new(concat!(
                 "import types\n",
                 "fake_bpy = types.SimpleNamespace()\n",
@@ -500,6 +490,10 @@ fake_bpy.ops.test.failed = failed\n",
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one tracing fixture checks each operator outcome's spans and events in turn"
+    )]
     fn ops_call_emits_contract_spans_and_single_failure_events() {
         use crate::utils::test_tracing::{python_test_lock, with_capture};
         use tracing::Level;
@@ -511,10 +505,10 @@ fake_bpy.ops.test.failed = failed\n",
             let sys = py.import("sys")?;
             let modules_object = sys.getattr("modules")?;
             let modules = modules_object
-                .cast::<pyo3::types::PyDict>()
+                .cast::<PyDict>()
                 .map_err(|_| BlError::TypeError("sys.modules was not a dict".to_owned()))?;
             let previous = modules.get_item("bpy")?;
-            let globals = pyo3::types::PyDict::new(py);
+            let globals = PyDict::new(py);
             let code = CString::new(
                 "import types\n\
 fake_bpy = types.SimpleNamespace()\n\
@@ -534,7 +528,7 @@ fake_bpy.ops.test.failed = failed\n",
                 .ok_or_else(|| BlError::ValueError("fake bpy module was not created".to_owned()))?;
             modules.set_item("bpy", fake_bpy)?;
 
-            let kwargs = pyo3::types::PyDict::new(py);
+            let kwargs = PyDict::new(py);
 
             // Success: the dispatch span carries the pinned fields and no warning is emitted.
             let (result, log) = with_capture(|| ops_call(py, "test", "finished", &kwargs));
@@ -676,19 +670,28 @@ fake_bpy.ops.test.failed = failed\n",
 
     #[cfg(blr_perf_probe)]
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one isolated child compares every decomposed seam against the executor"
+    )]
+    #[expect(
+        clippy::float_cmp,
+        reason = "the float argument round-trips unchanged through the kwargs adapter"
+    )]
     fn perf05_decomposition_and_executor_preserve_domain_arguments() {
-        const CHILD: &str = "BLR_BPY_PERF05_DECOMPOSITION_CHILD";
-        if std::env::var_os(CHILD).is_none() {
-            run_child(
-                "bpy::tests::perf05_decomposition_and_executor_preserve_domain_arguments",
-                CHILD,
-            );
-            return;
-        }
-
         use crate::domain::{OperatorArguments, OperatorId, OperatorRequest, OperatorValue};
         use crate::runtime::{BlenderOperatorExecutor, BlenderSession, OperatorExecutor};
         use std::{collections::HashSet, path::PathBuf};
+
+        const CHILD: &str = "BLR_BPY_PERF05_DECOMPOSITION_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            crate::utils::test_child::run_exact_child(
+                "bpy::tests::perf05_decomposition_and_executor_preserve_domain_arguments",
+                CHILD,
+                "1",
+            );
+            return;
+        }
 
         let _python = crate::utils::test_tracing::python_test_lock();
         Python::initialize();
@@ -749,7 +752,7 @@ fake_bpy.ops.test.failed = failed\n",
             assert_eq!(bpy.getattr("call_count")?.extract::<u32>()?, 2);
             let last_kwargs_value = bpy.getattr("last_kwargs")?;
             let last_kwargs = last_kwargs_value
-                .cast::<pyo3::types::PyDict>()
+                .cast::<PyDict>()
                 .map_err(|error| BlError::TypeError(error.to_string()))?;
             assert_eq!(last_kwargs.len(), arguments.len());
             assert!(
@@ -799,8 +802,8 @@ fake_bpy.ops.test.failed = failed\n",
             let cancelled_outcome = perf_probe::outcome_only(access, &cancelled_result);
             assert!(matches!(
                 cancelled_outcome,
-                Err(crate::runtime::OperatorExecutionError::Outcome(
-                    crate::domain::OperatorOutcomeError::Cancelled { .. }
+                Err(OperatorExecutionError::Outcome(
+                    OperatorOutcomeError::Cancelled { .. }
                 ))
             ));
             Ok(())
@@ -814,18 +817,18 @@ fake_bpy.ops.test.failed = failed\n",
         Python::initialize();
         Python::attach(|py| -> Result<()> {
             let bpy = py.import("bpy")?;
-            let globals = pyo3::types::PyDict::new(py);
+            let globals = PyDict::new(py);
             globals.set_item("bpy", &bpy)?;
             let code = CString::new(
-                r#"for obj in list(bpy.context.selected_objects):
+                r"for obj in list(bpy.context.selected_objects):
     obj.select_set(False)
 bpy.context.view_layer.objects.active = None
-"#,
+",
             )
             .expect("test Python source has no interior NUL");
             py.run(code.as_c_str(), Some(&globals), None)?;
 
-            let kwargs = pyo3::types::PyDict::new(py);
+            let kwargs = PyDict::new(py);
             let error = ops_call(py, "object", "delete", &kwargs)
                 .expect_err("deleting with no selected objects must not complete");
             assert!(error.to_string().contains("CANCELLED"));

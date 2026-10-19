@@ -2,17 +2,18 @@
 //! their `ParticleSettings` are configured from a spec.
 use std::collections::BTreeSet;
 
+use blr_sys::PyObjectBase;
 use blr_sys::bpy::types::{
     Object, ObjectMethods, ParticleSettings, ParticleSettings_emit_from,
     ParticleSettings_physics_type, ParticleSettings_render_type, ParticleSettings_type,
     ParticleSettingsMethods, ParticleSystem, ParticleSystemMethods,
 };
-use blr_sys::{PyObjectBase, PyTypeMarker};
 use pyo3::{
     intern,
     types::{PyAnyMethods, PyDict},
 };
 
+use super::numeric::{validate_f32, validate_i32};
 use crate::runtime::SessionAccess;
 use crate::types::temp_override::TempOverride;
 use crate::utils::pyx::{finish_with_cleanup, rna_pointer, single_object_override};
@@ -85,7 +86,7 @@ fn validate_particle_active_index(
         // Blender 5.2 keeps this selector at zero after the last system is removed.
         active_index == 0
     } else {
-        active_index >= 0 && (active_index as usize) < pointers.len()
+        usize::try_from(active_index).is_ok_and(|index| index < pointers.len())
     };
     if valid {
         Ok(())
@@ -183,55 +184,85 @@ impl Default for ParticleSpec {
 }
 
 impl ParticleSpec {
+    /// Checks that numeric values fit Blender's float and integer property representations.
+    /// Blender may still clamp values to property-specific hard ranges.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] if `count` does not fit a signed 32-bit integer, or if
+    /// `frame_start`, `frame_end`, `lifetime` or `hair_length` is not finite or not representable
+    /// as a Blender float.
+    pub fn validate(&self) -> Result<()> {
+        validate_i32("count", self.count)?;
+        for (name, value) in [
+            ("frame_start", self.frame_start),
+            ("frame_end", self.frame_end),
+            ("lifetime", self.lifetime),
+            ("hair_length", self.hair_length),
+        ] {
+            validate_f32(name, value)?;
+        }
+        Ok(())
+    }
+
     /// Emitter or Hair particle type.
+    #[must_use]
     pub fn kind(mut self, v: ParticleSettings_type) -> Self {
         self.kind = v;
         self
     }
 
     /// Emitted particle count.
+    #[must_use]
     pub fn count(mut self, v: i64) -> Self {
         self.count = v;
         self
     }
 
     /// First emission frame.
+    #[must_use]
     pub fn frame_start(mut self, v: f64) -> Self {
         self.frame_start = v;
         self
     }
 
     /// Last emission frame.
+    #[must_use]
     pub fn frame_end(mut self, v: f64) -> Self {
         self.frame_end = v;
         self
     }
 
     /// Particle lifetime (frames).
+    #[must_use]
     pub fn lifetime(mut self, v: f64) -> Self {
         self.lifetime = v;
         self
     }
 
     /// Emission source.
+    #[must_use]
     pub fn emit_from(mut self, v: ParticleSettings_emit_from) -> Self {
         self.emit_from = v;
         self
     }
 
     /// Physics model.
+    #[must_use]
     pub fn physics_type(mut self, v: ParticleSettings_physics_type) -> Self {
         self.physics_type = v;
         self
     }
 
     /// Hair length (Hair type).
+    #[must_use]
     pub fn hair_length(mut self, v: f64) -> Self {
         self.hair_length = v;
         self
     }
 
     /// Render representation.
+    #[must_use]
     pub fn render_type(mut self, v: ParticleSettings_render_type) -> Self {
         self.render_type = v;
         self
@@ -290,12 +321,17 @@ fn particle_operator(object: &Object, access: SessionAccess<'_, '_>, operator: &
     finish_with_mutation_cleanup("particle operator", 1, primary, guard.close(access))
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one transaction proves the added system, restores active_index and configures it"
+)]
 pub(crate) fn add_particle_system(
     object: &Object,
     access: SessionAccess<'_, '_>,
     name: &str,
     spec: &ParticleSpec,
 ) -> Result<ParticleSystem> {
+    spec.validate()?;
     let py = access.raw_python();
     transaction::run("add particle system", |runner| {
         let systems = object.particle_systems(py)?;
@@ -405,10 +441,7 @@ pub(crate) fn add_particle_system(
                 };
             }
         };
-        let rollback_object = object.clone_ref(py);
-        runner.register_rollback(move || {
-            remove_particle_system_exact(&rollback_object, access, pointer)
-        });
+        runner.register_rollback(move || remove_particle_system_exact(object, access, pointer));
         runner.non_restorable_step(|| system.set_name(py, name).map_err(Into::into))?;
         let settings = runner.non_restorable_step(|| Ok(system.settings(py)?))?;
         apply_particle_settings(runner, &settings, access, spec)?;
@@ -443,24 +476,27 @@ pub(crate) fn remove_particle_system(
     let requested_settings = system.settings(py)?;
     let requested_settings = rna_pointer(requested_settings.bind(py).as_any())?;
     let systems = object.particle_systems(py)?;
-    let before = particle_pointers(object, py)?;
-    let mut index = None;
+    let mut before = ParticlePointers::new();
+    let mut matched = None;
     for (i, candidate) in systems.iter(py)?.into_iter().enumerate() {
-        if rna_pointer(candidate.bind(py).as_any())? == requested_system {
-            let candidate_settings = candidate.settings(py)?;
-            if rna_pointer(candidate_settings.bind(py).as_any())? != requested_settings {
-                return Err(BlError::ValueError(
-                    "particle system settings do not belong to the requested system".to_owned(),
-                ));
-            }
-            index = Some(i);
-            break;
+        let pointer = rna_pointer(candidate.bind(py).as_any())?;
+        before.insert(pointer);
+        if pointer == requested_system && matched.is_none() {
+            matched = Some((i, candidate));
         }
     }
-    let index = index.ok_or_else(|| {
+    if let Some((_, candidate)) = &matched {
+        let candidate_settings = candidate.settings(py)?;
+        if rna_pointer(candidate_settings.bind(py).as_any())? != requested_settings {
+            return Err(BlError::ValueError(
+                "particle system settings do not belong to the requested system".to_owned(),
+            ));
+        }
+    }
+    let (index, _) = matched.ok_or_else(|| {
         BlError::ValueError("particle system does not belong to this object".to_owned())
     })?;
-    let mut expected_after = before.clone();
+    let mut expected_after = before;
     expected_after.remove(&requested_system);
     let index = i64::try_from(index).map_err(|_| {
         BlError::ValueError("particle system index does not fit Blender's integer range".to_owned())

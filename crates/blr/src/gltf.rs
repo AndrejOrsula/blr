@@ -2,13 +2,14 @@
 
 use crate::{
     domain::OperatorValue,
+    enums::{GltfAnimationMode, GltfFormat, GltfMaterialMode},
     error::BlError,
     export::{BlendExport, GltfExporter},
     import::{BlendImport, GltfImporter},
     result::Result,
     runtime::{BlenderOperatorExecutor, SessionAccess},
 };
-use pyo3::{prelude::*, types::PyAnyMethods};
+use pyo3::prelude::*;
 use std::{
     fmt,
     fs::{self, File},
@@ -30,10 +31,10 @@ impl GlbPreset {
     #[must_use]
     pub fn exporter(self) -> GltfExporter {
         let common = GltfExporter {
-            export_format: "GLB".into(),
+            export_format: GltfFormat::Glb,
             export_texcoords: true,
             export_normals: true,
-            export_materials: "EXPORT".into(),
+            export_materials: GltfMaterialMode::Export,
             export_draco_mesh_compression_enable: false,
             export_yup: true,
             // Blender's apply path drops shape keys in the pinned version.
@@ -54,7 +55,7 @@ impl GlbPreset {
                 export_animations: true,
                 export_frame_range: true,
                 export_force_sampling: true,
-                export_animation_mode: "SCENE".into(),
+                export_animation_mode: GltfAnimationMode::Scene,
                 ..common
             },
         }
@@ -72,6 +73,43 @@ pub struct GlbObjectDescription {
     pub data_name: Option<String>,
     /// World matrix copied row by row.
     pub matrix_world: Vec<Vec<f64>>,
+}
+
+impl GlbObjectDescription {
+    /// Returns the observed world matrix as four fixed-size rows.
+    ///
+    /// This validates only the matrix shape; values such as NaN and infinity are preserved.
+    /// Copying a valid matrix does not allocate.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] if the matrix does not contain exactly four rows of four
+    /// columns each.
+    pub fn matrix_world_rows(&self) -> Result<[[f64; 4]; 4]> {
+        if self.matrix_world.len() != 4 {
+            return Err(BlError::ValueError(format!(
+                "GLB object '{}' world matrix has {} rows; expected 4",
+                self.name,
+                self.matrix_world.len()
+            )));
+        }
+
+        let mut rows = [[0.0; 4]; 4];
+        for (row_index, (source, destination)) in
+            self.matrix_world.iter().zip(rows.iter_mut()).enumerate()
+        {
+            if source.len() != 4 {
+                return Err(BlError::ValueError(format!(
+                    "GLB object '{}' world matrix row {row_index} has {} columns; expected 4",
+                    self.name,
+                    source.len()
+                )));
+            }
+            destination.copy_from_slice(source);
+        }
+
+        Ok(rows)
+    }
 }
 
 /// Metadata observed after Blender returned from a GLB export.
@@ -119,16 +157,35 @@ pub struct GlbImportReport {
     pub scene_unit_scale_after: Option<f64>,
     /// Coordinate policy documented for Blender's glTF importer.
     pub coordinate_policy: String,
-    /// Newly created objects, identified by exact local object identities during the operation.
+    /// Newly created objects, identified by RNA pointer and session UID during the operation.
     pub created_objects: Option<Vec<GlbObjectDescription>>,
     /// Selection observed after import, if observation succeeded.
     pub final_selection: Option<Vec<GlbObjectDescription>>,
 }
 
-/// Conversion error retaining Blender's primary error and every successful partial observation.
+/// Phase where the primary GLB conversion failure occurred.
+///
+/// `Operation` means the attempted operator execution path returned an error; it does not prove
+/// that Blender dispatched the operator. `Observation` means dispatch returned success but a
+/// post-operation observation failed. No stage establishes whether retrying is safe.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum GlbConversionStage {
+    /// Input validation or observations required before attempting the operator.
+    Preflight,
+    /// The attempted operator execution path returned an error.
+    Operation,
+    /// Dispatch succeeded, but one or more post-operation observations failed.
+    Observation,
+    /// Conversion succeeded, but the enclosing document check failed afterward.
+    DocumentValidation,
+}
+
+/// Conversion error retaining its primary phase, Blender error and partial observations.
 #[derive(Debug)]
 pub struct GlbConversionError<R> {
-    /// Original operation or preflight failure.
+    /// Stage of the primary failure. This does not certify retry safety.
+    pub stage: GlbConversionStage,
+    /// Original cause of the primary failure at `stage`.
     pub source: BlError,
     /// Partial report when the observations needed to build it succeeded.
     pub report: Option<Box<R>>,
@@ -162,8 +219,9 @@ const MINIMAL_GLB: &[u8] = b"glTF\x02\0\0\0\x18\0\0\0\x04\0\0\0JSON{}  ";
 const YUP_POLICY: &str = "right-handed glTF Y-up; Blender (x, y, z) maps to (x, z, -y); export ignores scene scale_length";
 const IMPORT_POLICY: &str = "right-handed glTF Y-up; Blender applies the inverse axis mapping and scene scale_length to glTF metres";
 
-fn error<R>(source: BlError) -> GlbConversionError<R> {
+fn error<R>(stage: GlbConversionStage, source: BlError) -> GlbConversionError<R> {
     GlbConversionError {
+        stage,
         source,
         report: None,
         observation_errors: Vec::new(),
@@ -171,7 +229,7 @@ fn error<R>(source: BlError) -> GlbConversionError<R> {
 }
 
 pub(crate) fn preflight_error<R>(source: BlError) -> GlbConversionError<R> {
-    error(source)
+    error(GlbConversionStage::Preflight, source)
 }
 
 pub(crate) fn check_document_after<R>(
@@ -181,6 +239,7 @@ pub(crate) fn check_document_after<R>(
     if let Err(source) = check {
         return match result {
             Ok(report) => Err(GlbConversionError {
+                stage: GlbConversionStage::DocumentValidation,
                 source,
                 report: Some(Box::new(report)),
                 observation_errors: Vec::new(),
@@ -300,7 +359,7 @@ fn observe_file(path: &Path) -> Result<GlbFileObservation> {
 }
 
 fn validate_export<E: BlendExport>(exporter: &E, filepath: &Path) -> Result<PathBuf> {
-    exporter.validate()?;
+    // `operator_request` validates the exporter before checking the path.
     let request = exporter.operator_request(filepath)?;
     let (path, request) = request;
     let format = request.arguments().get("export_format").map(operator_value);
@@ -334,7 +393,7 @@ fn validate_export<E: BlendExport>(exporter: &E, filepath: &Path) -> Result<Path
 /// Exports one observed GLB through the established Blender operator seam.
 pub(crate) fn export_glb_observed(
     access: SessionAccess<'_, '_>,
-    exporter: GltfExporter,
+    exporter: &GltfExporter,
     filepath: impl AsRef<Path>,
 ) -> std::result::Result<GlbExportReport, GlbConversionError<GlbExportReport>> {
     export_glb_observed_with_dispatch(
@@ -347,14 +406,17 @@ pub(crate) fn export_glb_observed(
 
 fn export_glb_observed_with_dispatch(
     py: Python<'_>,
-    exporter: GltfExporter,
+    exporter: &GltfExporter,
     filepath: &Path,
-    dispatch: impl FnOnce(GltfExporter, &Path) -> Result<PathBuf>,
+    dispatch: impl FnOnce(&GltfExporter, &Path) -> Result<PathBuf>,
 ) -> std::result::Result<GlbExportReport, GlbConversionError<GlbExportReport>> {
-    let path = validate_export(&exporter, filepath).map_err(error)?;
-    let effective_options = options(&exporter);
-    let scene_unit_scale = observe_scene_scale(py).map_err(error)?;
-    let selected_candidates = observe_selection(py).map_err(error)?;
+    let path = validate_export(exporter, filepath)
+        .map_err(|source| error(GlbConversionStage::Preflight, source))?;
+    let effective_options = options(exporter);
+    let scene_unit_scale =
+        observe_scene_scale(py).map_err(|source| error(GlbConversionStage::Preflight, source))?;
+    let selected_candidates =
+        observe_selection(py).map_err(|source| error(GlbConversionStage::Preflight, source))?;
     let mut report = GlbExportReport {
         effective_options,
         path: path.clone(),
@@ -385,6 +447,7 @@ fn export_glb_observed_with_dispatch(
             Err(failure) => observation_errors.push(failure.into()),
         }
         return Err(GlbConversionError {
+            stage: GlbConversionStage::Operation,
             source,
             report: Some(Box::new(report)),
             observation_errors,
@@ -413,6 +476,7 @@ fn export_glb_observed_with_dispatch(
     }
     if let Some(source) = observation_errors.first() {
         return Err(GlbConversionError {
+            stage: GlbConversionStage::Observation,
             source: BlError::ValueError(format!(
                 "GLB export completed but observations failed: {source}"
             )),
@@ -451,9 +515,22 @@ struct ObjectIdentity {
 
 fn identity(object: &Bound<'_, PyAny>) -> Result<ObjectIdentity> {
     Ok(ObjectIdentity {
-        pointer: object.as_ptr() as usize,
+        pointer: crate::utils::pyx::rna_pointer(object)?,
         session_uid: object.getattr("session_uid")?.extract()?,
     })
+}
+
+fn newly_observed_objects(
+    before: &[(ObjectIdentity, GlbObjectDescription)],
+    after: Vec<(ObjectIdentity, GlbObjectDescription)>,
+) -> Vec<GlbObjectDescription> {
+    let before_ids: std::collections::HashSet<_> =
+        before.iter().map(|(identity, _)| *identity).collect();
+    after
+        .into_iter()
+        .filter(|(identity, _)| !before_ids.contains(identity))
+        .map(|(_, description)| description)
+        .collect()
 }
 
 fn observe_objects(py: Python<'_>) -> Result<Vec<(ObjectIdentity, GlbObjectDescription)>> {
@@ -470,15 +547,20 @@ fn observe_objects(py: Python<'_>) -> Result<Vec<(ObjectIdentity, GlbObjectDescr
 /// Imports one GLB and reports exact newly created object identities as owned descriptions.
 pub(crate) fn import_glb_observed(
     access: SessionAccess<'_, '_>,
-    importer: GltfImporter,
+    importer: &GltfImporter,
     filepath: impl AsRef<Path>,
 ) -> std::result::Result<GlbImportReport, GlbConversionError<GlbImportReport>> {
-    let path = validate_import_path(filepath.as_ref()).map_err(error)?;
-    importer.validate().map_err(error)?;
-    let effective_options = import_options(&importer);
+    let path = validate_import_path(filepath.as_ref())
+        .map_err(|source| error(GlbConversionStage::Preflight, source))?;
+    importer
+        .validate()
+        .map_err(|source| error(GlbConversionStage::Preflight, source))?;
+    let effective_options = import_options(importer);
     let py = access.raw_python();
-    let scene_unit_scale_before = observe_scene_scale(py).map_err(error)?;
-    let before = observe_objects(py).map_err(error)?;
+    let scene_unit_scale_before =
+        observe_scene_scale(py).map_err(|source| error(GlbConversionStage::Preflight, source))?;
+    let before =
+        observe_objects(py).map_err(|source| error(GlbConversionStage::Preflight, source))?;
     let mut report = GlbImportReport {
         effective_options,
         path: path.clone(),
@@ -497,15 +579,7 @@ pub(crate) fn import_glb_observed(
         }
         match observe_objects(py) {
             Ok(after) => {
-                let before_ids: std::collections::HashSet<_> =
-                    before.iter().map(|(identity, _)| *identity).collect();
-                report.created_objects = Some(
-                    after
-                        .into_iter()
-                        .filter(|(identity, _)| !before_ids.contains(identity))
-                        .map(|(_, description)| description)
-                        .collect(),
-                );
+                report.created_objects = Some(newly_observed_objects(&before, after));
             }
             Err(observation) => observation_errors.push(observation),
         }
@@ -514,6 +588,7 @@ pub(crate) fn import_glb_observed(
             Err(observation) => observation_errors.push(observation),
         }
         return Err(GlbConversionError {
+            stage: GlbConversionStage::Operation,
             source,
             report: Some(Box::new(report)),
             observation_errors,
@@ -525,17 +600,7 @@ pub(crate) fn import_glb_observed(
         Err(observation) => observation_errors.push(observation),
     }
     match observe_objects(py) {
-        Ok(after) => {
-            let before_ids: std::collections::HashSet<_> =
-                before.iter().map(|(identity, _)| *identity).collect();
-            report.created_objects = Some(
-                after
-                    .into_iter()
-                    .filter(|(identity, _)| !before_ids.contains(identity))
-                    .map(|(_, description)| description)
-                    .collect(),
-            );
-        }
+        Ok(after) => report.created_objects = Some(newly_observed_objects(&before, after)),
         Err(observation) => observation_errors.push(observation),
     }
     match observe_selection(py) {
@@ -544,6 +609,7 @@ pub(crate) fn import_glb_observed(
     }
     if let Some(source) = observation_errors.first() {
         return Err(GlbConversionError {
+            stage: GlbConversionStage::Observation,
             source: BlError::ValueError(format!(
                 "GLB import completed but observations failed: {source}"
             )),
@@ -602,13 +668,13 @@ mod tests {
     #[test]
     fn static_preset_sets_reviewed_glb_fields() {
         let exporter = GlbPreset::StaticMeshInterchange.exporter();
-        assert_eq!(exporter.export_format, "GLB");
+        assert_eq!(exporter.export_format, GltfFormat::Glb);
         assert!(exporter.use_selection);
         assert!(!exporter.use_active_scene);
         assert!(!exporter.export_animations);
         assert!(exporter.export_texcoords);
         assert!(exporter.export_normals);
-        assert_eq!(exporter.export_materials, "EXPORT");
+        assert_eq!(exporter.export_materials, GltfMaterialMode::Export);
         assert!(!exporter.export_draco_mesh_compression_enable);
         assert!(exporter.export_yup);
         assert!(!exporter.export_apply);
@@ -619,16 +685,16 @@ mod tests {
     #[test]
     fn animated_preset_sets_reviewed_scene_sampling_fields() {
         let exporter = GlbPreset::AnimatedScene.exporter();
-        assert_eq!(exporter.export_format, "GLB");
+        assert_eq!(exporter.export_format, GltfFormat::Glb);
         assert!(!exporter.use_selection);
         assert!(exporter.use_active_scene);
         assert!(exporter.export_animations);
         assert!(exporter.export_frame_range);
         assert!(exporter.export_force_sampling);
-        assert_eq!(exporter.export_animation_mode, "SCENE");
+        assert_eq!(exporter.export_animation_mode, GltfAnimationMode::Scene);
         assert!(exporter.export_texcoords);
         assert!(exporter.export_normals);
-        assert_eq!(exporter.export_materials, "EXPORT");
+        assert_eq!(exporter.export_materials, GltfMaterialMode::Export);
         assert!(!exporter.export_draco_mesh_compression_enable);
         assert!(exporter.export_yup);
         assert!(!exporter.export_apply);
@@ -639,15 +705,10 @@ mod tests {
         let directory = tempfile::tempdir().expect("temporary directory");
         let path = directory.path().join("asset.glb");
         let separate = GltfExporter {
-            export_format: "GLTF_SEPARATE".into(),
+            export_format: GltfFormat::Separate,
             ..GltfExporter::default()
         };
         assert!(validate_export(&separate, &path).is_err());
-        let unsupported = GltfExporter {
-            export_format: "GLB_ZIP".into(),
-            ..GltfExporter::default()
-        };
-        assert!(validate_export(&unsupported, &path).is_err());
         let external = GltfExporter {
             export_keep_originals: true,
             ..GltfExporter::default()
@@ -710,6 +771,132 @@ mod tests {
         assert!(validate_import_path(&gltf).is_err());
     }
 
+    fn description(name: &str) -> GlbObjectDescription {
+        GlbObjectDescription {
+            name: name.to_owned(),
+            object_type: "MESH".to_owned(),
+            data_name: None,
+            matrix_world: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn import_identity_uses_rna_pointer_and_session_uid_across_python_wrappers() {
+        let _python = crate::utils::test_tracing::python_test_lock();
+        Python::initialize();
+        Python::attach(|py| {
+            py.run(
+                c"class _BlrFakeObject:\n    def __init__(self, pointer, uid):\n        self.pointer = pointer\n        self.session_uid = uid\n    def as_pointer(self):\n        return self.pointer\nfirst = _BlrFakeObject(0x1234, 17)\nsecond = _BlrFakeObject(0x1234, 17)\nreused = _BlrFakeObject(0x1234, 18)\n",
+                None,
+                None,
+            )
+            .expect("install fake RNA wrappers");
+            let first =
+                identity(&py.eval(c"first", None, None).unwrap()).expect("first stable identity");
+            let second =
+                identity(&py.eval(c"second", None, None).unwrap()).expect("second stable identity");
+            let reused = identity(&py.eval(c"reused", None, None).unwrap())
+                .expect("reused pointer with a new UID");
+            py.run(c"uid_reused = _BlrFakeObject(0x5678, 17)\n", None, None)
+                .expect("create distinct RNA identity with a reused UID");
+            let uid_reused = identity(&py.eval(c"uid_reused", None, None).unwrap())
+                .expect("reused UID with a new pointer");
+            assert_eq!(
+                first, second,
+                "distinct Python wrappers represent one RNA value"
+            );
+            assert_ne!(first, reused, "a new session UID represents a new object");
+            assert_ne!(
+                first, uid_reused,
+                "a reused session UID does not hide a new RNA value"
+            );
+
+            let before = vec![(first, description("sentinel"))];
+            let after = vec![
+                (second, description("same RNA, new wrapper")),
+                (reused, description("reused pointer, new UID")),
+                (uid_reused, description("reused UID, new pointer")),
+            ];
+            let created = newly_observed_objects(&before, after);
+            assert_eq!(created.len(), 2);
+            assert!(
+                created
+                    .iter()
+                    .any(|object| object.name == "reused pointer, new UID")
+            );
+            assert!(
+                created
+                    .iter()
+                    .any(|object| object.name == "reused UID, new pointer")
+            );
+        });
+    }
+
+    #[test]
+    fn conversion_errors_expose_preflight_operation_observation_and_document_stages() {
+        let _python = crate::utils::test_tracing::python_test_lock();
+        Python::initialize();
+        Python::attach(|py| {
+            let _bpy = BpyModuleGuard::install(py).expect("minimal bpy fixture");
+            let directory = tempfile::tempdir().expect("temporary directory");
+            let path = directory.path().join("asset.glb");
+            let invalid = GltfExporter {
+                export_format: GltfFormat::Separate,
+                ..GltfExporter::default()
+            };
+            let preflight = export_glb_observed_with_dispatch(py, &invalid, &path, |_, path| {
+                fs::write(path, MINIMAL_GLB).map_err(BlError::from)?;
+                Ok(path.to_path_buf())
+            })
+            .expect_err("invalid options fail before dispatch");
+            assert_eq!(preflight.stage, GlbConversionStage::Preflight);
+
+            let operation =
+                export_glb_observed_with_dispatch(py, &GltfExporter::default(), &path, |_, _| {
+                    Err(BlError::ValueError("operator error".into()))
+                })
+                .expect_err("operator execution path fails");
+            assert_eq!(operation.stage, GlbConversionStage::Operation);
+
+            let observation = export_glb_observed_with_dispatch(
+                py,
+                &GltfExporter::default(),
+                &path,
+                |_, path| {
+                    fs::write(path, MINIMAL_GLB).map_err(BlError::from)?;
+                    py.run(
+                        c"import bpy\nbpy.context.selected_objects = [object()]\n",
+                        None,
+                        None,
+                    )?;
+                    Ok(path.to_path_buf())
+                },
+            )
+            .expect_err("post-dispatch observation fails");
+            assert_eq!(observation.stage, GlbConversionStage::Observation);
+
+            let document = check_document_after::<GlbExportReport>(
+                Ok(GlbExportReport {
+                    effective_options: Vec::new(),
+                    path: path.clone(),
+                    scene_unit_scale: 1.0,
+                    coordinate_policy: YUP_POLICY.into(),
+                    selected_candidates: Vec::new(),
+                    final_selection: None,
+                    output_file: None,
+                    output_path_exists: None,
+                }),
+                Err(BlError::ValueError("document changed".into())),
+            )
+            .expect_err("post-success document validation fails");
+            assert_eq!(document.stage, GlbConversionStage::DocumentValidation);
+            assert!(
+                document.report.is_some(),
+                "successful conversion report retained"
+            );
+        });
+    }
+
     #[test]
     fn dispatched_errors_and_failed_observations_keep_truthful_partial_reports() {
         let _python = crate::utils::test_tracing::python_test_lock();
@@ -721,7 +908,7 @@ mod tests {
             let partial_path = directory.path().join("partial.glb");
             let dispatched = export_glb_observed_with_dispatch(
                 py,
-                GltfExporter::default(),
+                &GltfExporter::default(),
                 &partial_path,
                 |_, path| {
                     fs::write(path, b"partial").map_err(BlError::from)?;
@@ -733,6 +920,7 @@ mod tests {
                 &dispatched.source,
                 BlError::ValueError(message) if message == "scripted dispatch failure"
             ));
+            assert_eq!(dispatched.stage, GlbConversionStage::Operation);
             let partial = dispatched.report.expect("partial observations retained");
             assert_eq!(partial.output_path_exists, Some(true));
             assert!(partial.output_file.is_none());
@@ -742,7 +930,7 @@ mod tests {
             let observation_path = directory.path().join("observation.glb");
             let observation_failure = export_glb_observed_with_dispatch(
                 py,
-                GltfExporter::default(),
+                &GltfExporter::default(),
                 &observation_path,
                 |_, path| {
                     fs::write(path, MINIMAL_GLB).map_err(BlError::from)?;
@@ -759,6 +947,7 @@ mod tests {
                 &observation_failure.source,
                 BlError::ValueError(message) if message.contains("observations failed")
             ));
+            assert_eq!(observation_failure.stage, GlbConversionStage::Observation);
             let partial = observation_failure
                 .report
                 .expect("file observation remains in partial report");

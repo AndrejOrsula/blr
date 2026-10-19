@@ -51,6 +51,11 @@ use crate::utils::pyx::get_opt;
 pub trait IdExt: IDMethods {
     /// Sets custom property `key` to `value` (`id[key] = value`). pyo3 converts the
     /// value and Blender validates it; unsupported value types error at the bpy layer.
+    ///
+    /// # Errors
+    ///
+    /// Returns `BlError::PyError` when pyo3 cannot convert `value`, Blender rejects it as an
+    /// id-property value, or the datablock is no longer valid.
     fn set_custom_property<'py, V: IntoPyObject<'py>>(
         &self,
         access: SessionAccess<'_, 'py>,
@@ -66,6 +71,11 @@ pub trait IdExt: IDMethods {
 
     /// Returns custom property `key` extracted as `T`, or `None` if the key is absent.
     /// A key that is present but whose stored type is not convertible to `T` errors.
+    ///
+    /// # Errors
+    ///
+    /// Returns `BlError::PyError` when the `get` call fails, for example on a removed datablock, or
+    /// when the stored value cannot be extracted as `T`.
     fn custom_property<'py, T: for<'a> FromPyObject<'a, 'py>>(
         &self,
         access: SessionAccess<'_, 'py>,
@@ -78,6 +88,11 @@ pub trait IdExt: IDMethods {
     }
 
     /// Returns whether custom property `key` is set (`key in id`).
+    ///
+    /// # Errors
+    ///
+    /// Returns `BlError::PyError` when the Python membership test fails, for example on a removed
+    /// datablock.
     fn has_custom_property(&self, access: SessionAccess<'_, '_>, key: &str) -> Result<bool> {
         let py = access.raw_python();
         Ok(self.__pyo3_obj().bind(py).contains(key)?)
@@ -85,6 +100,11 @@ pub trait IdExt: IDMethods {
 
     /// Removes custom property `key`; returns `true` if it was present, `false` if it
     /// was already absent. Idempotent — never errors on a missing key.
+    ///
+    /// # Errors
+    ///
+    /// Returns `BlError::PyError` when the Python membership test or deletion fails, for example on
+    /// a removed datablock.
     fn remove_custom_property(&self, access: SessionAccess<'_, '_>, key: &str) -> Result<bool> {
         let py = access.raw_python();
         let bound = self.__pyo3_obj().bind(py);
@@ -104,6 +124,11 @@ pub trait IdExt: IDMethods {
     /// iterable but does not implement the `Sequence` protocol, so it is collected through the
     /// iterator protocol rather than extracted directly (a direct `Vec<String>` extraction
     /// requires `Sequence` and errors with "object is not an instance of 'Sequence'").
+    ///
+    /// # Errors
+    ///
+    /// Returns `BlError::PyError` when `id.keys()` or its iteration fails, or when a key cannot be
+    /// extracted as a `String`.
     fn custom_property_keys(&self, access: SessionAccess<'_, '_>) -> Result<Vec<String>> {
         let py = access.raw_python();
         let keys = self

@@ -1,4 +1,4 @@
-//! PyO3 adapter for wire-neutral operator requests.
+//! `PyO3` adapter for wire-neutral operator requests.
 
 use crate::{
     bpy,
@@ -9,6 +9,7 @@ use crate::{
 use pyo3::{prelude::*, types::PyDict};
 
 /// Production [`OperatorExecutor`] backed by Blender's embedded Python runtime.
+#[derive(Debug)]
 pub struct BlenderOperatorExecutor<'session, 'py> {
     access: SessionAccess<'session, 'py>,
 }
@@ -45,14 +46,14 @@ pub(crate) fn arguments_to_kwargs<'py>(
     arguments: &OperatorArguments,
 ) -> Result<Bound<'py, PyDict>> {
     let kwargs = PyDict::new(py);
-    for (name, value) in arguments.iter() {
+    for (name, value) in arguments {
         match value {
             OperatorValue::Bool(value) => kwargs.set_item(name, *value)?,
             OperatorValue::Signed(value) => kwargs.set_item(name, *value)?,
             OperatorValue::Unsigned(value) => kwargs.set_item(name, *value)?,
             OperatorValue::Float(value) => kwargs.set_item(name, *value)?,
             OperatorValue::String(value) => kwargs.set_item(name, value)?,
-            OperatorValue::StringSet(value) => kwargs.set_item(name, value.clone())?,
+            OperatorValue::StringSet(value) => kwargs.set_item(name, value)?,
             OperatorValue::Path(value) => kwargs.set_item(name, bpy::filepath_arg(value)?)?,
         }
     }

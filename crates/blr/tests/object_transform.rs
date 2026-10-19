@@ -7,7 +7,6 @@
 
 #[cfg(test)]
 mod tests {
-    use blr::Object;
     use blr::nalgebra::{Quaternion, UnitQuaternion};
     use blr::prelude::*;
     use pyo3::{intern, prelude::*};
@@ -108,6 +107,10 @@ mod tests {
 
     #[test]
     #[ignore = "requires a live bpy interpreter; run in the bpy container"]
+    #[expect(
+        clippy::float_cmp,
+        reason = "a rejected preflight must leave Blender's stored transform floats bit-identical"
+    )]
     fn transform_preflight_rejects_non_finite_and_overflow_without_mutation() -> BlResult<()> {
         Python::initialize();
         Python::try_attach(|py| -> BlResult<()> {
@@ -124,15 +127,15 @@ mod tests {
 
             assert!(matches!(
                 object.translate(access, [f64::NAN, 0.0, 0.0]),
-                Err(blr::BlError::ValueError(_))
+                Err(BlError::ValueError(_))
             ));
             assert!(matches!(
                 object.rotate_euler(access, [0.0, f64::INFINITY, 0.0]),
-                Err(blr::BlError::ValueError(_))
+                Err(BlError::ValueError(_))
             ));
             assert!(matches!(
                 object.resize(access, [1.0, f64::NAN, 1.0]),
-                Err(blr::BlError::ValueError(_))
+                Err(BlError::ValueError(_))
             ));
 
             assert_eq!(object.location(py)?, initial_location);
@@ -142,13 +145,93 @@ mod tests {
 
             assert!(matches!(
                 object.resize(access, [f64::MAX, 1.0, 1.0]),
-                Err(blr::BlError::ValueError(_))
+                Err(BlError::ValueError(_))
             ));
             assert_eq!(
                 object.scale(py)?,
                 initial_scale,
                 "overflow preflight must leave object scale unchanged"
             );
+            Ok(())
+        })
+        .expect("initialized test interpreter should be attachable")
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy interpreter; run in the bpy container"]
+    #[expect(
+        clippy::float_cmp,
+        reason = "unchanged floats after rejection and exact ±f32::MAX results are the contract"
+    )]
+    fn transform_preflight_checks_computed_blender_float_range() -> BlResult<()> {
+        Python::initialize();
+        Python::try_attach(|py| -> BlResult<()> {
+            let session = BlenderSession::from_attached(py)?;
+            let _blend = BlendProject::empty(&session)?;
+            let access = session.access(py)?;
+            let object = Object::new_mesh(access, [0.0; 3], [0.0; 3])?;
+            object.set_scale(py, &[2.0, 1.0, 1.0])?;
+            object
+                .bind(py)
+                .setattr(intern!(py, "rotation_mode"), "QUATERNION")?;
+
+            let max = f64::from(f32::MAX);
+            let twice_max = 2.0 * max;
+            let initial_location = object.location(py)?;
+            let initial_scale = object.scale(py)?;
+            let initial_mode = object.rotation_mode(py)?;
+            let initial_quaternion = object.rotation_quaternion(py)?;
+
+            // A rejected preflight must not invalidate an outstanding evaluated-mesh lease.
+            let depsgraph = bpy::evaluated_depsgraph_get(py)?;
+            let mut evaluated = object.evaluated_mesh(access, &depsgraph)?;
+            for delta in [twice_max, -twice_max] {
+                assert!(matches!(
+                    object.translate(access, [delta, 0.0, 0.0]),
+                    Err(BlError::ValueError(_))
+                ));
+                assert_eq!(object.location(py)?, initial_location);
+            }
+            for delta in [twice_max, -twice_max] {
+                assert!(matches!(
+                    object.rotate_euler(access, [delta, 0.0, 0.0]),
+                    Err(BlError::ValueError(_))
+                ));
+                assert_eq!(object.rotation_mode(py)?, initial_mode);
+                assert_eq!(object.rotation_quaternion(py)?, initial_quaternion);
+            }
+            for factor in [twice_max, -twice_max] {
+                assert!(matches!(
+                    object.resize(access, [factor, 1.0, 1.0]),
+                    Err(BlError::ValueError(_))
+                ));
+                assert_eq!(object.scale(py)?, initial_scale);
+            }
+            evaluated.positions(access)?;
+            evaluated.close(access)?;
+
+            // Raw deltas and factors can exceed f32::MAX when the computed setter value is in range.
+            object.set_location(py, &[-max, 0.0, 0.0])?;
+            object.translate(access, [twice_max, 0.0, 0.0])?;
+            assert_eq!(object.location(py)?, [max, 0.0, 0.0]);
+            object.translate(access, [-twice_max, 0.0, 0.0])?;
+            assert_eq!(object.location(py)?, [-max, 0.0, 0.0]);
+
+            object
+                .bind(py)
+                .setattr(intern!(py, "rotation_mode"), "XYZ")?;
+            object.set_rotation_euler(py, &[-max, 0.0, 0.0])?;
+            object.rotate_euler(access, [twice_max, 0.0, 0.0])?;
+            assert_eq!(object.rotation_euler(py)?, [max, 0.0, 0.0]);
+            object.rotate_euler(access, [-twice_max, 0.0, 0.0])?;
+            assert_eq!(object.rotation_euler(py)?, [-max, 0.0, 0.0]);
+
+            object.set_scale(py, &[0.5, 1.0, 1.0])?;
+            object.resize(access, [twice_max, 1.0, 1.0])?;
+            assert_eq!(object.scale(py)?, [max, 1.0, 1.0]);
+            object.set_scale(py, &[0.5, 1.0, 1.0])?;
+            object.resize(access, [-twice_max, 1.0, 1.0])?;
+            assert_eq!(object.scale(py)?, [-max, 1.0, 1.0]);
             Ok(())
         })
         .expect("initialized test interpreter should be attachable")
@@ -163,7 +246,7 @@ mod tests {
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
             let object = Object::new_mesh(access, [0.0; 3], [0.0; 3])?;
-            object.set_mode(access, blr::types::Object_mode::Edit)?;
+            object.set_mode(access, Object_mode::Edit)?;
 
             let data = py.import("bpy")?.getattr("data")?;
             let object_count = data.getattr("objects")?.len()?;
@@ -190,12 +273,7 @@ mod tests {
             );
             reject_without_mode_change!(
                 "light out-of-range location",
-                Object::new_light(
-                    access,
-                    blr::types::Light_type::Point,
-                    [f64::MAX, 0.0, 0.0],
-                    [0.0; 3]
-                )
+                Object::new_light(access, Light_type::Point, [f64::MAX, 0.0, 0.0], [0.0; 3])
             );
             reject_without_mode_change!(
                 "mesh negative-infinite rotation",
@@ -213,7 +291,7 @@ mod tests {
                 "volume out-of-range location",
                 Object::new_volume(access, [f64::MAX, 0.0, 0.0], [0.0; 3])
             );
-            object.set_mode(access, blr::types::Object_mode::Object)?;
+            object.set_mode(access, Object_mode::Object)?;
             Ok(())
         })
     }

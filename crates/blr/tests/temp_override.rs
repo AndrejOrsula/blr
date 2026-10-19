@@ -38,9 +38,8 @@ fn explicit_close_rejects_out_of_order_and_restores_nested_scene_context() -> Bl
         let mut inner = TempOverride::new(access, &inner_overrides)?;
         assert_eq!(scene_name(py)?, baseline);
 
-        let error = match outer.close(access) {
-            Err(error) => error,
-            Ok(()) => panic!("outer close must reject while inner override is active"),
+        let Err(error) = outer.close(access) else {
+            panic!("outer close must reject while inner override is active");
         };
         assert!(matches!(error, BlError::ValueError(message) if message.contains("LIFO")));
         assert_eq!(scene_name(py)?, baseline);
@@ -71,11 +70,11 @@ fn out_of_order_drop_defers_scene_restoration_until_inner_close() -> BlResult<()
         let outer = TempOverride::new(access, &outer_overrides)?;
         let inner_overrides = PyDict::new(py);
         inner_overrides.set_item("scene", scenes.call_method1("get", (baseline.as_str(),))?)?;
-        let mut inner = TempOverride::new(access, &inner_overrides)?;
-        drop(outer);
-        assert_eq!(scene_name(py)?, baseline);
-
-        inner.close(access)?;
+        TempOverride::with(access, &inner_overrides, |_| {
+            drop(outer);
+            assert_eq!(scene_name(py)?, baseline);
+            Ok(())
+        })?;
         assert_eq!(scene_name(py)?, baseline);
         scenes.call_method1("remove", (&outer_scene,))?;
         Ok(())

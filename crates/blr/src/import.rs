@@ -1,49 +1,29 @@
 //! Utilities for importing models and scenes.
-//!
-//! The importer structs derive `IntoBuilder`, whose generated `builder()`/`configure()`
-//! methods cannot carry doc comments; this module-scoped allow waives `missing_docs`
-//! enforcement here. The structs, fields, and format enums are still documented.
-#![allow(missing_docs)]
 
 use crate::{
     domain::{OperatorArguments, OperatorId, OperatorRequest},
-    enums::{AxisEnum, DirectionXYZ, PlyImportColors},
+    enums::{
+        AxisEnum, DirectionXYZ, GltfBoneHeuristic, GltfImportShading, GltfLightingMode,
+        PlyImportColors, UsdMaterialCollisionMode, UsdTextureCollisionMode, UsdTextureImportMode,
+        VertexColorMode,
+    },
     error::BlError,
-    macros::{enum_wrap_inner_fn, operator_config},
+    macros::{enum_wrap_inner_fn, into_builder, operator_config},
     result::Result,
     runtime::{BlenderOperatorExecutor, OperatorExecutor, SessionAccess, arguments_to_kwargs},
 };
-use builder_derive_more::IntoBuilder;
 use derive_builder::Builder;
 use pyo3::{prelude::*, types::PyDict};
-use std::{convert::From, fmt::Debug, path::Path};
+use std::{fmt::Debug, path::Path};
 
-const PLY_IMPORT_COLOR_TOKENS: &[&str] = &["NONE", "SRGB", "LINEAR"];
 const PLY_IMPORT_GLOBAL_SCALE_MIN: f32 = 1e-6;
 const PLY_IMPORT_GLOBAL_SCALE_MAX: f32 = 1e6;
-const FBX_IMPORT_COLOR_TOKENS: &[&str] = &["NONE", "SRGB", "LINEAR"];
-const GLTF_IMPORT_LIGHTING_TOKENS: &[&str] = &["SPEC", "COMPAT", "RAW"];
-const GLTF_IMPORT_SHADING_TOKENS: &[&str] = &["NORMALS", "FLAT", "SMOOTH"];
-const GLTF_IMPORT_BONE_TOKENS: &[&str] = &["BLENDER", "TEMPERANCE", "FORTUNE"];
-const USD_MATERIAL_COLLISION_TOKENS: &[&str] = &["MAKE_UNIQUE", "REFERENCE_EXISTING"];
-const USD_TEXTURE_IMPORT_TOKENS: &[&str] = &["IMPORT_NONE", "IMPORT_PACK", "IMPORT_COPY"];
-const USD_TEXTURE_COLLISION_TOKENS: &[&str] = &["USE_EXISTING", "OVERWRITE"];
 
 fn direction_base_axis(direction: DirectionXYZ) -> u8 {
     match direction {
         DirectionXYZ::PosX | DirectionXYZ::NegX => 0,
         DirectionXYZ::PosY | DirectionXYZ::NegY => 1,
         DirectionXYZ::PosZ | DirectionXYZ::NegZ => 2,
-    }
-}
-
-fn validate_enum_token(field: &str, value: &str, accepted: &[&str]) -> Result<()> {
-    if accepted.contains(&value) {
-        Ok(())
-    } else {
-        Err(BlError::ValueError(format!(
-            "Invalid {field} token `{value}` (expected one of: {accepted:?})"
-        )))
     }
 }
 
@@ -61,6 +41,11 @@ pub trait BlendImport: Sized {
     const EXTENSIONS: &'static [&'static str];
 
     /// The Blender operator identity, or an error for formats with no Blender 5.2 operator.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error, typically [`BlError::ValueError`], when the format has no Blender 5.2
+    /// import operator (COLLADA and X3D).
     fn operator(&self) -> Result<OperatorId>;
 
     /// Builds wire-neutral operator arguments (operator-level fields only; `filepath` is appended
@@ -72,6 +57,11 @@ pub trait BlendImport: Sized {
     /// The default accepts configurations without extra validation. Concrete importers override
     /// this method for Blender enum, numeric, or cross-field constraints; builders call the same
     /// check so direct struct literals cannot bypass it at the runtime request seam.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] when a field or field combination violates the importer's
+    /// Blender constraints. The default implementation never fails.
     fn validate(&self) -> Result<()> {
         Ok(())
     }
@@ -80,13 +70,24 @@ pub trait BlendImport: Sized {
     ///
     /// Prefer [`operator_arguments`](Self::operator_arguments) or
     /// [`operator_request`](Self::operator_request) in domain and test code. This compatibility
-    /// bridge keeps direct kwargs inspection available at the explicitly raw PyO3 edge.
+    /// bridge keeps direct kwargs inspection available at the explicitly raw `PyO3` edge.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the error from [`validate`](Self::validate), and the Python error if a kwargs
+    /// entry cannot be converted or inserted.
     fn to_kwargs_raw<'py>(&self, py: Python<'py>) -> Result<Bound<'py, PyDict>> {
         self.validate()?;
         arguments_to_kwargs(py, &self.operator_arguments())
     }
 
     /// Validates `filepath` and creates an inspectable, wire-neutral operator request.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] if `filepath` is not an existing file or has a non-UTF-8 or
+    /// unrecognized extension, and propagates errors from [`validate`](Self::validate) and
+    /// [`operator`](Self::operator).
     fn operator_request(&self, filepath: impl AsRef<Path>) -> Result<OperatorRequest> {
         let filepath = filepath.as_ref();
         self.check_import_filepath(filepath)?;
@@ -102,8 +103,14 @@ pub trait BlendImport: Sized {
     /// Configuration, filepath, and production-adapter preflight failures are ordinary errors.
     /// Once an executor may have attempted the operator, adapter and rejected-status failures
     /// are reported as [`BlError::PartialMutation`] because the import state is uncertain.
+    ///
+    /// # Errors
+    ///
+    /// Returns the request errors of [`operator_request`](Self::operator_request) and executor
+    /// preflight failures unchanged. Executor failures after the operator may have been attempted,
+    /// and outcomes other than `FINISHED`, are wrapped in [`BlError::PartialMutation`].
     fn import_with(
-        self,
+        &self,
         executor: &mut dyn OperatorExecutor,
         filepath: impl AsRef<Path>,
     ) -> Result<()> {
@@ -123,14 +130,21 @@ pub trait BlendImport: Sized {
             .map_err(|error| BlError::PartialMutation {
                 operation: "asset import",
                 completed_steps: 0,
-                source: Box::new(BlError::ValueError(error.to_string())),
+                source: Box::new(BlError::OperatorOutcome(error)),
             })?;
         tracing::info!(statuses = ?outcome.statuses(), "asset import completed");
         Ok(())
     }
 
     /// Imports from `filepath` using this importer's configuration.
-    fn import(self, access: SessionAccess<'_, '_>, filepath: impl AsRef<Path>) -> Result<()> {
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as [`import_with`](Self::import_with) with the production executor
+    /// bound to `access`: request and kwargs-conversion failures are ordinary errors, while a
+    /// Python exception raised by Blender's import operator or an outcome other than `FINISHED`
+    /// is reported as [`BlError::PartialMutation`].
+    fn import(&self, access: SessionAccess<'_, '_>, filepath: impl AsRef<Path>) -> Result<()> {
         let mut executor = BlenderOperatorExecutor::new(access);
         self.import_with(&mut executor, filepath)
     }
@@ -144,6 +158,11 @@ pub trait BlendImport: Sized {
     /// extension outside the importer's family is rejected, but — unlike the export side, which
     /// infers and appends a canonical extension — an extensionless path is allowed through, since
     /// the importer type has already been chosen explicitly by the caller.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] if `filepath` does not point to an existing file, or if its
+    /// extension is not valid UTF-8 or is not one of [`EXTENSIONS`](Self::EXTENSIONS).
     fn check_import_filepath(&self, filepath: impl AsRef<Path>) -> Result<()> {
         let filepath = filepath.as_ref();
         if !filepath.is_file() {
@@ -181,6 +200,7 @@ pub trait BlendImport: Sized {
 ///
 /// Construct via [`BlendImporter::from_filepath_extension`] to auto-select the right format, or
 /// construct a variant directly to configure specific options.
+#[derive(Clone, Debug)]
 pub enum BlendImporter {
     /// Alembic importer.
     Abc(AbcImporter),
@@ -208,6 +228,12 @@ impl BlendImporter {
     /// Constructs a default importer for `filepath` based on its file extension.
     ///
     /// Returns an error if the extension is missing or does not map to a supported format.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] if `filepath` has no extension, its extension is not valid
+    /// UTF-8, it names a format with no Blender 5.2 import operator (COLLADA, X3D), or it maps to
+    /// no supported format.
     pub fn from_filepath_extension(filepath: impl AsRef<Path>) -> Result<Self> {
         let filepath = filepath.as_ref();
         match filepath.extension() {
@@ -264,9 +290,31 @@ impl BlendImporter {
 
     enum_wrap_inner_fn! {
         {
+            /// Validates `filepath` and builds a wire-neutral request for the wrapped importer.
+            ///
+            /// # Errors
+            ///
+            /// Returns the wrapped importer's [`BlendImport::operator_request`] error unchanged.
+            pub fn operator_request(
+                &self,
+                filepath: impl AsRef<Path>
+            ) -> Result<OperatorRequest>
+        }
+        for [
+            Self::Abc, Self::Dae, Self::Fbx, Self::Gltf, Self::Obj,
+            Self::Ply, Self::Stl, Self::Svg, Self::Usd, Self::X3d,
+        ]
+    }
+
+    enum_wrap_inner_fn! {
+        {
             /// Imports from `filepath`, dispatching to the wrapped importer.
+            ///
+            /// # Errors
+            ///
+            /// Returns the wrapped importer's [`BlendImport::import`] error unchanged.
             pub fn import(
-                self,
+                &self,
                 access: SessionAccess<'_, '_>,
                 filepath: impl AsRef<Path>
             ) -> Result<()>
@@ -280,8 +328,12 @@ impl BlendImporter {
     enum_wrap_inner_fn! {
         {
             /// Imports through `executor`, dispatching to the wrapped importer.
+            ///
+            /// # Errors
+            ///
+            /// Returns the wrapped importer's [`BlendImport::import_with`] error unchanged.
             pub fn import_with(
-                self,
+                &self,
                 executor: &mut dyn OperatorExecutor,
                 filepath: impl AsRef<Path>
             ) -> Result<()>
@@ -294,9 +346,9 @@ impl BlendImporter {
 }
 
 operator_config! {
+#[into_builder(AbcImporterBuilder)]
 /// <https://docs.blender.org/api/latest/bpy.ops.wm.html>
-#[allow(missing_docs)] // `IntoBuilder` generates `builder()` which cannot be documented in source
-#[derive(Debug, Clone, Builder, IntoBuilder)]
+#[derive(Debug, Clone, Builder)]
 #[builder(default, build_fn(private, name = "fallible_build", error = "BlError"))]
 pub struct AbcImporter {
     /// Scale factor applied to imported geometry.
@@ -314,6 +366,11 @@ pub struct AbcImporter {
 
 impl AbcImporterBuilder {
     /// Builds an [`AbcImporter`] from the current builder state.
+    ///
+    /// # Errors
+    ///
+    /// Currently never returns an error: every unset field falls back to `AbcImporter::default()`.
+    /// The `Result` keeps the builder signature uniform across formats.
     pub fn build(&self) -> Result<AbcImporter> {
         self.fallible_build()
     }
@@ -343,9 +400,10 @@ impl BlendImport for AbcImporter {
     }
 }
 
+into_builder! {
+#[into_builder(DaeImporterBuilder)]
 /// <https://docs.blender.org/api/latest/bpy.ops.wm.html>
-#[allow(missing_docs)] // `IntoBuilder` generates `builder()` which cannot be documented in source
-#[derive(Debug, Clone, Builder, IntoBuilder)]
+#[derive(Debug, Clone, Builder)]
 #[builder(default, build_fn(private, name = "fallible_build", error = "BlError"))]
 pub struct DaeImporter {
     /// Convert units from the source file.
@@ -363,9 +421,15 @@ pub struct DaeImporter {
     /// Preserve bind-pose information.
     pub keep_bind_info: bool,
 }
+}
 
 impl DaeImporterBuilder {
     /// Builds a [`DaeImporter`] from the current builder state.
+    ///
+    /// # Errors
+    ///
+    /// Currently never returns an error: every unset field falls back to `DaeImporter::default()`.
+    /// The `Result` keeps the builder signature uniform across formats.
     pub fn build(&self) -> Result<DaeImporter> {
         self.fallible_build()
     }
@@ -404,9 +468,9 @@ impl BlendImport for DaeImporter {
 }
 
 operator_config! {
+#[into_builder(FbxImporterBuilder)]
 /// <https://docs.blender.org/api/latest/bpy.ops.import_scene.html>
-#[allow(missing_docs)] // `IntoBuilder` generates `builder()` which cannot be documented in source
-#[derive(Debug, Clone, Builder, IntoBuilder)]
+#[derive(Debug, Clone, Builder)]
 #[builder(default, build_fn(private, name = "fallible_build", error = "BlError"))]
 pub struct FbxImporter {
     /// Apply a manual axis conversion (requires `axis_forward`/`axis_up`).
@@ -417,9 +481,8 @@ pub struct FbxImporter {
     pub bake_space_transform: bool,
     /// Import custom normals from the FBX file.
     pub use_custom_normals: bool,
-    /// Vertex-color layer type (`"NONE"`, `"SRGB"`, `"LINEAR"`).
-    #[builder(setter(into))]
-    pub colors_type: String,
+    /// Vertex-color layer interpretation.
+    pub colors_type: VertexColorMode,
     /// Search adjacent directories for missing texture images.
     pub use_image_search: bool,
     /// Handle alpha-channel textures as decals.
@@ -457,6 +520,12 @@ pub struct FbxImporter {
 
 impl FbxImporterBuilder {
     /// Builds an [`FbxImporter`] from the current builder state.
+    ///
+    /// # Errors
+    ///
+    /// Currently never returns an error: every unset field falls back to `FbxImporter::default()`
+    /// and `FbxImporter` adds no validation. The `Result` keeps the builder signature uniform
+    /// across formats.
     pub fn build(&self) -> Result<FbxImporter> {
         let importer = self.fallible_build()?;
         importer.validate()?;
@@ -471,7 +540,7 @@ impl Default for FbxImporter {
             global_scale: 1.0,
             bake_space_transform: false,
             use_custom_normals: true,
-            colors_type: "SRGB".to_string(),
+            colors_type: VertexColorMode::Srgb,
             use_image_search: true,
             use_alpha_decals: false,
             decal_offset: 0.0,
@@ -499,34 +568,27 @@ impl BlendImport for FbxImporter {
         Ok(OperatorId::new("import_scene", "fbx"))
     }
 
-    fn validate(&self) -> Result<()> {
-        validate_enum_token("colors_type", &self.colors_type, FBX_IMPORT_COLOR_TOKENS)
-    }
-
     fn operator_arguments(&self) -> OperatorArguments {
         self.build_arguments()
     }
 }
 
 operator_config! {
+#[into_builder(GltfImporterBuilder)]
 /// <https://docs.blender.org/api/latest/bpy.ops.import_scene.html>
-#[allow(missing_docs)] // `IntoBuilder` generates `builder()` which cannot be documented in source
-#[derive(Debug, Clone, Builder, IntoBuilder)]
+#[derive(Debug, Clone, Builder)]
 #[builder(default, build_fn(private, name = "fallible_build", error = "BlError"))]
 pub struct GltfImporter {
-    /// Lighting mode for PBR conversion (`"SPEC"`, `"COMPAT"`, `"RAW"`).
-    #[builder(setter(into))]
-    pub export_import_convert_lighting_mode: String,
+    /// Lighting mode for PBR conversion.
+    pub export_import_convert_lighting_mode: GltfLightingMode,
     /// Pack imported image textures into the blend file.
     pub import_pack_images: bool,
     /// Merge vertices with identical positions.
     pub merge_vertices: bool,
-    /// Shading mode (`"NORMALS"`, `"FLAT"`, `"SMOOTH"`).
-    #[builder(setter(into))]
-    pub import_shading: String,
-    /// Bone orientation heuristic (`"BLENDER"`, `"TEMPERANCE"`, `"FORTUNE"`).
-    #[builder(setter(into))]
-    pub bone_heuristic: String,
+    /// Shading mode used for imported meshes.
+    pub import_shading: GltfImportShading,
+    /// Bone orientation heuristic used during import.
+    pub bone_heuristic: GltfBoneHeuristic,
     /// Guess the original bind pose from the animation.
     pub guess_original_bind_pose: bool,
 }
@@ -534,6 +596,12 @@ pub struct GltfImporter {
 
 impl GltfImporterBuilder {
     /// Builds a [`GltfImporter`] from the current builder state.
+    ///
+    /// # Errors
+    ///
+    /// Currently never returns an error: every unset field falls back to `GltfImporter::default()`
+    /// and `GltfImporter` adds no validation. The `Result` keeps the builder signature uniform
+    /// across formats.
     pub fn build(&self) -> Result<GltfImporter> {
         let importer = self.fallible_build()?;
         importer.validate()?;
@@ -544,11 +612,11 @@ impl GltfImporterBuilder {
 impl Default for GltfImporter {
     fn default() -> Self {
         Self {
-            export_import_convert_lighting_mode: "SPEC".to_string(),
+            export_import_convert_lighting_mode: GltfLightingMode::Spec,
             import_pack_images: true,
             merge_vertices: false,
-            import_shading: "NORMALS".to_string(),
-            bone_heuristic: "TEMPERANCE".to_string(),
+            import_shading: GltfImportShading::Normals,
+            bone_heuristic: GltfBoneHeuristic::Temperance,
             guess_original_bind_pose: true,
         }
     }
@@ -561,33 +629,15 @@ impl BlendImport for GltfImporter {
         Ok(OperatorId::new("import_scene", "gltf"))
     }
 
-    fn validate(&self) -> Result<()> {
-        validate_enum_token(
-            "export_import_convert_lighting_mode",
-            &self.export_import_convert_lighting_mode,
-            GLTF_IMPORT_LIGHTING_TOKENS,
-        )?;
-        validate_enum_token(
-            "import_shading",
-            &self.import_shading,
-            GLTF_IMPORT_SHADING_TOKENS,
-        )?;
-        validate_enum_token(
-            "bone_heuristic",
-            &self.bone_heuristic,
-            GLTF_IMPORT_BONE_TOKENS,
-        )
-    }
-
     fn operator_arguments(&self) -> OperatorArguments {
         self.build_arguments()
     }
 }
 
 operator_config! {
+#[into_builder(ObjImporterBuilder)]
 /// <https://docs.blender.org/api/latest/bpy.ops.import_scene.html>
-#[allow(missing_docs)] // `IntoBuilder` generates `builder()` which cannot be documented in source
-#[derive(Debug, Clone, Builder, IntoBuilder)]
+#[derive(Debug, Clone, Builder)]
 #[builder(default, build_fn(private, name = "fallible_build", error = "BlError"))]
 pub struct ObjImporter {
     /// Global scale factor.
@@ -613,6 +663,11 @@ pub struct ObjImporter {
 
 impl ObjImporterBuilder {
     /// Builds an [`ObjImporter`] from the current builder state.
+    ///
+    /// # Errors
+    ///
+    /// Currently never returns an error: every unset field falls back to `ObjImporter::default()`.
+    /// The `Result` keeps the builder signature uniform across formats.
     pub fn build(&self) -> Result<ObjImporter> {
         self.fallible_build()
     }
@@ -649,9 +704,9 @@ impl BlendImport for ObjImporter {
 }
 
 operator_config! {
+#[into_builder(PlyImporterBuilder)]
 /// Blender operator [`bpy.ops.wm.ply_import`](https://docs.blender.org/api/current/bpy.ops.wm.html#bpy.ops.wm.ply_import).
-#[allow(missing_docs)] // `IntoBuilder` generates `builder()` which cannot be documented in source
-#[derive(Debug, Clone, Builder, IntoBuilder)]
+#[derive(Debug, Clone, Builder)]
 #[builder(default, build_fn(private, name = "fallible_build", error = "BlError"))]
 pub struct PlyImporter {
     /// Global scale factor, finite and in the inclusive range `1e-6..=1e6`.
@@ -666,10 +721,8 @@ pub struct PlyImporter {
     pub up_axis: AxisEnum,
     /// Merge vertices with identical positions.
     pub merge_verts: bool,
-    /// How vertex colors are interpreted (`"NONE"`, `"SRGB"`, `"LINEAR"`); use
-    /// [`PlyImportColors`] for the known Blender 5.2 tokens.
-    #[builder(setter(into))]
-    pub import_colors: String,
+    /// How vertex colors are interpreted.
+    pub import_colors: PlyImportColors,
     /// Import non-color attributes from the PLY file.
     pub import_attributes: bool,
 }
@@ -683,7 +736,7 @@ impl Default for PlyImporter {
             forward_axis: AxisEnum(DirectionXYZ::PosY),
             up_axis: AxisEnum(DirectionXYZ::PosZ),
             merge_verts: false,
-            import_colors: PlyImportColors::Srgb.to_string(),
+            import_colors: PlyImportColors::Srgb,
             import_attributes: true,
         }
     }
@@ -694,6 +747,11 @@ impl PlyImporterBuilder {
     ///
     /// Blender 5.2's PLY importer exposes scale, units, axes, vertex merging, color handling,
     /// and generic-attribute import controls.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] if `global_scale` is not finite or lies outside `[1e-6,
+    /// 1e6]`, or if `forward_axis` and `up_axis` share the same base axis.
     pub fn build(&self) -> Result<PlyImporter> {
         let importer = self.fallible_build()?;
         importer.validate()?;
@@ -727,11 +785,7 @@ impl BlendImport for PlyImporter {
             )));
         }
 
-        validate_enum_token(
-            "import_colors",
-            &self.import_colors,
-            PLY_IMPORT_COLOR_TOKENS,
-        )
+        Ok(())
     }
 
     fn operator_arguments(&self) -> OperatorArguments {
@@ -740,9 +794,9 @@ impl BlendImport for PlyImporter {
 }
 
 operator_config! {
+#[into_builder(StlImporterBuilder)]
 /// <https://docs.blender.org/api/latest/bpy.ops.import_mesh.html>
-#[allow(missing_docs)] // `IntoBuilder` generates `builder()` which cannot be documented in source
-#[derive(Debug, Clone, Builder, IntoBuilder)]
+#[derive(Debug, Clone, Builder)]
 #[builder(default, build_fn(private, name = "fallible_build", error = "BlError"))]
 pub struct StlImporter {
     /// Global scale factor.
@@ -762,6 +816,11 @@ pub struct StlImporter {
 
 impl StlImporterBuilder {
     /// Builds an [`StlImporter`] from the current builder state.
+    ///
+    /// # Errors
+    ///
+    /// Currently never returns an error: every unset field falls back to `StlImporter::default()`.
+    /// The `Result` keeps the builder signature uniform across formats.
     pub fn build(&self) -> Result<StlImporter> {
         self.fallible_build()
     }
@@ -792,9 +851,9 @@ impl BlendImport for StlImporter {
 }
 
 operator_config! {
+#[into_builder(SvgImporterBuilder)]
 /// <https://docs.blender.org/api/latest/bpy.ops.import_curve.html>
-#[allow(missing_docs)] // `IntoBuilder` generates `builder()` which cannot be documented in source
-#[derive(Debug, Clone, Builder, IntoBuilder, Default)]
+#[derive(Debug, Clone, Builder, Default)]
 #[builder(default, build_fn(private, name = "fallible_build", error = "BlError"))]
 pub struct SvgImporter {}
 }
@@ -804,6 +863,11 @@ impl SvgImporterBuilder {
     ///
     /// Blender 5.2's SVG importer exposes no operator-level options, so the configuration is
     /// empty; the builder exists for parity with the other formats.
+    ///
+    /// # Errors
+    ///
+    /// Currently never returns an error: every unset field falls back to `SvgImporter::default()`.
+    /// The `Result` keeps the builder signature uniform across formats.
     pub fn build(&self) -> Result<SvgImporter> {
         self.fallible_build()
     }
@@ -822,9 +886,9 @@ impl BlendImport for SvgImporter {
 }
 
 operator_config! {
+#[into_builder(UsdImporterBuilder)]
 /// <https://docs.blender.org/api/latest/bpy.ops.wm.html>
-#[allow(missing_docs)] // `IntoBuilder` generates `builder()` which cannot be documented in source
-#[derive(Debug, Clone, Builder, IntoBuilder)]
+#[derive(Debug, Clone, Builder)]
 #[builder(default, build_fn(private, name = "fallible_build", error = "BlError"))]
 pub struct UsdImporter {
     /// Scale factor applied to imported geometry.
@@ -874,23 +938,26 @@ pub struct UsdImporter {
     pub set_material_blend: bool,
     /// Scaling factor for imported light intensities.
     pub light_intensity_scale: f32,
-    /// How to handle material name collisions (`"MAKE_UNIQUE"`, `"REFERENCE_EXISTING"`).
-    #[builder(setter(into))]
-    pub mtl_name_collision_mode: String,
-    /// Texture import mode (`"IMPORT_PACK"`, `"IMPORT_COPY"`, `"IMPORT_NONE"`).
-    #[builder(setter(into))]
-    pub import_textures_mode: String,
+    /// How to handle material name collisions.
+    pub mtl_name_collision_mode: UsdMaterialCollisionMode,
+    /// Texture import mode.
+    pub import_textures_mode: UsdTextureImportMode,
     /// Directory to copy textures into when `import_textures_mode` is `"IMPORT_COPY"`.
     #[builder(setter(into))]
     pub import_textures_dir: String,
-    /// How to handle texture name collisions (`"USE_EXISTING"`, `"OVERWRITE"`).
-    #[builder(setter(into))]
-    pub tex_name_collision_mode: String,
+    /// How to handle texture name collisions.
+    pub tex_name_collision_mode: UsdTextureCollisionMode,
 }
 }
 
 impl UsdImporterBuilder {
     /// Builds a [`UsdImporter`] from the current builder state.
+    ///
+    /// # Errors
+    ///
+    /// Currently never returns an error: every unset field falls back to `UsdImporter::default()`
+    /// and `UsdImporter` adds no validation. The `Result` keeps the builder signature uniform
+    /// across formats.
     pub fn build(&self) -> Result<UsdImporter> {
         let importer = self.fallible_build()?;
         importer.validate()?;
@@ -924,10 +991,10 @@ impl Default for UsdImporter {
             import_usd_preview: true,
             set_material_blend: true,
             light_intensity_scale: 1.0,
-            mtl_name_collision_mode: "MAKE_UNIQUE".to_string(),
-            import_textures_mode: "IMPORT_PACK".to_string(),
+            mtl_name_collision_mode: UsdMaterialCollisionMode::MakeUnique,
+            import_textures_mode: UsdTextureImportMode::Pack,
             import_textures_dir: "//textures/".to_string(),
-            tex_name_collision_mode: "USE_EXISTING".to_string(),
+            tex_name_collision_mode: UsdTextureCollisionMode::UseExisting,
         }
     }
 }
@@ -939,32 +1006,15 @@ impl BlendImport for UsdImporter {
         Ok(OperatorId::new("wm", "usd_import"))
     }
 
-    fn validate(&self) -> Result<()> {
-        validate_enum_token(
-            "mtl_name_collision_mode",
-            &self.mtl_name_collision_mode,
-            USD_MATERIAL_COLLISION_TOKENS,
-        )?;
-        validate_enum_token(
-            "import_textures_mode",
-            &self.import_textures_mode,
-            USD_TEXTURE_IMPORT_TOKENS,
-        )?;
-        validate_enum_token(
-            "tex_name_collision_mode",
-            &self.tex_name_collision_mode,
-            USD_TEXTURE_COLLISION_TOKENS,
-        )
-    }
-
     fn operator_arguments(&self) -> OperatorArguments {
         self.build_arguments()
     }
 }
 
+into_builder! {
+#[into_builder(X3dImporterBuilder)]
 /// <https://docs.blender.org/api/latest/bpy.ops.import_scene.html>
-#[allow(missing_docs)] // `IntoBuilder` generates `builder()` which cannot be documented in source
-#[derive(Debug, Clone, Builder, IntoBuilder)]
+#[derive(Debug, Clone, Builder)]
 #[builder(default, build_fn(private, name = "fallible_build", error = "BlError"))]
 pub struct X3dImporter {
     /// Forward axis for the imported coordinate system.
@@ -972,9 +1022,15 @@ pub struct X3dImporter {
     /// Up axis for the imported coordinate system.
     pub axis_up: DirectionXYZ,
 }
+}
 
 impl X3dImporterBuilder {
     /// Builds an [`X3dImporter`] from the current builder state.
+    ///
+    /// # Errors
+    ///
+    /// Currently never returns an error: every unset field falls back to `X3dImporter::default()`.
+    /// The `Result` keeps the builder signature uniform across formats.
     pub fn build(&self) -> Result<X3dImporter> {
         self.fallible_build()
     }
@@ -1039,6 +1095,19 @@ mod tests {
         script: Script,
     }
 
+    struct CountingExecutor(usize);
+
+    impl OperatorExecutor for CountingExecutor {
+        fn execute(&mut self, request: &OperatorRequest) -> OperatorResult<OperatorOutcome> {
+            assert_eq!(
+                request.operator(),
+                &OperatorId::new("wm", "scripted_import")
+            );
+            self.0 += 1;
+            Ok(OperatorOutcome::finished())
+        }
+    }
+
     impl OperatorExecutor for ScriptedExecutor {
         fn execute(&mut self, _request: &OperatorRequest) -> OperatorResult<OperatorOutcome> {
             match self.script {
@@ -1081,6 +1150,38 @@ mod tests {
         assert_eq!(event.level, Level::INFO);
         assert_eq!(event.field_keys(), ["statuses"]);
         assert_eq!(event.span.as_deref(), Some("blr.asset.import"));
+    }
+
+    #[test]
+    fn borrowed_importer_can_be_reused_with_injected_executor() {
+        let (_dir, filepath) = scripted_asset();
+        let importer = ScriptedImporter;
+        let mut executor = CountingExecutor(0);
+
+        importer
+            .import_with(&mut executor, &filepath)
+            .expect("first import must finish");
+        importer
+            .import_with(&mut executor, &filepath)
+            .expect("second import must finish");
+
+        assert_eq!(executor.0, 2);
+    }
+
+    #[test]
+    fn extension_selected_importer_exposes_request_without_dispatch() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let filepath = directory.path().join("asset.obj");
+        std::fs::write(&filepath, b"obj").expect("temporary asset");
+        let importer = BlendImporter::from_filepath_extension(&filepath)
+            .expect("OBJ extension must select an importer");
+
+        let request = importer
+            .operator_request(&filepath)
+            .expect("selected importer must expose its request");
+
+        assert_eq!(request.operator().module(), "wm");
+        assert_eq!(request.operator().name(), "obj_import");
     }
 
     #[test]

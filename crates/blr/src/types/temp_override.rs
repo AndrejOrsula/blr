@@ -193,8 +193,10 @@ impl OverrideRegistry {
             return Err(ExitClaim::Missing);
         };
         match entry.status.load() {
-            OverrideState::Failed | OverrideState::Closed => return Err(ExitClaim::Failed),
-            OverrideState::Entering | OverrideState::Exiting => return Err(ExitClaim::Failed),
+            OverrideState::Failed
+            | OverrideState::Closed
+            | OverrideState::Entering
+            | OverrideState::Exiting => return Err(ExitClaim::Failed),
             OverrideState::Active | OverrideState::Deferred => {}
         }
         let Some(manager) = entry.manager.take() else {
@@ -311,7 +313,7 @@ struct EnterReservation {
 
 impl EnterReservation {
     fn acquire() -> Result<Self> {
-        let result = with_registry(|registry| registry.begin_enter())?;
+        let result = with_registry(OverrideRegistry::begin_enter)?;
         result?;
         Ok(Self { active: true })
     }
@@ -320,7 +322,7 @@ impl EnterReservation {
 impl Drop for EnterReservation {
     fn drop(&mut self) {
         if self.active {
-            let _ = with_registry(|registry| registry.end_enter());
+            let _ = with_registry(OverrideRegistry::end_enter);
         }
     }
 }
@@ -356,7 +358,7 @@ fn take_manager_for_enter(token: OverrideToken) -> std::result::Result<Py<PyAny>
 }
 
 fn take_deferred() -> Result<Option<ExitClaim>> {
-    with_registry(|registry| registry.take_deferred())
+    with_registry(OverrideRegistry::take_deferred)
 }
 
 fn put_manager(token: OverrideToken, manager: &mut Option<Py<PyAny>>) -> Result<bool> {
@@ -374,7 +376,7 @@ fn complete_override(token: OverrideToken) -> Result<()> {
 }
 
 fn fail_all_overrides() {
-    let released = with_registry(|registry| registry.fail_all()).unwrap_or_default();
+    let released = with_registry(OverrideRegistry::fail_all).unwrap_or_default();
     drop(released);
 }
 
@@ -382,9 +384,9 @@ fn fail_all_overrides() {
 pub(crate) fn has_active_overrides() -> bool {
     OVERRIDE_REGISTRY
         .try_with(|cell| {
-            cell.try_borrow()
-                .map(|registry| registry.entering || !registry.entries.is_empty())
-                .unwrap_or(true)
+            cell.try_borrow().map_or(true, |registry| {
+                registry.entering || !registry.entries.is_empty()
+            })
         })
         .unwrap_or(true)
 }
@@ -437,7 +439,7 @@ fn ensure_epoch(expected: u64, actual: Result<u64>) -> Result<()> {
     }
 }
 
-fn panic_error(payload: Box<dyn std::any::Any + Send>) -> BlError {
+fn panic_error(payload: &(dyn std::any::Any + Send)) -> BlError {
     let message = payload
         .downcast_ref::<String>()
         .cloned()
@@ -459,7 +461,7 @@ fn call_exit(py: Python<'_>, manager: &Py<PyAny>) -> Result<()> {
             .map_err(BlError::from)
     })) {
         Ok(result) => result,
-        Err(payload) => Err(panic_error(payload)),
+        Err(payload) => Err(panic_error(payload.as_ref())),
     }
 }
 
@@ -469,11 +471,11 @@ fn call_exit_attached(manager: &Py<PyAny>) -> Option<Result<()>> {
     })) {
         Ok(Some(result)) => Some(result),
         Ok(None) => None,
-        Err(payload) => Some(Err(panic_error(payload))),
+        Err(payload) => Some(Err(panic_error(payload.as_ref()))),
     }
 }
 
-fn claim_error(claim: ExitClaim) -> BlError {
+fn claim_error(claim: &ExitClaim) -> BlError {
     match claim {
         ExitClaim::OutOfOrder => {
             BlError::ValueError("TempOverride guards must be closed in LIFO order".to_owned())
@@ -536,7 +538,7 @@ fn drain_deferred(access: SessionAccess<'_, '_>, poisoner: &ContextPoisoner) -> 
             return Err(error);
         }
         let result = call_exit(access.raw_python(), &manager);
-        let result = result.and_then(|_| ensure_epoch(epoch, access.temp_override_epoch()));
+        let result = result.and_then(|()| ensure_epoch(epoch, access.temp_override_epoch()));
         if let Err(error) = result {
             poison_and_fail(poisoner);
             return Err(error);
@@ -585,7 +587,7 @@ fn drain_deferred_drop(poisoner: &ContextPoisoner) -> Result<()> {
         };
         let result = result;
         let result =
-            result.and_then(|_| ensure_epoch(epoch, crate::runtime::current_document_epoch()));
+            result.and_then(|()| ensure_epoch(epoch, crate::runtime::current_document_epoch()));
         if let Err(error) = result {
             poison_and_fail(poisoner);
             return Err(error);
@@ -634,8 +636,52 @@ pub struct TempOverride {
     _not_send_sync: PhantomData<Rc<()>>,
 }
 
+/// Formats lifecycle state only; it never calls into Python.
+impl std::fmt::Debug for TempOverride {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TempOverride")
+            .field("epoch", &self.epoch)
+            .field("closed", &self.token.is_none())
+            .finish_non_exhaustive()
+    }
+}
+
 impl TempOverride {
+    /// Runs `f` while a temporary context override is active, then closes it.
+    ///
+    /// Normal returns always attempt checked cleanup. If both `f` and cleanup fail, both errors
+    /// are retained. If `f` panics, unwinding uses the guard's existing best-effort `Drop`
+    /// cleanup. Any nested guards created by `f` must be closed before it returns; returning with
+    /// one open preserves the existing LIFO behavior. Raw Python handles may escape through `R`,
+    /// and this helper does not extend their validity or provide a stronger lifetime guarantee.
+    ///
+    /// # Errors
+    ///
+    /// Returns any error from [`TempOverride::new`] without calling `f`. Otherwise returns the
+    /// error from `f` or from [`TempOverride::close`], or [`BlError::PrimaryAndCleanup`] when both
+    /// fail.
+    pub fn with<'session, 'py, R>(
+        access: SessionAccess<'session, 'py>,
+        overrides: &Bound<'py, PyDict>,
+        f: impl FnOnce(SessionAccess<'session, 'py>) -> Result<R>,
+    ) -> Result<R> {
+        let mut guard = Self::new(access, overrides)?;
+        let primary = f(access);
+        let cleanup = guard.close(access);
+        finish_with_cleanup(primary, cleanup)
+    }
+
     /// Enters a temporary context override built from `overrides`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::StaleDocument`] when no document is ready or the document changes while
+    /// entering, [`BlError::ValueError`] when another override entry is already in progress,
+    /// [`BlError::DependencyError`] when the override registry is unavailable or `__enter__`
+    /// panics, and [`BlError::PyError`] when `bpy.context.temp_override` rejects `overrides` or
+    /// `__enter__` raises. After a failed `__enter__`, `__exit__` is still attempted; a cleanup
+    /// failure is returned with the primary error as [`BlError::PrimaryAndCleanup`] and invalidates
+    /// the runtime.
     pub fn new<'py>(
         access: SessionAccess<'_, 'py>,
         overrides: &Bound<'py, PyDict>,
@@ -659,7 +705,7 @@ impl TempOverride {
             Ok(manager) => manager,
             Err(claim) => {
                 mark_failed(&status, &poisoner);
-                return Err(claim_error(claim));
+                return Err(claim_error(&claim));
             }
         };
         let enter_result = catch_unwind(AssertUnwindSafe(|| {
@@ -669,7 +715,7 @@ impl TempOverride {
                 .map(|_| ())
                 .map_err(BlError::from)
         }))
-        .map_err(panic_error)
+        .map_err(|payload| panic_error(payload.as_ref()))
         .and_then(|result| result);
 
         let mut manager = Some(manager);
@@ -697,15 +743,15 @@ impl TempOverride {
                     Ok(manager) => {
                         cleanup_finished = true;
                         let cleanup = call_exit(py, &manager);
-                        let cleanup =
-                            cleanup.and_then(|_| ensure_epoch(epoch, access.temp_override_epoch()));
+                        let cleanup = cleanup
+                            .and_then(|()| ensure_epoch(epoch, access.temp_override_epoch()));
                         let finish = finish_exit(token, &status, cleanup.is_ok(), &poisoner);
                         match (cleanup, finish) {
                             (Ok(()), Err(error)) => Err(error),
                             (cleanup, _) => cleanup,
                         }
                     }
-                    Err(claim) => Err(claim_error(claim)),
+                    Err(claim) => Err(claim_error(&claim)),
                 },
                 Err(error) => Err(error),
             };
@@ -736,6 +782,16 @@ impl TempOverride {
     /// The guard token is consumed and its registry entry is marked exiting before `__exit__`
     /// runs. A second call therefore succeeds without touching Python, while an open resource
     /// passed an access from the wrong owner fails before any Python operation.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::WrongOwner`] when the current thread or `access` is not the guard's
+    /// owner, even after the guard has closed, and [`BlError::ValueError`] without consuming the
+    /// guard when an inner guard is still open. While open, it returns [`BlError::StaleDocument`]
+    /// when the document changed since entry, [`BlError::PyError`] when `__exit__` raises, and
+    /// [`BlError::DependencyError`] when `__exit__` panics or the registry is unavailable; these
+    /// failures consume the guard and invalidate the runtime. Errors from exiting deferred outer
+    /// guards are returned the same way.
     pub fn close(&mut self, access: SessionAccess<'_, '_>) -> Result<()> {
         self.ensure_owner(access)?;
         let Some(token) = self.token else {
@@ -758,12 +814,12 @@ impl TempOverride {
             Err(claim) => {
                 self.token = None;
                 mark_failed(&self.status, &self.poisoner);
-                return Err(claim_error(claim));
+                return Err(claim_error(&claim));
             }
         };
         self.token = None;
         let result = call_exit(access.raw_python(), &manager)
-            .and_then(|_| ensure_epoch(self.epoch, access.temp_override_epoch()));
+            .and_then(|()| ensure_epoch(self.epoch, access.temp_override_epoch()));
         let finish = finish_exit(token, &self.status, result.is_ok(), &self.poisoner);
         let result = match (result, finish) {
             (Ok(()), Err(error)) => Err(error),
@@ -840,7 +896,7 @@ impl Drop for TempOverride {
             };
             let cleanup = call_exit_attached(&manager);
             let cleanup = match cleanup {
-                Some(cleanup) => cleanup.and_then(|_| {
+                Some(cleanup) => cleanup.and_then(|()| {
                     ensure_epoch(self.epoch, crate::runtime::current_document_epoch())
                 }),
                 None => Err(BlError::DependencyError(
@@ -902,7 +958,7 @@ mod tests {
     fn override_cleanup_trace_omits_path_and_keeps_returned_error() {
         let secret_path = "/private/users/alice/context.blend";
         let error = BlError::ValueError(format!("context cleanup failed at {secret_path}"));
-        let (_, capture) =
+        let ((), capture) =
             crate::utils::test_tracing::with_capture(|| log_override_cleanup_failure(&error));
         let event =
             capture.events_named("temporary context override cleanup failed during Drop")[0];
@@ -910,20 +966,12 @@ mod tests {
         assert!(!format!("{event:?}").contains(secret_path));
         assert!(error.to_string().contains(secret_path));
     }
-    use crate::{BlError, runtime::BlenderSession};
+    use crate::runtime::BlenderSession;
     use pyo3::{
         exceptions::PyRuntimeError,
-        prelude::{Bound, PyResult, Python},
-        types::{PyCFunction, PyDict, PyTuple},
+        types::{PyCFunction, PyTuple},
     };
-    use std::{
-        ffi::CString,
-        process::{Command, Output},
-        sync::{
-            Arc,
-            atomic::{AtomicUsize, Ordering},
-        },
-    };
+    use std::{ffi::CString, sync::atomic::AtomicUsize};
 
     struct PanicSubscriber {
         events: Arc<AtomicUsize>,
@@ -960,47 +1008,9 @@ mod tests {
         fn exit(&self, _span: &tracing::span::Id) {}
     }
 
-    fn run_child(test_name: &str, variable: &str) {
-        let output = Command::new(std::env::current_exe().expect("test binary path"))
-            .args(["--exact", test_name])
-            .env(variable, "1")
-            .output()
-            .expect("child test process should start");
-        assert_child_test_passed(&output, test_name);
-    }
-
-    fn assert_child_test_passed(output: &Output, test_name: &str) {
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let details = format!("stdout:\n{stdout}\nstderr:\n{stderr}");
-        assert!(
-            output.status.success(),
-            "child test process failed: {details}"
-        );
-        assert!(
-            stdout
-                .lines()
-                .any(|line| line.trim() == format!("test {test_name} ... ok")),
-            "child did not report the exact intended test as passed: {details}"
-        );
-        let summaries = stdout
-            .lines()
-            .filter(|line| line.starts_with("test result:"))
-            .collect::<Vec<_>>();
-        assert_eq!(
-            summaries.len(),
-            1,
-            "child test summary missing or ambiguous: {details}"
-        );
-        assert!(
-            summaries[0].starts_with("test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured;"),
-            "child did not execute exactly one passing test: {details}"
-        );
-    }
-
     fn install_fake_bpy(py: Python<'_>) -> Result<()> {
         let code = CString::new(
-            r#"import sys, types
+            r"import sys, types
 fake_bpy = types.SimpleNamespace()
 fake_bpy.app = types.SimpleNamespace()
 fake_bpy.app.version = (5, 2, 0)
@@ -1066,7 +1076,7 @@ class FakeContext:
         return override
 fake_bpy.context = FakeContext()
 sys.modules['bpy'] = fake_bpy
-"#,
+",
         )
         .expect("fake bpy source has no interior NUL");
         py.run(code.as_c_str(), None, None).map_err(BlError::from)
@@ -1076,9 +1086,10 @@ sys.modules['bpy'] = fake_bpy
     fn enter_failure_attempts_exit_and_preserves_both_errors() {
         const CHILD: &str = "BLR_TEMP_OVERRIDE_ENTER_FAILURE_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child(
+            crate::utils::test_child::run_exact_child(
                 "types::temp_override::tests::enter_failure_attempts_exit_and_preserves_both_errors",
                 CHILD,
+                "1",
             );
             return;
         }
@@ -1092,9 +1103,8 @@ sys.modules['bpy'] = fake_bpy
             let context = py.import("bpy")?.getattr("context")?;
             context.setattr("fail_enter", true)?;
             context.setattr("fail_exit", true)?;
-            let error = match TempOverride::new(access, &overrides) {
-                Err(error) => error,
-                Ok(_) => panic!("injected __enter__ must fail"),
+            let Err(error) = TempOverride::new(access, &overrides) else {
+                panic!("injected __enter__ must fail");
             };
             match error {
                 BlError::PrimaryAndCleanup { primary, cleanup } => {
@@ -1115,12 +1125,160 @@ sys.modules['bpy'] = fake_bpy
     }
 
     #[test]
+    fn with_combines_body_and_cleanup_results() {
+        const CHILD: &str = "BLR_TEMP_OVERRIDE_WITH_RESULTS_CHILD";
+        let Ok(case) = std::env::var(CHILD) else {
+            let test_name = "types::temp_override::tests::with_combines_body_and_cleanup_results";
+            for case in ["ok-ok", "err-ok", "ok-err", "err-err"] {
+                crate::utils::test_child::run_exact_child(test_name, CHILD, case);
+            }
+            return;
+        };
+
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            install_fake_bpy(py)?;
+            let session = BlenderSession::from_attached(py)?;
+            let access = session.access(py)?;
+            let overrides = PyDict::new(py);
+            let context = py.import("bpy")?.getattr("context")?;
+            let body_fails = case.starts_with("err-");
+            let cleanup_fails = case.ends_with("-err");
+            context.setattr("fail_exit", cleanup_fails)?;
+            let calls = std::cell::Cell::new(0);
+            let result = TempOverride::with(access, &overrides, |callback_access| {
+                assert_eq!(callback_access.owner_thread(), access.owner_thread());
+                calls.set(calls.get() + 1);
+                if body_fails {
+                    Err(BlError::ValueError("injected body failure".to_owned()))
+                } else {
+                    Ok(42)
+                }
+            });
+
+            assert_eq!(calls.get(), 1);
+            assert_eq!(context.getattr("exit_calls")?.extract::<usize>()?, 1);
+            assert_eq!(context.getattr("stack")?.len()?, 0);
+            match (body_fails, cleanup_fails, result) {
+                (false, false, Ok(42)) => {}
+                (true, false, Err(BlError::ValueError(message))) => {
+                    assert!(message.contains("injected body failure"));
+                }
+                (false, true, Err(BlError::PyError(error))) => {
+                    assert!(error.to_string().contains("injected exit failure"));
+                    assert!(matches!(session.access(py), Err(BlError::DependencyError(_))));
+                }
+                (true, true, Err(BlError::PrimaryAndCleanup { primary, cleanup })) => {
+                    assert!(primary.to_string().contains("injected body failure"));
+                    assert!(cleanup.to_string().contains("injected exit failure"));
+                    assert!(matches!(session.access(py), Err(BlError::DependencyError(_))));
+                }
+                (body_fails, cleanup_fails, result) => panic!(
+                    "unexpected result for body_fails={body_fails}, cleanup_fails={cleanup_fails}: {result:?}"
+                ),
+            }
+            Ok(())
+        })
+        .expect("TempOverride::with result child must complete");
+    }
+
+    #[test]
+    fn with_skips_callback_when_enter_fails() {
+        const CHILD: &str = "BLR_TEMP_OVERRIDE_WITH_ENTER_FAILURE_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            crate::utils::test_child::run_exact_child(
+                "types::temp_override::tests::with_skips_callback_when_enter_fails",
+                CHILD,
+                "1",
+            );
+            return;
+        }
+
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            install_fake_bpy(py)?;
+            let session = BlenderSession::from_attached(py)?;
+            let access = session.access(py)?;
+            let overrides = PyDict::new(py);
+            let context = py.import("bpy")?.getattr("context")?;
+            context.setattr("fail_enter", true)?;
+            context.setattr("fail_exit", true)?;
+            let calls = std::cell::Cell::new(0);
+            let error = TempOverride::with(access, &overrides, |_| {
+                calls.set(calls.get() + 1);
+                Ok(())
+            })
+            .expect_err("injected enter failure must be returned");
+            assert_eq!(calls.get(), 0);
+            assert_eq!(context.getattr("enter_calls")?.extract::<usize>()?, 1);
+            assert_eq!(context.getattr("exit_calls")?.extract::<usize>()?, 1);
+            match error {
+                BlError::PrimaryAndCleanup { primary, cleanup } => {
+                    assert!(primary.to_string().contains("injected enter failure"));
+                    assert!(cleanup.to_string().contains("injected exit failure"));
+                }
+                error => panic!("expected paired entry and cleanup errors, got {error:?}"),
+            }
+            Ok(())
+        })
+        .expect("TempOverride::with entry-failure child must complete");
+    }
+
+    #[test]
+    fn with_preserves_unwind_cleanup_and_nested_lifo_order() {
+        const CHILD: &str = "BLR_TEMP_OVERRIDE_WITH_UNWIND_NESTED_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            crate::utils::test_child::run_exact_child(
+                "types::temp_override::tests::with_preserves_unwind_cleanup_and_nested_lifo_order",
+                CHILD,
+                "1",
+            );
+            return;
+        }
+
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            install_fake_bpy(py)?;
+            let session = BlenderSession::from_attached(py)?;
+            let access = session.access(py)?;
+            let context = py.import("bpy")?.getattr("context")?;
+            let panic_overrides = PyDict::new(py);
+            let panic = catch_unwind(AssertUnwindSafe(|| {
+                TempOverride::with(access, &panic_overrides, |_| -> Result<()> {
+                    panic!("injected scoped body panic");
+                })
+            }));
+            assert!(panic.is_err());
+            assert_eq!(context.getattr("exit_calls")?.extract::<usize>()?, 1);
+            assert_eq!(context.getattr("stack")?.len()?, 0);
+
+            let outer_overrides = PyDict::new(py);
+            outer_overrides.set_item("name", "outer")?;
+            let inner_overrides = PyDict::new(py);
+            inner_overrides.set_item("name", "inner")?;
+            TempOverride::with(access, &outer_overrides, |access| {
+                TempOverride::with(access, &inner_overrides, |_| Ok(()))
+            })?;
+            assert_eq!(context.getattr("exit_calls")?.extract::<usize>()?, 3);
+            assert_eq!(context.getattr("stack")?.len()?, 0);
+            assert_eq!(context.getattr("order_errors")?.extract::<usize>()?, 0);
+            assert_eq!(
+                context.getattr("exit_names")?.extract::<Vec<String>>()?,
+                vec!["unnamed", "inner", "outer"]
+            );
+            Ok(())
+        })
+        .expect("TempOverride::with unwind/nested child must complete");
+    }
+
+    #[test]
     fn new_tracing_panic_drops_registered_manager() {
         const CHILD: &str = "BLR_TEMP_OVERRIDE_NEW_TRACING_PANIC_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child(
+            crate::utils::test_child::run_exact_child(
                 "types::temp_override::tests::new_tracing_panic_drops_registered_manager",
                 CHILD,
+                "1",
             );
             return;
         }
@@ -1153,9 +1311,10 @@ sys.modules['bpy'] = fake_bpy
     fn close_tracing_panic_drains_deferred_managers() {
         const CHILD: &str = "BLR_TEMP_OVERRIDE_CLOSE_TRACING_PANIC_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child(
+            crate::utils::test_child::run_exact_child(
                 "types::temp_override::tests::close_tracing_panic_drains_deferred_managers",
                 CHILD,
+                "1",
             );
             return;
         }
@@ -1198,9 +1357,10 @@ sys.modules['bpy'] = fake_bpy
     fn deferred_drop_failure_reports_deferred_error() {
         const CHILD: &str = "BLR_TEMP_OVERRIDE_DEFERRED_DROP_FAILURE_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child(
+            crate::utils::test_child::run_exact_child(
                 "types::temp_override::tests::deferred_drop_failure_reports_deferred_error",
                 CHILD,
+                "1",
             );
             return;
         }
@@ -1222,7 +1382,7 @@ sys.modules['bpy'] = fake_bpy
             context
                 .getattr("fail_exit_names")?
                 .call_method1("append", ("outer",))?;
-            let (_, log) = crate::utils::test_tracing::with_capture(|| drop(inner));
+            let ((), log) = crate::utils::test_tracing::with_capture(|| drop(inner));
             assert!(!has_active_overrides());
             assert_eq!(context.getattr("exit_calls")?.extract::<usize>()?, 2);
             assert_eq!(context.getattr("stack")?.len()?, 0);
@@ -1243,9 +1403,10 @@ sys.modules['bpy'] = fake_bpy
     fn nested_overrides_require_lifo_close() {
         const CHILD: &str = "BLR_TEMP_OVERRIDE_LIFO_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child(
+            crate::utils::test_child::run_exact_child(
                 "types::temp_override::tests::nested_overrides_require_lifo_close",
                 CHILD,
+                "1",
             );
             return;
         }
@@ -1293,9 +1454,10 @@ sys.modules['bpy'] = fake_bpy
     fn out_of_order_drop_defers_until_inner_close() {
         const CHILD: &str = "BLR_TEMP_OVERRIDE_DEFERRED_DROP_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child(
+            crate::utils::test_child::run_exact_child(
                 "types::temp_override::tests::out_of_order_drop_defers_until_inner_close",
                 CHILD,
+                "1",
             );
             return;
         }
@@ -1332,9 +1494,10 @@ sys.modules['bpy'] = fake_bpy
     fn reentrant_enter_fails_closed_without_stale_exit() {
         const CHILD: &str = "BLR_TEMP_OVERRIDE_REENTRANT_ENTER_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child(
+            crate::utils::test_child::run_exact_child(
                 "types::temp_override::tests::reentrant_enter_fails_closed_without_stale_exit",
                 CHILD,
+                "1",
             );
             return;
         }
@@ -1350,9 +1513,8 @@ sys.modules['bpy'] = fake_bpy
                 None,
             )?;
             let overrides = PyDict::new(py);
-            let error = match TempOverride::new(access, &overrides) {
-                Err(error) => error,
-                Ok(_) => panic!("reentrant document transition must reject the guard"),
+            let Err(error) = TempOverride::new(access, &overrides) else {
+                panic!("reentrant document transition must reject the guard");
             };
             assert!(matches!(error, BlError::StaleDocument { .. }));
             let context = py.import("bpy")?.getattr("context")?;
@@ -1368,9 +1530,10 @@ sys.modules['bpy'] = fake_bpy
     fn external_load_with_live_override_stays_terminal() {
         const CHILD: &str = "BLR_TEMP_OVERRIDE_EXTERNAL_LOAD_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child(
+            crate::utils::test_child::run_exact_child(
                 "types::temp_override::tests::external_load_with_live_override_stays_terminal",
                 CHILD,
+                "1",
             );
             return;
         }
@@ -1420,9 +1583,10 @@ sys.modules['bpy'] = fake_bpy
     fn project_transition_rejects_live_override() {
         const CHILD: &str = "BLR_TEMP_OVERRIDE_PROJECT_TRANSITION_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child(
+            crate::utils::test_child::run_exact_child(
                 "types::temp_override::tests::project_transition_rejects_live_override",
                 CHILD,
+                "1",
             );
             return;
         }
@@ -1452,9 +1616,10 @@ sys.modules['bpy'] = fake_bpy
     fn reentrant_exit_fails_closed_after_one_exit() {
         const CHILD: &str = "BLR_TEMP_OVERRIDE_REENTRANT_EXIT_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child(
+            crate::utils::test_child::run_exact_child(
                 "types::temp_override::tests::reentrant_exit_fails_closed_after_one_exit",
                 CHILD,
+                "1",
             );
             return;
         }
@@ -1471,9 +1636,8 @@ sys.modules['bpy'] = fake_bpy
                 None,
                 None,
             )?;
-            let error = match guard.close(access) {
-                Err(error) => error,
-                Ok(()) => panic!("reentrant exit must report stale context"),
+            let Err(error) = guard.close(access) else {
+                panic!("reentrant exit must report stale context");
             };
             assert!(matches!(
                 error,
@@ -1491,9 +1655,10 @@ sys.modules['bpy'] = fake_bpy
     fn exit_failure_poison_precedes_manager_destructor() {
         const CHILD: &str = "BLR_TEMP_OVERRIDE_EXIT_DESTRUCTOR_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child(
+            crate::utils::test_child::run_exact_child(
                 "types::temp_override::tests::exit_failure_poison_precedes_manager_destructor",
                 CHILD,
+                "1",
             );
             return;
         }
@@ -1548,9 +1713,10 @@ sys.modules['bpy'] = fake_bpy
     fn invalidation_releases_managers_after_registry_borrow() {
         const CHILD: &str = "BLR_TEMP_OVERRIDE_INVALIDATION_DESTRUCTOR_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child(
+            crate::utils::test_child::run_exact_child(
                 "types::temp_override::tests::invalidation_releases_managers_after_registry_borrow",
                 CHILD,
+                "1",
             );
             return;
         }
@@ -1588,9 +1754,10 @@ sys.modules['bpy'] = fake_bpy
     fn exit_failure_invalidates_runtime_and_is_not_retried() {
         const CHILD: &str = "BLR_TEMP_OVERRIDE_EXIT_FAILURE_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child(
+            crate::utils::test_child::run_exact_child(
                 "types::temp_override::tests::exit_failure_invalidates_runtime_and_is_not_retried",
                 CHILD,
+                "1",
             );
             return;
         }

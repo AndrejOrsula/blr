@@ -4,7 +4,7 @@ use blr_sys::bpy::types::{
     BlendDataMethods, IDMethods, Object, Object_rotation_mode, Object_type, ObjectMethods,
     SceneMethods,
 };
-use pyo3::{prelude::*, types::PyAnyMethods};
+use pyo3::prelude::*;
 
 use crate::{
     bpy, error::BlError, result::Result, runtime::SessionAccess,
@@ -53,15 +53,43 @@ pub struct ObjectSnapshot {
 }
 
 /// The owned prefix returned by [`BlendProject::inventory_objects`].
+///
+/// Completeness and the captured entries are kept together so unique-name conclusions remain
+/// tied to the inventory that was actually captured. The guarantee covers this captured
+/// collection; Blender may change after capture. Snapshots selected or consumed from the
+/// inventory are ordinary owned values and do not retain a live uniqueness guarantee.
+///
+/// Callers cannot construct an inventory with a fabricated completeness claim:
+///
+/// ```compile_fail
+/// use blr::project::{ObjectInventory, ObjectInventoryScope};
+///
+/// let _inventory = ObjectInventory {
+///     scope: ObjectInventoryScope::Document,
+///     objects: Vec::new(),
+///     complete: true,
+/// };
+/// ```
+///
+/// The captured entries are exposed only through a shared slice, so callers cannot edit them in
+/// place and invalidate a later selection:
+///
+/// ```compile_fail
+/// use blr::project::ObjectInventory;
+///
+/// fn rename_captured_entry(inventory: &ObjectInventory) {
+///     inventory.objects()[0].name = String::from("different name");
+/// }
+/// ```
 #[derive(Clone, Debug, PartialEq)]
 pub struct ObjectInventory {
     /// Collection used for this inventory.
-    pub scope: ObjectInventoryScope,
+    scope: ObjectInventoryScope,
     /// At most the requested number of owned snapshots, sorted by object session UID.
-    pub objects: Vec<ObjectSnapshot>,
+    objects: Vec<ObjectSnapshot>,
     /// `false` means another object was observed after the returned prefix; absence and unique
     /// name conclusions cannot be proven from this inventory.
-    pub complete: bool,
+    complete: bool,
 }
 
 /// Result of checking a name against an owned inventory.
@@ -78,10 +106,37 @@ pub enum ObjectNameSelection<'inventory> {
 }
 
 impl ObjectInventory {
+    /// Returns the collection used for this inventory.
+    #[must_use]
+    pub fn scope(&self) -> ObjectInventoryScope {
+        self.scope
+    }
+
+    /// Returns the captured snapshots in object session UID order.
+    #[must_use]
+    pub fn objects(&self) -> &[ObjectSnapshot] {
+        &self.objects
+    }
+
+    /// Returns whether this inventory observed every object in its scope.
+    #[must_use]
+    pub fn is_complete(&self) -> bool {
+        self.complete
+    }
+
+    /// Consumes this inventory and returns its captured snapshots.
+    ///
+    /// The returned values are detached snapshots and do not carry a live uniqueness guarantee.
+    #[must_use]
+    pub fn into_objects(self) -> Vec<ObjectSnapshot> {
+        self.objects
+    }
+
     /// Selects a name only when the inventory proves it is unique.
     ///
     /// Two observed matches prove ambiguity even in a truncated inventory. Zero or one observed
     /// matches in a truncated inventory remain [`ObjectNameSelection::Incomplete`].
+    #[must_use]
     pub fn select_unique_name(&self, name: &str) -> ObjectNameSelection<'_> {
         let mut matches = self.objects.iter().filter(|object| object.name == name);
         let Some(first) = matches.next() else {
@@ -120,6 +175,12 @@ impl ObjectTransform {
     /// Rotation data must match `rotation_mode`; quaternions must be nonzero, and an axis-angle
     /// value with a nonzero angle must have a nonzero axis. Identity axis-angle values may use a
     /// zero axis. This performs no Blender access.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] if a channel value is not finite or overflows `f32`, the
+    /// rotation variant does not match `rotation_mode`, the quaternion is zero, or a nonzero
+    /// axis-angle angle has a zero axis.
     pub fn validated(self) -> Result<Self> {
         canonical_transform(self)
     }
@@ -186,6 +247,16 @@ impl BlendProject {
     /// The limit must be in `1..=4096`. The method observes at most one additional object to
     /// establish truncation and does not materialize the full Blender collection. Names are
     /// metadata; use the returned opaque selector for subsequent operations.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] if `limit` is outside `1..=4096`, the current-scene scope
+    /// has no current scene, the scan finds a duplicate object session UID, an object changes
+    /// identity while captured, or a stored transform value is not finite. Returns
+    /// [`BlError::StaleDocument`] when this project's document is not current before the scan,
+    /// and also checks it afterward; a scan failure followed by a failed check is returned as
+    /// [`BlError::PrimaryAndValidation`]. Session-entry errors and Python exceptions from reading
+    /// Blender objects are propagated.
     pub fn inventory_objects(
         &self,
         scope: ObjectInventoryScope,
@@ -204,6 +275,15 @@ impl BlendProject {
     /// captured scope return `Ok(None)`. Reacquisition scans the selected collection to prove
     /// unique identity, so its time is proportional to that collection; the inventory limit does
     /// not cap this lookup scan.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::StaleDocument`] for a selector or project whose document is not
+    /// current, and [`BlError::ValueError`] if the scoped collection contains a duplicate session
+    /// UID, the object changes identity while captured, or a stored transform value is not
+    /// finite. The document is checked again afterward; a failure followed by a failed check is
+    /// returned as [`BlError::PrimaryAndValidation`]. Session-entry errors and Python exceptions
+    /// from reading Blender objects are propagated.
     pub fn inspect_object(&self, selector: ObjectSelector) -> Result<Option<ObjectSnapshot>> {
         self.ensure_selector_current(selector)?;
         let result = self.with_python(|access| {
@@ -226,6 +306,16 @@ impl BlendProject {
     /// ignore the UI transform-lock flags.
     /// Reacquisition scans the selected collection to prove unique identity, so its time is
     /// proportional to that collection; the inventory limit does not cap this lookup scan.
+    ///
+    /// # Errors
+    ///
+    /// Before any setter runs, returns [`BlError::StaleDocument`] for a selector or project whose
+    /// document is not current, [`BlError::ValueError`] if `edit.expected` or `edit.target` fails
+    /// [`ObjectTransform::validated`] or reacquisition finds a duplicate session UID, and
+    /// propagates session-entry errors and Python exceptions from reading the object. Once a
+    /// setter is attempted, a setter failure or failed or mismatched readback is returned as
+    /// [`BlError::PartialMutation`]. A failed document check after the operation is combined
+    /// with any primary error.
     pub fn set_object_transform(
         &self,
         selector: ObjectSelector,
@@ -524,6 +614,11 @@ fn canonical_array<const N: usize>(values: [f64; N], channel: &str) -> Result<[f
                 "object {channel} values must be finite"
             )));
         }
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "rounding to Blender's f32 RNA precision is the canonicalization; an \
+                      overflow becomes infinite and is rejected below"
+        )]
         let value = value as f32;
         if !value.is_finite() {
             return Err(BlError::ValueError(format!(
@@ -576,6 +671,11 @@ fn decide_edit(
     }
 }
 
+#[expect(
+    clippy::float_cmp,
+    reason = "both transforms are canonicalized to Blender's f32 RNA precision, so exact \
+              inequality decides whether a setter must run"
+)]
 fn apply_transform(
     project: &BlendProject,
     object: &Object,
@@ -711,6 +811,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::float_cmp,
+        reason = "canonicalization must yield exactly the f32-rounded value"
+    )]
     fn transform_validation_canonicalizes_f32_and_rejects_bad_inputs() {
         let canonical = transform([0.1, 0.0, 0.0])
             .validated()

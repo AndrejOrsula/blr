@@ -6,7 +6,7 @@
 //! pinned RNA schema: `base_classes = [Light, ID]` (its direct base is `Light`,
 //! NOT `ID`), so it exercises the FULL transitive closure, not just the direct edge.
 #![cfg(feature = "python")]
-#![allow(unused)]
+#![expect(unused, reason = "compile-only schema checks are never called")]
 
 // `PyObjectBase` carries the checked-downcast default methods (CR4); bringing it
 // into scope makes `try_downcast`/`downcast` callable on any newtype.

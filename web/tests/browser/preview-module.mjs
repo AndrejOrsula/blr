@@ -61,6 +61,17 @@ export function selectPreviewModuleResponses(responses, matches, status) {
   return responses.filter((response) => response.status === status && matches(response.url));
 }
 
+export function selectPreviewModuleResponsesForPhase(responses, requests, matches, status, phase) {
+  const requestById = new Map(requests.map((request) => [request.requestId, request]));
+  return responses.filter((response) => {
+    if (response.status !== status || !matches(response.url)) return false;
+    const request = requestById.get(response.requestId);
+    return request?.runId === phase.runId
+      && request.frameId === phase.frameId
+      && request.documentGeneration === phase.documentGeneration;
+  });
+}
+
 export function selectPreviewModuleConsoleErrors(consoleEntries, matches) {
   return consoleEntries.filter((entry) => entry.type === 'error'
     && /Failed to load resource: the server responded with a status of 503 \(Service Unavailable\)/.test(entry.text)

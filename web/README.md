@@ -9,9 +9,12 @@ describes the maintained source and repeatable workflows.
 
 - [`site/`](site/) contains the browser UI, compiler and guest workers, runtime frame, preview,
   service worker and asset-loading policy.
-- [`guest/`](guest/) contains the readable, standard-library-only `blr_demo.rs` helper and editable
-  Rust examples. The browser compiler targets `wasm32-wasip1` and reports Rust 1.83.0-dev; guest
-  code must stay compatible with that compiler and must not depend on the native crate or Cargo.
+- [`guest/`](guest/) contains editable Rust/Python examples, the private adapter/build tooling and
+  compiled `libblr.rlib`. Its recipe implementation includes the exact native PyO3-free domain
+  sources. Only the rlib and example sources enter the public artifact; `blr_demo.rs` remains a
+  separately verified public compatibility module for saved drafts. The browser compiler targets
+  `wasm32-wasip1` and reports Rust 1.83.0-dev. Guest code must stay compatible with that compiler;
+  the full native crate and arbitrary Cargo dependencies cannot be linked into this guest.
 - [`bridge/`](bridge/) is the private PyO3 companion crate. It uses workspace `blr` APIs and native
   Rust 1.92 for development. The browser runtime links it statically for
   `wasm32-unknown-emscripten` with the pinned Emscripten nightly toolchain. See its
@@ -57,23 +60,38 @@ in-flight operation stopped. Progress separates download, verification, decoding
 initialization, compilation and execution. Download bytes come from streamed response bodies, with
 totals only from the verified manifest; phases without measured work remain indeterminate.
 
-The Rust browser helper exposes `blr::` automatically while retaining compatibility with existing
-helper programs. The browser compiles bundled `blr_demo.rs` separately as a standard-library-only
-helper crate, then links the user's source unchanged. It emits bounded commands for up to 64 objects
+Rust examples import actual `blr::domain` recipe types and export
+`pub fn scene() -> Result<SceneRecipe, RecipeError>`. The native crate and private browser adapter
+compile the same primitive, placement and recipe source files. Native startup calls
+`scene()?.instantiate(access)`; the browser supplies a separate runner that calls the adapter.
+The compiler links verified prebuilt `libblr.rlib` bytes, preserving user source and diagnostic
+line numbers. The explicit Rust entrypoint control selects this scene-function path or a full
+`main` program. Legacy `blr::Scene`/`blr::Object` names and `mod blr_demo;` remain supported in
+full programs. They are compatibility builders, not native Blender handles.
+
+The adapter emits the existing bounded command format for up to 64 objects
 of six kinds: cube, UV sphere, cylinder, cone, torus and plane. The bridge validates raw JSON, rejects
 unknown or duplicate fields and duplicate names, enforces the existing dimension, transform and
 geometry bounds, creates primitives through `blr`, and returns owned mesh snapshots in world
 coordinates. Reflected transforms preserve outward triangle winding. Color is preview tint metadata;
 the bridge does not create materials. Shared protocol fixtures are the cross-language oracle;
-bridge behavior and Blender state are authoritative.
+bridge behavior and Blender state are authoritative. Shared native values cover ten primitive
+kinds, but the adapter rejects unsupported kinds, UV-generation choices, fill modes and torus
+radius modes explicitly. Browser limits do not constrain native recipe values. Command comparisons
+expand protocol-defined defaults, so omitted and explicitly supplied default fields compare equally;
+changed effective values still fail parity checks. The wire contract and existing runtime lease
+semantics remain unchanged.
 
-Startup validates the examples manifest before requesting the helper with its expected SHA-256 in
-the URL query. Each helper version therefore has its own HTTP-cache key; an old unversioned helper
-cannot be paired with a new manifest. The response must still pass the exact digest check. A digest
-mismatch permits one request that bypasses and refreshes that HTTP-cache entry, within the same
-loading deadline, abort signal and 128 KiB response limit. Persistent mismatch fails preparation;
+Startup validates the v2 examples manifest before requesting the library and legacy helper with
+their expected SHA-256 values in the URL query. The library must also match its byte count and
+exact compiler/sysroot asset identities. Each version has its own HTTP-cache key. Both responses
+must pass the exact digest check. A digest mismatch permits one request that bypasses and refreshes
+that HTTP-cache entry, within the same loading deadline, abort signal and response bounds
+(16 MiB library, 128 KiB helper). Persistent mismatch fails preparation;
 network, HTTP, size, UTF-8 and cancellation failures do not trigger this retry. Only verified inputs
-enter the in-memory cache. Recovery leaves saved drafts and other browser storage intact.
+enter the in-memory cache. Caller-supplied library bytes are copied and reverified before linking.
+Recovery leaves saved drafts and other browser storage intact. New Rust draft records store source
+and entrypoint together; existing raw drafts migrate as full programs without parsing their source.
 
 Assembly versions the application loading graph with one deterministic `blr_app` query revision
 derived from verified source hashes. Entry scripts, nested modules, module workers, runtime-frame
@@ -104,6 +122,13 @@ limited to 256 KiB; stdout, stderr and traceback are each capped at 64 KiB. The 
 Python is trusted code with access to the current Blender process, not a sandbox; source and output
 limits do not constrain arbitrary Blender, filesystem or process side effects.
 
+Download draft exports the current source as a `blr-playground-draft-v1` JSON record with its
+example, language and, for Rust, entrypoint. Load draft file validates the complete record and
+256 KiB UTF-8 source limit before opening it; a different edited target draft requires overwrite
+confirmation. It does not run the imported source. Other drafts remain separate, and malformed
+browser storage remains protected. The file-size bound includes JSON escaping overhead, so every
+valid editor draft can round-trip.
+
 For the editor, successful Rust or Python runs stage and validate a new scene before retiring the
 old generated-object lease. Replacement removes only exact identities owned by that lease and keeps
 separately created Blender objects. Clear generated objects remains an optional explicit removal
@@ -122,6 +147,25 @@ Snapshotting includes only mesh objects owned by the active generated lease, usi
 
 ## Source checks
 
+The authoring library is generated privately whenever its shared domain, adapter, legacy module or
+builder changes. Use the acquired compiler cache and an installed Playwright package with the
+declared Node version; an optional `--chrome-executable` selects an existing browser:
+
+```bash
+node web/guest/tools/build_authoring_library.mjs --compiler-cache /absolute/compiler-cache --node-modules /absolute/node_modules
+node web/guest/tools/build_authoring_library.mjs --check
+python3 web/guest/tools/build_examples_manifest.py
+```
+
+The builder runs the exact pinned WASI compiler, remaps private source paths, disables debug
+information and proves that a separate guest links and executes with the compiled library alone.
+`libblr.build.json` records source and compiler identities and output hashes; it is private.
+`--check` needs no browser and rejects drift in any recorded source or binary. Refresh the explicit
+asset-lock pins after generation. Only exact `libblr.rlib` receives the binary allowlist exception;
+other Rust build products and the adapter/shared implementation sources remain prohibited. A
+compiled rlib contains Rust metadata and machine code, so source omission is not an obfuscation
+guarantee. The public example bodies necessarily remain editable/readable.
+
 Use Node 24.21.0, Rust 1.92.0, and the selected Python from the private
 [web workflow](../.github/workflows/web.yml). `PYO3_PYTHON` must name that Python for the bridge
 check. From the repository root:
@@ -132,7 +176,8 @@ node web/check.mjs
 ```
 
 This checks maintained JavaScript syntax, the source lock, guest examples and protocol fixtures,
-the offline runtime recipe fixtures, web tests, bridge format/check/test/strict Clippy, and
+the private authoring-library receipt, offline runtime recipe fixtures, web tests,
+bridge format/check/test/strict Clippy, and
 dependency-deny gates. The exact-pinned parsers in `build/package-lock.json` are build tools and
 are excluded from the public artifact. This is a source gate; it
 does not build the Emscripten Blender runtime or prove browser execution.

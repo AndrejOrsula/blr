@@ -8,11 +8,9 @@
 
 #[cfg(test)]
 mod tests {
+    use blr::Material;
     use blr::prelude::*;
-    use blr::raw::blr_sys::bpy::types::Object_rotation_mode;
-    use blr::{ImageFormatSettings_file_format, Light_type, Material, Object};
     use pyo3::prelude::*;
-    use pyo3::types::PyDictMethods;
     use tempfile::tempdir;
 
     fn action_data_paths(py: Python<'_>, object: &Object) -> BlResult<Vec<String>> {
@@ -50,6 +48,10 @@ mod tests {
 
     #[test]
     #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "linear live-Blender render scenario reads clearest as one sequence"
+    )]
     fn render_pipeline() -> BlResult<()> {
         // pyo3 is built without `auto-initialize` (Blender ships a static-only libpython), so the
         // embedded interpreter must be started explicitly before the first `Python::attach`.
@@ -59,7 +61,14 @@ mod tests {
             let session = BlenderSession::from_attached(py)?;
             let access = session.access(py)?;
             let _blend = BlendProject::empty(&session)?;
-            let scene = blr::bpy::context::scene(py)?.expect("context scene");
+            let scene = blr::Scene::current(access)?.expect("context scene");
+            let worlds = py
+                .import(pyo3::intern!(py, "bpy"))?
+                .getattr(pyo3::intern!(py, "data"))?
+                .getattr(pyo3::intern!(py, "worlds"))?;
+            let world_count = worlds.len()?;
+            assert!(scene.try_world(access)?.is_none());
+            assert_eq!(worlds.len()?, world_count, "lookup must not create a world");
 
             // 1. Geometry: a cube with real faces so the render is non-trivial.
             let cube = Object::new_mesh_primitive_cube(
@@ -85,13 +94,31 @@ mod tests {
             light.set_color(py, &[1.0, 0.95, 0.9])?;
 
             // 4. World (slice: world) — create + assign an environment and set its background.
-            let worlds = py
-                .import(pyo3::intern!(py, "bpy"))?
-                .getattr(pyo3::intern!(py, "data"))?
-                .getattr(pyo3::intern!(py, "worlds"))?;
-            let world_count = worlds.len()?;
             let world = scene.ensure_world(access)?;
             assert_eq!(worlds.len()?, world_count + 1);
+            let found_world = scene.try_world(access)?.expect("assigned world");
+            assert_eq!(
+                found_world
+                    .bind(py)
+                    .call_method0(pyo3::intern!(py, "as_pointer"))?
+                    .extract::<usize>()?,
+                world
+                    .bind(py)
+                    .call_method0(pyo3::intern!(py, "as_pointer"))?
+                    .extract::<usize>()?
+            );
+            let same_world = scene.ensure_world(access)?;
+            assert_eq!(worlds.len()?, world_count + 1, "ensure_world is idempotent");
+            assert_eq!(
+                same_world
+                    .bind(py)
+                    .call_method0(pyo3::intern!(py, "as_pointer"))?
+                    .extract::<usize>()?,
+                world
+                    .bind(py)
+                    .call_method0(pyo3::intern!(py, "as_pointer"))?
+                    .extract::<usize>()?
+            );
             let scene_world = scene.bind(py).getattr(pyo3::intern!(py, "world"))?;
             assert_eq!(
                 scene_world
@@ -113,11 +140,11 @@ mod tests {
             camera_data.set_sensor(access, 36.0, 24.0)?; // CameraExt combo
             camera_data.set_lens(py, 50.0)?; // generated CameraMethods (via prelude)
 
-            // Generated SceneMethods setter (via prelude); a nullable pointer, hence `Some`.
-            scene.set_camera(py, Some(camera.clone_ref(py)))?;
+            // The hand layer validates camera type and verifies the assigned RNA identity.
+            scene.set_active_camera(access, Some(&camera))?;
 
             // 6. Render passes (slice: passes) — enable depth/normal/object-index observation channels.
-            blr::bpy::context::view_layer(py)?
+            bpy::context::view_layer(py)?
                 .expect("context view layer")
                 .set_observation_passes(access, true, true, true)?;
 
@@ -166,8 +193,7 @@ mod tests {
             {
                 let ctx_overrides = pyo3::types::PyDict::new(py);
                 ctx_overrides.set_item(pyo3::intern!(py, "scene"), other_scene.bind(py))?;
-                let mut ctx_guard = blr::TempOverride::new(access, &ctx_overrides)?;
-                let primary: BlResult<()> = (|| {
+                TempOverride::with(access, &ctx_overrides, |access| {
                     // While context.scene == other_scene, render the original scene to a new path.
                     let out2 = dir.path().join("frame2");
                     scene.set_render_resolution(access, 8, 8)?;
@@ -179,21 +205,7 @@ mod tests {
                         png2.display()
                     );
                     Ok(())
-                })();
-                let cleanup = ctx_guard
-                    .close(access)
-                    .and_then(|()| ctx_guard.close(access));
-                match (primary, cleanup) {
-                    (Ok(()), Ok(())) => {}
-                    (Err(primary), Ok(())) => return Err(primary),
-                    (Err(primary), Err(cleanup)) => {
-                        return Err(BlError::PrimaryAndCleanup {
-                            primary: Box::new(primary),
-                            cleanup: Box::new(cleanup),
-                        });
-                    }
-                    (Ok(()), Err(cleanup)) => return Err(cleanup),
-                }
+                })?;
             }
 
             Ok(())
@@ -266,6 +278,135 @@ mod tests {
             assert!(
                 axis_angle_paths.iter().all(|path| path != "rotation_euler"),
                 "explicit axis-angle keyframe must not create Euler channel: {axis_angle_paths:?}"
+            );
+            Ok(())
+        })
+    }
+
+    #[test]
+    #[ignore = "requires live Blender 5.2; run one test per process in the bpy image"]
+    fn scene_camera_acquisition_and_assignment_contract() -> BlResult<()> {
+        Python::initialize();
+        Python::attach(|py| -> BlResult<()> {
+            let session = BlenderSession::from_attached(py)?;
+            let _blend = BlendProject::empty(&session)?;
+            let access = session.access(py)?;
+            let scene = blr::Scene::current(access)?.expect("factory scene");
+            let current = blr::Scene::current(access)?.expect("current scene");
+            let pointer = |scene: &blr::Scene| -> BlResult<usize> {
+                Ok(scene
+                    .bind(py)
+                    .call_method0(pyo3::intern!(py, "as_pointer"))?
+                    .extract()?)
+            };
+            assert_eq!(pointer(&scene)?, pointer(&current)?);
+            assert!(scene.active_camera(access)?.is_none());
+
+            let camera = Object::new_camera(access, [0.0; 3], [0.0; 3])?;
+            scene.set_active_camera(access, Some(&camera))?;
+            let assigned = scene.active_camera(access)?.expect("assigned camera");
+            assert_eq!(
+                assigned
+                    .bind(py)
+                    .call_method0(pyo3::intern!(py, "as_pointer"))?
+                    .extract::<usize>()?,
+                camera
+                    .bind(py)
+                    .call_method0(pyo3::intern!(py, "as_pointer"))?
+                    .extract::<usize>()?
+            );
+
+            // A successful camera clear dispatch invalidates any held evaluated-mesh lease.
+            let dispatch_cube =
+                Object::new_mesh_primitive_cube(access, 1.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
+            let depsgraph = bpy::evaluated_depsgraph_get(py)?;
+            let mut held = dispatch_cube.evaluated_mesh(access, &depsgraph)?;
+            scene.set_active_camera(access, None)?;
+            assert!(matches!(
+                held.positions(access),
+                Err(BlError::ValueError(message))
+                    if message == "evaluated mesh owner was invalidated; cleanup is unavailable"
+            ));
+            assert!(matches!(
+                held.close(access),
+                Err(BlError::ValueError(message))
+                    if message == "evaluated mesh owner was invalidated; cleanup is unavailable"
+            ));
+            scene.set_active_camera(access, Some(&camera))?;
+
+            // Blender accepts this camera even though it is linked to another scene.
+            let foreign_scene: blr::Scene = py
+                .import(pyo3::intern!(py, "bpy"))?
+                .getattr(pyo3::intern!(py, "data"))?
+                .getattr(pyo3::intern!(py, "scenes"))?
+                .call_method1(pyo3::intern!(py, "new"), ("ForeignCameraScene",))?
+                .extract()?;
+            foreign_scene.set_active_camera(access, Some(&camera))?;
+            let foreign_camera = foreign_scene
+                .active_camera(access)?
+                .expect("foreign-scene camera");
+            assert_eq!(
+                foreign_camera
+                    .bind(py)
+                    .call_method0(pyo3::intern!(py, "as_pointer"))?
+                    .extract::<usize>()?,
+                camera
+                    .bind(py)
+                    .call_method0(pyo3::intern!(py, "as_pointer"))?
+                    .extract::<usize>()?
+            );
+
+            let cube =
+                Object::new_mesh_primitive_cube(access, 1.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
+            let depsgraph = bpy::evaluated_depsgraph_get(py)?;
+            cube.with_evaluated_mesh(access, &depsgraph, false, |access, mesh| {
+                let before = mesh.positions(access)?;
+                let error = scene
+                    .set_active_camera(access, Some(&cube))
+                    .expect_err("a mesh object must fail camera preflight");
+                assert!(matches!(error, BlError::ValueError(_)));
+                assert_eq!(mesh.positions(access)?, before);
+                Ok(())
+            })?;
+            let preserved = scene
+                .active_camera(access)?
+                .expect("prior camera preserved");
+            assert_eq!(
+                preserved
+                    .bind(py)
+                    .call_method0(pyo3::intern!(py, "as_pointer"))?
+                    .extract::<usize>()?,
+                camera
+                    .bind(py)
+                    .call_method0(pyo3::intern!(py, "as_pointer"))?
+                    .extract::<usize>()?
+            );
+
+            scene.set_active_camera(access, None)?;
+            assert!(scene.active_camera(access)?.is_none());
+            Ok(())
+        })
+    }
+
+    #[test]
+    #[ignore = "requires live Blender 5.2; run one test per process in the bpy image"]
+    fn scene_world_lookup_propagates_removed_rna_error() -> BlResult<()> {
+        Python::initialize();
+        Python::attach(|py| -> BlResult<()> {
+            let session = BlenderSession::from_attached(py)?;
+            let access = session.access(py)?;
+            let scenes = py
+                .import(pyo3::intern!(py, "bpy"))?
+                .getattr(pyo3::intern!(py, "data"))?
+                .getattr(pyo3::intern!(py, "scenes"))?;
+            let scene: blr::Scene = scenes
+                .call_method1(pyo3::intern!(py, "new"), ("RemovedWorldLookup",))?
+                .extract()?;
+            scenes.call_method1(pyo3::intern!(py, "remove"), (&scene,))?;
+
+            assert!(
+                scene.try_world(access).is_err(),
+                "a removed scene getter failure must not become None"
             );
             Ok(())
         })

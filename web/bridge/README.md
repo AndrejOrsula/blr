@@ -154,6 +154,9 @@ fields, unused per-kind parameters, and invalid values fail before scene mutatio
 is limited to 64 objects, 100,000 vertices and 200,000 triangles. The smallest positive primitive
 feature multiplied by the smallest absolute scale component must be at least 0.0001 Blender world
 units. This avoids Blender operator clamping and transforms that collapse geometry at f32 precision.
+The JSON structs remain the deserialization boundary; after the existing ordered checks pass,
+defaults and constructor inputs are stored once as typed `MeshPrimitive` and `PrimitivePlacement`
+values shared by validation and creation.
 
 Output is a JSON string with schema `blr-scene-v1` and fields `objects[].name`,
 `objects[].positions`, `objects[].triangles`, and `objects[].color`. Positions are actual owned
@@ -166,13 +169,17 @@ triangle corner order is reversed to preserve outward winding after reflection.
 
 Every successful recipe records baseline object, mesh, and material `session_uid` inventories,
 tracks each new object and mesh by exact ID identity, deletes only those new IDs, and checks the
-inventories are unchanged before returning. Cleanup uncertainty poisons later scene calls in that
-Blender process. Snapshots reject zero-area triangles and failed geometry/snapshot paths clean up
+inventories are unchanged before returning. Private Python bridge inventories include every
+`bpy.data` collection and propagate collection, iteration, `session_uid` access, and integer
+conversion failures. An incomplete post-execution inventory stops cleanup before deletion;
+uncertain cleanup poisons later scene calls in that Blender process. Snapshots reject zero-area
+triangles and failed geometry/snapshot paths clean up
 all previously created owned identities. Input errors do not mutate the scene. Panics are caught on unwind-capable native
 builds; the browser target uses panic-abort, so the host must discard that worker after an abort.
 
 `examples/native.rs` registers the built-in before PyO3 initializes Python, requires Blender
-5.2.0, checks the unchanged cube probe, exercises all six primitives and repeated runs, validates
-actual returned indices/world coordinates, mirrored winding, zero-tip cone counts, preflighted
+5.2.0, checks the unchanged cube probe, exercises all six primitives through headless and GUI
+creation and repeated runs, validates actual returned indices/world coordinates, mirrored winding,
+zero-tip cone counts, preflighted
 world bounds, tiny-feature rejection, and cleanup, and checks that invalid inputs and successful calls
 preserve object, mesh, and material inventories.

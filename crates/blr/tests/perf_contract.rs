@@ -107,6 +107,10 @@ fn no_benchmark_harness_enters_the_dependency_graph() {
 
 #[test]
 fn no_gate_sets_the_probe_cfg_or_runs_the_probe() {
+    // Only these explicit manual drivers may build or run the real probe. Their fixtures use
+    // fake subprocesses; no ordinary gate invokes either driver with real tools.
+    const DRIVERS: &[&str] = &["perf_baseline.sh", "perf_native.py", "perf_build.py"];
+
     let root = repo_root();
     let mut scanned = 0usize;
 
@@ -136,9 +140,6 @@ fn no_gate_sets_the_probe_cfg_or_runs_the_probe() {
         );
     }
 
-    // Only these explicit manual drivers may build or run the real probe. Their fixtures use
-    // fake subprocesses; no ordinary gate invokes either driver with real tools.
-    const DRIVERS: &[&str] = &["perf_baseline.sh", "perf_native.py", "perf_build.py"];
     let scripts = root.join("scripts");
     if scripts.is_dir() {
         // `Dockerfile` absent means this is the Docker image build context, the same

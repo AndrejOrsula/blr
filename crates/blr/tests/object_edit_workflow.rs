@@ -1,19 +1,14 @@
 //! Isolated live-Blender coverage for project-owned object inventory and checked local edits.
 
 use blr::prelude::*;
-use blr::{
-    BlendProject, BlenderSession,
-    project::{
-        ObjectEditState, ObjectInventoryScope, ObjectNameSelection, ObjectRotation,
-        ObjectTransform, ObjectTransformEdit,
-    },
-    types::Object,
+use blr::project::{
+    ObjectEditState, ObjectInventoryScope, ObjectNameSelection, ObjectRotation, ObjectTransform,
+    ObjectTransformEdit,
 };
-use blr_sys::bpy::types::{IDMethods, Object_rotation_mode};
 use pyo3::{
     intern,
     prelude::*,
-    types::{PyDict, PyModule, PyType},
+    types::{PyDict, PyType},
 };
 use std::collections::BTreeSet;
 
@@ -115,7 +110,7 @@ fn inventories_are_owned_scoped_bounded_and_names_do_not_prove_truncated_uniquen
         // A fresh unattached object is present in bpy.data.objects but absent from the scene.
         let data = bpy::data(py)?;
         let object_collection = data.objects(py)?;
-        let kwargs = pyo3::types::PyDict::new(py);
+        let kwargs = PyDict::new(py);
         let raw_orphan = object_collection.bind(py).call_method(
             intern!(py, "new"),
             ("Edit Data Orphan", py.None()),
@@ -133,36 +128,50 @@ fn inventories_are_owned_scoped_bounded_and_names_do_not_prove_truncated_uniquen
 
         let scene = project.inventory_objects(ObjectInventoryScope::CurrentScene, 4096)?;
         let document = project.inventory_objects(ObjectInventoryScope::Document, 4096)?;
-        assert!(scene.complete);
-        assert!(document.complete);
+        assert_eq!(scene.scope(), ObjectInventoryScope::CurrentScene);
+        assert_eq!(document.scope(), ObjectInventoryScope::Document);
+        assert!(scene.is_complete());
+        assert!(document.is_complete());
         assert!(
             !scene
-                .objects
+                .objects()
                 .iter()
                 .any(|item| item.name == "Edit Data Orphan")
         );
         assert!(
             document
-                .objects
+                .objects()
                 .iter()
                 .any(|item| item.name == "Edit Data Orphan")
         );
-        assert!(document.objects.iter().all(|item| !item.name.is_empty()));
+        assert!(document.objects().iter().all(|item| !item.name.is_empty()));
+        let selected_orphan = match document.select_unique_name("Edit Data Orphan") {
+            ObjectNameSelection::Unique(snapshot) => snapshot.selector,
+            other => panic!("expected one captured orphan, got {other:?}"),
+        };
+        let captured_document_objects = document.into_objects();
+        assert!(
+            captured_document_objects
+                .iter()
+                .any(|snapshot| snapshot.selector == selected_orphan)
+        );
 
         let truncated = project.inventory_objects(ObjectInventoryScope::Document, 1)?;
-        assert_eq!(truncated.objects.len(), 1);
+        assert_eq!(truncated.objects().len(), 1);
         assert!(
-            !truncated.complete,
+            !truncated.is_complete(),
             "factory document has more than one object"
         );
+        let truncated_name = truncated.objects()[0].name.clone();
         assert!(matches!(
-            truncated.select_unique_name(&truncated.objects[0].name),
+            truncated.select_unique_name(&truncated_name),
             ObjectNameSelection::Incomplete | ObjectNameSelection::Ambiguous
         ));
         assert_eq!(
             truncated.select_unique_name("Edit Name Certainly Missing"),
             ObjectNameSelection::Incomplete
         );
+        assert_eq!(truncated.into_objects().len(), 1);
         Ok(())
     })
 }
@@ -218,7 +227,7 @@ fn rename_preserves_selector_but_delete_recreate_and_scene_change_do_not_rebind(
             .extract::<blr_sys::bpy::types::Scene>()?;
         let overrides = PyDict::new(py);
         overrides.set_item(intern!(py, "scene"), &other_scene)?;
-        let mut scene_override = blr::types::TempOverride::new(session.access(py)?, &overrides)?;
+        let mut scene_override = TempOverride::new(session.access(py)?, &overrides)?;
         assert!(project.inspect_object(scene_selector)?.is_none());
         scene_override.close(session.access(py)?)?;
 
@@ -226,7 +235,7 @@ fn rename_preserves_selector_but_delete_recreate_and_scene_change_do_not_rebind(
         let _replacement_document = BlendProject::empty(&session)?;
         assert!(matches!(
             project.inspect_object(old_document_selector),
-            Err(blr::BlError::StaleDocument { .. })
+            Err(BlError::StaleDocument { .. })
         ));
         Ok(())
     })
@@ -234,6 +243,10 @@ fn rename_preserves_selector_but_delete_recreate_and_scene_change_do_not_rebind(
 
 #[test]
 #[ignore = "requires live Blender; run this case in its own native test process"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "linear live-Blender scenario covers every rotation mode in one sequence"
+)]
 fn checked_transform_applies_noops_conflicts_and_preserves_context_for_all_rotation_modes()
 -> BlResult<()> {
     Python::initialize();
@@ -393,7 +406,7 @@ fn preflight_and_noop_preserve_held_evaluated_mesh_before_setter_invalidation() 
             .inspect_object(selector)?
             .expect("object exists")
             .transform;
-        let depsgraph = blr::bpy::evaluated_depsgraph_get(py)?;
+        let depsgraph = bpy::evaluated_depsgraph_get(py)?;
         let held = object.evaluated_mesh(access, &depsgraph)?;
         let original_positions = held.positions(access)?;
 
@@ -406,7 +419,7 @@ fn preflight_and_noop_preserve_held_evaluated_mesh_before_setter_invalidation() 
         };
         assert!(matches!(
             project.set_object_transform(selector, invalid),
-            Err(blr::BlError::ValueError(_))
+            Err(BlError::ValueError(_))
         ));
         assert_eq!(held.positions(access)?, original_positions);
 
@@ -435,7 +448,7 @@ fn preflight_and_noop_preserve_held_evaluated_mesh_before_setter_invalidation() 
         assert_eq!(applied.state, ObjectEditState::Applied);
         assert!(matches!(
             held.positions(access),
-            Err(blr::BlError::ValueError(_))
+            Err(BlError::ValueError(_))
         ));
         drop(held);
         Ok(())
@@ -471,7 +484,7 @@ fn failed_setter_attempt_is_partial_and_invalidates_held_evaluated_mesh() -> BlR
             .expect("object exists")
             .transform;
         let held =
-            object.evaluated_mesh(session.access(py)?, &blr::bpy::evaluated_depsgraph_get(py)?)?;
+            object.evaluated_mesh(session.access(py)?, &bpy::evaluated_depsgraph_get(py)?)?;
         let positions = held.positions(session.access(py)?)?;
         let target = transform_with_location(before, [5.0, 0.0, 0.0]);
         let (object_type, original) =
@@ -498,7 +511,7 @@ fn failed_setter_attempt_is_partial_and_invalidates_held_evaluated_mesh() -> BlR
         );
         assert!(matches!(
             held.positions(session.access(py)?),
-            Err(blr::BlError::ValueError(_))
+            Err(BlError::ValueError(_))
         ));
         assert!(!positions.is_empty());
         drop(held);
@@ -538,7 +551,7 @@ fn invalid_edits_are_rejected_before_context_or_transform_mutation() -> BlResult
         };
         assert!(matches!(
             project.set_object_transform(selector, invalid),
-            Err(blr::BlError::ValueError(_))
+            Err(BlError::ValueError(_))
         ));
         let invalid_mode = ObjectTransformEdit {
             expected: before,
@@ -549,7 +562,7 @@ fn invalid_edits_are_rejected_before_context_or_transform_mutation() -> BlResult
         };
         assert!(matches!(
             project.set_object_transform(selector, invalid_mode),
-            Err(blr::BlError::ValueError(_))
+            Err(BlError::ValueError(_))
         ));
         assert_eq!(
             project
@@ -565,6 +578,10 @@ fn invalid_edits_are_rejected_before_context_or_transform_mutation() -> BlResult
 
 #[test]
 #[ignore = "requires live Blender; run this case in its own native test process"]
+#[expect(
+    clippy::float_cmp,
+    reason = "f32-representable transform values round-trip unchanged through Blender's RNA storage"
+)]
 fn injected_setter_failure_reports_production_partial_steps_and_applied_prefix() -> BlResult<()> {
     Python::initialize();
     Python::attach(|py| -> BlResult<()> {

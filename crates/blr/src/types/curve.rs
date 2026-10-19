@@ -26,6 +26,23 @@ pub struct BezierPoint {
     pub handle_right: [f64; 3],
 }
 
+/// The explicit settings used when adding a NURBS spline.
+///
+/// Blender clamps `order` to the valid range for the supplied control points. `endpoint` enables
+/// `use_endpoint_u`, and `cyclic` enables `use_cyclic_u`.
+///
+/// Replace a positional call such as `add_nurbs_spline(access, points, 3, false, true)` with
+/// `add_nurbs_spline(access, points, NurbsOptions { order: 3, cyclic: false, endpoint: true })`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NurbsOptions {
+    /// The NURBS order (`order_u`, degree + 1).
+    pub order: i32,
+    /// Whether the spline is cyclic.
+    pub cyclic: bool,
+    /// Whether the curve is clamped to its first and last control points.
+    pub endpoint: bool,
+}
+
 /// Creates a new object wrapping `data` (any data-block) and links it into the active scene's
 /// collection (`bpy.data.objects.new(name, data)` + `scene.collection.objects.link(obj)`).
 fn object_from_data<'py>(
@@ -106,12 +123,16 @@ struct SplinePlan {
     steps: Vec<SplineStep>,
 }
 
-fn validate_finite(values: impl IntoIterator<Item = f64>) -> Result<()> {
-    if values.into_iter().all(f64::is_finite) {
+fn validate_blender_floats(values: impl IntoIterator<Item = f64>) -> Result<()> {
+    if values
+        .into_iter()
+        .all(crate::utils::numeric::is_finite_blender_float)
+    {
         Ok(())
     } else {
         Err(BlError::ValueError(
-            "spline coordinates and weights must be finite".to_owned(),
+            "spline coordinates and weights must be finite and representable as Blender floats"
+                .to_owned(),
         ))
     }
 }
@@ -122,7 +143,7 @@ fn poly_plan(points: &[[f64; 3]], cyclic: bool) -> Result<SplinePlan> {
             "cannot add a spline with no points".to_owned(),
         ));
     }
-    validate_finite(points.iter().flatten().copied())?;
+    validate_blender_floats(points.iter().flatten().copied())?;
     let mut steps = vec![SplineStep::AddPoints(points.len() - 1)];
     steps.extend(
         points
@@ -151,7 +172,7 @@ fn bezier_plan(points: &[[f64; 3]], cyclic: bool) -> Result<SplinePlan> {
             "cannot add a spline with no points".to_owned(),
         ));
     }
-    validate_finite(points.iter().flatten().copied())?;
+    validate_blender_floats(points.iter().flatten().copied())?;
     let mut steps = vec![SplineStep::AddPoints(points.len() - 1)];
     for (index, point) in points.iter().enumerate() {
         steps.push(SplineStep::PointString {
@@ -187,7 +208,7 @@ fn bezier_handles_plan(points: &[BezierPoint], cyclic: bool) -> Result<SplinePla
             "cannot add a spline with no points".to_owned(),
         ));
     }
-    validate_finite(points.iter().flat_map(|point| {
+    validate_blender_floats(points.iter().flat_map(|point| {
         point
             .co
             .into_iter()
@@ -228,18 +249,16 @@ fn bezier_handles_plan(points: &[BezierPoint], cyclic: bool) -> Result<SplinePla
 
 fn nurbs_plan(
     points: impl IntoIterator<Item = [f64; 4]>,
-    point_count: usize,
-    order: i32,
-    cyclic: bool,
-    endpoint: bool,
+    options: NurbsOptions,
 ) -> Result<SplinePlan> {
+    let points = points.into_iter().collect::<Vec<_>>();
+    let point_count = points.len();
     if point_count == 0 {
         return Err(BlError::ValueError(
             "cannot add a spline with no points".to_owned(),
         ));
     }
-    let points = points.into_iter().collect::<Vec<_>>();
-    validate_finite(points.iter().flatten().copied())?;
+    validate_blender_floats(points.iter().flatten().copied())?;
     let mut steps = vec![SplineStep::AddPoints(point_count - 1)];
     steps.extend(
         points
@@ -254,15 +273,15 @@ fn nurbs_plan(
     steps.extend([
         SplineStep::SplineI32 {
             field: "order_u",
-            value: order,
+            value: options.order,
         },
         SplineStep::SplineBool {
             field: "use_endpoint_u",
-            value: endpoint,
+            value: options.endpoint,
         },
         SplineStep::SplineBool {
             field: "use_cyclic_u",
-            value: cyclic,
+            value: options.cyclic,
         },
     ]);
     Ok(SplinePlan {
@@ -410,8 +429,23 @@ fn add_spline(curve: &Curve, access: SessionAccess<'_, '_>, plan: &SplinePlan) -
 /// from the generated `CurveMethods` trait, not from here.
 pub trait CurveExt: Sized {
     /// Creates a new, empty curve data-block (`bpy.data.curves.new(name, 'CURVE')`).
+    ///
+    /// # Errors
+    ///
+    /// Propagates the Python error if `bpy.data.curves` cannot be resolved. A failure of
+    /// `bpy.data.curves.new(name, 'CURVE')` or of wrapping the created ID is reported as
+    /// [`BlError::PartialMutation`] after removal of the new datablock is attempted; a removal
+    /// failure is retained as cleanup context.
     fn new(access: SessionAccess<'_, '_>, name: &str) -> Result<Self>;
     /// Adds a POLY spline through `points` (each a 3D coordinate; stored as 4D with weight 1.0).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] before any Blender call if `points` is empty or any
+    /// coordinate is not finite or not representable as a Blender float. A failure while creating
+    /// the spline or writing its points and settings is reported as [`BlError::PartialMutation`]
+    /// after removal of the new spline is attempted; a removal failure is retained as cleanup
+    /// context.
     fn add_poly_spline(
         &self,
         access: SessionAccess<'_, '_>,
@@ -419,6 +453,14 @@ pub trait CurveExt: Sized {
         cyclic: bool,
     ) -> Result<()>;
     /// Adds a BEZIER spline through `points` with automatically-computed smooth handles (`AUTO`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] before any Blender call if `points` is empty or any
+    /// coordinate is not finite or not representable as a Blender float. A failure while creating
+    /// the spline or writing its points and settings is reported as [`BlError::PartialMutation`]
+    /// after removal of the new spline is attempted; a removal failure is retained as cleanup
+    /// context.
     fn add_bezier_spline(
         &self,
         access: SessionAccess<'_, '_>,
@@ -426,6 +468,14 @@ pub trait CurveExt: Sized {
         cyclic: bool,
     ) -> Result<()>;
     /// Adds a BEZIER spline with explicit `FREE` handles for every control point.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] before any Blender call if `points` is empty or any point or
+    /// handle coordinate is not finite or not representable as a Blender float. A failure while
+    /// creating the spline or writing its points and settings is reported as
+    /// [`BlError::PartialMutation`] after removal of the new spline is attempted; a removal failure
+    /// is retained as cleanup context.
     fn add_bezier_spline_with_handles(
         &self,
         access: SessionAccess<'_, '_>,
@@ -434,29 +484,46 @@ pub trait CurveExt: Sized {
     ) -> Result<()>;
     /// Adds a NURBS spline through `points` (each 3D; stored as 4D `co` with weight 1.0).
     ///
-    /// `order` is the NURBS order (`order_u`, i.e. degree + 1); Blender clamps it to
-    /// `[2, points.len()]`. `endpoint` sets `use_endpoint_u` (clamp the curve to its first and last
-    /// control points).
+    /// `options.order` is the NURBS order (`order_u`, i.e. degree + 1); Blender clamps it to
+    /// `[2, points.len()]`. The remaining settings control cyclic and endpoint behavior.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] before any Blender call if `points` is empty or any
+    /// coordinate is not finite or not representable as a Blender float. `options.order` is passed
+    /// through for Blender to clamp. A failure while creating the spline or writing its points and
+    /// settings is reported as [`BlError::PartialMutation`] after removal of the new spline is
+    /// attempted; a removal failure is retained as cleanup context.
     fn add_nurbs_spline(
         &self,
         access: SessionAccess<'_, '_>,
         points: &[[f64; 3]],
-        order: i32,
-        cyclic: bool,
-        endpoint: bool,
+        options: NurbsOptions,
     ) -> Result<()>;
     /// Adds a rational NURBS spline; each point is `[x, y, z, w]` where `w` is the control point's
-    /// rational weight (stored as `co[3]`). See [`CurveExt::add_nurbs_spline`] for `order` and
-    /// `endpoint`.
+    /// rational weight (stored as `co[3]`). See [`CurveExt::add_nurbs_spline`] for the options.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] before any Blender call if `points` is empty or any
+    /// coordinate or weight is not finite or not representable as a Blender float. `options.order`
+    /// is passed through for Blender to clamp. A failure while creating the spline or writing its
+    /// points and settings is reported as [`BlError::PartialMutation`] after removal of the new
+    /// spline is attempted; a removal failure is retained as cleanup context.
     fn add_nurbs_spline_with_weights(
         &self,
         access: SessionAccess<'_, '_>,
         points: &[[f64; 4]],
-        order: i32,
-        cyclic: bool,
-        endpoint: bool,
+        options: NurbsOptions,
     ) -> Result<()>;
     /// Creates a scene object wrapping this curve and links it into the active scene (`obj.type == 'CURVE'`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] if the Blender context has no view layer, and propagates
+    /// Python errors from resolving `bpy.data.objects` or the active scene collection. A failure
+    /// while creating, wrapping, or linking the object, or updating the view layer, is reported as
+    /// [`BlError::PartialMutation`] after removal of any created object is attempted.
     fn to_object(&self, access: SessionAccess<'_, '_>, name: &str) -> Result<Object>;
 }
 
@@ -512,9 +579,7 @@ impl CurveExt for Curve {
         &self,
         access: SessionAccess<'_, '_>,
         points: &[[f64; 3]],
-        order: i32,
-        cyclic: bool,
-        endpoint: bool,
+        options: NurbsOptions,
     ) -> Result<()> {
         add_spline(
             self,
@@ -523,10 +588,7 @@ impl CurveExt for Curve {
                 points
                     .iter()
                     .map(|point| [point[0], point[1], point[2], 1.0]),
-                points.len(),
-                order,
-                cyclic,
-                endpoint,
+                options,
             )?,
         )
     }
@@ -535,21 +597,9 @@ impl CurveExt for Curve {
         &self,
         access: SessionAccess<'_, '_>,
         points: &[[f64; 4]],
-        order: i32,
-        cyclic: bool,
-        endpoint: bool,
+        options: NurbsOptions,
     ) -> Result<()> {
-        add_spline(
-            self,
-            access,
-            &nurbs_plan(
-                points.iter().copied(),
-                points.len(),
-                order,
-                cyclic,
-                endpoint,
-            )?,
-        )
+        add_spline(self, access, &nurbs_plan(points.iter().copied(), options)?)
     }
 
     fn to_object(&self, access: SessionAccess<'_, '_>, name: &str) -> Result<Object> {
@@ -564,8 +614,22 @@ impl CurveExt for Curve {
 /// `TextCurveMethods`/`CurveMethods` traits, not from here.
 pub trait TextCurveExt: Sized {
     /// Creates a new text-curve data-block (`bpy.data.curves.new(name, 'FONT')`).
+    ///
+    /// # Errors
+    ///
+    /// Propagates the Python error if `bpy.data.curves` cannot be resolved. A failure of
+    /// `bpy.data.curves.new(name, 'FONT')` or of wrapping the created ID is reported as
+    /// [`BlError::PartialMutation`] after removal of the new datablock is attempted; a removal
+    /// failure is retained as cleanup context.
     fn new(access: SessionAccess<'_, '_>, name: &str) -> Result<Self>;
     /// Creates a scene object wrapping this text curve and links it (`obj.type == 'FONT'`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] if the Blender context has no view layer, and propagates
+    /// Python errors from resolving `bpy.data.objects` or the active scene collection. A failure
+    /// while creating, wrapping, or linking the object, or updating the view layer, is reported as
+    /// [`BlError::PartialMutation`] after removal of any created object is attempted.
     fn to_object(&self, access: SessionAccess<'_, '_>, name: &str) -> Result<Object>;
 }
 
@@ -673,8 +737,66 @@ mod transaction_tests {
                 false,
             )
             .unwrap(),
-            nurbs_plan([[1.0, 2.0, 3.0, 1.0]], 1, 3, false, true).unwrap(),
+            nurbs_plan(
+                [[1.0, 2.0, 3.0, 1.0]],
+                NurbsOptions {
+                    order: 3,
+                    cyclic: false,
+                    endpoint: true,
+                },
+            )
+            .unwrap(),
         ]
+    }
+
+    #[test]
+    fn nurbs_options_forward_all_fields_to_the_spline_plan() {
+        let plan = nurbs_plan(
+            [[1.0, 2.0, 3.0, 1.0], [4.0, 5.0, 6.0, 0.5]],
+            NurbsOptions {
+                order: 5,
+                cyclic: true,
+                endpoint: false,
+            },
+        )
+        .unwrap();
+        let backend = RecordingBackend::default();
+        execute_spline_plan(&backend, &plan).unwrap();
+        let expected = [
+            SplineStep::AddPoints(1),
+            SplineStep::PointVec4 {
+                index: 0,
+                field: "co",
+                value: [1.0, 2.0, 3.0, 1.0],
+            },
+            SplineStep::PointVec4 {
+                index: 1,
+                field: "co",
+                value: [4.0, 5.0, 6.0, 0.5],
+            },
+            SplineStep::SplineI32 {
+                field: "order_u",
+                value: 5,
+            },
+            SplineStep::SplineBool {
+                field: "use_endpoint_u",
+                value: false,
+            },
+            SplineStep::SplineBool {
+                field: "use_cyclic_u",
+                value: true,
+            },
+        ];
+        assert_eq!(
+            backend
+                .state
+                .borrow()
+                .splines
+                .get("NURBS")
+                .unwrap()
+                .as_slice(),
+            expected.as_slice()
+        );
     }
 
     #[test]
@@ -715,14 +837,36 @@ mod transaction_tests {
     }
 
     #[test]
-    fn spline_plans_prevalidate_empty_and_non_finite_points() {
+    fn spline_plans_prevalidate_empty_and_unrepresentable_points() {
         assert!(matches!(poly_plan(&[], false), Err(BlError::ValueError(_))));
+        assert!(matches!(
+            nurbs_plan(
+                std::iter::empty(),
+                NurbsOptions {
+                    order: 2,
+                    cyclic: false,
+                    endpoint: false,
+                }
+            ),
+            Err(BlError::ValueError(_))
+        ));
         assert!(matches!(
             bezier_plan(&[[f64::NAN, 0.0, 0.0]], false),
             Err(BlError::ValueError(_))
         ));
         assert!(matches!(
-            nurbs_plan([[0.0, 0.0, 0.0, f64::INFINITY]], 1, 2, false, false),
+            bezier_plan(&[[f64::from(f32::MAX) * 2.0, 0.0, 0.0]], false),
+            Err(BlError::ValueError(_))
+        ));
+        assert!(matches!(
+            nurbs_plan(
+                [[0.0, 0.0, 0.0, f64::INFINITY]],
+                NurbsOptions {
+                    order: 2,
+                    cyclic: false,
+                    endpoint: false,
+                }
+            ),
             Err(BlError::ValueError(_))
         ));
     }

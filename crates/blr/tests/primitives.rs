@@ -6,9 +6,8 @@
 
 #[cfg(test)]
 mod tests {
-    use blr::BlResult;
     use blr::prelude::*;
-    use blr::types::{Mesh, Object};
+    use blr::types::Mesh;
     use pyo3::prelude::*;
     use std::collections::BTreeSet;
     use std::ffi::CString;
@@ -45,7 +44,7 @@ mod tests {
         Ok(())
     }
 
-    fn object_vertex_count(py: Python, object: &Object) -> BlResult<usize> {
+    fn object_vertex_count(py: Python<'_>, object: &Object) -> BlResult<usize> {
         Ok(object
             .bind(py)
             .getattr("data")?
@@ -53,8 +52,459 @@ mod tests {
             .len()?)
     }
 
-    fn mesh_vertex_count(py: Python, mesh: &Mesh) -> BlResult<usize> {
+    fn mesh_vertex_count(py: Python<'_>, mesh: &Mesh) -> BlResult<usize> {
         Ok(mesh.bind(py).getattr("vertices")?.len()?)
+    }
+
+    #[derive(Clone, Copy)]
+    enum ExpectedValue {
+        Bool(bool),
+        Float(f64),
+        Integer(u32),
+        Text(&'static str),
+        Vector([f64; 3]),
+    }
+
+    struct NamedPrimitiveCase {
+        primitive: MeshPrimitive,
+        placement: PrimitivePlacement,
+        operator: &'static str,
+        fields: Vec<(&'static str, ExpectedValue)>,
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one declarative table lists every named primitive case"
+    )]
+    fn named_primitive_cases() -> Vec<NamedPrimitiveCase> {
+        let location = [3.25, -2.5, 7.0];
+        let rotation = [0.2, -0.4, 0.6];
+        let placement = PrimitivePlacement {
+            location,
+            rotation,
+            scale: [2.0, 0.5, 1.5],
+        };
+        let mut cases = Vec::new();
+        let mut add = |primitive, operator, specific: Vec<(&'static str, ExpectedValue)>, torus| {
+            let placement = if torus {
+                PrimitivePlacement {
+                    location,
+                    rotation,
+                    ..PrimitivePlacement::default()
+                }
+            } else if matches!(primitive, MeshPrimitive::Cube { .. }) {
+                PrimitivePlacement::default()
+            } else {
+                placement
+            };
+            let mut fields = vec![
+                ("align", ExpectedValue::Text("WORLD")),
+                ("location", ExpectedValue::Vector(placement.location)),
+                ("rotation", ExpectedValue::Vector(placement.rotation)),
+            ];
+            if !torus {
+                fields.push(("scale", ExpectedValue::Vector(placement.scale)));
+            }
+            fields.extend(specific);
+            cases.push(NamedPrimitiveCase {
+                primitive,
+                placement,
+                operator,
+                fields,
+            });
+        };
+
+        add(
+            MeshPrimitive::Circle {
+                vertices: 13,
+                radius: 2.3,
+                fill_type: PrimitiveFill::TriFan,
+                calc_uvs: false,
+            },
+            "primitive_circle_add",
+            vec![
+                ("vertices", ExpectedValue::Integer(13)),
+                ("radius", ExpectedValue::Float(2.3)),
+                ("fill_type", ExpectedValue::Text("TRIFAN")),
+                ("calc_uvs", ExpectedValue::Bool(false)),
+                ("enter_editmode", ExpectedValue::Bool(false)),
+            ],
+            false,
+        );
+        add(
+            MeshPrimitive::Cone {
+                vertices: 11,
+                radius1: 0.4,
+                radius2: 1.7,
+                depth: 3.2,
+                end_fill_type: PrimitiveFill::Ngon,
+                calc_uvs: false,
+            },
+            "primitive_cone_add",
+            vec![
+                ("vertices", ExpectedValue::Integer(11)),
+                ("radius1", ExpectedValue::Float(0.4)),
+                ("radius2", ExpectedValue::Float(1.7)),
+                ("depth", ExpectedValue::Float(3.2)),
+                ("end_fill_type", ExpectedValue::Text("NGON")),
+                ("calc_uvs", ExpectedValue::Bool(false)),
+                ("enter_editmode", ExpectedValue::Bool(false)),
+            ],
+            false,
+        );
+        add(
+            MeshPrimitive::Cube {
+                size: 1.8,
+                calc_uvs: false,
+            },
+            "primitive_cube_add",
+            vec![
+                ("size", ExpectedValue::Float(1.8)),
+                ("calc_uvs", ExpectedValue::Bool(false)),
+                ("enter_editmode", ExpectedValue::Bool(false)),
+            ],
+            false,
+        );
+        add(
+            MeshPrimitive::Cylinder {
+                vertices: 15,
+                radius: 0.6,
+                depth: 4.1,
+                end_fill_type: PrimitiveFill::Nothing,
+                calc_uvs: true,
+            },
+            "primitive_cylinder_add",
+            vec![
+                ("vertices", ExpectedValue::Integer(15)),
+                ("radius", ExpectedValue::Float(0.6)),
+                ("depth", ExpectedValue::Float(4.1)),
+                ("end_fill_type", ExpectedValue::Text("NOTHING")),
+                ("calc_uvs", ExpectedValue::Bool(true)),
+                ("enter_editmode", ExpectedValue::Bool(false)),
+            ],
+            false,
+        );
+        add(
+            MeshPrimitive::Grid {
+                x_subdivisions: 3,
+                y_subdivisions: 5,
+                size: 7.2,
+                calc_uvs: false,
+            },
+            "primitive_grid_add",
+            vec![
+                ("x_subdivisions", ExpectedValue::Integer(3)),
+                ("y_subdivisions", ExpectedValue::Integer(5)),
+                ("size", ExpectedValue::Float(7.2)),
+                ("calc_uvs", ExpectedValue::Bool(false)),
+                ("enter_editmode", ExpectedValue::Bool(false)),
+            ],
+            false,
+        );
+        add(
+            MeshPrimitive::IcoSphere {
+                subdivisions: 3,
+                radius: 1.4,
+                calc_uvs: true,
+            },
+            "primitive_ico_sphere_add",
+            vec![
+                ("subdivisions", ExpectedValue::Integer(3)),
+                ("radius", ExpectedValue::Float(1.4)),
+                ("calc_uvs", ExpectedValue::Bool(true)),
+                ("enter_editmode", ExpectedValue::Bool(false)),
+            ],
+            false,
+        );
+        add(
+            MeshPrimitive::Monkey {
+                size: 1.3,
+                calc_uvs: false,
+            },
+            "primitive_monkey_add",
+            vec![
+                ("size", ExpectedValue::Float(1.3)),
+                ("calc_uvs", ExpectedValue::Bool(false)),
+                ("enter_editmode", ExpectedValue::Bool(false)),
+            ],
+            false,
+        );
+        add(
+            MeshPrimitive::Plane {
+                size: 2.4,
+                calc_uvs: true,
+            },
+            "primitive_plane_add",
+            vec![
+                ("size", ExpectedValue::Float(2.4)),
+                ("calc_uvs", ExpectedValue::Bool(true)),
+                ("enter_editmode", ExpectedValue::Bool(false)),
+            ],
+            false,
+        );
+        add(
+            MeshPrimitive::Torus {
+                major_segments: 17,
+                minor_segments: 7,
+                radii: TorusRadii::MajorMinor {
+                    major_radius: 2.7,
+                    minor_radius: 0.33,
+                },
+                generate_uvs: false,
+            },
+            "primitive_torus_add",
+            vec![
+                ("major_segments", ExpectedValue::Integer(17)),
+                ("minor_segments", ExpectedValue::Integer(7)),
+                ("mode", ExpectedValue::Text("MAJOR_MINOR")),
+                ("major_radius", ExpectedValue::Float(2.7)),
+                ("minor_radius", ExpectedValue::Float(0.33)),
+                ("abso_major_rad", ExpectedValue::Float(1.25)),
+                ("abso_minor_rad", ExpectedValue::Float(0.75)),
+                ("generate_uvs", ExpectedValue::Bool(false)),
+            ],
+            true,
+        );
+        add(
+            MeshPrimitive::Torus {
+                major_segments: 19,
+                minor_segments: 8,
+                radii: TorusRadii::ExteriorInterior {
+                    exterior_radius: 3.5,
+                    interior_radius: 1.2,
+                },
+                generate_uvs: true,
+            },
+            "primitive_torus_add",
+            vec![
+                ("major_segments", ExpectedValue::Integer(19)),
+                ("minor_segments", ExpectedValue::Integer(8)),
+                ("mode", ExpectedValue::Text("EXT_INT")),
+                ("major_radius", ExpectedValue::Float(1.0)),
+                ("minor_radius", ExpectedValue::Float(0.25)),
+                ("abso_major_rad", ExpectedValue::Float(3.5)),
+                ("abso_minor_rad", ExpectedValue::Float(1.2)),
+                ("generate_uvs", ExpectedValue::Bool(true)),
+            ],
+            true,
+        );
+        add(
+            MeshPrimitive::UvSphere {
+                segments: 18,
+                ring_count: 9,
+                radius: 0.9,
+                calc_uvs: true,
+            },
+            "primitive_uv_sphere_add",
+            vec![
+                ("segments", ExpectedValue::Integer(18)),
+                ("ring_count", ExpectedValue::Integer(9)),
+                ("radius", ExpectedValue::Float(0.9)),
+                ("calc_uvs", ExpectedValue::Bool(true)),
+                ("enter_editmode", ExpectedValue::Bool(false)),
+            ],
+            false,
+        );
+        cases
+    }
+
+    #[expect(
+        clippy::float_cmp,
+        reason = "the fake operator records the exact f64 kwargs it was passed"
+    )]
+    fn assert_operator_call(
+        calls: &Bound<'_, pyo3::types::PyList>,
+        index: usize,
+        expected_operator: &str,
+        expected_fields: &[(&str, ExpectedValue)],
+    ) -> BlResult<()> {
+        let call = calls.get_item(index)?;
+        let operator = call.get_item(0)?.extract::<String>()?;
+        assert_eq!(operator, expected_operator);
+        let kwargs = call.get_item(1)?;
+        let actual_count = kwargs.len()?;
+        assert_eq!(actual_count, expected_fields.len());
+        for (name, expected) in expected_fields {
+            let value = kwargs.get_item(*name)?;
+            match expected {
+                ExpectedValue::Bool(expected) => assert_eq!(value.extract::<bool>()?, *expected),
+                ExpectedValue::Float(expected) => assert_eq!(value.extract::<f64>()?, *expected),
+                ExpectedValue::Integer(expected) => {
+                    assert_eq!(value.extract::<u32>()?, *expected);
+                }
+                ExpectedValue::Text(expected) => {
+                    assert_eq!(value.extract::<String>()?, *expected);
+                }
+                ExpectedValue::Vector(expected) => {
+                    assert_eq!(value.extract::<[f64; 3]>()?, *expected);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
+    fn named_primitive_api_creates_and_appends_all_mesh_kinds() -> BlResult<()> {
+        Python::initialize();
+        Python::attach(|py| -> BlResult<()> {
+            let session = BlenderSession::from_attached(py)?;
+            let _blend = BlendProject::empty(&session)?;
+            let access = session.access(py)?;
+            let data = py.import("bpy")?.getattr("data")?;
+            let objects = data.getattr("objects")?;
+            let meshes = data.getattr("meshes")?;
+            let object_count = objects.len()?;
+            let mesh_count = meshes.len()?;
+
+            let bpy = py.import("bpy")?;
+            let original_ops = bpy.getattr(pyo3::intern!(py, "ops"))?;
+            let calls = pyo3::types::PyList::empty(py);
+            let globals = pyo3::types::PyDict::new(py);
+            globals.set_item("bpy", &bpy)?;
+            globals.set_item("original_ops", &original_ops)?;
+            globals.set_item("calls", &calls)?;
+            let code = CString::new(concat!(
+                "class RecordingMeshOps:\n",
+                "    def __init__(self, original, calls):\n",
+                "        self.original = original\n",
+                "        self.calls = calls\n",
+                "    def _run(self, name, **kwargs):\n",
+                "        self.calls.append((name, dict(kwargs)))\n",
+                "        return getattr(self.original, name)(**kwargs)\n",
+                "    def primitive_circle_add(self, **kwargs): return self._run('primitive_circle_add', **kwargs)\n",
+                "    def primitive_cone_add(self, **kwargs): return self._run('primitive_cone_add', **kwargs)\n",
+                "    def primitive_cube_add(self, **kwargs): return self._run('primitive_cube_add', **kwargs)\n",
+                "    def primitive_cylinder_add(self, **kwargs): return self._run('primitive_cylinder_add', **kwargs)\n",
+                "    def primitive_grid_add(self, **kwargs): return self._run('primitive_grid_add', **kwargs)\n",
+                "    def primitive_ico_sphere_add(self, **kwargs): return self._run('primitive_ico_sphere_add', **kwargs)\n",
+                "    def primitive_monkey_add(self, **kwargs): return self._run('primitive_monkey_add', **kwargs)\n",
+                "    def primitive_plane_add(self, **kwargs): return self._run('primitive_plane_add', **kwargs)\n",
+                "    def primitive_torus_add(self, **kwargs): return self._run('primitive_torus_add', **kwargs)\n",
+                "    def primitive_uv_sphere_add(self, **kwargs): return self._run('primitive_uv_sphere_add', **kwargs)\n",
+                "    def __getattr__(self, name): return getattr(self.original, name)\n",
+                "class RecordingOps:\n",
+                "    def __init__(self, original, calls):\n",
+                "        self.object = original.object\n",
+                "        self.mesh = RecordingMeshOps(original.mesh, calls)\n",
+                "bpy.ops = RecordingOps(original_ops, calls)\n",
+            ))
+            .expect("recording operator source has no interior NUL");
+            py.run(code.as_c_str(), Some(&globals), None)?;
+
+            for (index, case) in named_primitive_cases().into_iter().enumerate() {
+                let object = Object::new_mesh_primitive(access, case.primitive, case.placement)?;
+                assert!(object_vertex_count(py, &object)? > 0);
+                assert_operator_call(&calls, index, case.operator, &case.fields)?;
+            }
+            let case_count = calls.len();
+            assert_eq!(case_count, 11);
+            assert_eq!(objects.len()?, object_count + 11);
+            assert_eq!(meshes.len()?, mesh_count + 11);
+
+            let base =
+                Object::new_mesh_primitive_cube(access, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
+            let append_start = calls.len();
+            let mesh = Mesh::from_active(access)?;
+            let mut vertices = mesh_vertex_count(py, &mesh)?;
+            for (index, case) in named_primitive_cases().into_iter().enumerate() {
+                mesh.add_primitive(access, case.primitive, case.placement)?;
+                let next = mesh_vertex_count(py, &mesh)?;
+                assert!(next > vertices, "{:?} grows geometry", case.primitive);
+                vertices = next;
+                assert_operator_call(&calls, append_start + index, case.operator, &case.fields)?;
+            }
+            assert_eq!(calls.len(), append_start + case_count);
+            bpy.setattr(pyo3::intern!(py, "ops"), &original_ops)?;
+            assert!(object_vertex_count(py, &base)? > 0);
+            Ok(())
+        })
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
+    fn named_primitive_invalid_inputs_do_not_mutate_blender_state() -> BlResult<()> {
+        Python::initialize();
+        Python::attach(|py| -> BlResult<()> {
+            let session = BlenderSession::from_attached(py)?;
+            let _blend = BlendProject::empty(&session)?;
+            let access = session.access(py)?;
+            let object =
+                Object::new_mesh_primitive_cube(access, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
+            let mesh = Mesh::from_active(access)?;
+            let data = py.import("bpy")?.getattr("data")?;
+            let objects = data.getattr("objects")?;
+            let meshes = data.getattr("meshes")?;
+            let object_count = objects.len()?;
+            let mesh_count = meshes.len()?;
+
+            let torus = MeshPrimitive::Torus {
+                major_segments: 12,
+                minor_segments: 6,
+                radii: TorusRadii::MajorMinor {
+                    major_radius: 1.0,
+                    minor_radius: 0.25,
+                },
+                generate_uvs: true,
+            };
+            let error = Object::new_mesh_primitive(
+                access,
+                torus,
+                PrimitivePlacement {
+                    scale: [2.0, 1.0, 1.0],
+                    ..PrimitivePlacement::default()
+                },
+            )
+            .expect_err("torus scale must be rejected before object creation");
+            assert!(matches!(error, BlError::ValueError(_)));
+            assert_eq!(objects.len()?, object_count);
+            assert_eq!(meshes.len()?, mesh_count);
+
+            let vertices = mesh_vertex_count(py, &mesh)?;
+            let context_before = context_oracle(py)?;
+            let mode_before: String = object
+                .bind(py)
+                .getattr(pyo3::intern!(py, "mode"))?
+                .extract()?;
+            let error = mesh
+                .add_primitive(
+                    access,
+                    torus,
+                    PrimitivePlacement {
+                        scale: [1.0, 0.0, 1.0],
+                        ..PrimitivePlacement::default()
+                    },
+                )
+                .expect_err("torus scale must be rejected before entering Edit mode");
+            assert!(matches!(error, BlError::ValueError(_)));
+            assert_eq!(mesh_vertex_count(py, &mesh)?, vertices);
+            assert_eq!(context_oracle(py)?, context_before);
+            let mode_after: String = object
+                .bind(py)
+                .getattr(pyo3::intern!(py, "mode"))?
+                .extract()?;
+            assert_eq!(mode_after, mode_before);
+
+            let error = mesh
+                .add_primitive(
+                    access,
+                    MeshPrimitive::Cube {
+                        size: f64::NAN,
+                        calc_uvs: true,
+                    },
+                    PrimitivePlacement::default(),
+                )
+                .expect_err("invalid primitive values must be rejected before mode changes");
+            assert!(matches!(error, BlError::ValueError(_)));
+            assert_eq!(mesh_vertex_count(py, &mesh)?, vertices);
+            assert_eq!(context_oracle(py)?, context_before);
+            let mode_after: String = object
+                .bind(py)
+                .getattr(pyo3::intern!(py, "mode"))?
+                .extract()?;
+            assert_eq!(mode_after, mode_before);
+            Ok(())
+        })
     }
 
     #[test]
@@ -74,17 +524,43 @@ mod tests {
             let mesh_count = meshes.len()?;
 
             // Every constructor must produce a mesh object with vertices.
-            let circle =
-                Object::new_mesh_primitive_circle(access, 16, 1.0, "NGON", true, z, z, one)?;
+            let circle = Object::new_mesh_primitive_circle(
+                access,
+                16,
+                1.0,
+                PrimitiveFill::Ngon,
+                true,
+                z,
+                z,
+                one,
+            )?;
             assert!(object_vertex_count(py, &circle)? > 0, "circle has vertices");
 
             let cone = Object::new_mesh_primitive_cone(
-                access, 16, 1.0, 0.0, 2.0, "NGON", true, z, z, one,
+                access,
+                16,
+                1.0,
+                0.0,
+                2.0,
+                PrimitiveFill::Ngon,
+                true,
+                z,
+                z,
+                one,
             )?;
             assert!(object_vertex_count(py, &cone)? > 0, "cone has vertices");
 
-            let cylinder =
-                Object::new_mesh_primitive_cylinder(access, 16, 1.0, 2.0, "NGON", true, z, z, one)?;
+            let cylinder = Object::new_mesh_primitive_cylinder(
+                access,
+                16,
+                1.0,
+                2.0,
+                PrimitiveFill::Ngon,
+                true,
+                z,
+                z,
+                one,
+            )?;
             assert!(
                 object_vertex_count(py, &cylinder)? > 0,
                 "cylinder has vertices"
@@ -111,11 +587,10 @@ mod tests {
                 z,
                 12,
                 6,
-                "MAJOR_MINOR",
-                1.0,
-                0.25,
-                1.25,
-                0.75,
+                TorusRadii::MajorMinor {
+                    major_radius: 1.0,
+                    minor_radius: 0.25,
+                },
                 true,
             )?;
             assert!(object_vertex_count(py, &torus)? > 0, "torus has vertices");
@@ -130,6 +605,10 @@ mod tests {
 
     #[test]
     #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "linear live-Blender scenario reads clearest as one sequence"
+    )]
     fn mesh_primitive_adders_grow_geometry() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
@@ -150,7 +629,7 @@ mod tests {
             let context_before = context_oracle(py)?;
             let mut count = mesh_vertex_count(py, &mesh)?;
 
-            mesh.add_primitive_circle(access, 16, 1.0, "NOTHING", true, z, z, one)?;
+            mesh.add_primitive_circle(access, 16, 1.0, PrimitiveFill::Nothing, true, z, z, one)?;
             assert_eq!(
                 context_oracle(py)?,
                 context_before,
@@ -160,7 +639,18 @@ mod tests {
             assert!(next > count, "circle grows geometry");
             count = next;
 
-            mesh.add_primitive_cone(access, 16, 1.0, 0.0, 2.0, "NGON", true, z, z, one)?;
+            mesh.add_primitive_cone(
+                access,
+                16,
+                1.0,
+                0.0,
+                2.0,
+                PrimitiveFill::Ngon,
+                true,
+                z,
+                z,
+                one,
+            )?;
             assert_eq!(
                 context_oracle(py)?,
                 context_before,
@@ -170,7 +660,17 @@ mod tests {
             assert!(next > count, "cone grows geometry");
             count = next;
 
-            mesh.add_primitive_cylinder(access, 16, 1.0, 2.0, "NGON", true, z, z, one)?;
+            mesh.add_primitive_cylinder(
+                access,
+                16,
+                1.0,
+                2.0,
+                PrimitiveFill::Ngon,
+                true,
+                z,
+                z,
+                one,
+            )?;
             assert_eq!(
                 context_oracle(py)?,
                 context_before,
@@ -236,11 +736,10 @@ mod tests {
                 z,
                 12,
                 6,
-                "MAJOR_MINOR",
-                1.0,
-                0.25,
-                1.25,
-                0.75,
+                TorusRadii::MajorMinor {
+                    major_radius: 1.0,
+                    minor_radius: 0.25,
+                },
                 true,
             )?;
             assert_eq!(
@@ -256,6 +755,10 @@ mod tests {
 
     #[test]
     #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one live scene checks each invalid input against the same baseline"
+    )]
     fn invalid_edit_primitive_inputs_do_not_mutate_mode_or_geometry() {
         Python::initialize();
         Python::attach(|py| {
@@ -287,59 +790,74 @@ mod tests {
 
             let error = mesh
                 .add_primitive_circle(
-                    access, 2, 1.0, "NOTHING", false, [0.0; 3], [0.0; 3], [1.0; 3],
+                    access,
+                    2,
+                    1.0,
+                    PrimitiveFill::Nothing,
+                    false,
+                    [0.0; 3],
+                    [0.0; 3],
+                    [1.0; 3],
                 )
                 .expect_err("fewer than three circle vertices must be rejected");
-            assert!(matches!(error, blr::BlError::ValueError(_)));
+            assert!(matches!(error, BlError::ValueError(_)));
             assert_unchanged("invalid circle vertex count");
 
             let error = mesh
                 .add_primitive_cone(
                     access,
                     8,
-                    1.0,
+                    f64::NAN,
                     0.0,
                     2.0,
-                    "INVALID_FILL",
+                    PrimitiveFill::Ngon,
                     false,
                     [0.0; 3],
                     [0.0; 3],
                     [1.0; 3],
                 )
-                .expect_err("an unknown cone fill enum must be rejected");
-            assert!(matches!(error, blr::BlError::ValueError(_)));
-            assert_unchanged("invalid cone fill enum");
+                .expect_err("non-finite cone radius must be rejected");
+            assert!(matches!(error, BlError::ValueError(_)));
+            assert_unchanged("non-finite cone radius");
 
             let error = mesh
                 .add_primitive_cube(access, f64::NAN, false, [0.0; 3], [0.0; 3], [1.0; 3])
                 .expect_err("non-finite cube size must be rejected");
-            assert!(matches!(error, blr::BlError::ValueError(_)));
+            assert!(matches!(error, BlError::ValueError(_)));
             assert_unchanged("non-finite cube size");
 
             let error = mesh
                 .add_primitive_cylinder(
-                    access, 2, 1.0, 2.0, "NGON", false, [0.0; 3], [0.0; 3], [1.0; 3],
+                    access,
+                    2,
+                    1.0,
+                    2.0,
+                    PrimitiveFill::Ngon,
+                    false,
+                    [0.0; 3],
+                    [0.0; 3],
+                    [1.0; 3],
                 )
                 .expect_err("fewer than three cylinder vertices must be rejected");
-            assert!(matches!(error, blr::BlError::ValueError(_)));
+            assert!(matches!(error, BlError::ValueError(_)));
             assert_unchanged("invalid cylinder vertex count");
 
             let error = mesh
                 .add_primitive_grid(access, 0, 4, 2.0, false, [0.0; 3], [0.0; 3], [1.0; 3])
                 .expect_err("zero grid subdivisions must be rejected");
-            assert!(matches!(error, blr::BlError::ValueError(_)));
+            assert!(matches!(error, BlError::ValueError(_)));
             assert_unchanged("invalid grid subdivision count");
 
             let error = mesh
                 .add_primitive_ico_sphere(access, 11, 1.0, false, [0.0; 3], [0.0; 3], [1.0; 3])
                 .expect_err("icosphere subdivisions above Blender's bound must be rejected");
-            assert!(matches!(error, blr::BlError::ValueError(_)));
+            assert!(matches!(error, BlError::ValueError(_)));
             assert_unchanged("invalid icosphere subdivision count");
 
             let error = mesh
                 .add_primitive_monkey(access, -1.0, false, [0.0; 3], [0.0; 3], [1.0; 3])
                 .expect_err("negative monkey size must be rejected");
-            assert!(matches!(error, blr::BlError::ValueError(_)));
+            assert!(matches!(error, BlError::ValueError(_)));
             assert_unchanged("negative monkey size");
 
             let error = mesh
@@ -352,7 +870,7 @@ mod tests {
                     [1.0; 3],
                 )
                 .expect_err("non-finite plane location must be rejected");
-            assert!(matches!(error, blr::BlError::ValueError(_)));
+            assert!(matches!(error, BlError::ValueError(_)));
             assert_unchanged("non-finite plane location");
 
             let error = mesh
@@ -362,21 +880,20 @@ mod tests {
                     [0.0; 3],
                     8,
                     6,
-                    "INVALID_MODE",
-                    1.0,
-                    0.25,
-                    1.25,
-                    0.75,
+                    TorusRadii::MajorMinor {
+                        major_radius: f64::NAN,
+                        minor_radius: 0.25,
+                    },
                     false,
                 )
-                .expect_err("an unknown torus mode must be rejected");
-            assert!(matches!(error, blr::BlError::ValueError(_)));
-            assert_unchanged("invalid torus mode");
+                .expect_err("non-finite torus radius must be rejected");
+            assert!(matches!(error, BlError::ValueError(_)));
+            assert_unchanged("non-finite torus radius");
 
             let error = mesh
                 .add_primitive_uv_sphere(access, 2, 8, 1.0, false, [0.0; 3], [0.0; 3], [1.0; 3])
                 .expect_err("fewer than three UV-sphere segments must be rejected");
-            assert!(matches!(error, blr::BlError::ValueError(_)));
+            assert!(matches!(error, BlError::ValueError(_)));
             assert_unchanged("invalid UV-sphere segment count");
 
             let data = py
@@ -401,10 +918,17 @@ mod tests {
             mesh.set_edit_mode(access).expect("enter Edit mode");
 
             let error = Object::new_mesh_primitive_circle(
-                access, 2, 1.0, "NOTHING", false, [0.0; 3], [0.0; 3], [1.0; 3],
+                access,
+                2,
+                1.0,
+                PrimitiveFill::Nothing,
+                false,
+                [0.0; 3],
+                [0.0; 3],
+                [1.0; 3],
             )
             .expect_err("constructor must reject invalid circle vertices");
-            assert!(matches!(error, blr::BlError::ValueError(_)));
+            assert!(matches!(error, BlError::ValueError(_)));
             assert_eq!(
                 data.getattr("objects")
                     .expect("objects")
@@ -426,15 +950,14 @@ mod tests {
                 [0.0; 3],
                 8,
                 6,
-                "INVALID_MODE",
-                1.0,
-                0.25,
-                1.25,
-                0.75,
+                TorusRadii::MajorMinor {
+                    major_radius: f64::NAN,
+                    minor_radius: 0.25,
+                },
                 false,
             )
-            .expect_err("constructor must reject invalid torus mode");
-            assert!(matches!(error, blr::BlError::ValueError(_)));
+            .expect_err("constructor must reject non-finite torus radius");
+            assert!(matches!(error, BlError::ValueError(_)));
             assert_eq!(
                 data.getattr("objects")
                     .expect("objects")
@@ -480,7 +1003,7 @@ mod tests {
                     -f64::EPSILON,
                     0.5,
                     2.0,
-                    "NGON",
+                    PrimitiveFill::Ngon,
                     false,
                     [0.0; 3],
                     [0.0; 3],
@@ -505,7 +1028,7 @@ mod tests {
                     8,
                     1.0,
                     f64::INFINITY,
-                    "NGON",
+                    PrimitiveFill::Ngon,
                     false,
                     [0.0; 3],
                     [0.0; 3],
@@ -571,6 +1094,10 @@ mod tests {
 
     #[test]
     #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one live scene injects each uncertain operator failure in turn"
+    )]
     fn uncertain_edit_operator_failures_are_partial_after_geometry_mutation() {
         Python::initialize();
         Python::attach(|py| {
@@ -622,13 +1149,20 @@ mod tests {
 
             let circle_error = mesh
                 .add_primitive_circle(
-                    access, 8, 1.0, "NOTHING", false, [0.0; 3], [0.0; 3], [1.0; 3],
+                    access,
+                    8,
+                    1.0,
+                    PrimitiveFill::Nothing,
+                    false,
+                    [0.0; 3],
+                    [0.0; 3],
+                    [1.0; 3],
                 )
                 .expect_err("post-mutation operator failure must fail");
 
             assert!(matches!(
                 circle_error,
-                blr::BlError::PartialMutation {
+                BlError::PartialMutation {
                     operation: "add mesh primitive in Edit mode",
                     completed_steps: 1,
                     ..
@@ -655,11 +1189,10 @@ mod tests {
                     [0.0; 3],
                     8,
                     6,
-                    "MAJOR_MINOR",
-                    1.0,
-                    0.25,
-                    1.25,
-                    0.75,
+                    TorusRadii::MajorMinor {
+                        major_radius: 1.0,
+                        minor_radius: 0.25,
+                    },
                     false,
                 )
                 .expect_err("post-mutation torus operator failure must fail");
@@ -668,7 +1201,7 @@ mod tests {
 
             assert!(matches!(
                 torus_error,
-                blr::BlError::PartialMutation {
+                BlError::PartialMutation {
                     operation: "add mesh primitive in Edit mode",
                     completed_steps: 1,
                     ..
@@ -695,6 +1228,10 @@ mod tests {
 
     #[test]
     #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "linear live-Blender scenario reads clearest as one sequence"
+    )]
     fn edit_mode_entry_failure_restores_context_and_consumes_snapshot() {
         Python::initialize();
         Python::attach(|py| {
@@ -748,7 +1285,14 @@ mod tests {
 
             let error = mesh
                 .add_primitive_circle(
-                    access, 8, 1.0, "NOTHING", false, [0.0; 3], [0.0; 3], [1.0; 3],
+                    access,
+                    8,
+                    1.0,
+                    PrimitiveFill::Nothing,
+                    false,
+                    [0.0; 3],
+                    [0.0; 3],
+                    [1.0; 3],
                 )
                 .expect_err("Edit-mode entry failure must fail");
             bpy.setattr(pyo3::intern!(py, "ops"), &original_ops)
@@ -756,7 +1300,7 @@ mod tests {
 
             assert!(matches!(
                 error,
-                blr::BlError::PartialMutation {
+                BlError::PartialMutation {
                     operation: "add mesh primitive in Edit mode",
                     completed_steps: 0,
                     ..
@@ -786,10 +1330,10 @@ mod tests {
             object.set_active(access).expect("activate receiver");
             let distinct_context = context_oracle(py).expect("distinct context");
             object
-                .set_mode(access, blr::types::Object_mode::Edit)
+                .set_mode(access, Object_mode::Edit)
                 .expect("enter Edit mode after failed entry");
             object
-                .set_mode(access, blr::types::Object_mode::Object)
+                .set_mode(access, Object_mode::Object)
                 .expect("exit Edit mode after failed entry");
             assert_eq!(
                 context_oracle(py).expect("context after second mode cycle"),
@@ -853,7 +1397,14 @@ mod tests {
 
             let error = mesh
                 .add_primitive_circle(
-                    access, 8, 1.0, "NOTHING", false, [0.0; 3], [0.0; 3], [1.0; 3],
+                    access,
+                    8,
+                    1.0,
+                    PrimitiveFill::Nothing,
+                    false,
+                    [0.0; 3],
+                    [0.0; 3],
+                    [1.0; 3],
                 )
                 .expect_err("mode-exit failure after a successful operator must fail");
             bpy.setattr(pyo3::intern!(py, "ops"), &original_ops)
@@ -861,7 +1412,7 @@ mod tests {
 
             assert!(matches!(
                 error,
-                blr::BlError::PartialMutation {
+                BlError::PartialMutation {
                     operation: "add mesh primitive in Edit mode",
                     completed_steps: 1,
                     ..
@@ -871,7 +1422,7 @@ mod tests {
             // The injected exit failure leaves the receiver in Edit mode; with the proxy removed,
             // the normal mode setter must still complete cleanup and restore the caller context.
             object
-                .set_mode(access, blr::types::Object_mode::Object)
+                .set_mode(access, Object_mode::Object)
                 .expect("retry mode exit after restoring bpy.ops");
             let mode: String = object
                 .bind(py)

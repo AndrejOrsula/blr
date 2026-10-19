@@ -3,8 +3,8 @@
 
 #[cfg(test)]
 mod tests {
+    use blr::Mesh;
     use blr::prelude::*;
-    use blr::{Attribute_domain, BlError, Mesh, Object};
     use pyo3::intern;
     use pyo3::prelude::*;
 
@@ -74,6 +74,10 @@ mod tests {
 
     #[test]
     #[ignore = "requires a live bpy interpreter; run in the bpy container"]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "linear live-Blender scenario covers every attribute type in one sequence"
+    )]
     fn mesh_attributes_round_trip() {
         Python::initialize();
         Python::attach(|py| {
@@ -92,21 +96,24 @@ mod tests {
                 .unwrap()
                 .call_method1(intern!(py, "domain_size"), ("POINT",))
                 .unwrap()
-                .extract::<i64>()
-                .unwrap() as usize;
+                .extract::<usize>()
+                .unwrap();
             let n_loops = mesh
                 .bind(py)
                 .getattr(intern!(py, "attributes"))
                 .unwrap()
                 .call_method1(intern!(py, "domain_size"), ("CORNER",))
                 .unwrap()
-                .extract::<i64>()
-                .unwrap() as usize;
+                .extract::<usize>()
+                .unwrap();
             assert_eq!(n_verts, 8);
             assert_eq!(n_loops, 24);
 
             // Float attribute on POINT, then read a value back.
-            let temps: Vec<f32> = (0..n_verts).map(|i| i as f32 * 0.5).collect();
+            let temps: Vec<f32> = (0_u16..)
+                .take(n_verts)
+                .map(|i| f32::from(i) * 0.5)
+                .collect();
             let float_attr = mesh
                 .set_float_attribute(access, "temp", Attribute_domain::Point, &temps)
                 .expect("set float");
@@ -139,7 +146,10 @@ mod tests {
             );
 
             // Vector attribute on POINT.
-            let vecs: Vec<[f32; 3]> = (0..n_verts).map(|i| [i as f32, 0.0, 0.0]).collect();
+            let vecs: Vec<[f32; 3]> = (0_u16..)
+                .take(n_verts)
+                .map(|i| [f32::from(i), 0.0, 0.0])
+                .collect();
             let vector_attr = mesh
                 .set_vector_attribute(access, "vel", Attribute_domain::Point, &vecs)
                 .expect("set vector");
@@ -454,7 +464,7 @@ mod tests {
                 .add_attribute(
                     access,
                     "fid",
-                    blr::Attribute_data_type::Int,
+                    Attribute_data_type::Int,
                     Attribute_domain::Face,
                 )
                 .expect("create");
@@ -621,6 +631,10 @@ mod tests {
 
     #[test]
     #[ignore = "requires a live bpy interpreter; run in the bpy container"]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "each bulk setter's non-finite rejection is checked against one shared snapshot"
+    )]
     fn non_finite_bulk_inputs_leave_attribute_collections_unchanged() {
         Python::initialize();
         Python::attach(|py| {
@@ -751,7 +765,7 @@ mod tests {
             mesh.add_attribute(
                 access,
                 "fid",
-                blr::Attribute_data_type::Int,
+                Attribute_data_type::Int,
                 Attribute_domain::Face,
             )
             .expect("create");

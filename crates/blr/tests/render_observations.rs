@@ -1,22 +1,24 @@
 //! Native E08 pass-buffer semantic oracle. Run this ignored test in the pinned Blender process.
 
 use blr::{
-    BlError, BlendProject, BlenderSession,
     observation::{ObservationPasses, RenderObservationOptions},
     prelude::*,
     pyo3::{intern, prelude::*, types::PyDict},
-    result::BlResult,
 };
 
 #[test]
 #[ignore = "requires Blender 5.2.0 Cycles CPU; run in an isolated native test process"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "linear live-Blender oracle configures, renders and checks every pass in one sequence"
+)]
 fn selective_observation_decodes_four_passes_and_restores_scene_state() -> BlResult<()> {
     Python::initialize();
     Python::attach(|py| -> BlResult<()> {
         let session = BlenderSession::from_attached(py)?;
         let access = session.access(py)?;
         let _project = BlendProject::empty(&session)?;
-        let scene = blr::bpy::context::scene(py)?.expect("current scene");
+        let scene = bpy::context::scene(py)?.expect("current scene");
         let original_group = py
             .import(intern!(py, "bpy"))?
             .getattr(intern!(py, "data"))?
@@ -28,7 +30,7 @@ fn selective_observation_decodes_four_passes_and_restores_scene_state() -> BlRes
         let original_group_pointer = original_group
             .call_method0(intern!(py, "as_pointer"))?
             .extract::<usize>()?;
-        let view_layer = blr::bpy::context::view_layer(py)?.expect("current view layer");
+        let view_layer = bpy::context::view_layer(py)?.expect("current view layer");
         view_layer.set_observation_passes(access, true, false, true)?;
         let original_passes = [
             view_layer.use_pass_z(py)?,
@@ -146,7 +148,17 @@ fn selective_observation_decodes_four_passes_and_restores_scene_state() -> BlRes
             projected.inside_image
                 && projected.pixel[0] > f64::from(observation.camera.width) / 2.0
         );
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "the pixel was asserted inside the image and right of centre, so x is an index"
+        )]
         let x = projected.pixel[0].round() as usize;
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "`inside_image` bounds y to [-0.5, height - 0.5]; a -0.5 edge saturates to 0"
+        )]
         let y = projected.pixel[1].round() as usize;
         let mut found_off_axis = false;
         for row in y.saturating_sub(2)..=(y + 2).min(observation.camera.height as usize - 1) {

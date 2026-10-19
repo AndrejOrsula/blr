@@ -4,11 +4,14 @@
 #[cfg(test)]
 mod tests {
     use blr::prelude::*;
-    use blr::{Object, Object_mode}; // BlError comes from the prelude glob
     use pyo3::prelude::*;
 
     #[test]
     #[ignore = "requires a live bpy interpreter; run in the bpy container"]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "linear live-Blender scenario reads clearest as one sequence"
+    )]
     fn armature_round_trip() {
         Python::initialize();
         Python::attach(|py| {
@@ -29,7 +32,7 @@ mod tests {
             let cube =
                 Object::new_mesh_primitive_cube(access, 1.0, true, [0.0; 3], [0.0; 3], [1.0; 3])
                     .expect("cube");
-            let depsgraph = blr::bpy::evaluated_depsgraph_get(py).expect("depsgraph");
+            let depsgraph = bpy::evaluated_depsgraph_get(py).expect("depsgraph");
             let mut evaluated_mesh = cube
                 .evaluated_mesh(access, &depsgraph)
                 .expect("evaluated mesh");
@@ -147,8 +150,7 @@ mod tests {
             );
             assert!(
                 matches!(zero, Err(BlError::ValueError(_))),
-                "zero-length bone must be rejected with ValueError, got: {:?}",
-                zero
+                "zero-length bone must be rejected with ValueError, got: {zero:?}"
             );
             // Armature must still be intact (2 bones, not 3).
             assert_eq!(
@@ -186,6 +188,33 @@ mod tests {
                 .extract()
                 .expect("mode string");
             assert_eq!(mode, "OBJECT", "edit-mode guard must restore Object mode");
+
+            let bone_snapshot = || {
+                let mut snapshot: Vec<_> = armature
+                    .bones(access)
+                    .expect("snapshot bones")
+                    .into_iter()
+                    .map(|bone| {
+                        (
+                            bone.bind(py)
+                                .call_method0(pyo3::intern!(py, "as_pointer"))
+                                .expect("bone RNA identity")
+                                .extract::<usize>()
+                                .expect("bone RNA pointer"),
+                            bone.name(py).expect("bone name"),
+                            bone.head_local(py).expect("bone head"),
+                            bone.tail_local(py).expect("bone tail"),
+                            bone.matrix_local(py).expect("bone local matrix"),
+                            bone.parent(py)
+                                .expect("bone parent")
+                                .map(|parent| parent.name(py).expect("parent name")),
+                        )
+                    })
+                    .collect();
+                snapshot.sort_by(|left, right| left.1.cmp(&right.1));
+                snapshot
+            };
+            let bones_before_invalid_plans = bone_snapshot();
 
             let invalid_plans = vec![
                 (
@@ -250,6 +279,14 @@ mod tests {
                         ..Default::default()
                     }],
                 ),
+                (
+                    "finite coordinate outside Blender float range",
+                    vec![BoneSpec {
+                        name: "oversized_coordinate".into(),
+                        tail: [0.0, f64::from(f32::MAX) * 2.0, 0.0],
+                        ..Default::default()
+                    }],
+                ),
             ];
 
             for (case, plan) in invalid_plans {
@@ -266,6 +303,11 @@ mod tests {
                     2,
                     "{case} mutated the armature"
                 );
+                assert_eq!(
+                    bone_snapshot(),
+                    bones_before_invalid_plans,
+                    "{case} changed existing bone identities or data"
+                );
                 let mode: String = armature
                     .bind(py)
                     .getattr(pyo3::intern!(py, "mode"))
@@ -274,6 +316,58 @@ mod tests {
                     .expect("mode string");
                 assert_eq!(mode, "OBJECT", "{case} entered or retained Edit Mode");
             }
+        });
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy interpreter; run in the bpy container"]
+    fn bone_endpoints_follow_blender_float_storage_precision() {
+        Python::initialize();
+        Python::attach(|py| {
+            let session = BlenderSession::from_attached(py).expect("session");
+            let _blend = BlendProject::empty(&session).expect("factory reset");
+            let access = session.access(py).expect("access");
+            let armature = Object::new_armature(access, [0.0; 3], [0.0; 3]).expect("armature");
+
+            armature
+                .add_bones(
+                    access,
+                    &[BoneSpec {
+                        name: "tiny_distinct".into(),
+                        head: [0.0; 3],
+                        tail: [0.0, 1e-8, 0.0],
+                        ..Default::default()
+                    }],
+                )
+                .expect("distinct tiny endpoints pass preflight");
+            assert!(
+                armature
+                    .bone(access, "tiny_distinct")
+                    .expect("tiny bone lookup")
+                    .is_some()
+            );
+
+            let before = armature
+                .bones(access)
+                .expect("bones before rounded rejection");
+            let rounded = armature.add_bones(
+                access,
+                &[BoneSpec {
+                    name: "rounded_together".into(),
+                    head: [1e8, 0.0, 0.0],
+                    tail: [1e8 + 1.0, 0.0, 0.0],
+                    ..Default::default()
+                }],
+            );
+            assert!(
+                matches!(rounded, Err(BlError::ValueError(_))),
+                "coincident stored endpoints must fail preflight: {rounded:?}"
+            );
+            assert_eq!(
+                armature.bones(access).expect("bones after rejection").len(),
+                before.len(),
+                "rounded endpoints mutated the armature"
+            );
         });
     }
 }

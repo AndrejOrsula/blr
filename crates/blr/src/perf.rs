@@ -42,7 +42,7 @@ pub mod perf07 {
 
     /// The production search, reached through its real crate-internal seam.
     #[must_use]
-    pub fn baseline<'a>(requested: &[&'a str], available: &[String]) -> Vec<&'a str> {
+    pub fn baseline<'a>(requested: &'a [&str], available: &[String]) -> Vec<&'a str> {
         crate::library::missing_requested_names(requested, available)
     }
 
@@ -63,7 +63,7 @@ pub mod perf07 {
 
 /// `BLR-PERF-01` — bulk vertex-buffer read-back plumbing and the bulk write path.
 pub mod perf01 {
-    use pyo3::{prelude::*, types::PyAny};
+    use pyo3::prelude::*;
 
     pub use crate::types::image::perf_probe::{prior_list_write_pixels, production_write_pixels};
     pub use crate::types::objects::mesh_geometry::perf_probe::{

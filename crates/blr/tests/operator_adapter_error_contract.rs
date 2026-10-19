@@ -5,6 +5,7 @@ use blr::{
     BlError,
     error::BlErrorKind,
     export::{BlendExport, ObjExporter},
+    import::{BlendImport, ObjImporter},
     runtime::{OperatorExecutionError, OperatorExecutor, OperatorResult},
 };
 use pyo3::types::{PyAnyMethods, PyStringMethods};
@@ -73,6 +74,89 @@ impl OperatorExecutor for CancelledExecutor {
             },
         ))
     }
+}
+
+struct ReturnedOutcomeExecutor(OperatorOutcome);
+
+impl OperatorExecutor for ReturnedOutcomeExecutor {
+    fn execute(&mut self, _request: &OperatorRequest) -> OperatorResult<OperatorOutcome> {
+        Ok(self.0.clone())
+    }
+}
+
+fn assert_rejected_returned_outcome(
+    error: &BlError,
+    operation: &'static str,
+    expected: &OperatorOutcomeError,
+    diagnostic: &str,
+) {
+    let BlError::PartialMutation {
+        operation: actual_operation,
+        completed_steps,
+        source,
+    } = error
+    else {
+        panic!("a rejected returned outcome must remain partial: {error:?}");
+    };
+    assert_eq!(*actual_operation, operation);
+    assert_eq!(*completed_steps, 0);
+    let BlError::OperatorOutcome(outcome) = source.as_ref() else {
+        panic!("rejected outcome was flattened before reaching BlError: {source:?}");
+    };
+    assert_eq!(outcome, expected);
+    assert!(error.to_string().contains(diagnostic));
+    assert_eq!(source.kind(), BlErrorKind::OperatorOutcome);
+    assert!(
+        Error::source(source.as_ref())
+            .and_then(|cause| cause.downcast_ref::<OperatorOutcomeError>())
+            .is_some()
+    );
+}
+
+#[test]
+fn import_and_export_preserve_typed_rejected_returned_outcomes() {
+    let dir = tempfile::tempdir().expect("temp dir must be created");
+    let import_path = dir.path().join("asset.obj");
+    std::fs::write(&import_path, b"obj").expect("import fixture must be written");
+
+    let mut cancelled = ReturnedOutcomeExecutor(
+        OperatorOutcome::from_statuses(["CANCELLED"]).expect("cancelled is a known status"),
+    );
+    let error = ObjImporter::default()
+        .import_with(&mut cancelled, &import_path)
+        .expect_err("cancelled returned outcome must reach import facade");
+    assert_rejected_returned_outcome(
+        &error,
+        "asset import",
+        &OperatorOutcomeError::Cancelled {
+            statuses: vec![OperatorStatus::Cancelled],
+        },
+        "CANCELLED",
+    );
+
+    let mut pending = ReturnedOutcomeExecutor(
+        OperatorOutcome::from_statuses(["RUNNING_MODAL"]).expect("running is a known status"),
+    );
+    let error = ObjExporter::default()
+        .export_with(&mut pending, dir.path().join("pending.obj"))
+        .expect_err("pending returned outcome must reach export facade");
+    assert_rejected_returned_outcome(
+        &error,
+        "asset export",
+        &OperatorOutcomeError::NonTerminal {
+            statuses: vec![OperatorStatus::RunningModal],
+        },
+        "RunningModal",
+    );
+
+    let mut finished = ReturnedOutcomeExecutor(OperatorOutcome::finished());
+    ObjImporter::default()
+        .import_with(&mut finished, &import_path)
+        .expect("finished returned outcome must still succeed");
+    let mut finished = ReturnedOutcomeExecutor(OperatorOutcome::finished());
+    ObjExporter::default()
+        .export_with(&mut finished, dir.path().join("finished.obj"))
+        .expect("finished returned outcome must still succeed");
 }
 
 #[test]

@@ -7,13 +7,10 @@
 
 #[cfg(test)]
 mod tests {
+    use blr::GeometryNodeTree;
     use blr::blr_sys::bpy::types::GeometryNodeSetPosition;
     use blr::prelude::*;
-    use blr::types::{
-        GeometryNodeSimulationOutput, NodeGroupInput, NodeGroupOutput,
-        SimulationStateItem_attribute_domain, SocketItemType,
-    };
-    use blr::{GeometryNodeTree, Object};
+    use blr::types::{GeometryNodeSimulationOutput, NodeGroupInput, NodeGroupOutput};
     use pyo3::prelude::*;
 
     #[test]
@@ -166,7 +163,7 @@ mod tests {
             )?;
 
             // Baseline: the cube's own max-Z before any geometry-nodes modifier is attached.
-            let baseline_depsgraph = blr::bpy::evaluated_depsgraph_get(py)?;
+            let baseline_depsgraph = bpy::evaluated_depsgraph_get(py)?;
             let baseline_max_z =
                 cube.with_evaluated_mesh(access, &baseline_depsgraph, false, |access, mesh| {
                     Ok(mesh
@@ -198,14 +195,14 @@ mod tests {
             // Step the scene frame-by-frame (simulation zones accumulate state sequentially, so
             // every intermediate frame must be evaluated — jumping straight to frame 5 would skip
             // the steps in between). Capture the evaluated max-Z at frame 1 and frame 5.
-            let scene = blr::bpy::context::scene(py)?.expect("context scene");
+            let scene = bpy::context::scene(py)?.expect("context scene");
             let mut max_z_frame1 = None;
             let mut max_z_frame5 = None;
             for frame in 1..=5 {
                 scene.set_frame(access, frame)?;
                 // A fresh depsgraph is fetched after every `set_frame` (the baseline one, and any
                 // from a prior frame, predate this frame's evaluation).
-                let depsgraph = blr::bpy::evaluated_depsgraph_get(py)?;
+                let depsgraph = bpy::evaluated_depsgraph_get(py)?;
                 let max_z =
                     cube.with_evaluated_mesh(access, &depsgraph, false, |access, mesh| {
                         Ok(mesh

@@ -47,8 +47,8 @@ repos:
       - id: mixed-line-ending
         exclude: ^(web/runtime/patches/blender-5\.2\.0-emscripten-headless\.patch$|web/notices/|web/site/compiler/browser-wasi-shim/|web/site/compiler/notices/|web/site/vendor/|web/site/demo-kit/(theme\.js|tokens\.css)$)
       - id: name-tests-test
-        # This path is the generator-consistency CLI, not a test module; keep its documented name.
-        exclude: ^web/guest/tests/check_examples\.py$
+        # These are standalone consistency and Blender qualification CLIs, not pytest modules.
+        exclude: ^web/guest/tests/(check_examples|run_native_recipe_parity)\.py$
       - id: requirements-txt-fixer
       - id: sort-simple-yaml
       - id: trailing-whitespace

@@ -3,14 +3,14 @@
 //! The functions that touch Blender's Python runtime are never executed by host CI (there is no
 //! Blender runtime there); they exist purely to type-check that the wired API composes. A small set
 //! of assertions that do *not* require Python are run as real tests.
-#![allow(dead_code, unused_variables)]
+#![expect(
+    dead_code,
+    unused_variables,
+    reason = "type-check-only scenarios are never called and bind values they do not use"
+)]
 
 use blr::{
-    BlError, bpy,
-    domain::{
-        OperatorArguments, OperatorId, OperatorOutcome, OperatorOutcomeError, OperatorRequest,
-        OperatorStatus, OperatorValue,
-    },
+    domain::{OperatorOutcome, OperatorOutcomeError, OperatorStatus},
     export::{
         AbcExporter, BlendExport, BlendExporter, DaeExporter, FbxExporter, GltfExporter,
         ObjExporter, PlyExporter, StlExporter, UsdExporter, X3dExporter,
@@ -19,10 +19,9 @@ use blr::{
         BlendImport, BlendImporter, DaeImporter, ObjImporter, PlyImporter, SvgImporter, X3dImporter,
     },
     prelude::*,
-    runtime::{OperatorExecutionError, OperatorExecutor, OperatorResult},
-    types::{Mesh, Object},
+    runtime::{OperatorExecutionError, OperatorResult},
+    types::Mesh,
 };
-use blr_sys::bpy::types::{Light_type, Object_mode};
 use nalgebra::UnitQuaternion;
 use pyo3::prelude::*;
 use std::{path::PathBuf, process::Command};
@@ -54,7 +53,7 @@ impl OperatorExecutor for RecordingOperatorExecutor {
     }
 }
 
-fn assert_valid_export<E: BlendExport>(exporter: E, extension: &str) {
+fn assert_valid_export<E: BlendExport>(exporter: &E, extension: &str) {
     let mut executor = RecordingOperatorExecutor::default();
     let path = exporter
         .export_with(&mut executor, format!("scene.{extension}"))
@@ -66,27 +65,12 @@ fn assert_valid_export<E: BlendExport>(exporter: E, extension: &str) {
     assert_eq!(executor.requests.len(), 1);
 }
 
-fn assert_invalid_export_token<E: BlendExport>(exporter: E, field: &str, extension: &str) {
-    let mut executor = RecordingOperatorExecutor::default();
-    let error = exporter
-        .export_with(&mut executor, format!("scene.{extension}"))
-        .expect_err("invalid enum token must fail before dispatch");
-    assert!(matches!(
-        error,
-        BlError::ValueError(message) if message.contains(field)
-    ));
-    assert!(
-        executor.requests.is_empty(),
-        "invalid {field} token must fail before executor dispatch"
-    );
-}
-
 struct CustomExporter;
 
 impl BlendExport for CustomExporter {
     const EXTENSIONS: &'static [&'static str] = &["custom"];
 
-    fn extension(&self) -> &str {
+    fn extension(&self) -> &'static str {
         "custom"
     }
 
@@ -114,19 +98,19 @@ impl BlendImport for CustomImporter {
 }
 
 /// `BlendProject` facade: open / empty / save / export.
-fn smoke_project(py: Python) -> BlResult<()> {
+fn smoke_project(py: Python<'_>) -> BlResult<()> {
     let session = BlenderSession::from_attached(py)?;
     let project = BlendProject::empty(&session)?;
     let opened = BlendProject::open(&session, "scene.blend")?;
     let _saved = opened.save("out.blend")?;
-    opened.export(GltfExporter::default(), "out.glb")?;
+    opened.export(&GltfExporter::default(), "out.glb")?;
     opened.export_default("out.obj")?;
     opened.import_default("in.obj")?;
     Ok(())
 }
 
 /// `Object` ergonomics including the math-layer transform helpers.
-fn smoke_object(py: Python) -> BlResult<()> {
+fn smoke_object(py: Python<'_>) -> BlResult<()> {
     let session = BlenderSession::from_attached(py)?;
     let access = session.access(py)?;
     let mesh_obj = Object::new_mesh(access, [0.0, 0.0, 0.0], [0.0, 0.0, 0.0])?;
@@ -141,13 +125,40 @@ fn smoke_object(py: Python) -> BlResult<()> {
     cube.set_mode(access, Object_mode::Object)?;
 
     let by_name = Object::from_name(access, "Cube")?;
+    let optional_by_name = Object::try_from_name(access, "Cube")?.expect("existing object");
+    let missing_optional = Object::try_from_name(access, "MissingOptionalLookup")?;
+    assert!(missing_optional.is_none());
+    let missing_required = Object::from_name(access, "MissingRequiredLookup");
+    assert!(matches!(missing_required, Err(BlError::ValueError(_))));
+    let _same_object = optional_by_name;
     // Smoke: Mesh::from_name compiles and accepts the same lookup key type as Object::from_name.
     let _mesh_by_name = Mesh::from_name(access, "Cube")?;
     Ok(())
 }
 
+#[test]
+#[ignore = "requires live bpy runtime; run one test per process in the bpy container"]
+fn object_name_lookup_contract() -> BlResult<()> {
+    Python::initialize();
+    Python::attach(|py| -> BlResult<()> {
+        let session = BlenderSession::from_attached(py)?;
+        let _blend = BlendProject::empty(&session)?;
+        let access = session.access(py)?;
+        let object = Object::new_mesh(access, [0.0; 3], [0.0; 3])?;
+        object.bind(py).setattr("name", "LookupProbe")?;
+
+        assert!(Object::try_from_name(access, "LookupProbe")?.is_some());
+        assert!(Object::try_from_name(access, "MissingOptionalLookup")?.is_none());
+        assert!(matches!(
+            Object::from_name(access, "MissingRequiredLookup"),
+            Err(BlError::ValueError(_))
+        ));
+        Ok(())
+    })
+}
+
 /// Dynamic context accessor: `active_object` -> `Option<Object>`.
-fn smoke_context(py: Python) -> BlResult<Option<Object>> {
+fn smoke_context(py: Python<'_>) -> BlResult<Option<Object>> {
     let active: Option<Object> = bpy::context_manifest::active_object(py)?;
     let selected: Vec<Object> = bpy::context_manifest::selected_objects(py)?;
     // Tier-1 RNA-backed accessor.
@@ -156,7 +167,7 @@ fn smoke_context(py: Python) -> BlResult<Option<Object>> {
 }
 
 /// Mesh ergonomics: from raw data.
-fn smoke_mesh(py: Python, mesh: Mesh) -> BlResult<Mesh> {
+fn smoke_mesh(py: Python<'_>, mesh: &Mesh) -> BlResult<Mesh> {
     let session = BlenderSession::from_attached(py)?;
     let access = session.access(py)?;
     mesh.from_data(
@@ -169,8 +180,10 @@ fn smoke_mesh(py: Python, mesh: Mesh) -> BlResult<Mesh> {
 }
 
 /// Exporter builder -> keyword dict.
-fn smoke_export_kwargs(py: Python) -> BlResult<()> {
-    let exporter = GltfExporter::builder().export_format("GLB").build()?;
+fn smoke_export_kwargs(py: Python<'_>) -> BlResult<()> {
+    let exporter = GltfExporter::builder()
+        .export_format(blr::enums::GltfFormat::Glb)
+        .build()?;
     let _kwargs = exporter.to_kwargs_raw(py)?;
     Ok(())
 }
@@ -193,11 +206,11 @@ fn export_extension_dispatch_is_case_insensitive() {
 }
 
 #[test]
-fn gltf_format_string_selects_extension() {
+fn typed_gltf_format_selects_extension() {
     // glb vs gltf is driven by the export_format string.
     assert_eq!(
         GltfExporter::builder()
-            .export_format("GLB")
+            .export_format(blr::enums::GltfFormat::Glb)
             .build()
             .expect("defaulted glTF builder")
             .extension(),
@@ -205,7 +218,7 @@ fn gltf_format_string_selects_extension() {
     );
     assert_eq!(
         GltfExporter::builder()
-            .export_format("GLTF_SEPARATE")
+            .export_format(blr::enums::GltfFormat::Separate)
             .build()
             .expect("defaulted glTF builder")
             .extension(),
@@ -215,9 +228,12 @@ fn gltf_format_string_selects_extension() {
 
 #[test]
 fn gltf_export_format_accepts_only_blender_tokens_at_builder_and_request() {
-    for token in ["GLB", "GLTF_SEPARATE"] {
+    for (format, token) in [
+        (blr::enums::GltfFormat::Glb, "GLB"),
+        (blr::enums::GltfFormat::Separate, "GLTF_SEPARATE"),
+    ] {
         let exporter = GltfExporter::builder()
-            .export_format(token)
+            .export_format(format)
             .build()
             .expect("Blender's glTF export_format tokens must build");
         let (path, request) = exporter
@@ -233,42 +249,19 @@ fn gltf_export_format_accepts_only_blender_tokens_at_builder_and_request() {
         );
     }
 
-    for token in ["", "glb", "gltf", "INVALID"] {
-        assert!(
-            GltfExporter::builder()
-                .export_format(token)
-                .build()
-                .is_err()
-        );
-
-        let exporter = GltfExporter {
-            export_format: token.to_owned(),
-            ..GltfExporter::default()
-        };
-        assert!(exporter.check_export_filepath("scene.gltf").is_err());
-        assert!(exporter.operator_request("scene.gltf").is_err());
-
-        let mut executor = RecordingOperatorExecutor::default();
-        assert!(
-            exporter
-                .clone()
-                .export_with(&mut executor, "scene.gltf")
-                .is_err()
-        );
-        assert!(
-            executor.requests.is_empty(),
-            "invalid glTF export_format must fail before executor dispatch"
-        );
-    }
+    assert!("INVALID".parse::<blr::enums::GltfFormat>().is_err());
 }
 
 #[test]
-fn gltf_export_format_is_validated_before_raw_kwargs_conversion() {
+fn gltf_export_format_preserves_wire_token_in_raw_kwargs() {
     Python::initialize();
     Python::attach(|py| {
-        for token in ["GLB", "GLTF_SEPARATE"] {
+        for (format, token) in [
+            (blr::enums::GltfFormat::Glb, "GLB"),
+            (blr::enums::GltfFormat::Separate, "GLTF_SEPARATE"),
+        ] {
             let exporter = GltfExporter::builder()
-                .export_format(token)
+                .export_format(format)
                 .build()
                 .expect("valid glTF export_format token must build");
             let kwargs = exporter
@@ -282,129 +275,184 @@ fn gltf_export_format_is_validated_before_raw_kwargs_conversion() {
                 .expect("export_format must be a string");
             assert_eq!(actual, token);
         }
-
-        let exporter = GltfExporter {
-            export_format: "INVALID".to_owned(),
-            ..GltfExporter::default()
-        };
-        assert!(exporter.to_kwargs_raw(py).is_err());
     });
 }
 
 #[test]
-fn legacy_exporters_validate_every_string_enum_before_dispatch() {
-    assert_valid_export(AbcExporter::default(), "abc");
-    assert_valid_export(FbxExporter::default(), "fbx");
-    assert_valid_export(ObjExporter::default(), "obj");
-    assert_valid_export(PlyExporter::default(), "ply");
-    assert_valid_export(StlExporter::default(), "stl");
+fn active_exporter_defaults_preserve_enum_wire_tokens() {
+    fn assert_token(arguments: &OperatorArguments, field: &str, expected: &str) {
+        assert_eq!(
+            arguments.get(field),
+            Some(&OperatorValue::String(expected.to_owned())),
+            "{field} must retain its Blender wire token"
+        );
+    }
 
-    let abc = AbcExporter {
-        quad_method: "INVALID".to_owned(),
-        ..AbcExporter::default()
-    };
-    assert_invalid_export_token(abc, "quad_method", "abc");
-    let abc = AbcExporter {
-        ngon_method: "INVALID".to_owned(),
-        ..AbcExporter::default()
-    };
-    assert_invalid_export_token(abc, "ngon_method", "abc");
-    let abc = AbcExporter {
-        evaluation_mode: "INVALID".to_owned(),
-        ..AbcExporter::default()
-    };
-    assert_invalid_export_token(abc, "evaluation_mode", "abc");
+    let abc = AbcExporter::default().operator_arguments();
+    assert_token(&abc, "quad_method", "SHORTEST_DIAGONAL");
+    assert_token(&abc, "ngon_method", "BEAUTY");
+    assert_token(&abc, "evaluation_mode", "RENDER");
 
-    let fbx = FbxExporter {
-        apply_scale_options: "INVALID".to_owned(),
-        ..FbxExporter::default()
-    };
-    assert_invalid_export_token(fbx, "apply_scale_options", "fbx");
-    let mut fbx = FbxExporter::default();
-    fbx.object_types.insert("INVALID".to_owned());
-    assert_invalid_export_token(fbx, "object_types", "fbx");
-    let fbx = FbxExporter {
-        mesh_smooth_type: "INVALID".to_owned(),
-        ..FbxExporter::default()
-    };
-    assert_invalid_export_token(fbx, "mesh_smooth_type", "fbx");
-    let fbx = FbxExporter {
-        colors_type: "INVALID".to_owned(),
-        ..FbxExporter::default()
-    };
-    assert_invalid_export_token(fbx, "colors_type", "fbx");
-    let fbx = FbxExporter {
-        armature_nodetype: "INVALID".to_owned(),
-        ..FbxExporter::default()
-    };
-    assert_invalid_export_token(fbx, "armature_nodetype", "fbx");
-    let fbx = FbxExporter {
-        path_mode: "INVALID".to_owned(),
-        ..FbxExporter::default()
-    };
-    assert_invalid_export_token(fbx, "path_mode", "fbx");
-    let fbx = FbxExporter {
-        batch_mode: "INVALID".to_owned(),
-        ..FbxExporter::default()
-    };
-    assert_invalid_export_token(fbx, "batch_mode", "fbx");
+    let fbx = FbxExporter::default().operator_arguments();
+    assert_token(&fbx, "apply_scale_options", "FBX_SCALE_NONE");
+    assert_token(&fbx, "mesh_smooth_type", "OFF");
+    assert_token(&fbx, "colors_type", "SRGB");
+    assert_token(&fbx, "armature_nodetype", "NULL");
+    assert_token(&fbx, "path_mode", "AUTO");
+    assert_token(&fbx, "batch_mode", "OFF");
+    let expected_types = std::collections::HashSet::from([
+        "EMPTY".to_owned(),
+        "CAMERA".to_owned(),
+        "LIGHT".to_owned(),
+        "ARMATURE".to_owned(),
+        "MESH".to_owned(),
+        "OTHER".to_owned(),
+    ]);
+    assert_eq!(
+        fbx.get("object_types"),
+        Some(&OperatorValue::StringSet(expected_types)),
+        "FBX object types remain a canonical wire string set"
+    );
 
-    let obj = ObjExporter {
-        export_eval_mode: "INVALID".to_owned(),
-        ..ObjExporter::default()
-    };
-    assert_invalid_export_token(obj, "export_eval_mode", "obj");
-    let obj = ObjExporter {
-        path_mode: "INVALID".to_owned(),
-        ..ObjExporter::default()
-    };
-    assert_invalid_export_token(obj, "path_mode", "obj");
+    let gltf = GltfExporter::default().operator_arguments();
+    assert_token(&gltf, "export_import_convert_lighting_mode", "SPEC");
+    assert_token(&gltf, "export_format", "GLB");
+    assert_token(&gltf, "ui_tab", "GENERAL");
+    assert_token(&gltf, "export_image_format", "AUTO");
+    assert_token(&gltf, "export_materials", "EXPORT");
+    assert_token(&gltf, "export_vertex_color", "MATERIAL");
+    assert_token(&gltf, "export_animation_mode", "ACTIONS");
+    assert_token(&gltf, "export_negative_frame", "SLIDE");
 
-    let ply = PlyExporter {
-        export_colors: "INVALID".to_owned(),
-        ..PlyExporter::default()
-    };
-    assert_invalid_export_token(ply, "export_colors", "ply");
+    let obj = ObjExporter::default().operator_arguments();
+    assert_token(&obj, "export_eval_mode", "DAG_EVAL_VIEWPORT");
+    assert_token(&obj, "path_mode", "AUTO");
+    assert_token(
+        &PlyExporter::default().operator_arguments(),
+        "export_colors",
+        "SRGB",
+    );
+    assert_token(
+        &StlExporter::default().operator_arguments(),
+        "evaluation_mode",
+        "DAG_EVAL_VIEWPORT",
+    );
+    let usd = UsdExporter::default().operator_arguments();
+    assert_token(&usd, "evaluation_mode", "RENDER");
+    assert_token(&usd, "export_textures_mode", "NEW");
 
-    let stl = StlExporter {
-        evaluation_mode: "INVALID".to_owned(),
-        ..StlExporter::default()
-    };
-    assert_invalid_export_token(stl, "evaluation_mode", "stl");
+    assert!("INVALID".parse::<blr::enums::AlembicQuadMethod>().is_err());
+    assert!("INVALID".parse::<blr::enums::FbxObjectType>().is_err());
+    assert!("INVALID".parse::<blr::enums::VertexColorMode>().is_err());
+
+    assert_valid_export(&AbcExporter::default(), "abc");
+    assert_valid_export(&FbxExporter::default(), "fbx");
+    assert_valid_export(&GltfExporter::default(), "glb");
+    assert_valid_export(&ObjExporter::default(), "obj");
+    assert_valid_export(&PlyExporter::default(), "ply");
+    assert_valid_export(&StlExporter::default(), "stl");
+    assert_valid_export(&UsdExporter::default(), "usd");
 }
 
 #[test]
-fn legacy_exporter_builders_validate_enum_fields() {
-    assert!(
-        AbcExporter::builder()
-            .quad_method("INVALID")
-            .build()
-            .is_err()
+fn exporter_builders_accept_typed_enum_values_and_emit_their_tokens() {
+    fn assert_token(arguments: &OperatorArguments, field: &str, expected: &str) {
+        assert_eq!(
+            arguments.get(field),
+            Some(&OperatorValue::String(expected.to_owned()))
+        );
+    }
+
+    let abc = AbcExporter::builder()
+        .quad_method(blr::enums::AlembicQuadMethod::Fixed)
+        .ngon_method(blr::enums::AlembicNgonMethod::Clip)
+        .evaluation_mode(blr::enums::SceneEvaluationMode::Viewport)
+        .build()
+        .unwrap()
+        .operator_arguments();
+    assert_token(&abc, "quad_method", "FIXED");
+    assert_token(&abc, "ngon_method", "CLIP");
+    assert_token(&abc, "evaluation_mode", "VIEWPORT");
+
+    let fbx = FbxExporter::builder()
+        .apply_scale_options(blr::enums::FbxApplyScaleMode::All)
+        .object_types(std::collections::HashSet::from([
+            blr::enums::FbxObjectType::Camera,
+            blr::enums::FbxObjectType::Mesh,
+        ]))
+        .mesh_smooth_type(blr::enums::FbxMeshSmoothMode::SmoothGroup)
+        .colors_type(blr::enums::VertexColorMode::Linear)
+        .armature_nodetype(blr::enums::FbxArmatureNodeType::LimbNode)
+        .path_mode(blr::enums::ExportPathMode::Copy)
+        .batch_mode(blr::enums::FbxBatchMode::SceneCollection)
+        .build()
+        .unwrap()
+        .operator_arguments();
+    assert_token(&fbx, "apply_scale_options", "FBX_SCALE_ALL");
+    assert_token(&fbx, "mesh_smooth_type", "SMOOTH_GROUP");
+    assert_token(&fbx, "colors_type", "LINEAR");
+    assert_token(&fbx, "armature_nodetype", "LIMBNODE");
+    assert_token(&fbx, "path_mode", "COPY");
+    assert_token(&fbx, "batch_mode", "SCENE_COLLECTION");
+    assert_eq!(
+        fbx.get("object_types"),
+        Some(&OperatorValue::StringSet(
+            ["CAMERA", "MESH"].into_iter().map(str::to_owned).collect()
+        ))
     );
-    assert!(
-        FbxExporter::builder()
-            .apply_scale_options("INVALID")
-            .build()
-            .is_err()
-    );
-    assert!(
-        ObjExporter::builder()
-            .export_eval_mode("INVALID")
-            .build()
-            .is_err()
-    );
-    assert!(
-        PlyExporter::builder()
-            .export_colors("INVALID")
-            .build()
-            .is_err()
-    );
-    assert!(
-        StlExporter::builder()
-            .evaluation_mode("INVALID")
-            .build()
-            .is_err()
-    );
+
+    let gltf = GltfExporter::builder()
+        .export_import_convert_lighting_mode(blr::enums::GltfLightingMode::Raw)
+        .export_format(blr::enums::GltfFormat::Separate)
+        .ui_tab(blr::enums::GltfUiTab::Animation)
+        .export_image_format(blr::enums::GltfImageFormat::Jpeg)
+        .export_materials(blr::enums::GltfMaterialMode::Viewport)
+        .export_vertex_color(blr::enums::GltfVertexColorMode::Name)
+        .export_animation_mode(blr::enums::GltfAnimationMode::Scene)
+        .export_negative_frame(blr::enums::GltfNegativeFrameMode::Crop)
+        .build()
+        .unwrap()
+        .operator_arguments();
+    assert_token(&gltf, "export_import_convert_lighting_mode", "RAW");
+    assert_token(&gltf, "export_format", "GLTF_SEPARATE");
+    assert_token(&gltf, "ui_tab", "ANIMATION");
+    assert_token(&gltf, "export_image_format", "JPEG");
+    assert_token(&gltf, "export_materials", "VIEWPORT");
+    assert_token(&gltf, "export_vertex_color", "NAME");
+    assert_token(&gltf, "export_animation_mode", "SCENE");
+    assert_token(&gltf, "export_negative_frame", "CROP");
+
+    let obj = ObjExporter::builder()
+        .export_eval_mode(blr::enums::DependencyGraphEvaluationMode::Render)
+        .path_mode(blr::enums::ExportPathMode::Relative)
+        .build()
+        .unwrap()
+        .operator_arguments();
+    assert_token(&obj, "export_eval_mode", "DAG_EVAL_RENDER");
+    assert_token(&obj, "path_mode", "RELATIVE");
+
+    let ply = PlyExporter::builder()
+        .export_colors(blr::enums::VertexColorMode::None)
+        .build()
+        .unwrap()
+        .operator_arguments();
+    assert_token(&ply, "export_colors", "NONE");
+
+    let stl = StlExporter::builder()
+        .evaluation_mode(blr::enums::DependencyGraphEvaluationMode::Render)
+        .build()
+        .unwrap()
+        .operator_arguments();
+    assert_token(&stl, "evaluation_mode", "DAG_EVAL_RENDER");
+
+    let usd = UsdExporter::builder()
+        .evaluation_mode(blr::enums::SceneEvaluationMode::Viewport)
+        .export_textures_mode(blr::enums::UsdTextureExportMode::Keep)
+        .build()
+        .unwrap()
+        .operator_arguments();
+    assert_token(&usd, "evaluation_mode", "VIEWPORT");
+    assert_token(&usd, "export_textures_mode", "KEEP");
 }
 
 #[test]
@@ -421,8 +469,11 @@ fn io_builder_facades_return_results_without_panicking() {
     let ply_importer = std::panic::catch_unwind(|| PlyImporter::builder().build());
     assert!(matches!(ply_importer, Ok(Ok(_))));
 
-    let exporter =
-        std::panic::catch_unwind(|| GltfExporter::builder().export_format("GLB").build());
+    let exporter = std::panic::catch_unwind(|| {
+        GltfExporter::builder()
+            .export_format(blr::enums::GltfFormat::Glb)
+            .build()
+    });
     assert!(matches!(exporter, Ok(Ok(_))));
 }
 
@@ -524,7 +575,7 @@ fn operator_executor_seam_records_export_without_python() {
         .export_with(&mut executor, "model")
         .unwrap();
 
-    assert_eq!(path, std::path::PathBuf::from("model.obj"));
+    assert_eq!(path, PathBuf::from("model.obj"));
     let [request] = executor.requests.as_slice() else {
         panic!("expected exactly one operator request");
     };
@@ -666,7 +717,7 @@ fn domain_operator_and_executor_compile_without_external_crates() {
     let fixture = temporary.path().join("operator_seam_oracle.rs");
     let output = temporary.path().join("operator_seam_oracle.rlib");
     let source = format!(
-        r#"
+        r"
 #[path = {operator_path}]
 mod operator;
 
@@ -687,7 +738,7 @@ fn assert_object_safe(
 fn _keep_contract_in_use() {{
     let _ = assert_object_safe;
 }}
-"#
+"
     );
     std::fs::write(&fixture, source).unwrap();
 
@@ -934,6 +985,10 @@ fn ply_importer_exposes_blender_52_options_and_wire_values() {
 }
 
 #[test]
+#[expect(
+    clippy::float_cmp,
+    reason = "the binary-exact 2.5 scale converts to a Python float without rounding"
+)]
 fn ply_importer_valid_options_convert_to_raw_kwargs() {
     let importer = PlyImporter::builder()
         .global_scale(2.5)
@@ -1110,39 +1165,8 @@ fn ply_importer_rejects_invalid_scale_and_reused_axis_before_dispatch() {
 }
 
 #[test]
-fn ply_importer_rejects_unknown_color_tokens_at_both_boundaries() {
-    let builder_error = PlyImporter::builder()
-        .import_colors("INVALID")
-        .build()
-        .expect_err("builder must validate PLY color enum tokens");
-    assert!(matches!(
-        builder_error,
-        BlError::ValueError(message) if message.contains("import_colors")
-    ));
-
-    let direct = PlyImporter {
-        import_colors: "INVALID".to_owned(),
-        ..PlyImporter::default()
-    };
-    let dir = tempdir().unwrap();
-    let path = dir.path().join("invalid-color.ply");
-    std::fs::write(&path, b"ply\n").unwrap();
-    let request_error = direct
-        .operator_request(&path)
-        .expect_err("direct struct literals must validate before dispatch");
-    assert!(matches!(
-        request_error,
-        BlError::ValueError(message) if message.contains("import_colors")
-    ));
-
-    Python::initialize();
-    Python::attach(|py| {
-        let raw_error = direct.to_kwargs_raw(py);
-        assert!(matches!(
-            raw_error,
-            Err(BlError::ValueError(message)) if message.contains("import_colors")
-        ));
-    });
+fn ply_importer_color_parser_rejects_unknown_tokens() {
+    assert!("INVALID".parse::<blr::enums::PlyImportColors>().is_err());
 }
 
 #[test]
@@ -1170,7 +1194,7 @@ fn usd_subformat_extensions_all_validate() {
 fn smoke_exporter_dispatch_and_operators() {
     // Builder configures the chosen extension.
     let gltf = GltfExporter::builder()
-        .export_format("GLB")
+        .export_format(blr::enums::GltfFormat::Glb)
         .build()
         .expect("defaulted glTF builder");
     assert_eq!(gltf.extension(), "glb");

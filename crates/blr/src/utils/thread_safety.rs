@@ -2,7 +2,7 @@
 use std::{sync::Mutex, thread::ThreadId};
 
 /// Static that indicates the thread in which the Python API of Blender is instantiated.
-static BPY_THREAD_ID: Mutex<Option<std::thread::ThreadId>> = Mutex::new(None);
+static BPY_THREAD_ID: Mutex<Option<ThreadId>> = Mutex::new(None);
 
 fn owner_guard() -> std::sync::MutexGuard<'static, Option<ThreadId>> {
     // A poisoned owner mutex must not make the next runtime call panic. The owner value is
@@ -13,15 +13,19 @@ fn owner_guard() -> std::sync::MutexGuard<'static, Option<ThreadId>> {
     }
 }
 
-/// Returns the thread in which the Python API of Blender is instantiated.
-/// Returns `None` if the Python API of Blender has not been instantiated yet.
-pub fn bpy_thread_id() -> Option<std::thread::ThreadId> {
+/// Returns the thread reserved as the process owner for safe Blender access.
+///
+/// Returns `None` before a session claims the process owner. This query does not prove that Python
+/// or Blender has been initialized or activated.
+#[must_use]
+pub fn bpy_thread_id() -> Option<ThreadId> {
     *owner_guard()
 }
 
-/// Returns true if the current thread is the thread in which the Python API of Blender is instantiated
-/// or if the Python API of Blender has not been instantiated yet.
-/// Returns false otherwise if called from a different thread.
+/// Returns whether the current thread matches the reserved process owner, or no owner is reserved.
+///
+/// This compatibility query does not prove that Python or Blender has been initialized or
+/// activated. Safe calls must use owner-checked [`crate::runtime::SessionAccess`].
 #[must_use]
 pub fn is_current_thread_bpy_safe() -> bool {
     bpy_thread_id().is_none_or(|bpy_thread_id| std::thread::current().id() == bpy_thread_id)

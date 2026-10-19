@@ -43,8 +43,7 @@ fn validate(
     }
 
     Err(format!(
-        "{phase}: expected exactly one passing test `{expected_test}`; child status: {}\nstdout:\n{stdout}\nstderr:\n{stderr}",
-        status
+        "{phase}: expected exactly one passing test `{expected_test}`; child status: {status}\nstdout:\n{stdout}\nstderr:\n{stderr}"
     ))
 }
 

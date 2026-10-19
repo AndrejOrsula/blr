@@ -1,0 +1,61 @@
+{
+  "schema": "blr-browser-authoring-library-v1",
+  "compiler": {
+    "version": "rustc 1.83.0-dev",
+    "target": "wasm32-wasip1",
+    "rustcAssetSha256": "10f06919521c61f177b432ae7fd08cc3d4547efc3b13c2f547560fb53cf05ca6",
+    "sysrootAssetSha256": "bf29ba33cbf6267c10a1c1838edfff76d19750287159adfa08ab308db922bfdb"
+  },
+  "output": {
+    "file": "libblr.rlib",
+    "bytes": 541440,
+    "sha256": "5122b5df49be6f1b347733c9cbb1078a94fbe18b547229968a77a799f0feb35b"
+  },
+  "inputs": [
+    {
+      "path": "web/guest/adapter.rs",
+      "size": 6563,
+      "sha256": "bee117909eab2ae278c0f784745232b7c5e7dca2d0fe55ee0f3dafde88cf08de"
+    },
+    {
+      "path": "crates/blr/src/domain/primitives.rs",
+      "size": 5813,
+      "sha256": "b6e8ecfc30c0f3e44995eed825c984bdbfcc1a37abac904d6a4b720650bf8af6"
+    },
+    {
+      "path": "crates/blr/src/domain/scene.rs",
+      "size": 13118,
+      "sha256": "f4f034019f85e6c55a7158b8f0287233014bb15984b2714049b8b3de5374af83"
+    },
+    {
+      "path": "web/guest/blr_demo.rs",
+      "size": 15730,
+      "sha256": "c1550e09a9b5240a1ea578062b4ed17f387bb5c9f7f86403887110c700469e05"
+    },
+    {
+      "path": "web/guest/tools/build_authoring_library.mjs",
+      "size": 23167,
+      "sha256": "ecdc364438de1be0e6f049b05311760448996dc96062643281656194a321f18a"
+    }
+  ],
+  "sourceDigest": "f26afcca79457db25eb1fceb30f167557a644361ec8c352587e438a7518d0c10",
+  "compilerRawSha256": "bfa0423877e4f9821f728524aaa8c0eec252cf6aec7ce1fafaf281fc063a0f67",
+  "args": [
+    "rustc",
+    "/web/guest/adapter.rs",
+    "--sysroot",
+    "/sysroot",
+    "--target",
+    "wasm32-wasip1",
+    "--edition=2021",
+    "--crate-name",
+    "blr",
+    "--crate-type=rlib",
+    "--remap-path-prefix=/web/guest=blr-api/web/guest",
+    "--remap-path-prefix=/crates/blr/src/domain=blr-api/domain",
+    "-C",
+    "debuginfo=0",
+    "-o",
+    "/target/libblr.rlib"
+  ]
+}

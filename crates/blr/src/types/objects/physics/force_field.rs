@@ -18,6 +18,7 @@ use crate::utils::{
 };
 use crate::{bpy, error::BlError, result::Result, runtime::SessionAccess};
 
+use super::numeric::{validate_f32, validate_i32};
 use super::transactional::{configure_existing, run_first_shared_pd_allocation};
 
 /// Common force-field settings, applied by [`crate::ObjectPhysicsExt::set_force_field`].
@@ -60,37 +61,90 @@ impl Default for ForceFieldSpec {
 }
 
 impl ForceFieldSpec {
+    /// Checks that numeric values can be passed to Blender's float and integer properties.
+    ///
+    /// This rejects non-finite/overflowing floats and seeds outside Blender's signed 32-bit
+    /// integer range. Blender may still clamp values to property-specific hard ranges.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] if `kind` is `FieldSettings_type::None`, if `strength`,
+    /// `flow`, `noise`, `distance_max` or `falloff_power` is non-finite or overflows `f32`, or if
+    /// `seed` does not fit in `i32`.
+    pub fn validate(&self) -> Result<()> {
+        if matches!(self.kind, FieldSettings_type::None) {
+            return Err(BlError::ValueError(
+                "ForceFieldSpec::kind(None) is not an enabling operation; use clear_force_field"
+                    .to_owned(),
+            ));
+        }
+        for (name, value) in [
+            ("strength", self.strength),
+            ("flow", self.flow),
+            ("noise", self.noise),
+            ("distance_max", self.distance_max),
+            ("falloff_power", self.falloff_power),
+        ] {
+            validate_f32(name, value)?;
+        }
+        validate_i32("seed", self.seed)
+    }
+
     /// Field type (Force, Wind, Vortex, …).
+    #[must_use]
     pub fn kind(mut self, kind: FieldSettings_type) -> Self {
         self.kind = kind;
         self
     }
 
     /// Field strength.
+    #[must_use]
     pub fn strength(mut self, strength: f64) -> Self {
         self.strength = strength;
         self
     }
 
     /// Convergence toward the field's flow (for wind/vortex).
+    #[must_use]
     pub fn flow(mut self, flow: f64) -> Self {
         self.flow = flow;
         self
     }
 
     /// Noise amount.
+    #[must_use]
     pub fn noise(mut self, noise: f64) -> Self {
         self.noise = noise;
         self
     }
 
     /// Noise seed.
+    #[must_use]
     pub fn seed(mut self, seed: i64) -> Self {
         self.seed = seed;
         self
     }
 
+    /// Sets whether the maximum-distance cutoff is active without changing its stored distance.
+    ///
+    /// [`distance_max`](Self::distance_max) enables the cutoff, so the last of these calls sets
+    /// the final flag. A disabled cutoff retains its configured distance:
+    ///
+    /// ```ignore
+    /// let spec = ForceFieldSpec::default()
+    ///     .distance_max(12.0)
+    ///     .use_max_distance(false);
+    /// assert_eq!(spec.distance_max, 12.0);
+    /// assert!(!spec.use_max_distance);
+    /// ```
+    #[must_use]
+    pub fn use_max_distance(mut self, on: bool) -> Self {
+        self.use_max_distance = on;
+        self
+    }
+
     /// Enables the maximum-distance cutoff and sets it.
+    #[must_use]
     pub fn distance_max(mut self, distance: f64) -> Self {
         self.use_max_distance = true;
         self.distance_max = distance;
@@ -98,12 +152,14 @@ impl ForceFieldSpec {
     }
 
     /// Falloff power with distance.
+    #[must_use]
     pub fn falloff_power(mut self, power: f64) -> Self {
         self.falloff_power = power;
         self
     }
 
     /// Field shape.
+    #[must_use]
     pub fn shape(mut self, shape: FieldSettings_shape) -> Self {
         self.shape = shape;
         self
@@ -127,7 +183,7 @@ fn lock_surface_modifier_owners()
 -> std::sync::MutexGuard<'static, HashMap<SurfaceModifierOwnerKey, usize>> {
     surface_modifier_owners()
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 fn surface_modifier_owner_key(
@@ -162,7 +218,7 @@ pub(crate) fn clear_document_cache() {
     if let Some(owners) = SURFACE_MODIFIER_OWNERS.get() {
         owners
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clear();
     }
 }
@@ -593,16 +649,6 @@ fn clear_field_type(field: &FieldSettings, py: pyo3::Python<'_>) -> Result<()> {
         .map_err(Into::into)
 }
 
-fn validate_force_field_spec(spec: &ForceFieldSpec) -> Result<()> {
-    if matches!(spec.kind, FieldSettings_type::None) {
-        return Err(BlError::ValueError(
-            "ForceFieldSpec::kind(None) is not an enabling operation; use clear_force_field"
-                .to_owned(),
-        ));
-    }
-    Ok(())
-}
-
 pub(crate) fn force_field(
     object: &Object,
     access: SessionAccess<'_, '_>,
@@ -624,7 +670,7 @@ pub(crate) fn set_force_field(
     access: SessionAccess<'_, '_>,
     spec: &ForceFieldSpec,
 ) -> Result<FieldSettings> {
-    validate_force_field_spec(spec)?;
+    spec.validate()?;
     let py = access.raw_python();
     // `Object.field` is backed by the shared `Object.pd`. Reuse an existing allocation even when
     // its field role is currently inactive; only the no-pointer path allocates a new `pd`.
@@ -643,21 +689,20 @@ pub(crate) fn set_force_field(
             spec.kind,
             spec.shape,
         )?;
-        let rollback_object = object.clone_ref(py);
         let rollback_field = field.clone_ref(py);
-        let surface_before_for_rollback = surface_before.clone();
+        let surface_before_for_rollback = &surface_before;
         return configure_existing(
             "configure existing force field",
             move || {
                 let expected_surface = creates_surface_modifier(snapshot.kind, snapshot.shape);
-                let restored = restore_field(&rollback_object, &rollback_field, py, snapshot);
+                let restored = restore_field(object, &rollback_field, py, snapshot);
                 finish_with_cleanup(
                     restored,
                     restore_surface_modifier_owner(
-                        &rollback_object,
+                        object,
                         access,
                         py,
-                        &surface_before_for_rollback,
+                        surface_before_for_rollback,
                         owned_surface_modifier,
                         expected_surface,
                     ),
@@ -690,8 +735,7 @@ pub(crate) fn set_force_field(
         ));
     }
     let previous_display_type = object.empty_display_type(py)?;
-    let rollback_object = object.clone_ref(py);
-    let surface_before_for_rollback = surface_before.clone();
+    let surface_before_for_rollback = &surface_before;
     transaction::run("enable force field", |runner| {
         let bound = object.bind(py);
         let overrides = single_object_override(py, bound.as_any())?;
@@ -705,7 +749,7 @@ pub(crate) fn set_force_field(
             },
             || Ok(object.field(py)?.is_some()),
             move || {
-                let primary = match rollback_object.field(py)? {
+                let primary = match object.field(py)? {
                     Some(field) => clear_field_type(&field, py),
                     None => Ok(()),
                 };
@@ -715,11 +759,7 @@ pub(crate) fn set_force_field(
                 let cleanup = finish_with_cleanup(primary, cleanup);
                 finish_with_cleanup(
                     cleanup,
-                    remove_surface_modifier_delta(
-                        &rollback_object,
-                        access,
-                        &surface_before_for_rollback,
-                    ),
+                    remove_surface_modifier_delta(object, access, surface_before_for_rollback),
                 )
             },
         )?;
@@ -757,21 +797,21 @@ pub(crate) fn clear_force_field(object: &Object, access: SessionAccess<'_, '_>) 
         FieldSettings_type::None,
         snapshot.shape,
     )?;
-    let rollback_object = object.clone_ref(py);
-    let rollback_field = field.clone_ref(py);
+    let rollback_field = &field;
+    let rollback_surface_before = &surface_before;
     let owner_key = surface_modifier_owner_key(object, py)?;
     configure_existing(
         "clear force field",
         move || {
             let expected_surface = creates_surface_modifier(snapshot.kind, snapshot.shape);
-            let restored = restore_field(&rollback_object, &rollback_field, py, snapshot);
+            let restored = restore_field(object, rollback_field, py, snapshot);
             finish_with_cleanup(
                 restored,
                 restore_surface_modifier_owner(
-                    &rollback_object,
+                    object,
                     access,
                     py,
-                    &surface_before,
+                    rollback_surface_before,
                     owned_surface_modifier,
                     expected_surface,
                 ),
@@ -1030,9 +1070,10 @@ mod tests {
 
     #[test]
     fn none_spec_is_rejected_before_any_allocation() {
-        let error =
-            validate_force_field_spec(&ForceFieldSpec::default().kind(FieldSettings_type::None))
-                .expect_err("None is a clear operation, not an enable spec");
+        let error = ForceFieldSpec::default()
+            .kind(FieldSettings_type::None)
+            .validate()
+            .expect_err("None is a clear operation, not an enable spec");
         assert!(
             matches!(error, BlError::ValueError(message) if message.contains("clear_force_field"))
         );

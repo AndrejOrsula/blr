@@ -7,12 +7,9 @@
 
 #[cfg(test)]
 mod tests {
+    use blr::nalgebra::UnitQuaternion;
     use blr::prelude::*;
-    use blr::{BlError, Object, nalgebra::UnitQuaternion};
-    use pyo3::{
-        prelude::*,
-        types::{PyModule, PyType},
-    };
+    use pyo3::{prelude::*, types::PyType};
 
     fn assert_partial_error(error: BlError, operation: &str) {
         match error {
@@ -69,6 +66,10 @@ def injected(self, name, value):
 
     #[test]
     #[ignore = "requires live Blender 5.2; run one test per process in the bpy image"]
+    #[expect(
+        clippy::float_cmp,
+        reason = "f32-representable camera values round-trip unchanged through Blender storage"
+    )]
     fn camera_pairs_preserve_second_setter_errors_and_partial_values() {
         Python::initialize();
         Python::attach(|py| {
@@ -124,6 +125,10 @@ def injected(self, name, value):
 
     #[test]
     #[ignore = "requires live Blender 5.2; run one test per process in the bpy image"]
+    #[expect(
+        clippy::float_cmp,
+        reason = "a failed quaternion write must leave the previously stored floats bit-identical"
+    )]
     fn pose_rotation_preserves_second_setter_error_after_mode_change() {
         Python::initialize();
         Python::attach(|py| {
@@ -298,7 +303,7 @@ def injected(self, name, value):
             );
 
             let second_child = Object::new_mesh(access, [0.0; 3], [0.0; 3]).expect("second child");
-            let depsgraph = blr::bpy::evaluated_depsgraph_get(py).expect("depsgraph");
+            let depsgraph = bpy::evaluated_depsgraph_get(py).expect("depsgraph");
             let mut evaluated = second_child
                 .evaluated_mesh(access, &depsgraph)
                 .expect("evaluated mesh");

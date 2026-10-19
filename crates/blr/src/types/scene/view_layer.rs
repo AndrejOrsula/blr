@@ -165,15 +165,49 @@ where
 /// Ergonomic extension methods for [`ViewLayer`].
 pub trait ViewLayerExt: Sized {
     /// Adds a new (empty-of-overrides) view layer to the active scene and returns it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] before the operator if the context has no scene, active view
+    /// layer, or active window, and propagates Python errors from reading the scene's view layers.
+    /// If `bpy.ops.scene.view_layer_add(type='NEW')` fails, does not create exactly one new layer,
+    /// or does not leave it active, the error is [`BlError::PartialMutation`] after removal of the
+    /// new layer and restoration of the previous active layer are attempted; a cleanup failure is
+    /// paired with it.
     fn new(access: SessionAccess<'_, '_>) -> Result<Self>;
     /// Adds a new view layer copied from the active one.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] before the operator if the context has no scene, active view
+    /// layer, or active window, and propagates Python errors from reading the scene's view layers.
+    /// If `bpy.ops.scene.view_layer_add(type='COPY')` fails, does not create exactly one new layer,
+    /// or does not leave it active, the error is [`BlError::PartialMutation`] after removal of the
+    /// new layer and restoration of the previous active layer are attempted; a cleanup failure is
+    /// paired with it.
     fn new_copy(access: SessionAccess<'_, '_>) -> Result<ViewLayer>;
     /// Adds a new, empty view layer.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] before the operator if the context has no scene, active view
+    /// layer, or active window, and propagates Python errors from reading the scene's view layers.
+    /// If `bpy.ops.scene.view_layer_add(type='EMPTY')` fails, does not create exactly one new
+    /// layer, or does not leave it active, the error is [`BlError::PartialMutation`] after removal
+    /// of the new layer and restoration of the previous active layer are attempted; a cleanup
+    /// failure is paired with it.
     fn new_empty(access: SessionAccess<'_, '_>) -> Result<ViewLayer>;
     /// Enables (or disables) the render passes most useful as observation channels in one call:
     /// depth (`use_pass_z`), surface `use_pass_normal`, and `use_pass_object_index` (segmentation
     /// keyed by each object's `pass_index`). The three flags are read back before success is
     /// returned; a write/readback failure is classified as a partial mutation.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the Python error if the current pass flags cannot be read. A failed flag write,
+    /// or a readback that does not match the requested flags, is reported as
+    /// [`BlError::PartialMutation`] after restoring the previous flags is attempted; a restore
+    /// failure is paired with it.
     fn set_observation_passes(
         &self,
         access: SessionAccess<'_, '_>,
@@ -204,17 +238,17 @@ fn add_view_layer(access: SessionAccess<'_, '_>, kind: &str) -> Result<ViewLayer
         // Capture the exact pre-operation active layer before the operator. Register this restore
         // before the uncertain operator so even a failing operator that changed the active layer
         // gets repaired. The created-layer inverse is registered later and therefore runs first.
-        let rollback_window = window.clone_ref(py);
-        let rollback_active = previous_active.clone_ref(py);
-        let rollback_layers = layers.clone_ref(py);
-        let rollback_pointers = previous_pointers.clone();
+        let rollback_window = &window;
+        let rollback_active = &previous_active;
+        let rollback_layers = &layers;
+        let rollback_pointers = &previous_pointers;
         runner.register_rollback(move || {
             restore_view_layer(
                 py,
-                &rollback_window,
-                &rollback_active,
-                &rollback_layers,
-                &rollback_pointers,
+                rollback_window,
+                rollback_active,
+                rollback_layers,
+                rollback_pointers,
             )
         });
 
@@ -247,7 +281,7 @@ fn add_view_layer(access: SessionAccess<'_, '_>, kind: &str) -> Result<ViewLayer
         })?;
 
         let rollback_layer = created.clone_ref(py);
-        let rollback_layers = layers.clone_ref(py);
+        let rollback_layers = &layers;
         runner.register_rollback(move || {
             rollback_layers
                 .bind(py)
@@ -308,36 +342,28 @@ impl ViewLayerExt for ViewLayer {
             self.use_pass_normal(py)?,
             self.use_pass_object_index(py)?,
         ];
-        let rollback_layer = self.clone_ref(py);
         run_observation_passes(
             previous,
             [depth, normal, object_index],
             move |index, value| match index {
-                0 => Ok(rollback_layer.set_use_pass_z(py, value)?),
-                1 => Ok(rollback_layer.set_use_pass_normal(py, value)?),
-                2 => Ok(rollback_layer.set_use_pass_object_index(py, value)?),
+                0 => Ok(self.set_use_pass_z(py, value)?),
+                1 => Ok(self.set_use_pass_normal(py, value)?),
+                2 => Ok(self.set_use_pass_object_index(py, value)?),
                 _ => unreachable!(),
             },
-            {
-                let rollback_layer = self.clone_ref(py);
-                move |values| {
-                    let readback_layer = rollback_layer.clone_ref(py);
-                    restore_observation_passes(
-                        values,
-                        |index, value| match index {
-                            0 => Ok(rollback_layer.set_use_pass_z(py, value)?),
-                            1 => Ok(rollback_layer.set_use_pass_normal(py, value)?),
-                            2 => Ok(rollback_layer.set_use_pass_object_index(py, value)?),
-                            _ => unreachable!(),
-                        },
-                        move |expected| validate_observation_passes(&readback_layer, py, expected),
-                    )
-                }
+            move |values| {
+                restore_observation_passes(
+                    values,
+                    |index, value| match index {
+                        0 => Ok(self.set_use_pass_z(py, value)?),
+                        1 => Ok(self.set_use_pass_normal(py, value)?),
+                        2 => Ok(self.set_use_pass_object_index(py, value)?),
+                        _ => unreachable!(),
+                    },
+                    move |expected| validate_observation_passes(self, py, expected),
+                )
             },
-            {
-                let readback_layer = self.clone_ref(py);
-                move |expected| validate_observation_passes(&readback_layer, py, expected)
-            },
+            move |expected| validate_observation_passes(self, py, expected),
         )
     }
 }
@@ -345,7 +371,7 @@ impl ViewLayerExt for ViewLayer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{cell::RefCell, ffi::CString, process::Command, rc::Rc};
+    use std::{cell::RefCell, ffi::CString, rc::Rc};
 
     #[derive(Debug, Default, PartialEq, Eq)]
     struct FakeViewLayerState {
@@ -552,20 +578,13 @@ mod tests {
         assert_eq!(state.active, 202);
     }
 
-    fn run_child(test_name: &str, variable: &str) {
-        let status = Command::new(std::env::current_exe().expect("test binary path"))
-            .arg(test_name)
-            .arg("--exact")
-            .arg("--nocapture")
-            .env(variable, "1")
-            .status()
-            .expect("child test process should start");
-        assert!(status.success(), "child test process failed: {status}");
-    }
-
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the embedded fake `bpy` module source accounts for nearly all of the length"
+    )]
     fn install_view_layer_fake(py: Python<'_>) -> Result<()> {
         let source = CString::new(
-            r#"import sys, types
+            r"import sys, types
 
 fake_bpy = types.ModuleType('bpy')
 fake_bpy.__path__ = []
@@ -677,7 +696,7 @@ fake_types.ViewLayer = FakeViewLayer
 fake_bpy.types = fake_types
 sys.modules['bpy'] = fake_bpy
 sys.modules['bpy.types'] = fake_types
-"#,
+",
         )
         .expect("view-layer fake source has no interior NUL");
         py.run(source.as_c_str(), None, None)?;
@@ -725,9 +744,10 @@ sys.modules['bpy.types'] = fake_types
     fn production_view_layer_creation_uses_exact_identity_and_pairs_inverse_failures() {
         const CHILD: &str = "BLR_VIEW_LAYER_PRODUCTION_IDENTITY_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child(
+            crate::utils::test_child::run_exact_child(
                 "types::scene::view_layer::tests::production_view_layer_creation_uses_exact_identity_and_pairs_inverse_failures",
                 CHILD,
+                "1",
             );
             return;
         }

@@ -2,17 +2,25 @@
 
 #[cfg(test)]
 mod tests {
+    use blr::Mesh;
     use blr::prelude::*;
     use blr::types::objects::MeshSnapshotSource;
-    use blr::types::objects::mesh_attributes::{MeshAttributeData, MeshAttributeExt};
+    use blr::types::objects::mesh_attributes::MeshAttributeData;
     use blr::types::objects::mesh_geometry::{
         MeshCoordinateSpace, MeshSnapshotNormals, MeshSnapshotOptions,
     };
-    use blr::{Attribute_domain, Mesh, Object};
     use pyo3::{intern, prelude::*};
 
     #[test]
     #[ignore = "requires a live bpy interpreter; run through scripts/run_live_tests.sh"]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "linear live-Blender snapshot scenario reads clearest as one sequence"
+    )]
+    #[expect(
+        clippy::float_cmp,
+        reason = "corner normals of differently oriented faces must not be bitwise equal"
+    )]
     fn snapshots_copy_topology_normals_attributes_and_evaluated_geometry() {
         Python::initialize();
         Python::attach(|py| {
@@ -189,7 +197,7 @@ mod tests {
                 .expect("subdivision modifier")
                 .set_levels(py, 1)
                 .expect("set subdivision level");
-            let depsgraph = blr::bpy::evaluated_depsgraph_get(py).expect("depsgraph");
+            let depsgraph = bpy::evaluated_depsgraph_get(py).expect("depsgraph");
             let evaluated_snapshot = object
                 .with_evaluated_mesh(access, &depsgraph, false, |access, evaluated| {
                     evaluated.snapshot(access, &MeshSnapshotOptions::default())
@@ -211,6 +219,14 @@ mod tests {
 
     #[test]
     #[ignore = "requires a live bpy interpreter; run through scripts/run_live_tests.sh"]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "linear live-Blender degenerate-face scenario reads clearest as one sequence"
+    )]
+    #[expect(
+        clippy::float_cmp,
+        reason = "zero area and zero normals are exact sentinels, so exact equality is the contract"
+    )]
     fn degenerate_face_snapshot_matches_native_triangles_and_keeps_zero_normals() {
         Python::initialize();
         Python::attach(|py| {

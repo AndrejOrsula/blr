@@ -21,14 +21,39 @@ pub use blr_sys::bpy::types::{AreaLight, Light, LightMethods, PointLight, SpotLi
 /// generated setters (e.g. `SunLight::set_angle`, `SpotLight::set_spot_size`) become reachable.
 pub trait LightExt: Sized {
     /// Sets the light's power (watts; irradiance in W/m² for sun lamps).
+    ///
+    /// # Errors
+    ///
+    /// Propagates the Python exception if assigning `energy` on the underlying light subtype
+    /// raises.
     fn set_energy(&self, access: SessionAccess<'_, '_>, energy: f64) -> Result<()>;
     /// Downcasts to the concrete [`SunLight`], erroring if this light is not a sun.
+    ///
+    /// # Errors
+    ///
+    /// Returns a Python `TypeError`, wrapped as [`BlError::PyError`](crate::BlError::PyError), if
+    /// this light is not a sun, and propagates exceptions from the type check.
     fn as_sun_light(&self, access: SessionAccess<'_, '_>) -> Result<SunLight>;
     /// Downcasts to the concrete [`SpotLight`], erroring if this light is not a spot.
+    ///
+    /// # Errors
+    ///
+    /// Returns a Python `TypeError`, wrapped as [`BlError::PyError`](crate::BlError::PyError), if
+    /// this light is not a spot, and propagates exceptions from the type check.
     fn as_spot_light(&self, access: SessionAccess<'_, '_>) -> Result<SpotLight>;
     /// Downcasts to the concrete [`AreaLight`], erroring if this light is not an area light.
+    ///
+    /// # Errors
+    ///
+    /// Returns a Python `TypeError`, wrapped as [`BlError::PyError`](crate::BlError::PyError), if
+    /// this light is not an area light, and propagates exceptions from the type check.
     fn as_area_light(&self, access: SessionAccess<'_, '_>) -> Result<AreaLight>;
     /// Downcasts to the concrete [`PointLight`], erroring if this light is not a point light.
+    ///
+    /// # Errors
+    ///
+    /// Returns a Python `TypeError`, wrapped as [`BlError::PyError`](crate::BlError::PyError), if
+    /// this light is not a point light, and propagates exceptions from the type check.
     fn as_point_light(&self, access: SessionAccess<'_, '_>) -> Result<PointLight>;
 }
 

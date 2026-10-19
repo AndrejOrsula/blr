@@ -5,24 +5,23 @@
 //! `metallic`/`roughness` properties (which only affect the viewport when nodes are enabled). The
 //! node is located by kind (`ShaderNodeBsdfPrincipled`) via the node core's
 //! [`find_node_of`](crate::types::nodes::NodeTreeExt::find_node_of), so it survives node renames.
+use crate::runtime::SessionAccess;
 use crate::types::{
     nodes::{NodeExt, NodeTreeExt},
     shading_transaction::{
-        ShaderInputWrite, TexturePlan, execute_shader_writes, install_texture,
-        require_shader_readback,
+        ShaderInputWrite, TexturePlan, execute_shader_writes, install_borrowed_base_color_image,
+        install_texture, require_shader_readback, validate_shader_inputs,
     },
 };
 use crate::utils::{pyx::rna_pointer, transaction};
 use crate::{error::BlError, result::Result};
 use blr_sys::bpy::types::{
-    MaterialMethods, Node, NodeSocketColorMethods, NodeSocketFloatFactorMethods,
-    ShaderNodeBsdfPrincipled, ShaderNodeTree,
+    Image, MaterialMethods, Node, NodeSocketColor, NodeSocketColorMethods,
+    NodeSocketFloatFactorMethods, ShaderNodeBsdfPrincipled, ShaderNodeTree,
 };
 use blr_sys::{PyObjectBase, PyTypeMarker};
 use pyo3::{intern, prelude::*, types::PyDict};
 use std::path::Path;
-
-use crate::runtime::SessionAccess;
 
 // Re-exported (publicly) so callers can name the type via `blr::types::Material`; the `pub use`
 // also brings `Material` into scope for use within this module.
@@ -102,16 +101,47 @@ where
 ///
 /// Bring this trait into scope to create and shade materials, e.g. `use blr::types::MaterialExt;`
 /// then `let mat = Material::new(access, "Red")?; mat.set_base_color(access, [0.8, 0.1, 0.1, 1.0])?;`.
+///
+/// Shading convenience methods target the first Principled BSDF in node collection order. They
+/// do not trace links from the active Material Output. For a material with multiple Principled
+/// nodes, use [`Self::shader_node_tree`] and the node APIs to select the intended node explicitly.
 pub trait MaterialExt: Sized {
     /// Creates a new node-based material registered in `bpy.data.materials` and enables nodes.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::PyError`] if `bpy.data.materials` cannot be reached. A failure of the
+    /// creation, extraction, `use_nodes` setter, or readback step (a material left without
+    /// `use_nodes` is a [`BlError::ValueError`] source) is reported as [`BlError::PartialMutation`]
+    /// after the new material is removed; if removal also fails, [`BlError::PrimaryAndCleanup`]
+    /// retains both errors.
     fn new(access: SessionAccess<'_, '_>, name: &str) -> Result<Self>;
     /// Returns this material's node tree typed as a [`ShaderNodeTree`] (materials are always
     /// shader-node-based), for driving it through the node core.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] if the material has no node tree, and propagates the Python
+    /// error if the tree cannot be read or downcast to a [`ShaderNodeTree`].
     fn shader_node_tree(&self, access: SessionAccess<'_, '_>) -> Result<ShaderNodeTree>;
     /// Sets the Principled BSDF "Base Color" socket default (linear RGBA).
     ///
     /// If the input is linked, the link continues to drive the shader and takes precedence over
     /// this fallback default. The new default is used if the link is later removed.
+    ///
+    /// The write is read back. If Blender clamps or normalizes it, or if the write fails after
+    /// mutation may have begun, the prior value of the exact socket is restored and the error
+    /// reports a partial mutation. A restoration failure is retained with the primary error.
+    /// Each attempted socket write or restoration also invalidates outstanding evaluated-mesh
+    /// reservations before its result or readback is handled.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] for a non-finite channel before Blender is accessed, or if
+    /// the material has no node tree or Principled BSDF node. It propagates Python errors from
+    /// locating or reading the "Base Color" socket. A failed or mismatching write returns
+    /// [`BlError::PartialMutation`] after restoration, or [`BlError::PrimaryAndCleanup`] if
+    /// restoration also fails.
     fn set_base_color(&self, access: SessionAccess<'_, '_>, rgba: [f64; 4]) -> Result<()>;
     /// Sets the Principled BSDF "Base Color", "Metallic" and "Roughness" socket defaults.
     ///
@@ -123,6 +153,15 @@ pub trait MaterialExt: Sized {
     /// [`crate::error::BlError::PartialMutation`]. A successful setter must also read back the
     /// requested value; Blender-side clamping or normalization is reported as a partial
     /// mutation and triggers restoration.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] for a non-finite value before Blender is accessed, or if the
+    /// material has no node tree or Principled BSDF node. It propagates Python errors from
+    /// locating or reading the "Base Color", "Metallic" or "Roughness" sockets before any write.
+    /// A failed or mismatching write returns
+    /// [`BlError::PartialMutation`] after restoration, or [`BlError::PrimaryAndCleanup`] if
+    /// restoration also fails.
     fn set_pbr(
         &self,
         access: SessionAccess<'_, '_>,
@@ -140,11 +179,38 @@ pub trait MaterialExt: Sized {
     /// graph step fails, rollback removes only that call's exact image and nodes. Failures after
     /// Blender mutation begins return [`crate::error::BlError::PartialMutation`]; if cleanup also
     /// fails, [`crate::error::BlError::PrimaryAndCleanup`] retains both errors and any residual.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] if the material has no node tree or no Principled BSDF node,
+    /// or if `image_path` is not valid UTF-8; these checks run before Blender is mutated. Python
+    /// errors from loading the image or editing the node graph return [`BlError::PartialMutation`]
+    /// once mutation has begun, or [`BlError::PrimaryAndCleanup`] if cleanup also fails.
     fn set_base_color_texture(
         &self,
         access: SessionAccess<'_, '_>,
         image_path: &Path,
     ) -> Result<()>;
+    /// Links an existing image's color to the Principled BSDF "Base Color" input.
+    ///
+    /// The image is borrowed: this method never removes it, renames it, or changes its colorspace.
+    /// If the input already has a link, Blender's link-limit policy returns an error without
+    /// replacing it. On graph failure, cleanup removes only this call's new node and attempted
+    /// link. Cleanup errors are paired with the primary error and can leave residual graph state.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] if the material has no node tree or no Principled BSDF
+    /// node, or an error if its "Base Color" input cannot be found, before Blender is mutated.
+    /// Failures while adding the texture node, binding the image, or linking it (including
+    /// Blender's link-limit rejection) return [`BlError::PartialMutation`], or
+    /// [`BlError::PrimaryAndCleanup`] if cleanup also fails.
+    fn set_base_color_image(&self, access: SessionAccess<'_, '_>, image: &Image) -> Result<()> {
+        let tree = self.shader_node_tree(access)?;
+        let bsdf = tree.find_node_of::<ShaderNodeBsdfPrincipled>(access)?;
+        let target: Node = bsdf.into();
+        install_borrowed_base_color_image(access, &tree, target, image)
+    }
     /// Loads a grayscale image as a non-color data map and links it to the Principled BSDF
     /// "Roughness" input. Requires a node-based material.
     ///
@@ -155,6 +221,14 @@ pub trait MaterialExt: Sized {
     /// Mutation or ownership-proof failures return [`crate::error::BlError::PartialMutation`]; if
     /// cleanup also fails, [`crate::error::BlError::PrimaryAndCleanup`] retains both errors and any
     /// residual.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] if the material has no node tree or no Principled BSDF
+    /// node, or if `image_path` is not valid UTF-8, before Blender is mutated. Once the image load
+    /// has begun, failures, including a pre-existing image that must not be recolored and Python
+    /// errors from loading the image or editing the node graph, return
+    /// [`BlError::PartialMutation`], or [`BlError::PrimaryAndCleanup`] if cleanup also fails.
     fn set_roughness_texture(&self, access: SessionAccess<'_, '_>, image_path: &Path)
     -> Result<()>;
     /// Loads a tangent-space normal map (non-color data) through a Normal Map node and links it to
@@ -167,6 +241,14 @@ pub trait MaterialExt: Sized {
     /// Mutation or ownership-proof failures return [`crate::error::BlError::PartialMutation`]; if
     /// cleanup also fails, [`crate::error::BlError::PrimaryAndCleanup`] retains both errors and any
     /// residual.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] if the material has no node tree or no Principled BSDF
+    /// node, or if `image_path` is not valid UTF-8, before Blender is mutated. Once the image load
+    /// has begun, failures, including a pre-existing image that must not be recolored and Python
+    /// errors from loading the image or adding the Normal Map and texture nodes, return
+    /// [`BlError::PartialMutation`], or [`BlError::PrimaryAndCleanup`] if cleanup also fails.
     fn set_normal_map(&self, access: SessionAccess<'_, '_>, image_path: &Path) -> Result<()>;
 }
 
@@ -177,7 +259,7 @@ impl MaterialExt for Material {
             .import(intern!(py, "bpy"))?
             .getattr(intern!(py, "data"))?
             .getattr(intern!(py, "materials"))?;
-        let rollback_materials = materials.clone().unbind();
+        let rollback_materials = &materials;
         create_material_transaction(
             "create material",
             || {
@@ -186,7 +268,7 @@ impl MaterialExt for Material {
                     .unbind())
             },
             move |created| created.clone_ref(py),
-            move |created| remove_material(py, rollback_materials.bind(py), created.bind(py)),
+            move |created| remove_material(py, rollback_materials, created.bind(py)),
             move |created| Ok(created.bind(py).extract()?),
             move |material: &Material| {
                 material.set_use_nodes(py, true)?;
@@ -217,9 +299,43 @@ impl MaterialExt for Material {
     }
 
     fn set_base_color(&self, access: SessionAccess<'_, '_>, rgba: [f64; 4]) -> Result<()> {
-        self.shader_node_tree(access)?
-            .find_node_of::<ShaderNodeBsdfPrincipled>(access)?
-            .set_input(access, "Base Color", rgba)
+        validate_shader_inputs(&rgba)?;
+        let py = access.raw_python();
+        let bsdf = self
+            .shader_node_tree(access)?
+            .find_node_of::<ShaderNodeBsdfPrincipled>(access)?;
+        let socket = bsdf.input_as::<NodeSocketColor>(access, "Base Color")?;
+        let previous = socket.default_value(py)?;
+        let apply = socket.clone_ref(py);
+        let rollback = socket.clone_ref(py);
+
+        execute_shader_writes(
+            "set material Base Color",
+            [ShaderInputWrite::new(
+                move || {
+                    crate::types::objects::mesh_geometry::invalidate_after_dispatch(
+                        apply.set_default_value(py, &rgba),
+                    )?;
+                    require_shader_readback(
+                        "set material Base Color",
+                        "Base Color",
+                        &rgba,
+                        apply.default_value(py)?,
+                    )
+                },
+                move || {
+                    crate::types::objects::mesh_geometry::invalidate_after_dispatch(
+                        rollback.set_default_value(py, &previous),
+                    )?;
+                    require_shader_readback(
+                        "restore material Base Color",
+                        "Base Color",
+                        &previous,
+                        rollback.default_value(py)?,
+                    )
+                },
+            )],
+        )
     }
 
     fn set_pbr(
@@ -229,12 +345,19 @@ impl MaterialExt for Material {
         metallic: f64,
         roughness: f64,
     ) -> Result<()> {
+        validate_shader_inputs(&[
+            base_color[0],
+            base_color[1],
+            base_color[2],
+            base_color[3],
+            metallic,
+            roughness,
+        ])?;
         let py = access.raw_python();
         let bsdf = self
             .shader_node_tree(access)?
             .find_node_of::<ShaderNodeBsdfPrincipled>(access)?;
-        let base_socket =
-            bsdf.input_as::<blr_sys::bpy::types::NodeSocketColor>(access, "Base Color")?;
+        let base_socket = bsdf.input_as::<NodeSocketColor>(access, "Base Color")?;
         let base_previous = base_socket.default_value(py)?;
         let base_apply = base_socket.clone_ref(py);
         let base_rollback = base_socket.clone_ref(py);

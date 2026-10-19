@@ -11,7 +11,7 @@ mod tests {
         ShaderNodeGroup,
     };
     use blr::prelude::*;
-    use blr::{BlError, GeometryNodeTree, NodeSocketFloat, ShaderNodeTree};
+    use blr::{GeometryNodeTree, NodeSocketFloat, ShaderNodeTree};
     use pyo3::prelude::*;
 
     #[test]
@@ -63,8 +63,7 @@ mod tests {
             let shader_sub = ShaderNodeTree::new(access, "ShaderSub")?;
             let shader_iface = shader_sub.interface(py)?.expect("node tree interface");
             shader_iface.add_input::<NodeSocketFloat>(access, "Fac")?;
-            shader_iface
-                .add_output::<blr::blr_sys::bpy::types::NodeSocketColor>(access, "Color")?;
+            shader_iface.add_output::<blr_sys::bpy::types::NodeSocketColor>(access, "Color")?;
             let shader_main = ShaderNodeTree::new(access, "ShaderMain")?;
             let shader_group = shader_main.add_group::<ShaderNodeGroup>(access, &shader_sub)?;
             shader_group.input(access, "Fac")?;
@@ -103,13 +102,69 @@ mod tests {
                 "out-of-range indexing is Ok(None)"
             );
 
-            // The converted helper still finds nodes by name and reports the same failure shape.
+            // Optional lookup distinguishes absence without converting it to an error. Required
+            // lookup retains its detailed diagnostic for callers that need a node.
             let found = tree.find_node(access, group_in.name(py)?.as_str())?;
             assert!(found.bind(py).eq(group_in.bind(py))?, "find_node by name");
+            let optional = tree
+                .try_find_node(access, group_in.name(py)?.as_str())?
+                .expect("named node is present");
+            assert!(optional.bind(py).eq(group_in.bind(py))?);
+            assert!(tree.try_find_node(access, "Nope")?.is_none());
+            let input_name = group_in.name(py)?;
+            let output_name = group_out.name(py)?;
+            match tree.find_node(access, "Nope") {
+                Err(BlError::ValueError(message)) => {
+                    assert!(message.contains("available"));
+                    assert!(message.contains(input_name.as_str()));
+                    assert!(message.contains(output_name.as_str()));
+                }
+                other => panic!("expected detailed missing-name error, got {other:?}"),
+            }
+
+            // Applying the same find-or-create edit twice creates one node and then reuses it.
+            let idempotent = GeometryNodeTree::new(access, "Idempotent")?;
+            let ensure_input = || -> BlResult<NodeGroupInput> {
+                match idempotent.try_find_node_of::<NodeGroupInput>(access)? {
+                    Some(node) => Ok(node),
+                    None => idempotent.add_node::<NodeGroupInput>(access),
+                }
+            };
+            let first = ensure_input()?;
+            let first_count = idempotent.nodes(py)?.len(py)?;
+            let second = ensure_input()?;
+            assert!(first.bind(py).eq(second.bind(py))?);
+            assert_eq!(first_count, 1);
+            assert_eq!(idempotent.nodes(py)?.len(py)?, first_count);
+            assert!(tree.try_find_node_of::<NodeGroupOutput>(access)?.is_some());
             assert!(
-                matches!(tree.find_node(access, "Nope"), Err(BlError::ValueError(_))),
-                "find_node on a missing name is a ValueError"
+                tree.try_find_node_of::<GeometryNodeExtrudeMesh>(access)?
+                    .is_none()
             );
+            let input_type: String = group_in.bind(py).getattr("type")?.extract()?;
+            let output_type: String = group_out.bind(py).getattr("type")?.extract()?;
+            match tree.find_node_of::<GeometryNodeExtrudeMesh>(access) {
+                Err(BlError::ValueError(message)) => {
+                    assert!(message.contains("present node types"));
+                    assert!(message.contains(input_type.as_str()));
+                    assert!(message.contains(output_type.as_str()));
+                }
+                other => panic!("expected detailed missing-type error, got {other:?}"),
+            }
+
+            // A removed RNA tree causes Blender's generated getter to fail. Both optional
+            // lookup forms must preserve that Python error instead of reporting absence.
+            let removed = GeometryNodeTree::new(access, "RemovedLookupTree")?;
+            let node_groups = py.import("bpy")?.getattr("data")?.getattr("node_groups")?;
+            node_groups.call_method1("remove", (&removed,))?;
+            assert!(matches!(
+                removed.try_find_node(access, "Missing"),
+                Err(BlError::PyError(_))
+            ));
+            assert!(matches!(
+                removed.try_find_node_of::<NodeGroupInput>(access),
+                Err(BlError::PyError(_))
+            ));
             let _ = group_out; // kept alive for the node count above
             Ok(())
         })

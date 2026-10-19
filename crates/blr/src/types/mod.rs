@@ -19,7 +19,8 @@ pub use armature::{Armature, Bone, BoneMethods, BoneSpec, EditBone};
 pub use blr_sys::bpy::types::Collection;
 pub use collection::CollectionExt;
 pub use curve::{
-    BezierPoint, Curve, Curve_dimensions, CurveExt, TextCurve, TextCurve_align_x, TextCurveExt,
+    BezierPoint, Curve, Curve_dimensions, CurveExt, NurbsOptions, TextCurve, TextCurve_align_x,
+    TextCurveExt,
 };
 pub use id::IdExt;
 pub use image::{Image, ImageExt};
@@ -66,22 +67,24 @@ pub use objects::{
     LimitLocationConstraint, LimitRotationConstraint, LimitScaleConstraint, LockedTrackConstraint,
     MaintainVolumeConstraint, Mesh, MeshAttributeData, MeshAttributeExt, MeshAttributeInfo,
     MeshAttributeSnapshot, MeshCoordinateSpace, MeshExt, MeshGeometryExt, MeshPolygonRange,
-    MeshPrimitivesExt, MeshSnapshot, MeshSnapshotNormals, MeshSnapshotOptions, MeshSnapshotSource,
-    MirrorModifier, ModeAwareKeyframeTransformOutcome, Modifier, Modifier_type, ModifierExt,
-    Object, Object_mode, Object_rotation_mode, Object_type, ObjectExt, ObjectPhysicsExt,
-    ObjectPrimitivesExt, ObjectSolverConstraint, ParticleSettings, ParticleSettings_emit_from,
-    ParticleSettings_physics_type, ParticleSettings_render_type, ParticleSettings_type,
-    ParticleSettingsMethods, ParticleSpec, ParticleSystem, ParticleSystemMethods, PivotConstraint,
-    PointLight, Pose, PoseBone, PoseBoneExt, PoseBoneMethods, PoseMethods, RemeshModifier,
+    MeshPrimitive, MeshPrimitivesExt, MeshSnapshot, MeshSnapshotNormals, MeshSnapshotOptions,
+    MeshSnapshotSource, MirrorModifier, ModeAwareKeyframeTransformOutcome, Modifier, Modifier_type,
+    ModifierExt, Object, Object_mode, Object_rotation_mode, Object_type, ObjectExt,
+    ObjectPhysicsExt, ObjectPrimitivesExt, ObjectSolverConstraint, ParticleSettings,
+    ParticleSettings_emit_from, ParticleSettings_physics_type, ParticleSettings_render_type,
+    ParticleSettings_type, ParticleSettingsMethods, ParticleSpec, ParticleSystem,
+    ParticleSystemMethods, PivotConstraint, PointLight, Pose, PoseBone, PoseBoneExt,
+    PoseBoneMethods, PoseMethods, PrimitiveFill, PrimitivePlacement, RemeshModifier,
     RigidBodyConstraint, RigidBodyConstraint_type, RigidBodyConstraintMethods,
     RigidBodyConstraintSpec, RigidBodyObject, RigidBodyObject_collision_shape,
     RigidBodyObject_mesh_source, RigidBodyObject_type, RigidBodyObjectMethods, RigidBodySpec,
     ShapeKey, ShapeKeyExt, ShapeKeyMethods, ShrinkwrapConstraint, ShrinkwrapModifier,
     SimpleDeformModifier, SoftBodySettings, SoftBodySettingsMethods, SoftBodySpec,
     SolidifyModifier, SplineIKConstraint, SpotLight, StretchToConstraint, SubsurfModifier,
-    SunLight, TrackToConstraint, TrackToConstraint_track_axis, TrackToConstraint_up_axis,
-    TransformCacheConstraint, TransformConstraint, VertexGroup, VertexGroupAssign, VertexGroupExt,
-    VertexGroupMethods, VertexGroups, WaveModifier, WeldModifier, WireframeModifier,
+    SunLight, TorusRadii, TrackToConstraint, TrackToConstraint_track_axis,
+    TrackToConstraint_up_axis, TransformCacheConstraint, TransformConstraint, VertexGroup,
+    VertexGroupAssign, VertexGroupExt, VertexGroupMethods, VertexGroups, WaveModifier,
+    WeldModifier, WireframeModifier,
 };
 pub use scene::{
     ImageFormatSettings_file_format, RigidBodyWorld, RigidBodyWorldMethods, Scene, SceneExt,

@@ -4,10 +4,9 @@ const COLOR_TOLERANCE: f64 = 1.0e-7;
 use blr::{
     BlError, BlResult,
     raw::pyo3::{
-        Python,
         exceptions::{PyAssertionError, PyImportError},
         prelude::*,
-        types::{PyAny, PyDict},
+        types::PyDict,
     },
 };
 use std::ffi::CString;
@@ -47,6 +46,10 @@ fn main() -> BlResult<()> {
     .map_err(Into::into)
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one live probe runs every registered-module scenario in a fixed order"
+)]
 fn run_registered_probe(
     py: Python<'_>,
     size: f64,
@@ -172,8 +175,8 @@ fn run_registered_probe(
             {
                 if index
                     .as_u64()
-                    .map(|i| i as usize >= positions.len())
-                    .unwrap_or(true)
+                    .and_then(|i| usize::try_from(i).ok())
+                    .is_none_or(|i| i >= positions.len())
                 {
                     return Err(PyAssertionError::new_err(
                         "triangle index outside position array",
@@ -236,7 +239,7 @@ fn run_registered_probe(
     }
     ensure_inventory_unchanged(py, &before_too_many)?;
     ensure_context_unchanged(py, &context_before_scene)?;
-    let oversized = format!("{} ", " ".repeat(262144));
+    let oversized = format!("{} ", " ".repeat(262_144));
     let before_oversized = inventory(py)?;
     if module.getattr("run_scene")?.call1((oversized,)).is_ok() {
         return Err(PyAssertionError::new_err(
@@ -276,6 +279,7 @@ fn run_registered_probe(
     ensure_inventory_unchanged(py, &before_repeated_scene)?;
     ensure_context_unchanged(py, &context_before_scene)?;
 
+    exercise_gui_normalized_primitives(py, &module, &context_before_scene)?;
     exercise_gui_scene_lease(py, &module, &context_before_scene)?;
     exercise_python_scene_authoring(py, &module, &context_before_scene)?;
     exercise_reentrant_document_load(py, &module)?;
@@ -546,6 +550,10 @@ fn exercise_reentrant_document_load(py: Python<'_>, module: &Bound<'_, PyAny>) -
     Ok(())
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "linear live scenario injects the cleanup failure and checks typing and poisoning in sequence"
+)]
 fn ensure_gui_cleanup_failure_is_typed_and_poisoning(
     py: Python<'_>,
     module: &Bound<'_, PyAny>,
@@ -724,8 +732,7 @@ fn ensure_injected_second_cube_failure(
         let result_detail = result
             .as_ref()
             .err()
-            .map(ToString::to_string)
-            .unwrap_or_else(|| "call succeeded".to_owned());
+            .map_or_else(|| "call succeeded".to_owned(), ToString::to_string);
         return Err(PyAssertionError::new_err(format!(
             "injected failure must follow exactly one cube creation; operator calls={calls}; result={result_detail}"
         )));
@@ -738,6 +745,127 @@ fn ensure_injected_second_cube_failure(
     Ok(())
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one live scenario checks the normalized result of every primitive in sequence"
+)]
+fn exercise_gui_normalized_primitives(
+    py: Python<'_>,
+    module: &Bound<'_, PyAny>,
+    expected_context: &(Vec<usize>, Option<usize>),
+) -> PyResult<()> {
+    let command = r#"{"schema":"blr-scene-commands-v1","objects":[
+      {"kind":"cube","name":"normalized-cube","location":[1,0,0],"scale":[2,1,1],"color":[0.2,0.3,0.4,1]},
+      {"kind":"plane","name":"normalized-plane"},
+      {"kind":"uv_sphere","name":"normalized-sphere","segments":8,"ring_count":4,"radius":0.75},
+      {"kind":"cylinder","name":"normalized-cylinder","segments":8,"radius":0.5,"depth":1.5},
+      {"kind":"cone","name":"normalized-cone","segments":8,"radius1":0.75,"radius2":0.25,"depth":1.5},
+      {"kind":"torus","name":"normalized-torus","major_segments":8,"minor_segments":6,"major_radius":1,"minor_radius":0.2,"location":[0,2,0],"scale":[1.5,1,1]}
+    ]}"#;
+    let headless: serde_json::Value = serde_json::from_str(
+        &module
+            .getattr("run_scene")?
+            .call1((command,))?
+            .extract::<String>()?,
+    )
+    .map_err(|error| {
+        PyAssertionError::new_err(format!(
+            "normalized primitive reference was invalid: {error}"
+        ))
+    })?;
+    let before = inventory(py)?;
+    let created: serde_json::Value = serde_json::from_str(
+        &module
+            .getattr("create_gui_scene")?
+            .call1((command,))?
+            .extract::<String>()?,
+    )
+    .map_err(|error| {
+        PyAssertionError::new_err(format!(
+            "normalized GUI primitive scene was invalid: {error}"
+        ))
+    })?;
+    let objects = created["scene"]["objects"]
+        .as_array()
+        .ok_or_else(|| PyAssertionError::new_err("normalized GUI scene omitted objects"))?;
+    if created["schema"] != "blr-gui-scene-v1"
+        || created["scene"]["schema"] != "blr-scene-v1"
+        || objects.len() != 6
+    {
+        return Err(PyAssertionError::new_err(
+            "normalized GUI scene did not create all six primitive kinds",
+        ));
+    }
+    for object in objects {
+        if object["positions"].as_array().is_none_or(Vec::is_empty)
+            || object["triangles"].as_array().is_none_or(Vec::is_empty)
+        {
+            return Err(PyAssertionError::new_err(format!(
+                "normalized GUI primitive {} had no geometry",
+                object["name"]
+            )));
+        }
+    }
+    if objects[0]["name"] != "normalized-cube"
+        || objects[0]["color"] != serde_json::json!([0.2, 0.3, 0.4, 1.0])
+        || objects[1]["name"] != "normalized-plane"
+        || objects[1]["positions"].as_array().map(Vec::len) != Some(4)
+    {
+        return Err(PyAssertionError::new_err(
+            "normalized GUI defaults, explicit name, or color changed",
+        ));
+    }
+    ensure_scene_equivalent(&headless, &created["scene"])?;
+    let token = created["lease_token"]
+        .as_str()
+        .ok_or_else(|| PyAssertionError::new_err("normalized GUI scene omitted lease token"))?;
+    let snapshot: serde_json::Value = serde_json::from_str(
+        &module
+            .getattr("snapshot_gui_scene")?
+            .call1((token,))?
+            .extract::<String>()?,
+    )
+    .map_err(|error| {
+        PyAssertionError::new_err(format!(
+            "normalized GUI primitive snapshot was invalid: {error}"
+        ))
+    })?;
+    if snapshot["schema"] != "blr-gui-scene-v1" || snapshot["lease_token"] != token {
+        return Err(PyAssertionError::new_err(
+            "normalized GUI primitive snapshot returned the wrong lease envelope",
+        ));
+    }
+    ensure_scene_equivalent(&headless, &snapshot["scene"])?;
+    let reset: serde_json::Value = serde_json::from_str(
+        &module
+            .getattr("reset_gui_scene")?
+            .call1((token,))?
+            .extract::<String>()?,
+    )
+    .map_err(|error| {
+        PyAssertionError::new_err(format!("normalized GUI scene reset was invalid: {error}"))
+    })?;
+    if reset["schema"] != "blr-gui-reset-v1" || reset["removed"] != 6 || reset["missing"] != 0 {
+        return Err(PyAssertionError::new_err(
+            "normalized GUI scene reset did not remove all six owned objects",
+        ));
+    }
+    ensure_inventory_unchanged(py, &before)?;
+    if &install_context_fixture(py)? != expected_context {
+        return Err(PyAssertionError::new_err(
+            "normalized GUI primitive checks could not restore caller context",
+        ));
+    }
+    println!(
+        "BLR_GUI_NORMALIZED_PRIMITIVES_NATIVE kinds=6 create=passed snapshot=passed reset=passed context=restored"
+    );
+    Ok(())
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "linear live scenario walks every GUI lease transition in order"
+)]
 fn exercise_gui_scene_lease(
     py: Python<'_>,
     module: &Bound<'_, PyAny>,
@@ -1060,6 +1188,10 @@ fn exercise_gui_scene_lease(
     Ok(())
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "linear live scenario checks every Python authoring outcome in order"
+)]
 fn exercise_python_scene_authoring(
     py: Python<'_>,
     module: &Bound<'_, PyAny>,
@@ -1521,7 +1653,10 @@ fn exercise_python_scene_authoring(
             "empty GUI Python scene did not create a valid empty lease",
         ));
     }
-    token = empty_gui["lease_token"].as_str().unwrap().to_owned();
+    empty_gui["lease_token"]
+        .as_str()
+        .unwrap()
+        .clone_into(&mut token);
 
     let empty: serde_json::Value = serde_json::from_str(
         &module
@@ -2029,6 +2164,10 @@ fn ensure_scene_equivalent(
     Ok(())
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one check compares every Python and Rust scene measurement in sequence"
+)]
 fn ensure_python_scene_parity(
     name: &str,
     expected: &serde_json::Value,
@@ -2199,19 +2338,20 @@ fn ensure_outward_winding(object: &serde_json::Value) -> PyResult<()> {
     let triangles = object["triangles"]
         .as_array()
         .ok_or_else(|| PyAssertionError::new_err("missing triangles"))?;
+    let count = f64::from(u32::try_from(positions.len()).unwrap());
     let center = std::array::from_fn::<_, 3, _>(|axis| {
         positions
             .iter()
             .map(|point| point[axis].as_f64().unwrap())
             .sum::<f64>()
-            / positions.len() as f64
+            / count
     });
     for triangle in triangles {
         let indices = triangle
             .as_array()
             .ok_or_else(|| PyAssertionError::new_err("malformed triangle"))?;
         let points = std::array::from_fn::<_, 3, _>(|corner| {
-            let point = &positions[indices[corner].as_u64().unwrap() as usize];
+            let point = &positions[usize::try_from(indices[corner].as_u64().unwrap()).unwrap()];
             std::array::from_fn::<_, 3, _>(|axis| point[axis].as_f64().unwrap())
         });
         let ab = std::array::from_fn::<_, 3, _>(|axis| points[1][axis] - points[0][axis]);

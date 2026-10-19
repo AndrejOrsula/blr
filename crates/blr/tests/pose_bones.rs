@@ -3,15 +3,20 @@
 
 #[cfg(test)]
 mod tests {
+    use blr::nalgebra::{Quaternion, UnitQuaternion};
     use blr::prelude::*;
-    use blr::{
-        Object,
-        nalgebra::{Quaternion, UnitQuaternion},
-    };
     use pyo3::prelude::*;
 
     #[test]
     #[ignore = "requires a live bpy interpreter; run in the bpy container"]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "linear live-Blender scenario reads clearest as one sequence"
+    )]
+    #[expect(
+        clippy::float_cmp,
+        reason = "a rejected rotation write must leave the stored values bit-identical"
+    )]
     fn pose_bones_round_trip() {
         Python::initialize();
         Python::attach(|py| {

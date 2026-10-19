@@ -38,24 +38,20 @@ use blr_sys::bpy::types::VertexGroup;
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::{intern, prelude::*};
 
-use crate::result::Result;
 use crate::runtime::SessionAccess;
+use crate::{error::BlError, result::Result};
 
 const VERTEX_NOT_IN_GROUP: &str = "Vertex not in group";
 const BLENDER_VERTEX_NOT_IN_GROUP: &str = "Error: Vertex not in group\n";
 
 fn is_vertex_not_in_group(py: Python<'_>, error: &PyErr) -> bool {
     error.is_instance_of::<PyRuntimeError>(py)
-        && error
-            .value(py)
-            .str()
-            .map(|message| {
-                matches!(
-                    message.to_string_lossy().as_ref(),
-                    VERTEX_NOT_IN_GROUP | BLENDER_VERTEX_NOT_IN_GROUP
-                )
-            })
-            .unwrap_or(false)
+        && error.value(py).str().is_ok_and(|message| {
+            matches!(
+                message.to_string_lossy().as_ref(),
+                VERTEX_NOT_IN_GROUP | BLENDER_VERTEX_NOT_IN_GROUP
+            )
+        })
 }
 
 /// How [`VertexGroupExt::assign`] combines the given weight with a vertex's existing weight.
@@ -83,6 +79,13 @@ impl VertexGroupAssign {
 pub trait VertexGroupExt: Sized {
     /// Assigns `indices` to this group with `weight`, combined per `mode`
     /// (`group.add(indices, weight, mode)`). Blender clamps weights to `[0.0, 1.0]`.
+    /// Non-finite weights are rejected before calling Blender because its API can store NaN.
+    ///
+    /// # Errors
+    ///
+    /// Returns `BlError::ValueError` before mutation if `weight` is not finite.
+    /// Returns `BlError::PyError` when Blender's `VertexGroup.add` raises, for example while the
+    /// object is in Edit Mode or the group has been removed.
     fn assign(
         &self,
         access: SessionAccess<'_, '_>,
@@ -92,6 +95,11 @@ pub trait VertexGroupExt: Sized {
     ) -> Result<()>;
 
     /// Removes `indices` from this group (`group.remove(indices)`).
+    ///
+    /// # Errors
+    ///
+    /// Returns `BlError::PyError` when Blender's `VertexGroup.remove` raises, for example while the
+    /// object is in Edit Mode or the group has been removed.
     fn remove_vertices(&self, access: SessionAccess<'_, '_>, indices: &[u32]) -> Result<()>;
 
     /// This group's weight for vertex `index`, or `None` if the vertex is not in the group.
@@ -100,6 +108,11 @@ pub trait VertexGroupExt: Sized {
     ///
     /// Named `vertex_weight` (not `weight`) to avoid shadowing the generated
     /// `VertexGroupMethods::weight` accessor when both traits are in scope via the prelude.
+    ///
+    /// # Errors
+    ///
+    /// Returns `BlError::PyError` when `VertexGroup.weight` raises anything other than Blender's
+    /// exact "Vertex not in group" `RuntimeError`, or when its result cannot be extracted as `f64`.
     fn vertex_weight(&self, access: SessionAccess<'_, '_>, index: u32) -> Result<Option<f64>>;
 }
 
@@ -111,18 +124,20 @@ impl VertexGroupExt for VertexGroup {
         weight: f64,
         mode: VertexGroupAssign,
     ) -> Result<()> {
-        let py = access.raw_python();
-        let index_list: Vec<i64> = indices.iter().map(|&i| i as i64).collect();
-        let result = self
-            .bind(py)
-            .call_method1(intern!(py, "add"), (index_list, weight, mode.as_py_name()));
-        crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
-        Ok(())
+        dispatch_assignment(weight, || {
+            let py = access.raw_python();
+            let index_list: Vec<i64> = indices.iter().copied().map(i64::from).collect();
+            let result = self
+                .bind(py)
+                .call_method1(intern!(py, "add"), (index_list, weight, mode.as_py_name()));
+            crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+            Ok(())
+        })
     }
 
     fn remove_vertices(&self, access: SessionAccess<'_, '_>, indices: &[u32]) -> Result<()> {
         let py = access.raw_python();
-        let index_list: Vec<i64> = indices.iter().map(|&i| i as i64).collect();
+        let index_list: Vec<i64> = indices.iter().copied().map(i64::from).collect();
         let result = self
             .bind(py)
             .call_method1(intern!(py, "remove"), (index_list,));
@@ -134,7 +149,7 @@ impl VertexGroupExt for VertexGroup {
         let py = access.raw_python();
         match self
             .bind(py)
-            .call_method1(intern!(py, "weight"), (index as i64,))
+            .call_method1(intern!(py, "weight"), (i64::from(index),))
         {
             Ok(value) => Ok(Some(value.extract::<f64>()?)),
             // Blender raises RuntimeError("Vertex not in group") for an unweighted vertex.
@@ -142,6 +157,15 @@ impl VertexGroupExt for VertexGroup {
             Err(err) => Err(err.into()),
         }
     }
+}
+
+fn dispatch_assignment(weight: f64, dispatch: impl FnOnce() -> Result<()>) -> Result<()> {
+    if !weight.is_finite() {
+        return Err(BlError::ValueError(
+            "vertex group weight must be finite".to_owned(),
+        ));
+    }
+    dispatch()
 }
 
 #[cfg(test)]
@@ -175,5 +199,35 @@ mod tests {
             ));
         })
         .expect("initialized test interpreter should be attachable");
+    }
+
+    #[test]
+    fn assignment_rejects_non_finite_weight_before_dispatch() {
+        use std::cell::Cell;
+
+        for weight in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let dispatched = Cell::new(false);
+            let result = dispatch_assignment(weight, || {
+                dispatched.set(true);
+                Ok(())
+            });
+            assert!(matches!(result, Err(BlError::ValueError(_))));
+            assert!(!dispatched.get(), "non-finite weight reached bpy dispatch");
+        }
+    }
+
+    #[test]
+    fn assignment_preserves_finite_weight_dispatch_for_blender_clamping() {
+        use std::cell::Cell;
+
+        for weight in [-2.0, 2.0] {
+            let dispatched = Cell::new(false);
+            dispatch_assignment(weight, || {
+                dispatched.set(true);
+                Ok(())
+            })
+            .expect("finite out-of-range weights remain Blender-clamped");
+            assert!(dispatched.get());
+        }
     }
 }

@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 import path from 'node:path';
+import { readFile } from 'node:fs/promises';
 import {
   MAX_ARTIFACT_FILE, assertNoSymlinkPath, assertRealDirectory, listRegularFiles, parseArgs, readJson, safeRelative,
-  validatePublicArtifactPath, validatePublicSourcePath, verifyFile,
+  readPinnedAuthoringLibrary, validateAuthoringLibraryEntry, validatePublicArtifactPath, validatePublicSourcePath,
+  verifyFile, verifyWasmRlib,
 } from './lib.mjs';
 
 const GUI_FILES = ['blender.js', 'blender.wasm', 'blender.wasm.gz'];
@@ -49,8 +51,10 @@ async function main() {
   };
   const targets = new Set();
   const sourcePins = new Map();
+  const authoringEntries = [];
   for (const entry of lock.files) {
     const target = safeRelative(entry.target);
+    if (validateAuthoringLibraryEntry(entry)) authoringEntries.push(entry);
     validatePublicArtifactPath(target, entry);
     if (targets.has(target)) throw new Error(`duplicate artifact target: ${target}`);
     targets.add(target);
@@ -59,8 +63,33 @@ async function main() {
     const [, kind, relativeValue] = match;
     const relative = safeRelative(relativeValue);
     validatePublicSourcePath(relative, entry);
-    const info = await verifyFile(await assertNoSymlinkPath(roots[kind], relative), { size: entry.size, sha256: entry.sha256 }, entry.source);
+    const source = await assertNoSymlinkPath(roots[kind], relative);
+    const authoringLibrary = validateAuthoringLibraryEntry(entry);
+    const info = authoringLibrary
+      ? await readPinnedAuthoringLibrary(source, { size: entry.size, sha256: entry.sha256 }, entry.source)
+      : await verifyFile(source, { size: entry.size, sha256: entry.sha256 }, entry.source);
+    if (authoringLibrary) verifyWasmRlib(info.bytes, relative);
     sourcePins.set(entry.source, info);
+  }
+
+  if (authoringEntries.length > 1) throw new Error('lock has multiple public authoring library entries');
+  if (authoringEntries.length === 1) {
+    const authoring = authoringEntries[0];
+    const examplesEntry = lock.files.find((entry) => entry.target === 'examples.json' && entry.source === 'guest:examples.json');
+    if (!examplesEntry) throw new Error('examples manifest is missing for the public authoring library');
+    const examples = await readJson(await assertNoSymlinkPath(roots.guest, 'examples.json'));
+    const pin = authoring.size > 0 && typeof authoring.sha256 === 'string'
+      ? { size: authoring.size, sha256: authoring.sha256 } : null;
+    const manifestLibrary = examples.authoringLibrary;
+    const metadataFields = ['compilerVersion', 'file', 'rustcAssetSha256', 'sha256', 'sysrootAssetSha256', 'target', 'bytes'];
+    if (examples.schema !== 'blr-rust-demo-examples-v2'
+      || !manifestLibrary || JSON.stringify(Object.keys(manifestLibrary).sort()) !== JSON.stringify(metadataFields.sort())
+      || manifestLibrary.file !== 'libblr.rlib' || manifestLibrary.bytes !== pin?.size || manifestLibrary.sha256 !== pin?.sha256
+      || manifestLibrary.compilerVersion !== 'rustc 1.83.0-dev' || manifestLibrary.target !== 'wasm32-wasip1'
+      || !/^[a-f0-9]{64}$/.test(manifestLibrary.rustcAssetSha256 ?? '')
+      || !/^[a-f0-9]{64}$/.test(manifestLibrary.sysrootAssetSha256 ?? '')) {
+      throw new Error('examples manifest authoring library pin or compiler identity mismatch');
+    }
   }
 
   for (const kind of Object.keys(roots)) {
@@ -87,6 +116,14 @@ async function main() {
   const manifestFile = path.join(roots.site, ...compilerEntry.source.slice('site:'.length).split('/'));
   const compilerManifest = await readJson(manifestFile);
   if (compilerManifest.schema !== 'blr-rust-compiler-assets-v1' || !Array.isArray(compilerManifest.assets)) throw new Error('unsupported compiler cache manifest');
+  if (authoringEntries.length === 1) {
+    const authoring = JSON.parse(await readFile(path.join(roots.guest, 'examples.json'), 'utf8')).authoringLibrary;
+    const compilerAssets = new Map(compilerManifest.assets.map((asset) => [asset.file, asset.sha256]));
+    if (authoring.rustcAssetSha256 !== compilerAssets.get('compiler/assets/rustc_opt.wasm.br')
+      || authoring.sysrootAssetSha256 !== compilerAssets.get('compiler/assets/wasm32-wasip1.tar.br')) {
+      throw new Error('examples manifest authoring library compiler asset identity mismatch');
+    }
+  }
   const compilerPins = [lock.cache?.compilerManifest, ...compilerManifest.assets.map((asset) => ({ path: asset.file, size: asset.bytes, sha256: asset.sha256 }))];
   if (JSON.stringify(compilerPins) !== JSON.stringify(lock.cache?.compilerAssets)) throw new Error('service-worker cache pins drift from compiler manifest');
   for (const pin of compilerPins) {

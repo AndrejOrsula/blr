@@ -1,7 +1,6 @@
 //! Host and Blender runtime coverage for `bpy.app` helpers.
 
 use blr::prelude::*;
-use blr::{BlError, BlResult, bpy};
 use pyo3::{intern, prelude::*, types::PyDict};
 use std::ffi::CString;
 use std::sync::{Mutex, MutexGuard};
@@ -24,7 +23,7 @@ fn set_binary_path_passes_a_utf8_string_to_python() -> BlResult<()> {
     Python::attach(|py| -> BlResult<()> {
         let globals = PyDict::new(py);
         let code = CString::new(
-            r#"from types import ModuleType
+            r"from types import ModuleType
 
 class App:
     def __init__(self):
@@ -42,7 +41,7 @@ class App:
 
 fake_bpy = ModuleType('bpy')
 fake_bpy.app = App()
-"#,
+",
         )
         .expect("fake app source has no interior NUL");
         py.run(code.as_c_str(), Some(&globals), None)?;

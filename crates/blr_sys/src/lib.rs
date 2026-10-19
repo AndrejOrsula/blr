@@ -16,6 +16,14 @@
 //! feature. Regenerate via the `generate` example — see `generated/README.md`.
 
 #[cfg(feature = "python")]
+// Generated collection wrappers name their eager `Vec` collector `iter`, and generated accessors
+// follow the schema rather than hand-written `#[must_use]` and `# Errors` documentation policy.
+#[allow(
+    clippy::iter_not_returning_iterator,
+    clippy::missing_errors_doc,
+    clippy::must_use_candidate,
+    clippy::return_self_not_must_use
+)]
 mod generated;
 
 #[cfg(feature = "python")]

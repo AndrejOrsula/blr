@@ -108,6 +108,7 @@ pub struct MeshAttributeSnapshot {
 /// non-finite values and silent normalization outside that tolerance.
 const F32_READBACK_TOLERANCE: f32 = 1.0e-6;
 
+#[derive(Clone, Copy)]
 enum ForeachReadback<'a> {
     F32(&'a [f32]),
     I32(&'a [i32]),
@@ -130,7 +131,7 @@ fn validate_finite_components(what: &str, values: impl IntoIterator<Item = f32>)
 
 /// Number of elements in `domain` for this mesh (`mesh.attributes.domain_size(domain)`), e.g.
 /// vertices for `POINT`, loops for `CORNER`.
-fn domain_size(mesh: &Mesh, py: Python, domain: Attribute_domain) -> Result<usize> {
+fn domain_size(mesh: &Mesh, py: Python<'_>, domain: Attribute_domain) -> Result<usize> {
     let size: i64 = mesh
         .bind(py)
         .getattr(intern!(py, "attributes"))?
@@ -226,16 +227,11 @@ fn checked_attribute_domain(mesh: &Mesh, py: Python<'_>, info: &MeshAttributeInf
     Ok(())
 }
 
-fn float_rows<const N: usize>(info: &MeshAttributeInfo, flat: Vec<f32>) -> Result<Vec<[f32; N]>> {
+fn float_rows<const N: usize>(info: &MeshAttributeInfo, flat: &[f32]) -> Result<Vec<[f32; N]>> {
     let expected = checked_component_len(info, N)?;
     validate_readback_len(&info.name, expected, flat.len())?;
     let mut rows = reserve_attribute_rows(info)?;
-    for chunk in flat.chunks_exact(N) {
-        let row: [f32; N] = chunk.try_into().map_err(|_| {
-            BlError::ValueError(format!("attribute {:?} row width mismatch", info.name))
-        })?;
-        rows.push(row);
-    }
+    rows.extend_from_slice(flat.as_chunks::<N>().0);
     validate_readback_len(&info.name, info.len, rows.len())?;
     Ok(rows)
 }
@@ -249,9 +245,9 @@ fn read_attribute_data(
     checked_attribute_domain(mesh, py, info)?;
     let data = attribute.getattr(intern!(py, "data"))?;
     let (field, components) = match info.data_type {
-        Attribute_data_type::Float => ("value", 1),
-        Attribute_data_type::Int => ("value", 1),
-        Attribute_data_type::Boolean => ("value", 1),
+        Attribute_data_type::Float | Attribute_data_type::Int | Attribute_data_type::Boolean => {
+            ("value", 1)
+        }
         Attribute_data_type::FloatVector => ("vector", 3),
         Attribute_data_type::FloatColor | Attribute_data_type::ByteColor => ("color", 4),
         Attribute_data_type::Float2 => ("vector", 2),
@@ -281,17 +277,17 @@ fn read_attribute_data(
         }
         Attribute_data_type::FloatVector => Ok(MeshAttributeData::Vector(float_rows::<3>(
             info,
-            foreach_get_f32(&data, py, Some(field), expected)?,
+            &foreach_get_f32(&data, py, Some(field), expected)?,
         )?)),
         Attribute_data_type::FloatColor | Attribute_data_type::ByteColor => {
             Ok(MeshAttributeData::Color(float_rows::<4>(
                 info,
-                foreach_get_f32(&data, py, Some(field), expected)?,
+                &foreach_get_f32(&data, py, Some(field), expected)?,
             )?))
         }
         Attribute_data_type::Float2 => Ok(MeshAttributeData::Float2(float_rows::<2>(
             info,
-            foreach_get_f32(&data, py, Some(field), expected)?,
+            &foreach_get_f32(&data, py, Some(field), expected)?,
         )?)),
         _ => unreachable!("unsupported storage rejected above"),
     }
@@ -331,7 +327,7 @@ fn uv_layer_data<'py>(
 /// values per element). Call this *first* in every setter.
 fn ensure_domain_len(
     mesh: &Mesh,
-    py: Python,
+    py: Python<'_>,
     domain: Attribute_domain,
     rows: usize,
     components: usize,
@@ -448,6 +444,7 @@ fn foreach_get_bool<'py>(
     let buffer = crate::utils::pyx::new_zeroed_i8_array(py, len)?;
     data.call_method1(intern!(py, "foreach_get"), (elem, &buffer))?;
     let raw: Vec<u8> = buffer.call_method0(intern!(py, "tobytes"))?.extract()?;
+    validate_readback_len(elem, len, raw.len())?;
     raw.into_iter()
         .map(|byte| i8::from_ne_bytes([byte]))
         .enumerate()
@@ -474,6 +471,10 @@ fn validate_readback_len(elem: &str, expected: usize, actual: usize) -> Result<(
 fn validate_f32_readback(elem: &str, expected: &[f32], actual: &[f32]) -> Result<()> {
     validate_readback_len(elem, expected.len(), actual.len())?;
     for (index, (&expected, &actual)) in expected.iter().zip(actual).enumerate() {
+        #[expect(
+            clippy::float_cmp,
+            reason = "exact equality accepts the stored value before the tolerance check"
+        )]
         let matches = expected.is_finite()
             && actual.is_finite()
             && (expected == actual || (expected - actual).abs() <= F32_READBACK_TOLERANCE);
@@ -623,10 +624,14 @@ fn register_uv_remove<'a>(
     runner.register_rollback(remove);
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one restore-then-verify pass keeps every collected UV rollback diagnostic together"
+)]
 fn restore_uv_state(
     py: Python<'_>,
     uv_layers: &Bound<'_, PyAny>,
-    previous: UvStateSnapshot,
+    previous: &UvStateSnapshot,
 ) -> Result<()> {
     let mut errors = Vec::new();
     for layer in &previous.layers {
@@ -884,10 +889,14 @@ fn snapshot_color_state(
     })
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one restore-then-verify pass keeps every collected color rollback diagnostic together"
+)]
 fn restore_color_state(
     py: Python<'_>,
     color_attributes: &Bound<'_, PyAny>,
-    previous: ColorStateSnapshot,
+    previous: &ColorStateSnapshot,
 ) -> Result<()> {
     let mut errors = Vec::new();
     let restore_active = match &previous.active {
@@ -970,7 +979,7 @@ fn restore_color_state(
                 errors.push(BlError::ValueError(format!(
                     "color rollback restored default color {actual:?}, expected {:?}",
                     previous.default_name
-                )))
+                )));
             }
             Ok(_) => {}
             Err(error) => errors.push(error.into()),
@@ -1049,11 +1058,24 @@ fn restore_color_state(
 pub trait MeshAttributeExt: Sized {
     /// Copies metadata for every named mesh attribute, including storage types that this crate
     /// cannot read as typed Rust values.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] when the mesh is in Edit Mode or an attribute's data length
+    /// does not fit in `usize`, and [`BlError::PyError`] when a Python read fails or Blender
+    /// reports an unknown data type or domain.
     fn attribute_info(&self, access: SessionAccess<'_, '_>) -> Result<Vec<MeshAttributeInfo>>;
 
     /// Reads one named attribute into owned Rust values. Missing names return `None`; unsupported
     /// storage or domains return [`BlError::ValueError`]. Values follow Blender's native domain
     /// order. Color components are scene-linear RGBA; byte colors retain quantized values.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] when the mesh is in Edit Mode, the attribute's storage type
+    /// or domain is unsupported, or its data length disagrees with the mesh domain size or the
+    /// decoded readback, and [`BlError::PyError`] when a Python read fails or Blender reports an
+    /// unknown data type or domain.
     fn read_attribute(
         &self,
         access: SessionAccess<'_, '_>,
@@ -1062,6 +1084,12 @@ pub trait MeshAttributeExt: Sized {
 
     /// Reads a UV layer by verified UV-layer membership and returns one owned `[u, v]` pair per
     /// mesh loop. Names alone do not make an attribute a UV map.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] when the mesh is in Edit Mode, the UV layer lacks `FLOAT2`
+    /// `CORNER` attribute metadata, or its data length disagrees with the loop count or the decoded
+    /// readback, and [`BlError::PyError`] when a Python read fails.
     fn read_uv_map(
         &self,
         access: SessionAccess<'_, '_>,
@@ -1070,6 +1098,14 @@ pub trait MeshAttributeExt: Sized {
 
     /// Adds an empty named attribute (default values) of `data_type` on `domain`
     /// (`mesh.attributes.new(name, type, domain)`), returning it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::PyError`] when `mesh.attributes` cannot be read. A failure of
+    /// `attributes.new`, such as Blender rejecting the name, type, or domain, is returned as
+    /// [`BlError::PartialMutation`]; if the created attribute cannot be extracted it is removed and
+    /// the failure is returned as [`BlError::PartialMutation`], or as
+    /// [`BlError::PrimaryAndCleanup`] when that removal also fails.
     fn add_attribute(
         &self,
         access: SessionAccess<'_, '_>,
@@ -1080,6 +1116,12 @@ pub trait MeshAttributeExt: Sized {
 
     /// Removes the attribute named `name`. Returns `Ok(true)` if one was removed, `Ok(false)`
     /// if none existed (idempotent).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::PyError`] when the attribute lookup fails. A failure of
+    /// `attributes.remove` is returned as [`BlError::PartialMutation`] because Blender may have
+    /// removed the attribute before raising.
     fn remove_attribute(&self, access: SessionAccess<'_, '_>, name: &str) -> Result<bool>;
 
     /// Upserts a `FLOAT` attribute on `domain` and writes `values` (one float per element).
@@ -1087,6 +1129,16 @@ pub trait MeshAttributeExt: Sized {
     /// A length that does not match the domain's element count returns [`BlError::ValueError`]
     /// and leaves the mesh unchanged (no attribute is created). A failed write/readback is
     /// classified as [`BlError::PartialMutation`] when Blender may have committed the change.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] when a component of `values` is not finite, `values.len()`
+    /// differs from the domain's element count, or an existing attribute named `name` has a
+    /// different type or domain; Python failures while reading the domain size or the existing
+    /// attribute are returned as [`BlError::PyError`]. Once Blender is called to create or write
+    /// the attribute, a Python failure or a readback mismatch is returned as
+    /// [`BlError::PartialMutation`]. If removing a newly created attribute also fails during
+    /// rollback, the error is returned as [`BlError::PrimaryAndCleanup`].
     fn set_float_attribute(
         &self,
         access: SessionAccess<'_, '_>,
@@ -1100,6 +1152,15 @@ pub trait MeshAttributeExt: Sized {
     /// A length that does not match the domain's element count returns [`BlError::ValueError`]
     /// and leaves the mesh unchanged (no attribute is created). A failed write/readback is
     /// classified as [`BlError::PartialMutation`] when Blender may have committed the change.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] when `values.len()` differs from the domain's element count
+    /// or an existing attribute named `name` has a different type or domain; Python failures while
+    /// reading the domain size or the existing attribute are returned as [`BlError::PyError`]. Once
+    /// Blender is called to create or write the attribute, a Python failure or a readback mismatch
+    /// is returned as [`BlError::PartialMutation`]. If removing a newly created attribute also
+    /// fails during rollback, the error is returned as [`BlError::PrimaryAndCleanup`].
     fn set_int_attribute(
         &self,
         access: SessionAccess<'_, '_>,
@@ -1113,6 +1174,15 @@ pub trait MeshAttributeExt: Sized {
     /// A length that does not match the domain's element count returns [`BlError::ValueError`]
     /// and leaves the mesh unchanged (no attribute is created). A failed write/readback is
     /// classified as [`BlError::PartialMutation`] when Blender may have committed the change.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] when `values.len()` differs from the domain's element count
+    /// or an existing attribute named `name` has a different type or domain; Python failures while
+    /// reading the domain size or the existing attribute are returned as [`BlError::PyError`]. Once
+    /// Blender is called to create or write the attribute, a Python failure or a readback mismatch
+    /// is returned as [`BlError::PartialMutation`]. If removing a newly created attribute also
+    /// fails during rollback, the error is returned as [`BlError::PrimaryAndCleanup`].
     fn set_bool_attribute(
         &self,
         access: SessionAccess<'_, '_>,
@@ -1126,6 +1196,16 @@ pub trait MeshAttributeExt: Sized {
     /// A length that does not match the domain's element count returns [`BlError::ValueError`]
     /// and leaves the mesh unchanged (no attribute is created). A failed write/readback is
     /// classified as [`BlError::PartialMutation`] when Blender may have committed the change.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] when a component of `values` is not finite, `values.len()`
+    /// differs from the domain's element count, or an existing attribute named `name` has a
+    /// different type or domain; Python failures while reading the domain size or the existing
+    /// attribute are returned as [`BlError::PyError`]. Once Blender is called to create or write
+    /// the attribute, a Python failure or a readback mismatch is returned as
+    /// [`BlError::PartialMutation`]. If removing a newly created attribute also fails during
+    /// rollback, the error is returned as [`BlError::PrimaryAndCleanup`].
     fn set_vector_attribute(
         &self,
         access: SessionAccess<'_, '_>,
@@ -1146,6 +1226,17 @@ pub trait MeshAttributeExt: Sized {
     /// and leaves the mesh unchanged (no attribute is created and the active color is not moved).
     /// If a later Blender operation fails, the prior active-color identity, exact default-color
     /// name, and collection count are restored when Blender permits it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] when a component of `values` is not finite, `domain` is not
+    /// `POINT` or `CORNER`, `values.len()` differs from the domain's element count, or an existing
+    /// attribute named `name` has a different type or domain; Python failures while reading the
+    /// domain size or the existing attribute are returned as [`BlError::PyError`]. Once Blender is
+    /// called to create, activate, or write the attribute, a Python failure, a readback mismatch,
+    /// or a lost active-color identity or index is returned as [`BlError::PartialMutation`]. If
+    /// restoring the prior color state or removing a newly created attribute also fails during
+    /// rollback, the error is returned as [`BlError::PrimaryAndCleanup`].
     fn set_color_attribute(
         &self,
         access: SessionAccess<'_, '_>,
@@ -1161,6 +1252,16 @@ pub trait MeshAttributeExt: Sized {
     /// mesh unchanged (no UV map is created and the active render UV is not moved).
     /// If a later Blender operation fails, the prior display-active and active-render identities,
     /// indices, per-layer flags, and collection count are restored when Blender permits it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] when a UV component is not finite or `uvs.len()` differs
+    /// from the mesh loop count; Python failures while reading the loop count or capturing the
+    /// prior UV state are returned as [`BlError::PyError`]. Once Blender is called to create the
+    /// layer, mark it active for rendering, or write its data, a Python failure, a readback
+    /// mismatch, or a changed layer count or active-render identity is returned as
+    /// [`BlError::PartialMutation`]. If restoring the prior UV state or removing a newly created
+    /// layer also fails during rollback, the error is returned as [`BlError::PrimaryAndCleanup`].
     fn set_uv_map(&self, access: SessionAccess<'_, '_>, name: &str, uvs: &[[f32; 2]])
     -> Result<()>;
 }
@@ -1205,7 +1306,7 @@ impl MeshAttributeExt for Mesh {
         };
         checked_attribute_domain(self, py, &info)?;
         let values = foreach_get_f32(&data, py, Some("uv"), checked_component_len(&info, 2)?)?;
-        Ok(Some(float_rows::<2>(&info, values)?))
+        Ok(Some(float_rows::<2>(&info, &values)?))
     }
 
     fn add_attribute(
@@ -1403,9 +1504,9 @@ impl MeshAttributeExt for Mesh {
             // Collection state is restored before the first mutating call, so a failed create is
             // covered too. The created-attribute inverse is registered later and therefore runs
             // first on rollback.
-            let rollback_color_attributes = color_attributes.clone();
+            let rollback_color_attributes = &color_attributes;
             runner.register_rollback(move || {
-                restore_color_state(py, &rollback_color_attributes, previous)
+                restore_color_state(py, rollback_color_attributes, &previous)
             });
 
             let attr = upsert_in_group(
@@ -1461,6 +1562,10 @@ impl MeshAttributeExt for Mesh {
         })
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "UV state capture, mutation and verification share one rollback transaction"
+    )]
     fn set_uv_map(
         &self,
         access: SessionAccess<'_, '_>,
@@ -1520,9 +1625,9 @@ impl MeshAttributeExt for Mesh {
                 active_render: previous_active_render,
                 active_render_index: previous_active_render_index,
             };
-            let rollback_layers = uv_layers.clone();
+            let rollback_layers = &uv_layers;
             register_uv_restore(runner, move || {
-                restore_uv_state(py, &rollback_layers, rollback_state)
+                restore_uv_state(py, rollback_layers, &rollback_state)
             });
 
             let layer = if existing.is_none() {
@@ -1536,7 +1641,7 @@ impl MeshAttributeExt for Mesh {
                     Ok(crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?)
                 })?;
                 let rollback_layer = created.clone().unbind();
-                let rollback_layers = uv_layers.clone();
+                let rollback_layers = &uv_layers;
                 // Register the inverse from the actual returned layer, not from `name` (which
                 // Blender is free to uniquify).
                 register_uv_remove(runner, move || {
@@ -1654,7 +1759,7 @@ mod tests {
             let create_state = Rc::clone(&state);
             runner.non_restorable_step(|| {
                 step(&create_state, &attempts, "create", |state| {
-                    state.created = true
+                    state.created = true;
                 })
             })?;
             let remove_state = Rc::clone(&state);
@@ -1668,7 +1773,7 @@ mod tests {
             let active_state = Rc::clone(&state);
             runner.non_restorable_step(|| {
                 step(&active_state, &attempts, "active", |state| {
-                    state.active = true
+                    state.active = true;
                 })
             })?;
             let write_state = Rc::clone(&state);
@@ -1731,7 +1836,7 @@ mod tests {
     fn uv_restore_recovers_display_identity_index_and_render_flags_after_removal() -> Result<()> {
         Python::initialize();
         Python::attach(|py| -> Result<()> {
-            let module = pyo3::types::PyModule::from_code(
+            let module = PyModule::from_code(
                 py,
                 c"class Layer:\n    def __init__(self, token, active=False, active_render=False):\n        self.token = token\n        self.active = active\n        self.active_render = active_render\n    def as_pointer(self):\n        return self.token\n\nclass Layers:\n    def __init__(self, items):\n        self.items = items\n        self.active = items[0] if items else None\n        self.active_index = 0\n        self.active_render = items[0] if items else None\n        self.active_render_index = 0\n    def __iter__(self):\n        return iter(self.items)\n    def __len__(self):\n        return len(self.items)\n",
                 c"uv_restore_state_test.py",
@@ -1772,7 +1877,7 @@ mod tests {
             second.setattr(intern!(py, "active"), false)?;
             second.setattr(intern!(py, "active_render"), true)?;
 
-            restore_uv_state(py, &layers, snapshot)?;
+            restore_uv_state(py, &layers, &snapshot)?;
 
             assert_eq!(layers.len()?, 2);
             assert_eq!(
@@ -1933,7 +2038,7 @@ mod tests {
             let active_state = Rc::clone(&state);
             runner.non_restorable_step(|| {
                 fake_attribute_step(&active_state, "active", |state| {
-                    state.active_color = Some(created)
+                    state.active_color = Some(created);
                 })
             })?;
             let write_state = Rc::clone(&state);
@@ -1956,7 +2061,7 @@ mod tests {
     fn color_restore_recovers_active_identity_and_empty_default_name() -> Result<()> {
         Python::initialize();
         Python::attach(|py| -> Result<()> {
-            let module = pyo3::types::PyModule::from_code(
+            let module = PyModule::from_code(
                 py,
                 c"class Color:\n    def __init__(self, token, name):\n        self.token = token\n        self.name = name\n        self.data_type = 'FLOAT_COLOR'\n        self.domain = 'CORNER'\n    def as_pointer(self):\n        return self.token\n\nclass Colors:\n    def __init__(self, items):\n        self.items = items\n        self.active_color = items[0] if items else None\n        self.active_color_index = 0 if items else -1\n        self.default_color_name = ''\n    def __iter__(self):\n        return iter(self.items)\n    def __len__(self):\n        return len(self.items)\n",
                 c"color_restore_state_test.py",
@@ -1972,7 +2077,7 @@ mod tests {
             colors.setattr(intern!(py, "active_color"), second.clone())?;
             colors.setattr(intern!(py, "active_color_index"), 1_i64)?;
             colors.setattr(intern!(py, "default_color_name"), "changed")?;
-            restore_color_state(py, &colors, snapshot)?;
+            restore_color_state(py, &colors, &snapshot)?;
             assert_eq!(
                 rna_pointer(colors.getattr(intern!(py, "active_color"))?.as_any())?,
                 31
@@ -1992,7 +2097,7 @@ mod tests {
 
             let order_snapshot = snapshot_color_state(py, &colors)?;
             colors.setattr(intern!(py, "items"), [second, first.clone()])?;
-            let error = restore_color_state(py, &colors, order_snapshot)
+            let error = restore_color_state(py, &colors, &order_snapshot)
                 .expect_err("collateral color-layer reorder must be reported");
             assert!(error.to_string().contains("changed layer identity"));
 
@@ -2001,7 +2106,7 @@ mod tests {
                 .call1((Vec::<Py<PyAny>>::new(),))?;
             let empty_snapshot = snapshot_color_state(py, &empty_colors)?;
             empty_colors.setattr(intern!(py, "default_color_name"), "changed")?;
-            restore_color_state(py, &empty_colors, empty_snapshot)?;
+            restore_color_state(py, &empty_colors, &empty_snapshot)?;
             assert!(empty_colors.getattr(intern!(py, "active_color"))?.is_none());
             Ok(())
         })
@@ -2048,7 +2153,7 @@ mod tests {
     fn uv_restore_attempts_every_layer_and_collection_error() -> Result<()> {
         Python::initialize();
         Python::attach(|py| -> Result<()> {
-            let module = pyo3::types::PyModule::from_code(
+            let module = PyModule::from_code(
                 py,
                 c"class Failing:\n    def __init__(self, message):\n        object.__setattr__(self, '_message', message)\n    def __setattr__(self, key, value):\n        raise RuntimeError(self._message)\n",
                 c"uv_restore_test.py",
@@ -2061,7 +2166,7 @@ mod tests {
             let error = restore_uv_state(
                 py,
                 &collection,
-                UvStateSnapshot {
+                &UvStateSnapshot {
                     layers: vec![
                         UvLayerSnapshot {
                             layer: first.unbind(),
@@ -2093,7 +2198,7 @@ mod tests {
     fn typed_foreach_readback_accepts_float_storage_and_exact_integer_values() -> Result<()> {
         Python::initialize();
         Python::attach(|py| -> Result<()> {
-            let module = pyo3::types::PyModule::from_code(
+            let module = PyModule::from_code(
                 py,
                 c"class Data:
     def __init__(self, values):
@@ -2172,6 +2277,37 @@ mod tests {
     }
 
     #[test]
+    fn boolean_foreach_readback_requires_exact_buffer_length() -> Result<()> {
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            let module = PyModule::from_code(
+                py,
+                c"class Data:\n    def __init__(self, values): self.values = values\n    def foreach_get(self, _elem, out):\n        del out[:]\n        out.extend(self.values)\n",
+                c"bool_attribute_length_test.py",
+                c"bool_attribute_length_test",
+            )?;
+            let data_class = module.getattr(intern!(py, "Data"))?;
+
+            for values in [&[0][..], &[0, 1, 0][..]] {
+                let data = data_class.call1((values,))?;
+                let error = foreach_get_bool(data.as_any(), py, "value", 2)
+                    .expect_err("a resized boolean buffer must fail length validation");
+                assert!(matches!(error, BlError::ValueError(message)
+                    if message.contains("readback returned") && message.contains("expected exactly 2")));
+            }
+
+            let empty = data_class.call1((Vec::<i8>::new(),))?;
+            assert!(foreach_get_bool(empty.as_any(), py, "value", 0)?.is_empty());
+            let valid = data_class.call1(([0, 1],))?;
+            assert_eq!(
+                foreach_get_bool(valid.as_any(), py, "value", 2)?,
+                [false, true]
+            );
+            Ok(())
+        })
+    }
+
+    #[test]
     fn foreach_readback_mismatch_is_partial_and_runs_exact_rollback() {
         let restored = Rc::new(RefCell::new(false));
         let result = transaction::run("fake attribute write", |runner| {
@@ -2212,9 +2348,9 @@ mod tests {
         assert!(checked_component_len(&info, 3).is_err());
 
         info.len = 1;
-        assert!(float_rows::<3>(&info, vec![1.0, 2.0]).is_err());
+        assert!(float_rows::<3>(&info, &[1.0, 2.0]).is_err());
         assert_eq!(
-            float_rows::<3>(&info, vec![1.0, 2.0, 3.0]).expect("valid row"),
+            float_rows::<3>(&info, &[1.0, 2.0, 3.0]).expect("valid row"),
             [[1.0, 2.0, 3.0]]
         );
     }
@@ -2239,7 +2375,7 @@ mod tests {
     fn integer_read_rejects_unrepresentable_buffer_before_foreach_dispatch() -> Result<()> {
         Python::initialize();
         Python::attach(|py| -> Result<()> {
-            let module = pyo3::types::PyModule::from_code(
+            let module = PyModule::from_code(
                 py,
                 c"class Data:\n    def __init__(self): self.calls = 0\n    def foreach_get(self, _elem, _out): self.calls += 1\n",
                 c"integer_attribute_buffer_test.py",

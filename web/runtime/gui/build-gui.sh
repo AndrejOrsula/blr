@@ -217,6 +217,7 @@ python3 "$TOOLS_DIR/verify-toolchain.py" --emsdk "$emsdk" --rust-root "$(python3
   --profile-dependencies-root "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["dependencies_root_path"])' "$configure_receipt")"
 # shellcheck source=/dev/null
 source "$emsdk/emsdk_env.sh" >/dev/null
+export EM_CONFIG="$emsdk/.emscripten"
 export EM_CACHE="$em_cache"
 [[ "$(realpath -e -- "$(em-config CACHE)")" = "$em_cache" ]] || { echo 'effective Emscripten cache is not the isolated GUI cache' >&2; exit 1; }
 expected_node="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["emscripten"]["node_version"])' "$TOOLS_DIR/pins.json")"

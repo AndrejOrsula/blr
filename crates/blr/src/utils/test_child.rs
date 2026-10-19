@@ -1,0 +1,48 @@
+//! Isolated child-process execution for unit tests that need fresh interpreter-global state.
+//!
+//! The child reruns the current test binary filtered to one exact test. A libtest filter that
+//! matches nothing still exits successfully, so the parent accepts the child only when its output
+//! reports that exact test as passed and exactly one test ran.
+
+use std::process::{Command, Output};
+
+/// Reruns `test_name` alone in a child process with `variable` set to `value`, then asserts it
+/// passed. `test_name` is the full path inside the library test binary.
+pub(crate) fn run_exact_child(test_name: &str, variable: &str, value: &str) {
+    let output = Command::new(std::env::current_exe().expect("test binary path"))
+        .args(["--exact", test_name])
+        .env(variable, value)
+        .output()
+        .expect("child test process should start");
+    assert_child_test_passed(&output, test_name);
+}
+
+/// Asserts that a child test process ran exactly `test_name` and that it passed.
+pub(crate) fn assert_child_test_passed(output: &Output, test_name: &str) {
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let details = format!("stdout:\n{stdout}\nstderr:\n{stderr}");
+    assert!(
+        output.status.success(),
+        "child test process failed: {details}"
+    );
+    assert!(
+        stdout
+            .lines()
+            .any(|line| line.trim() == format!("test {test_name} ... ok")),
+        "child did not report the exact intended test as passed: {details}"
+    );
+    let summaries = stdout
+        .lines()
+        .filter(|line| line.starts_with("test result:"))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        summaries.len(),
+        1,
+        "child test summary missing or ambiguous: {details}"
+    );
+    assert!(
+        summaries[0].starts_with("test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured;"),
+        "child did not execute exactly one passing test: {details}"
+    );
+}

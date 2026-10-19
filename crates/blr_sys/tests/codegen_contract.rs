@@ -414,13 +414,8 @@ fn minimal_valid_rna() -> String {
 
 fn minimal_rna_with_property_reference(field: &str, target: &str) -> String {
     let (property_type, fixed_type, collection_srna, typed_pointer_props) = match field {
-        "fixed_type" => ("pointer", format!(r#""{}""#, target), "null".to_owned(), 1),
-        "collection_srna" => (
-            "collection",
-            "null".to_owned(),
-            format!(r#""{}""#, target),
-            0,
-        ),
+        "fixed_type" => ("pointer", format!(r#""{target}""#), "null".to_owned(), 1),
+        "collection_srna" => ("collection", "null".to_owned(), format!(r#""{target}""#), 0),
         other => panic!("unsupported property reference fixture field: {other}"),
     };
     format!(
@@ -429,7 +424,7 @@ fn minimal_rna_with_property_reference(field: &str, target: &str) -> String {
 }
 
 fn minimal_rna_with_nested_reference(target: &str) -> String {
-    minimal_valid_rna().replace("\"nested\":null", &format!(r#""nested":"{}""#, target))
+    minimal_valid_rna().replace("\"nested\":null", &format!(r#""nested":"{target}""#))
 }
 
 fn minimal_rna_with_reduced_away_pointer() -> String {
@@ -893,13 +888,13 @@ fn atomic_output_preserves_destination_when_child_fails() {
     let child = Command::new(python_bin())
         .arg("-c")
         .arg(
-            r#"import os, sys
+            r"import os, sys
 with open(sys.argv[1], 'wb') as stream:
     stream.write(b'partial')
     stream.flush()
     os.fsync(stream.fileno())
 os._exit(17)
-"#,
+",
         )
         .arg(&staging)
         .status()
@@ -1083,6 +1078,8 @@ check_helper(load_atomic(sys.argv[2]), pathlib.Path(sys.argv[4]))
 
 #[test]
 fn generator_rejects_nested_manifest_path() {
+    const CHILD: &str = "BLR_TEST_NESTED_MANIFEST_CHILD";
+
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let provenance = provenance::Provenance {
         root: root.clone(),
@@ -1107,7 +1104,6 @@ fn generator_rejects_nested_manifest_path() {
         },
     };
     // Configure the environment before spawning; Rust's test harness is multithreaded.
-    const CHILD: &str = "BLR_TEST_NESTED_MANIFEST_CHILD";
     if env::var_os(CHILD).is_none() {
         let status = Command::new(env::current_exe().expect("test executable"))
             .args([

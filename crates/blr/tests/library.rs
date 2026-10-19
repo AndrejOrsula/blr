@@ -8,12 +8,25 @@
 #[cfg(test)]
 mod tests {
     use blr::prelude::*;
-    use blr::{Collection, GeometryNodeTree, Material, Object};
+    use blr::{Collection, GeometryNodeTree, Material};
     use pyo3::{intern, prelude::*};
     use std::collections::{BTreeMap, BTreeSet};
+    use std::path::Path;
     use tempfile::tempdir;
 
     type DataSnapshot = BTreeMap<String, BTreeSet<usize>>;
+
+    #[expect(dead_code, reason = "compile-only check; the function is never called")]
+    fn owned_name_slices_compile(project: &BlendProject, path: &Path, names: &[String]) {
+        let _ = project.append_objects(path, names);
+        let _ = project.link_objects(path, names);
+        let _ = project.append_collections(path, names);
+        let _ = project.link_collections(path, names);
+        let _ = project.append_materials(path, names);
+        let _ = project.link_materials(path, names);
+        let _ = project.append_node_groups(path, names);
+        let _ = project.link_node_groups(path, names);
+    }
 
     fn snapshot_data(py: Python<'_>) -> BlResult<DataSnapshot> {
         let data = py
@@ -98,7 +111,8 @@ mod tests {
             let session = BlenderSession::from_attached(py)?;
             let project = BlendProject::empty(&session)?;
 
-            let objs = project.append_objects(&src, &["Chair"])?;
+            let owned_object_names = vec![String::from("Chair")];
+            let objs = project.append_objects(&src, &owned_object_names)?;
             assert_eq!(objs.len(), 1, "expected one appended object");
             assert_eq!(
                 objs[0]
@@ -112,7 +126,8 @@ mod tests {
             assert_eq!(colls.len(), 1, "expected one appended collection");
 
             // Link variant (referenced rather than copied).
-            let mats = project.link_materials(&src, &["Steel"])?;
+            let owned_material_names = vec![String::from("Steel")];
+            let mats = project.link_materials(&src, &owned_material_names)?;
             assert_eq!(mats.len(), 1, "expected one linked material");
 
             let ngs = project.append_node_groups(&src, &["Geo"])?;
@@ -268,6 +283,13 @@ mod tests {
             ));
             let after_missing = snapshot_data(py)?;
             assert_eq!(before_missing, after_missing);
+
+            let owned_missing = vec![String::from("MissingOwnedDeltaObject")];
+            assert!(matches!(
+                project.append_objects(&src, &owned_missing),
+                Err(BlError::ValueError(_))
+            ));
+            assert_eq!(after_missing, snapshot_data(py)?);
             Ok(())
         })
     }

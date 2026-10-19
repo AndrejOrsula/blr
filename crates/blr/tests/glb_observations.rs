@@ -7,6 +7,14 @@ fn component(matrix: &[Vec<f64>], row: usize, column: usize) -> f64 {
 
 #[test]
 #[ignore = "requires the pinned live Blender runtime"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "linear live-Blender export, import and readback scenario reads best as one sequence"
+)]
+#[expect(
+    clippy::float_cmp,
+    reason = "the default unit scale 1.0 is stored exactly, so exact equality is the contract"
+)]
 fn observed_glb_export_import_preserves_supported_triangle_data() {
     Python::initialize();
     Python::attach(|py| {
@@ -19,7 +27,7 @@ fn observed_glb_export_import_preserves_supported_triangle_data() {
             .with_python(|access| {
                 let py = access.raw_python();
                 py.run(
-                    cr#"import bpy
+                    cr"import bpy
 mesh = bpy.data.meshes.new('E09TriangleMesh')
 mesh.from_pydata([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [], [(0, 1, 2)])
 mesh.update()
@@ -35,7 +43,7 @@ obj.location = (2.0, 3.0, 4.0)
 obj.select_set(True)
 bpy.context.view_layer.objects.active = obj
 bpy.context.scene.unit_settings.scale_length = 0.01
-"#,
+",
                     None,
                     None,
                 )?;
@@ -48,7 +56,7 @@ bpy.context.scene.unit_settings.scale_length = 0.01
         let project = BlendProject::open(&session, &blend).expect("reopen source scene");
 
         let exported = project
-            .export_glb_observed(GlbPreset::StaticMeshInterchange.exporter(), &glb)
+            .export_glb_observed(&GlbPreset::StaticMeshInterchange.exporter(), &glb)
             .expect("observed GLB export");
         assert_eq!(exported.selected_candidates.len(), 1);
         assert_eq!(exported.selected_candidates[0].name, "E09Triangle");
@@ -68,10 +76,32 @@ bpy.context.scene.unit_settings.scale_length = 0.01
         assert!(glb.is_file());
 
         let imported_project = BlendProject::empty(&session).expect("fresh import document");
+        session
+            .with_python(|access| {
+                access.raw_python().run(
+                    cr"import bpy
+sentinel_mesh = bpy.data.meshes.new('E09SentinelMesh')
+sentinel = bpy.data.objects.new('E09PreImportSentinel', sentinel_mesh)
+bpy.context.collection.objects.link(sentinel)
+",
+                    None,
+                    None,
+                )?;
+                Ok(())
+            })
+            .expect("create unchanged pre-import sentinel");
         let imported = imported_project
-            .import_glb_observed(GltfImporter::default(), &glb)
+            .import_glb_observed(&GltfImporter::default(), &glb)
             .expect("observed GLB import");
         assert_eq!(imported.created_objects.as_ref().unwrap().len(), 1);
+        assert!(
+            imported
+                .created_objects
+                .as_ref()
+                .unwrap()
+                .iter()
+                .all(|object| object.name != "E09PreImportSentinel")
+        );
         let triangle = imported
             .created_objects
             .as_ref()
@@ -145,7 +175,7 @@ bpy.context.scene.unit_settings.scale_length = 0.01
         session
             .with_python(|access| {
                 access.raw_python().run(
-                    cr#"import bpy, types
+                    cr"import bpy, types
 _blr_original_ops = bpy.ops
 def _blr_create_then_fail(**kwargs):
     mesh = bpy.data.meshes.new('E09PartialMesh')
@@ -156,7 +186,7 @@ def _blr_create_then_fail(**kwargs):
     bpy.context.view_layer.objects.active = obj
     raise RuntimeError('E09 injected import failure after object creation')
 bpy.ops = types.SimpleNamespace(import_scene=types.SimpleNamespace(gltf=_blr_create_then_fail))
-"#,
+",
                     None,
                     None,
                 )?;
@@ -164,7 +194,7 @@ bpy.ops = types.SimpleNamespace(import_scene=types.SimpleNamespace(gltf=_blr_cre
             })
             .expect("patch the real import operator after retaining its original callable");
         let failure = failure_project
-            .import_glb_observed(GltfImporter::default(), &glb)
+            .import_glb_observed(&GltfImporter::default(), &glb)
             .expect_err("injected import failure after object creation");
         assert!(matches!(
             &failure.source,

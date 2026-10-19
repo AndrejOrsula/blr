@@ -3,10 +3,9 @@
 
 #[cfg(test)]
 mod tests {
+    use blr::ModeAwareKeyframeTransformOutcome;
     use blr::prelude::*;
-    use blr::types::Object_rotation_mode;
-    use blr::{ModeAwareKeyframeTransformOutcome, Object};
-    use pyo3::{prelude::*, types::PyModule};
+    use pyo3::prelude::*;
 
     type CurveKey = (f64, f64);
     type ActionCurve = (String, usize, Vec<CurveKey>);
@@ -82,13 +81,17 @@ mod tests {
 
     #[test]
     #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
+    #[expect(
+        clippy::float_cmp,
+        reason = "keyed values and integral frames must round-trip unchanged through Blender"
+    )]
     fn keys_the_active_rotation_path_at_the_explicit_frame_for_every_mode() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
             let session = BlenderSession::from_attached(py)?;
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
-            let scene = blr::bpy::context::scene(py)?.expect("context scene");
+            let scene = bpy::context::scene(py)?.expect("context scene");
             scene.set_frame(access, 4)?;
 
             let modes = [
@@ -102,10 +105,10 @@ mod tests {
                 (Object_rotation_mode::AxisAngle, "rotation_axis_angle"),
             ];
 
-            for (index, (mode, selected_path)) in modes.into_iter().enumerate() {
-                let object = Object::new_empty(access, [index as f64, 2.0, -3.0], [0.0; 3])?;
+            for (index, (mode, selected_path)) in (0_u8..).zip(modes) {
+                let object = Object::new_empty(access, [f64::from(index), 2.0, -3.0], [0.0; 3])?;
                 set_mode(py, &object, mode)?;
-                object.set_location(py, &[index as f64 + 0.25, -1.5, 2.75])?;
+                object.set_location(py, &[f64::from(index) + 0.25, -1.5, 2.75])?;
                 object.set_scale(py, &[1.25, 0.75, 2.0])?;
                 match mode {
                     Object_rotation_mode::Quaternion => {
@@ -231,13 +234,17 @@ mod tests {
 
     #[test]
     #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
+    #[expect(
+        clippy::float_cmp,
+        reason = "both objects evaluate identical keys, so Blender must yield identical floats"
+    )]
     fn evaluated_midpoints_match_blenders_direct_keyframe_oracle() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
             let session = BlenderSession::from_attached(py)?;
             let _blend = BlendProject::empty(&session)?;
             let access = session.access(py)?;
-            let scene = blr::bpy::context::scene(py)?.expect("context scene");
+            let scene = bpy::context::scene(py)?.expect("context scene");
 
             for (start, end) in [
                 ([1.0, 0.0, 0.0, 0.0], [0.5, 0.5, 0.5, 0.5]),
@@ -296,6 +303,10 @@ mod tests {
 
     #[test]
     #[ignore = "requires a live bpy runtime; run with `--ignored` inside the bpy container"]
+    #[expect(
+        clippy::float_cmp,
+        reason = "keyframe frames are integral values that Blender stores exactly"
+    )]
     fn one_object_reselects_rotation_path_after_each_mode_change() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
@@ -329,7 +340,9 @@ mod tests {
                 assert!(
                     curves.iter().any(|(curve_path, _, keys)| {
                         curve_path == path
-                            && keys.iter().any(|(key_frame, _)| *key_frame == frame as f64)
+                            && keys
+                                .iter()
+                                .any(|(key_frame, _)| *key_frame == f64::from(frame))
                     }),
                     "mode {mode:?} must key {path} at {frame}: {curves:?}"
                 );

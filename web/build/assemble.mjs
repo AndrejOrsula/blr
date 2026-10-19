@@ -7,14 +7,13 @@ import { generatedPins } from './cache-pins.mjs';
 import { transformApplicationGraph } from './app-graph.mjs';
 import {
   MAX_ARTIFACT_FILE, assertRealDirectory, digestFile, listRegularFiles, parseArgs, publishDirectoryNoReplace, readJson, requireNewOutput, safeRelative, verifyFile, verifyGzipExpansion,
-  validatePublicArtifactPath, validatePublicSourcePath,
+  readPinnedAuthoringLibrary, validateAuthoringLibraryEntry, validatePublicArtifactPath,
+  validatePublicSourcePath, verifyWasmRlib,
 } from './lib.mjs';
 
 const PRIVATE_REPO = /(?:github\.com|githubusercontent\.com)[/:](?:[^\s"']*\/sample_private)/i;
 const PRIVATE_PATH = /(?:^|[\s"'=:(])\/(?:tmp|home|root|mnt\/data|workspace|workspaces)\/[^\s"'<>]*/im;
 const PRIVATE_IDENTITY = /(?:source_identity|private[_-]?(?:source|repo|revision)|git[_-]?objects|example-org\/sample_private|sample_private\.git)/i;
-
-function pathParts(relative) { return relative.split('/'); }
 
 async function sourcePath(base, value, entry) {
   const [kind, ...rest] = value.split(':');
@@ -36,8 +35,14 @@ async function checkInventory(root, expected, label, { ignorePythonCaches = fals
 
 async function auditArtifact(root, lock) {
   for (const relative of await listRegularFiles(root)) {
-    const parts = pathParts(relative.toLowerCase());
-    validatePublicArtifactPath(relative, { publicHelper: relative === 'blr_demo.rs' });
+    const lockEntry = lock.files.find((entry) => entry.target === relative);
+    validatePublicArtifactPath(relative, lockEntry ?? { publicHelper: relative === 'blr_demo.rs' });
+    if (relative === 'libblr.rlib') {
+      if (!lockEntry || !validateAuthoringLibraryEntry(lockEntry)) throw new Error('unlocked public authoring library in artifact');
+      const checked = await readPinnedAuthoringLibrary(path.join(root, relative), { size: lockEntry.size, sha256: lockEntry.sha256 }, relative);
+      verifyWasmRlib(checked.bytes, relative);
+      continue;
+    }
     const bytes = await readFile(path.join(root, relative));
     if (bytes.includes(0)) continue;
     const text = bytes.toString('utf8');
@@ -279,8 +284,10 @@ async function main() {
     await checkInventory(inputs.runtime, ['blender.js', 'blender.wasm', 'blender.wasm.gz', 'runtime-input.json'], 'runtime');
     const targets = new Set();
     const copied = [];
+    const authoringEntries = [];
     for (const entry of lock.files) {
       const target = safeRelative(entry.target);
+      if (validateAuthoringLibraryEntry(entry)) authoringEntries.push(entry);
       validatePublicArtifactPath(target, entry);
       if (targets.has(target)) throw new Error(`artifact path collision: ${target}`);
       targets.add(target);
@@ -298,14 +305,21 @@ async function main() {
       }
       const source = path.join(sourceRoot, ...sourceRelative.split('/'));
       const pin = { size: entry.size, sha256: entry.sha256 };
-      await verifyFile(source, pin, `${entry.source}/${sourceRelative}`);
       const destination = path.join(stage, ...target.split('/'));
       await mkdir(path.dirname(destination), { recursive: true });
-      const bytes = await readFile(source);
+      const authoringLibrary = validateAuthoringLibraryEntry(entry);
+      let bytes;
+      if (authoringLibrary) bytes = (await readPinnedAuthoringLibrary(source, pin, `${entry.source}/${sourceRelative}`)).bytes;
+      else {
+        await verifyFile(source, pin, `${entry.source}/${sourceRelative}`);
+        bytes = await readFile(source);
+      }
+      if (authoringLibrary) verifyWasmRlib(bytes, target);
       const handle = await open(destination, 'wx', 0o644);
       try { await handle.writeFile(bytes); } finally { await handle.close(); }
       copied.push(target);
     }
+    if (authoringEntries.length > 1) throw new Error('lock has multiple public authoring library entries');
 
     const applicationSources = new Map();
     for (const entry of lock.files.filter((candidate) => candidate.source.startsWith('site:')

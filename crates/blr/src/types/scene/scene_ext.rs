@@ -6,14 +6,17 @@
 use crate::observation::{RenderObservation, RenderObservationOptions};
 use crate::types::TempOverride;
 use crate::types::nodes::{CompositorNodeTree, bl_idname};
+use crate::types::objects::ObjectExt;
 use crate::utils::pyx::{finish_with_cleanup, rna_pointer};
 use crate::utils::transaction;
 use crate::{bpy, error::BlError, result::Result, runtime::SessionAccess};
-use blr_sys::bpy::types::{
-    ImageFormatSettingsMethods, NodeTree, RenderSettingsMethods, RigidBodyWorld, Scene,
-    SceneMethods, World, WorldMethods,
+use blr_sys::{
+    PyObjectBase, PyTypeMarker,
+    bpy::types::{
+        ImageFormatSettingsMethods, NodeTree, Object, Object_type, RenderSettingsMethods,
+        RigidBodyWorld, Scene, SceneMethods, World, WorldMethods,
+    },
 };
-use blr_sys::{PyObjectBase, PyTypeMarker};
 use pyo3::{intern, prelude::*, types::PyDict};
 use std::path::Path;
 
@@ -220,6 +223,27 @@ fn execute_scene_property_writes<'a>(
     execute_scene_property_writes_with_final_readback(operation, writes, || Ok(()), || Ok(()))
 }
 
+fn execute_scene_property_write<T>(
+    setter: impl FnOnce() -> Result<()>,
+    readback: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    execute_scene_property_write_with_invalidator(
+        setter,
+        readback,
+        crate::types::objects::mesh_geometry::invalidate_after_dispatch,
+    )
+}
+
+fn execute_scene_property_write_with_invalidator<T>(
+    setter: impl FnOnce() -> Result<()>,
+    readback: impl FnOnce() -> Result<T>,
+    invalidate: impl FnOnce(Result<()>) -> Result<()>,
+) -> Result<T> {
+    let result = setter();
+    invalidate(result)?;
+    readback()
+}
+
 fn execute_scene_property_writes_with_final_readback<'a>(
     operation: &'static str,
     writes: impl IntoIterator<Item = ScenePropertyWrite<'a>>,
@@ -322,6 +346,14 @@ fn validate_scene_clear(operation: &'static str, actual: Option<usize>) -> Resul
     }
 }
 
+fn scene_camera_pointer<S: SceneMethods>(scene: &S, py: Python<'_>) -> Result<Option<usize>> {
+    scene
+        .camera(py)?
+        .as_ref()
+        .map(|camera| rna_pointer(camera.bind(py).as_any()))
+        .transpose()
+}
+
 fn scene_world_pointer(scene: &Scene, py: Python<'_>) -> Result<Option<usize>> {
     let value = scene.bind(py).getattr(intern!(py, "world"))?;
     if value.is_none() {
@@ -374,32 +406,208 @@ pub use blr_sys::bpy::types::ImageFormatSettings_file_format;
 /// Bring this trait into scope to drive the render pipeline, e.g. `use blr::types::SceneExt;`
 /// then `scene.render_to_file(access, Path::new("/tmp/frame.png"))`.
 pub trait SceneExt: Sized {
+    /// Returns `bpy.context.scene`, or `None` when Blender has no current scene.
+    ///
+    /// This is the scene selected by the active Blender context; it is not a document-wide scene
+    /// lookup. The returned generated handle has the same document-lifetime limits as raw RNA
+    /// handles.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the Python error if `bpy.context.scene` cannot be read or extracted as a
+    /// [`Scene`].
+    fn current(access: SessionAccess<'_, '_>) -> Result<Option<Scene>>
+    where
+        Self: SceneMethods,
+    {
+        bpy::context::scene(access.raw_python())
+    }
+
+    /// Returns this scene's active render camera, preserving Blender's unset state as `None`.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the Python error if the `camera` property cannot be read or extracted as an
+    /// [`Object`].
+    fn active_camera(&self, access: SessionAccess<'_, '_>) -> Result<Option<Object>>
+    where
+        Self: SceneMethods,
+    {
+        Ok(self.camera(access.raw_python())?)
+    }
+
+    /// Assigns or clears this scene's active render camera.
+    ///
+    /// A provided object must have Blender object type `CAMERA`; this API intentionally does not
+    /// require the camera to belong to this scene. The preflight type check is a hand-layer
+    /// guarantee because Blender's RNA setter accepts non-camera objects. After dispatch, the
+    /// setter is read back by exact RNA identity and evaluated-mesh reservations are invalidated.
+    /// Setter/readback failures attempt to restore the exact previous camera (including `None`)
+    /// and retain paired cleanup errors.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] before mutation if `camera` is not of type `CAMERA`, and
+    /// propagates Python errors from reading the current camera or either RNA identity. A failed
+    /// setter or identity readback mismatch is reported as [`BlError::PartialMutation`] after the
+    /// previous camera is restored, or as [`BlError::PrimaryAndCleanup`] if restoration also fails.
+    fn set_active_camera(
+        &self,
+        access: SessionAccess<'_, '_>,
+        camera: Option<&Object>,
+    ) -> Result<()>
+    where
+        Self: SceneMethods,
+    {
+        if let Some(camera) = camera
+            && camera.object_type(access)? != Object_type::Camera
+        {
+            return Err(BlError::ValueError(
+                "scene active camera must be an object of type CAMERA".to_owned(),
+            ));
+        }
+
+        let py = access.raw_python();
+        let previous = self.camera(py)?;
+        let previous_pointer = previous
+            .as_ref()
+            .map(|value| rna_pointer(value.bind(py).as_any()))
+            .transpose()?;
+        let expected_pointer = camera
+            .map(|value| rna_pointer(value.bind(py).as_any()))
+            .transpose()?;
+        let apply_scene = self;
+        let rollback_scene = self;
+        execute_scene_property_writes(
+            "set scene active camera",
+            [ScenePropertyWrite::new(
+                move || {
+                    execute_scene_property_write(
+                        || Ok(apply_scene.set_camera(py, camera.map(|value| value.clone_ref(py)))?),
+                        || {
+                            let actual = scene_camera_pointer(apply_scene, py)?;
+                            validate_optional_pointer(
+                                "set scene active camera",
+                                "camera",
+                                expected_pointer,
+                                actual,
+                            )
+                        },
+                    )
+                },
+                move || {
+                    execute_scene_property_write(
+                        || Ok(rollback_scene.set_camera(py, previous)?),
+                        || {
+                            let actual = scene_camera_pointer(rollback_scene, py)?;
+                            validate_optional_pointer(
+                                "restore scene active camera",
+                                "camera",
+                                previous_pointer,
+                                actual,
+                            )
+                        },
+                    )
+                },
+            )],
+        )
+    }
+
+    /// Returns this scene's assigned world, or `None` when it has no world.
+    ///
+    /// This lookup does not create a world. Python getter and extraction failures remain errors.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the Python error if the `world` property cannot be read or extracted as a
+    /// [`World`].
+    fn try_world(&self, access: SessionAccess<'_, '_>) -> Result<Option<World>>
+    where
+        Self: SceneMethods,
+    {
+        Ok(self.world(access.raw_python())?)
+    }
+
     /// Renders selected passes once and copies them into owned Rust buffers.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] if `options` requests no passes or a zero `max_pixels`, the
+    /// scene is not the current context scene or has no active camera, the render settings are
+    /// unsupported or exceed `max_pixels`, the scene changes during capture, or a decoded pass is
+    /// malformed. Returns [`BlError::StaleDocument`] if no document is ready and
+    /// [`BlError::IoError`] if the temporary directory cannot be created. Errors after the
+    /// temporary passes, compositor and output path are installed are returned once they are
+    /// restored; if restoration fails, the runtime is invalidated and the cleanup error is
+    /// returned, paired with any primary error in [`BlError::PrimaryAndCleanup`].
     fn render_observation(
         &self,
         access: SessionAccess<'_, '_>,
         options: &RenderObservationOptions,
     ) -> Result<RenderObservation>;
     /// Sets the output path and renders the current frame to it (`render(write_still=True)`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] before mutation if `filepath` is not valid UTF-8. A failure
+    /// while setting the output path or rendering is reported as [`BlError::PartialMutation`]; the
+    /// assigned path and any written file are not rolled back.
     fn render_to_file(&self, access: SessionAccess<'_, '_>, filepath: &Path) -> Result<()>;
     /// Renders the current frame to the already-configured output path (`render(write_still=True)`).
+    ///
+    /// # Errors
+    ///
+    /// Propagates the Python error if the context override cannot be built and the error from
+    /// entering it. A failed render operator is returned after the override is closed; if closing
+    /// also fails, [`BlError::PrimaryAndCleanup`] retains both errors. If the render succeeds but
+    /// closing the override fails, that failure is reported as [`BlError::PartialMutation`].
     fn render_still(&self, access: SessionAccess<'_, '_>) -> Result<()>;
     /// Renders the full frame range to the configured output path (`render(animation=True)`).
+    ///
+    /// # Errors
+    ///
+    /// Propagates the Python error if the context override cannot be built and the error from
+    /// entering it. A failed render operator is returned after the override is closed; if closing
+    /// also fails, [`BlError::PrimaryAndCleanup`] retains both errors. If the render succeeds but
+    /// closing the override fails, that failure is reported as [`BlError::PartialMutation`].
     fn render_animation(&self, access: SessionAccess<'_, '_>) -> Result<()>;
     /// Sets the render output filepath (`scene.render.filepath`) and verifies the exact readback.
     /// A setter error or readback mismatch is reported as [`BlError::PartialMutation`] because
     /// Blender may have changed the property before reporting the failure.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] before mutation if `filepath` is not valid UTF-8, propagates
+    /// the Python error if `scene.render` cannot be read, and reports a setter error or readback
+    /// mismatch as [`BlError::PartialMutation`].
     fn set_render_filepath(&self, access: SessionAccess<'_, '_>, filepath: &Path) -> Result<()>;
     /// Sets the output resolution and forces 100% render scale
     /// (`resolution_x`, `resolution_y`, `resolution_percentage`).
+    ///
+    /// # Errors
+    ///
+    /// Propagates Python errors from reading `scene.render` or the previous resolution values
+    /// before mutation. A failed setter or readback mismatch is reported as
+    /// [`BlError::PartialMutation`] after the previous values are restored, or as
+    /// [`BlError::PrimaryAndCleanup`] if restoration also fails.
     fn set_render_resolution(&self, access: SessionAccess<'_, '_>, x: u32, y: u32) -> Result<()>;
     /// Sets the render engine by identifier (e.g. `"BLENDER_EEVEE"`, `"CYCLES"`).
     ///
     /// Takes a string rather than the generated `RenderSettings_engine` enum because the engine
     /// property is populated dynamically at runtime — external engines register themselves — so
     /// the statically generated enum only carries the members known at schema-dump time.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the Python error if `scene.render` cannot be read or Blender rejects `engine`,
+    /// for example because no such render engine is registered.
     fn set_render_engine(&self, access: SessionAccess<'_, '_>, engine: &str) -> Result<()>;
     /// Sets the output image file format (`scene.render.image_settings.file_format`).
+    ///
+    /// # Errors
+    ///
+    /// Propagates the Python error if the render image settings cannot be read or Blender rejects
+    /// `format` for this scene.
     fn set_render_format(
         &self,
         access: SessionAccess<'_, '_>,
@@ -407,25 +615,57 @@ pub trait SceneExt: Sized {
     ) -> Result<()>;
     /// Toggles a transparent film background (`scene.render.film_transparent`); useful for
     /// capturing renders with an alpha channel (e.g. as segmentation masks).
+    ///
+    /// # Errors
+    ///
+    /// Propagates the Python error if `scene.render` cannot be read or the `film_transparent`
+    /// setter fails.
     fn set_render_film_transparent(&self, access: SessionAccess<'_, '_>, value: bool)
     -> Result<()>;
     /// Sets the current frame and updates the dependency graph (`scene.frame_set`), so animated
     /// values are evaluated for that frame. Prefer this over writing `frame_current` directly,
     /// which does not re-evaluate the scene.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the Python error if `scene.frame_set` fails; evaluated-mesh reservations are
+    /// invalidated either way.
     fn set_frame(&self, access: SessionAccess<'_, '_>, frame: i32) -> Result<()>;
     /// Sets the scene's playback/render frame range (`frame_start`, `frame_end`).
     /// Descending ranges are rejected before mutation; coupled setter effects are checked against
     /// the complete requested pair before success is returned.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] before mutation if `start` exceeds `end`, and propagates
+    /// Python errors from reading the previous range. A failed setter, or a per-field or final
+    /// readback that differs from the requested pair, is reported as [`BlError::PartialMutation`]
+    /// after the previous range is restored, or as [`BlError::PrimaryAndCleanup`] if restoration
+    /// also fails.
     fn set_frame_range(&self, access: SessionAccess<'_, '_>, start: i32, end: i32) -> Result<()>;
     /// Returns the scene's [`World`], creating a new node-based one and assigning it if the scene
     /// has none (factory-empty scenes have no world). Useful before configuring the environment.
     ///
-    /// To assign the scene's active (rendered) camera, use the generated
-    /// [`SceneMethods::set_camera`] (in the prelude).
+    /// To assign the scene's active (rendered) camera, use [`Self::set_active_camera`].
+    ///
+    /// # Errors
+    ///
+    /// Propagates Python errors from reading the current world or `bpy.data.worlds`. Once creation
+    /// is dispatched, a failure to create, extract, enable nodes on (a world left without
+    /// `use_nodes` is a [`BlError::ValueError`] source), assign or verify the new world is reported
+    /// as [`BlError::PartialMutation`] after the scene's world is cleared and the new world
+    /// removed, or as [`BlError::PrimaryAndCleanup`] if that cleanup fails.
     fn ensure_world(&self, access: SessionAccess<'_, '_>) -> Result<World>;
     /// Assigns `tree` as this scene's compositor node group (`scene.compositing_node_group`).
     /// In Blender 5.x the compositor is a node group; assigning one enables compositing without
     /// touching the deprecated `scene.use_nodes`.
+    ///
+    /// # Errors
+    ///
+    /// Propagates Python errors from reading the current compositor group or either RNA identity
+    /// before mutation. A failed setter or identity readback mismatch is reported as
+    /// [`BlError::PartialMutation`] after the previous group is restored, or as
+    /// [`BlError::PrimaryAndCleanup`] if restoration also fails.
     fn set_compositor(
         &self,
         access: SessionAccess<'_, '_>,
@@ -433,9 +673,22 @@ pub trait SceneExt: Sized {
     ) -> Result<()>;
     /// Returns this scene's compositor node group typed as a [`CompositorNodeTree`], or `None`
     /// if the scene has no compositor group assigned.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the Python error if `compositing_node_group` cannot be read or the assigned group
+    /// cannot be extracted as a [`CompositorNodeTree`].
     fn compositor(&self, access: SessionAccess<'_, '_>) -> Result<Option<CompositorNodeTree>>;
     /// Returns the scene's compositor node group (typed), creating and assigning a new
     /// `CompositorNodeTree` named `name` if the scene has none.
+    ///
+    /// # Errors
+    ///
+    /// Propagates Python errors from reading the current compositor group or
+    /// `bpy.data.node_groups`. Once creation is dispatched, a failure to create, extract, assign or
+    /// verify the new group is reported as [`BlError::PartialMutation`] after the scene's group is
+    /// cleared and the new group removed, or as [`BlError::PrimaryAndCleanup`] if that cleanup
+    /// fails.
     fn ensure_compositor(
         &self,
         access: SessionAccess<'_, '_>,
@@ -445,6 +698,15 @@ pub trait SceneExt: Sized {
     /// absent) and returns it. Creation identity and typed extraction are validated inside the
     /// rollback boundary; a failed override cleanup after a successful creation is reported as
     /// [`BlError::PartialMutation`].
+    ///
+    /// # Errors
+    ///
+    /// Propagates Python errors from reading `rigidbody_world` (or extracting an existing world),
+    /// building the context override, or entering it, before any operator runs. A failed
+    /// `world_add`, a missing or unexpected world identity, or a failed extraction is reported as
+    /// [`BlError::PartialMutation`] after a world this call created is removed; cleanup or
+    /// override-close failures are paired with that error, and a close failure after a successful
+    /// creation is itself reported as [`BlError::PartialMutation`].
     fn ensure_rigidbody_world(&self, access: SessionAccess<'_, '_>) -> Result<RigidBodyWorld>;
 }
 
@@ -526,8 +788,7 @@ impl SceneExt for Scene {
         let previous_x = render.resolution_x(py)?;
         let previous_y = render.resolution_y(py)?;
         let previous_percentage = render.resolution_percentage(py)?;
-        let apply_render = render.clone_ref(py);
-        let rollback_render = render.clone_ref(py);
+        let render = &render;
         let requested_x = i64::from(x);
         let requested_y = i64::from(y);
         execute_scene_property_writes(
@@ -535,72 +796,64 @@ impl SceneExt for Scene {
             [
                 ScenePropertyWrite::new(
                     move || {
-                        apply_render.set_resolution_x(py, requested_x)?;
+                        render.set_resolution_x(py, requested_x)?;
                         validate_i64_property(
                             "set render resolution",
                             "resolution_x",
                             requested_x,
-                            apply_render.resolution_x(py)?,
+                            render.resolution_x(py)?,
                         )
                     },
                     move || {
-                        rollback_render.set_resolution_x(py, previous_x)?;
+                        render.set_resolution_x(py, previous_x)?;
                         validate_i64_property(
                             "restore render resolution",
                             "resolution_x",
                             previous_x,
-                            rollback_render.resolution_x(py)?,
+                            render.resolution_x(py)?,
                         )
                     },
                 ),
-                {
-                    let apply_render = render.clone_ref(py);
-                    let rollback_render = render.clone_ref(py);
-                    ScenePropertyWrite::new(
-                        move || {
-                            apply_render.set_resolution_y(py, requested_y)?;
-                            validate_i64_property(
-                                "set render resolution",
-                                "resolution_y",
-                                requested_y,
-                                apply_render.resolution_y(py)?,
-                            )
-                        },
-                        move || {
-                            rollback_render.set_resolution_y(py, previous_y)?;
-                            validate_i64_property(
-                                "restore render resolution",
-                                "resolution_y",
-                                previous_y,
-                                rollback_render.resolution_y(py)?,
-                            )
-                        },
-                    )
-                },
-                {
-                    let apply_render = render.clone_ref(py);
-                    let rollback_render = render.clone_ref(py);
-                    ScenePropertyWrite::new(
-                        move || {
-                            apply_render.set_resolution_percentage(py, 100)?;
-                            validate_i64_property(
-                                "set render resolution",
-                                "resolution_percentage",
-                                100,
-                                apply_render.resolution_percentage(py)?,
-                            )
-                        },
-                        move || {
-                            rollback_render.set_resolution_percentage(py, previous_percentage)?;
-                            validate_i64_property(
-                                "restore render resolution",
-                                "resolution_percentage",
-                                previous_percentage,
-                                rollback_render.resolution_percentage(py)?,
-                            )
-                        },
-                    )
-                },
+                ScenePropertyWrite::new(
+                    move || {
+                        render.set_resolution_y(py, requested_y)?;
+                        validate_i64_property(
+                            "set render resolution",
+                            "resolution_y",
+                            requested_y,
+                            render.resolution_y(py)?,
+                        )
+                    },
+                    move || {
+                        render.set_resolution_y(py, previous_y)?;
+                        validate_i64_property(
+                            "restore render resolution",
+                            "resolution_y",
+                            previous_y,
+                            render.resolution_y(py)?,
+                        )
+                    },
+                ),
+                ScenePropertyWrite::new(
+                    move || {
+                        render.set_resolution_percentage(py, 100)?;
+                        validate_i64_property(
+                            "set render resolution",
+                            "resolution_percentage",
+                            100,
+                            render.resolution_percentage(py)?,
+                        )
+                    },
+                    move || {
+                        render.set_resolution_percentage(py, previous_percentage)?;
+                        validate_i64_property(
+                            "restore render resolution",
+                            "resolution_percentage",
+                            previous_percentage,
+                            render.resolution_percentage(py)?,
+                        )
+                    },
+                ),
             ],
         )
     }
@@ -658,61 +911,51 @@ impl SceneExt for Scene {
         let previous_end = self.frame_end(py)?;
         let requested_start = i64::from(start);
         let requested_end = i64::from(end);
-        let start_write = {
-            let apply_scene = self.clone_ref(py);
-            let rollback_scene = self.clone_ref(py);
-            ScenePropertyWrite::new(
-                move || {
-                    apply_scene.set_frame_start(py, requested_start)?;
-                    validate_i64_property(
-                        "set frame range",
-                        "frame_start",
-                        requested_start,
-                        apply_scene.frame_start(py)?,
-                    )
-                },
-                move || {
-                    rollback_scene.set_frame_start(py, previous_start)?;
-                    validate_i64_property(
-                        "restore frame range",
-                        "frame_start",
-                        previous_start,
-                        rollback_scene.frame_start(py)?,
-                    )
-                },
-            )
-        };
-        let end_write = {
-            let apply_scene = self.clone_ref(py);
-            let rollback_scene = self.clone_ref(py);
-            ScenePropertyWrite::new(
-                move || {
-                    apply_scene.set_frame_end(py, requested_end)?;
-                    validate_i64_property(
-                        "set frame range",
-                        "frame_end",
-                        requested_end,
-                        apply_scene.frame_end(py)?,
-                    )
-                },
-                move || {
-                    rollback_scene.set_frame_end(py, previous_end)?;
-                    validate_i64_property(
-                        "restore frame range",
-                        "frame_end",
-                        previous_end,
-                        rollback_scene.frame_end(py)?,
-                    )
-                },
-            )
-        };
+        let start_write = ScenePropertyWrite::new(
+            move || {
+                self.set_frame_start(py, requested_start)?;
+                validate_i64_property(
+                    "set frame range",
+                    "frame_start",
+                    requested_start,
+                    self.frame_start(py)?,
+                )
+            },
+            move || {
+                self.set_frame_start(py, previous_start)?;
+                validate_i64_property(
+                    "restore frame range",
+                    "frame_start",
+                    previous_start,
+                    self.frame_start(py)?,
+                )
+            },
+        );
+        let end_write = ScenePropertyWrite::new(
+            move || {
+                self.set_frame_end(py, requested_end)?;
+                validate_i64_property(
+                    "set frame range",
+                    "frame_end",
+                    requested_end,
+                    self.frame_end(py)?,
+                )
+            },
+            move || {
+                self.set_frame_end(py, previous_end)?;
+                validate_i64_property(
+                    "restore frame range",
+                    "frame_end",
+                    previous_end,
+                    self.frame_end(py)?,
+                )
+            },
+        );
         let writes = if requested_start > previous_end {
             [end_write, start_write]
         } else {
             [start_write, end_write]
         };
-        let final_scene = self.clone_ref(py);
-        let rollback_scene = self.clone_ref(py);
         execute_scene_property_writes_with_final_readback(
             "set frame range",
             writes,
@@ -721,8 +964,8 @@ impl SceneExt for Scene {
                     "set frame range",
                     requested_start,
                     requested_end,
-                    final_scene.frame_start(py)?,
-                    final_scene.frame_end(py)?,
+                    self.frame_start(py)?,
+                    self.frame_end(py)?,
                 )
             },
             move || {
@@ -730,8 +973,8 @@ impl SceneExt for Scene {
                     "restore frame range",
                     previous_start,
                     previous_end,
-                    rollback_scene.frame_start(py)?,
-                    rollback_scene.frame_end(py)?,
+                    self.frame_start(py)?,
+                    self.frame_end(py)?,
                 )
             },
         )
@@ -739,9 +982,8 @@ impl SceneExt for Scene {
 
     fn ensure_world(&self, access: SessionAccess<'_, '_>) -> Result<World> {
         let py = access.raw_python();
-        let existing = self.bind(py).getattr(intern!(py, "world"))?;
-        if !existing.is_none() {
-            return Ok(existing.extract()?);
+        if let Some(existing) = self.try_world(access)? {
+            return Ok(existing);
         }
         let worlds = py
             .import(intern!(py, "bpy"))?
@@ -768,8 +1010,7 @@ impl SceneExt for Scene {
 
             // The scene was known to have no world before creation.  Restore that exact state
             // before removing the newly-created datablock on every later failure.
-            let rollback_scene = self.clone_ref(py);
-            runner.register_rollback(move || clear_scene_world(py, &rollback_scene));
+            runner.register_rollback(move || clear_scene_world(py, self));
             runner.non_restorable_step(|| {
                 self.set_world(py, Some(world.clone_ref(py)))?;
                 Ok(())
@@ -805,14 +1046,12 @@ impl SceneExt for Scene {
             .map(|value| rna_pointer(value.bind(py).as_any()))
             .transpose()?;
         let expected_pointer = rna_pointer(tree.bind(py).as_any())?;
-        let apply_scene = self.clone_ref(py);
-        let rollback_scene = self.clone_ref(py);
         execute_scene_property_writes(
             "set scene compositor",
             [ScenePropertyWrite::new(
                 move || {
-                    apply_scene.set_compositing_node_group(py, Some(tree.clone_ref(py)))?;
-                    let actual = scene_compositor_pointer(&apply_scene, py)?;
+                    self.set_compositing_node_group(py, Some(tree.clone_ref(py)))?;
+                    let actual = scene_compositor_pointer(self, py)?;
                     validate_optional_pointer(
                         "set scene compositor",
                         "compositing_node_group",
@@ -821,8 +1060,8 @@ impl SceneExt for Scene {
                     )
                 },
                 move || {
-                    rollback_scene.set_compositing_node_group(py, previous)?;
-                    let actual = scene_compositor_pointer(&rollback_scene, py)?;
+                    self.set_compositing_node_group(py, previous)?;
+                    let actual = scene_compositor_pointer(self, py)?;
                     validate_optional_pointer(
                         "restore scene compositor",
                         "compositing_node_group",
@@ -877,8 +1116,7 @@ impl SceneExt for Scene {
 
             // Creation was performed while the scene had no compositor group.  Restore that
             // pre-state before removing the exact new node tree during rollback.
-            let rollback_scene = self.clone_ref(py);
-            runner.register_rollback(move || clear_scene_compositor(py, &rollback_scene));
+            runner.register_rollback(move || clear_scene_compositor(py, self));
             runner.non_restorable_step(|| {
                 let tree: &NodeTree = tree.as_ref();
                 self.set_compositing_node_group(py, Some(tree.clone_ref(py)))?;
@@ -928,9 +1166,8 @@ impl SceneExt for Scene {
                             remove_rigidbody_world(py, self, pointer)
                         })?;
                     let created = current?;
-                    let rollback_scene = self.clone_ref(py);
                     runner.register_rollback(move || {
-                        remove_rigidbody_world(py, &rollback_scene, created_pointer)
+                        remove_rigidbody_world(py, self, created_pointer)
                     });
                     let created_pointer = runner.non_restorable_step(|| Ok(created_pointer))?;
                     runner.non_restorable_step(|| {
@@ -964,6 +1201,10 @@ mod tests {
     use super::*;
     use std::{cell::RefCell, rc::Rc};
 
+    #[expect(
+        clippy::struct_excessive_bools,
+        reason = "fake scene state mirrors independent Blender flags and injected faults"
+    )]
     #[derive(Debug, Default, PartialEq, Eq)]
     struct FakeSceneState {
         world: bool,
@@ -1141,6 +1382,176 @@ mod tests {
         assert!(has_partial(&error));
         assert!(matches!(error, BlError::PrimaryAndCleanup { .. }));
         assert_eq!(state.borrow().values, [1920, 480, 50]);
+    }
+
+    #[derive(Debug, Default)]
+    struct FakeSceneCamera {
+        identity: Option<usize>,
+        applied_identity: Option<usize>,
+        fail_after_write: bool,
+        fail_restore: bool,
+        reservation_live: bool,
+        dispatches: usize,
+        invalidations: usize,
+    }
+
+    fn fake_camera_invalidate_after_dispatch(
+        state: &Rc<RefCell<FakeSceneCamera>>,
+        result: Result<()>,
+    ) -> Result<()> {
+        let mut state = state.borrow_mut();
+        state.invalidations += 1;
+        state.reservation_live = false;
+        result
+    }
+
+    fn fake_camera_readback(
+        state: &Rc<RefCell<FakeSceneCamera>>,
+        expected: Option<usize>,
+    ) -> Result<()> {
+        let state = state.borrow();
+        if state.reservation_live || state.invalidations != state.dispatches {
+            return Err(BlError::ValueError(
+                "evaluated reservation remained live at camera readback".to_owned(),
+            ));
+        }
+        validate_optional_pointer(
+            "fake scene active camera",
+            "camera",
+            expected,
+            state.identity,
+        )
+    }
+
+    fn fake_scene_camera_write(
+        state: &Rc<RefCell<FakeSceneCamera>>,
+        expected: Option<usize>,
+        previous: Option<usize>,
+    ) -> ScenePropertyWrite<'static> {
+        let apply_state = Rc::clone(state);
+        let restore_state = Rc::clone(state);
+        ScenePropertyWrite::new(
+            move || {
+                let setter_state = Rc::clone(&apply_state);
+                let invalidate_state = Rc::clone(&apply_state);
+                let readback_state = Rc::clone(&apply_state);
+                execute_scene_property_write_with_invalidator(
+                    move || {
+                        let mut state = setter_state.borrow_mut();
+                        state.dispatches += 1;
+                        state.identity = state.applied_identity;
+                        if state.fail_after_write {
+                            return Err(BlError::ValueError(
+                                "fake camera setter failed after assignment".to_owned(),
+                            ));
+                        }
+                        Ok(())
+                    },
+                    move || fake_camera_readback(&readback_state, expected),
+                    move |result| fake_camera_invalidate_after_dispatch(&invalidate_state, result),
+                )
+            },
+            move || {
+                let setter_state = Rc::clone(&restore_state);
+                let invalidate_state = Rc::clone(&restore_state);
+                let readback_state = Rc::clone(&restore_state);
+                execute_scene_property_write_with_invalidator(
+                    move || {
+                        let mut state = setter_state.borrow_mut();
+                        state.dispatches += 1;
+                        if state.fail_restore {
+                            return Err(BlError::ValueError(
+                                "fake camera restore failed".to_owned(),
+                            ));
+                        }
+                        state.identity = previous;
+                        Ok(())
+                    },
+                    move || fake_camera_readback(&readback_state, previous),
+                    move |result| fake_camera_invalidate_after_dispatch(&invalidate_state, result),
+                )
+            },
+        )
+    }
+
+    #[test]
+    fn scene_camera_reservation_is_invalidated_before_success_readback() {
+        let state = Rc::new(RefCell::new(FakeSceneCamera {
+            identity: Some(11),
+            applied_identity: Some(22),
+            reservation_live: true,
+            ..FakeSceneCamera::default()
+        }));
+        let result = execute_scene_property_writes(
+            "fake scene active camera",
+            [fake_scene_camera_write(&state, Some(22), Some(11))],
+        );
+        assert!(
+            result.is_ok(),
+            "readback must see cache invalidation after setter dispatch: {result:?}"
+        );
+        assert!(!state.borrow().reservation_live);
+        assert_eq!(state.borrow().invalidations, 1);
+    }
+
+    #[test]
+    fn scene_camera_after_write_failure_restores_the_exact_previous_identity() {
+        let state = Rc::new(RefCell::new(FakeSceneCamera {
+            identity: Some(11),
+            applied_identity: Some(22),
+            fail_after_write: true,
+            ..FakeSceneCamera::default()
+        }));
+        let result = execute_scene_property_writes(
+            "fake scene active camera",
+            [fake_scene_camera_write(&state, Some(22), Some(11))],
+        );
+        let error = result.expect_err("the setter failure after assignment must fail");
+        assert!(has_partial(&error));
+        assert_eq!(state.borrow().identity, Some(11));
+        assert_eq!(state.borrow().dispatches, 2);
+        assert_eq!(state.borrow().invalidations, 2);
+    }
+
+    #[test]
+    fn scene_camera_noop_or_wrong_identity_readback_restores_the_previous_camera() {
+        for applied_identity in [Some(11), Some(33)] {
+            let state = Rc::new(RefCell::new(FakeSceneCamera {
+                identity: Some(11),
+                applied_identity,
+                ..FakeSceneCamera::default()
+            }));
+            let result = execute_scene_property_writes(
+                "fake scene active camera",
+                [fake_scene_camera_write(&state, Some(22), Some(11))],
+            );
+            let error = result.expect_err("incorrect camera identity must fail readback");
+            assert!(has_partial(&error));
+            assert_eq!(state.borrow().identity, Some(11));
+            assert_eq!(state.borrow().dispatches, 2);
+            assert_eq!(state.borrow().invalidations, 2);
+        }
+    }
+
+    #[test]
+    fn scene_camera_restore_failure_pairs_errors_and_keeps_residual_identity() {
+        let state = Rc::new(RefCell::new(FakeSceneCamera {
+            identity: Some(11),
+            applied_identity: Some(22),
+            fail_after_write: true,
+            fail_restore: true,
+            ..FakeSceneCamera::default()
+        }));
+        let result = execute_scene_property_writes(
+            "fake scene active camera",
+            [fake_scene_camera_write(&state, Some(22), Some(11))],
+        );
+        let error = result.expect_err("the injected setter failure must fail");
+        assert!(matches!(&error, BlError::PrimaryAndCleanup { .. }));
+        assert!(has_partial(&error));
+        assert_eq!(state.borrow().identity, Some(22));
+        assert_eq!(state.borrow().dispatches, 2);
+        assert_eq!(state.borrow().invalidations, 2);
     }
 
     fn fake_world_plan(fail_at: usize) -> (Result<()>, Rc<RefCell<FakeSceneState>>) {
@@ -1571,6 +1982,10 @@ mod tests {
         ));
     }
 
+    #[expect(
+        clippy::struct_excessive_bools,
+        reason = "each flag injects one independent compositor cleanup fault"
+    )]
     #[derive(Debug, Default, PartialEq, Eq)]
     struct FakeCompositorState {
         datablocks: Vec<(usize, String)>,
@@ -1587,9 +2002,13 @@ mod tests {
     }
 
     fn fake_compositor_plan(fail_at: usize) -> (Result<usize>, Rc<RefCell<FakeCompositorState>>) {
-        fake_compositor_plan_with_cleanup(fail_at, CompositorCleanupFaults::default())
+        fake_compositor_plan_with_cleanup(fail_at, &CompositorCleanupFaults::default())
     }
 
+    #[expect(
+        clippy::struct_excessive_bools,
+        reason = "each flag injects one independent compositor cleanup fault"
+    )]
     #[derive(Default)]
     struct CompositorCleanupFaults {
         fail_clear: bool,
@@ -1598,9 +2017,13 @@ mod tests {
         collateral_remove: bool,
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the fake compositor plan mirrors every production step and cleanup in order"
+    )]
     fn fake_compositor_plan_with_cleanup(
         fail_at: usize,
-        faults: CompositorCleanupFaults,
+        faults: &CompositorCleanupFaults,
     ) -> (Result<usize>, Rc<RefCell<FakeCompositorState>>) {
         let state = Rc::new(RefCell::new(FakeCompositorState {
             datablocks: vec![(11, "Comp".to_owned())],
@@ -1769,7 +2192,7 @@ mod tests {
         for (noop_remove, collateral_remove) in [(true, false), (false, true)] {
             let (result, state) = fake_compositor_plan_with_cleanup(
                 2,
-                CompositorCleanupFaults {
+                &CompositorCleanupFaults {
                     noop_remove,
                     collateral_remove,
                     ..CompositorCleanupFaults::default()
@@ -1790,7 +2213,7 @@ mod tests {
         for (fail_clear, noop_clear) in [(true, false), (false, true)] {
             let (result, state) = fake_compositor_plan_with_cleanup(
                 2,
-                CompositorCleanupFaults {
+                &CompositorCleanupFaults {
                     fail_clear,
                     noop_clear,
                     ..CompositorCleanupFaults::default()

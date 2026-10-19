@@ -38,6 +38,7 @@ test("pinned browser rustc compiles blr-authored sources and preserves user diag
     let filename;
     if (pathname === "/examples.json") filename = path.join(guestRoot, "examples.json");
     else if (pathname === "/blr_demo.rs") filename = path.join(guestRoot, "blr_demo.rs");
+    else if (pathname === "/libblr.rlib") filename = path.join(guestRoot, "libblr.rlib");
     else if (pathname === "/compiler/assets/rustc_opt.wasm.br") filename = rustcPath;
     else if (pathname === "/compiler/assets/wasm32-wasip1.tar.br") filename = sysrootPath;
     else if (pathname === "/compiler/brotli-dec-wasm/pkg/brotli_dec_wasm_bg.wasm") filename = decoderPath;
@@ -99,22 +100,48 @@ test("pinned browser rustc compiles blr-authored sources and preserves user diag
         const onProgress = (progress) => { window.authoringResult = { ...window.authoringResult, progress }; };
         const inputs = await loadExampleInputs({ onProgress });
         const output = [];
-        const example = inputs.examples[0];
-        window.authoringResult = { stage: "compile", id: example.id };
-        const compiled = await compileRust(example.source, {
-          exampleInputs: inputs,
-          onStatus: (status) => { window.authoringResult = { ...window.authoringResult, status }; },
-          onProgress,
-          onOutput: (record) => output.push(record),
-        });
-        if (!compiled.ok || !compiled.stdout.includes("BLR_SCENE_COMMANDS ")) throw new Error(example.id + " failed: " + compiled.stderr);
+        const compiledExamples = [];
+        for (const example of inputs.examples) {
+          window.authoringResult = { stage: "compile-example", id: example.id };
+          const compiledExample = await compileRust(example.source, {
+            entryPoint: example.rustEntryPoint,
+            exampleInputs: inputs,
+            onStatus: (status) => { window.authoringResult = { ...window.authoringResult, status }; },
+            onProgress,
+            onOutput: (record) => output.push(record),
+          });
+          if (!compiledExample.ok || !compiledExample.stdout.includes("BLR_SCENE_COMMANDS ")) {
+            throw new Error(example.id + " failed: " + compiledExample.stderr);
+          }
+          compiledExamples.push(compiledExample);
+        }
         window.authoringResult = { stage: "diagnostic" };
         const invalid = await compileRust('fn main() {\\n    let value: u32 = "bad";\\n}', {
           exampleInputs: inputs,
           onStatus: (status) => { window.authoringResult = { ...window.authoringResult, status }; },
           onProgress,
         });
-        window.authoringResult = { stage: "complete", helperSha256: inputs.helperSha256, compilerWorkers, output, compiled, invalid };
+        const mainProgram = await compileRust("fn main() {}", { exampleInputs: inputs, onProgress, onOutput: (record) => output.push(record) });
+        const legacyModule = await compileRust(
+          'mod blr_demo;\\nfn main() -> Result<(), blr_demo::Error> {\\n    let mut scene = blr_demo::Scene::new();\\n    scene.add(blr_demo::Object::cube("legacy", 1.0))?;\\n    scene.emit()\\n}',
+          { exampleInputs: inputs, onProgress, onOutput: (record) => output.push(record) },
+        );
+        const blrRoot = await compileRust(
+          'use blr::domain::SceneRecipe;\\nfn main() { let _scene = SceneRecipe::new(); }',
+          { exampleInputs: inputs, onProgress, onOutput: (record) => output.push(record) },
+        );
+        const tamperedInputs = { ...inputs, library: inputs.library.slice() };
+        tamperedInputs.library[0] ^= 0xff;
+        let tamperedLibraryRejected = false;
+        try {
+          await compileRust("fn main() {}", { exampleInputs: tamperedInputs, onProgress });
+        } catch (error) {
+          tamperedLibraryRejected = /does not match/.test(error.message);
+        }
+        window.authoringResult = {
+          stage: "complete", librarySha256: inputs.librarySha256, compilerWorkers, output,
+          compiledExamples, invalid, mainProgram, legacyModule, blrRoot, tamperedLibraryRejected,
+        };
       } catch (error) {
         window.authoringResult = { stage: "failed", error: error.stack || error.message, compilerWorkers };
       }
@@ -132,12 +159,17 @@ test("pinned browser rustc compiles blr-authored sources and preserves user diag
     }
     assert.ok(result?.stage === "complete" || result?.stage === "failed", `authoring probe timed out: ${JSON.stringify(result)}`);
     assert.equal(result.stage, "complete", result.error);
-    assert.equal(result.compiled.ok, true);
+    assert.equal(result.compiledExamples.length, 4);
+    assert.equal(result.compiledExamples.every((compiled) => compiled.ok), true);
     assert.equal(result.invalid.ok, false);
     assert.match(result.invalid.stderr, /(?:\/src\/)?main\.rs:2:/, result.invalid.stderr);
     assert.doesNotMatch(result.invalid.stderr, /blr_demo\.rs/);
     assert.equal(result.output.some((record) => /warning:/.test(record.text)), false, "bundled helper or examples emitted warnings");
-    assert.equal(result.compilerWorkers.starts, 3, "one helper build, one user build, one diagnostic build; cached helper adds no start");
+    assert.equal(result.mainProgram.ok, true, result.mainProgram.stderr);
+    assert.equal(result.legacyModule.ok, true, result.legacyModule.stderr);
+    assert.equal(result.blrRoot.ok, true, result.blrRoot.stderr);
+    assert.equal(result.tamperedLibraryRejected, true);
+    assert.equal(result.compilerWorkers.starts, 8, "one worker per each of four examples, diagnostic, main, and two legacy drafts");
     assert.equal(result.compilerWorkers.created, result.compilerWorkers.starts + result.compilerWorkers.threads);
     assert.deepEqual(errors, []);
   } finally {

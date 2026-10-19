@@ -47,12 +47,32 @@ pub trait ImageExt: Sized {
     /// round-trip exactly — Blender's own `float_buffer=False` default is an 8-bit/channel
     /// buffer, which quantizes `foreach_set` values (e.g. `0.5` comes back as `0.50196078...`,
     /// the nearest `n/255`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::PyError`] if `bpy.data.images.new` cannot be reached, Blender rejects
+    /// the name or dimensions, or the result is not an `Image`.
     fn new(access: SessionAccess<'_, '_>, name: &str, width: u32, height: u32) -> Result<Self>;
 
     /// Loads an image from disk (`bpy.data.images.load`, `check_existing = true`).
+    ///
+    /// Blender may return an existing image datablock for this path. Changes through the returned
+    /// handle then affect every user of that datablock; this operation does not promise an
+    /// independent editable copy.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] if `filepath` is not valid UTF-8, and
+    /// [`BlError::PyError`] if `bpy.data.images.load` cannot be reached, Blender cannot read the
+    /// file, or the result is not an `Image`.
     fn load(access: SessionAccess<'_, '_>, filepath: impl AsRef<Path>) -> Result<Self>;
 
     /// Returns the image named `name`, or `None` if there is none such (`bpy.data.images.get`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::PyError`] if `bpy.data.images` cannot be reached, the lookup raises, or
+    /// the found value is not an `Image`. A missing name is `Ok(None)`, not an error.
     fn try_from_name(access: SessionAccess<'_, '_>, name: &str) -> Result<Option<Self>>;
 
     /// Reads the flat float pixel buffer (`image.pixels.foreach_get`) in Blender's pixel-buffer
@@ -63,6 +83,12 @@ pub trait ImageExt: Sized {
     /// Copies the complete current buffer and uses temporary Python transfer storage. Callers
     /// must bound image dimensions and channels for their own memory budget. Fallible Rust
     /// allocation does not impose a process-memory quota or cover every Python/native allocation.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] if the buffer byte length overflows or exceeds Python's
+    /// maximum size, the result cannot be allocated, or Blender fills a buffer of unexpected
+    /// length. Returns [`BlError::PyError`] if the image is stale or `pixels.foreach_get` raises.
     fn read_pixels(&self, access: SessionAccess<'_, '_>) -> Result<Vec<f32>>;
 
     /// Writes the flat float pixel buffer (`image.pixels.foreach_set`) in Blender's pixel-buffer
@@ -71,7 +97,39 @@ pub trait ImageExt: Sized {
     /// through without channel or color-space conversion. `pixels.len()` must equal the
     /// current buffer length (`width * height * channels`); a mismatch returns
     /// [`BlError::ValueError`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] if `pixels.len()` differs from the current buffer length or
+    /// the staging buffer cannot be allocated, both before any write. Returns [`BlError::PyError`]
+    /// if the image is stale or `pixels.foreach_set` raises.
     fn write_pixels(&self, access: SessionAccess<'_, '_>, pixels: &[f32]) -> Result<()>;
+
+    /// Packs this image's data into the current Blender project (`Image.pack()` with no arguments).
+    /// The packed data can travel with a later saved `.blend`; this method does not save a `.blend`
+    /// file or write an external image file, and does not assign or save a path. To change stored
+    /// path metadata afterward without refreshing image pixels, use the generated
+    /// [`ImageMethods::set_filepath_raw`](blr_sys::bpy::types::ImageMethods::set_filepath_raw);
+    /// `ImageMethods::set_filepath` may refresh image data.
+    ///
+    /// # Errors
+    ///
+    /// Session access and method lookup errors are returned before dispatch. If Blender reports an
+    /// error after the pack call is attempted, the result is [`BlError::PartialMutation`] with zero
+    /// confirmed steps and the original cause. No rollback is promised.
+    fn pack_into_blend(&self, access: SessionAccess<'_, '_>) -> Result<()>
+    where
+        Self: PyObjectBase,
+    {
+        let py = access.raw_python();
+        let pack = self.bind(py).getattr(intern!(py, "pack"))?;
+        pack.call0().map_err(|source| BlError::PartialMutation {
+            operation: "ImageExt::pack_into_blend",
+            completed_steps: 0,
+            source: Box::new(source.into()),
+        })?;
+        Ok(())
+    }
 
     // Named save_as/resize (not save/scale) to avoid shadowing the generated ImageMethods::save/scale in the prelude.
     /// Saves the image to disk at `filepath` using the image's current `file_format` setting.
@@ -80,10 +138,21 @@ pub trait ImageExt: Sized {
     /// if a particular format is required. This wraps `save` with `save_copy=True`,
     /// so this image's own source is left intact and it stays usable — e.g. resizable — after
     /// saving.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] if `filepath` is not valid UTF-8, before any save. Returns
+    /// [`BlError::PyError`] if the image is stale or Blender's `save` raises, for example when the
+    /// image has no pixel data or the file cannot be written.
     fn save_as(&self, access: SessionAccess<'_, '_>, filepath: impl AsRef<Path>) -> Result<()>;
 
     // Named save_as/resize (not save/scale) to avoid shadowing the generated ImageMethods::save/scale in the prelude.
     /// Resizes the image (wraps `scale`; Blender's frame/tile defaults).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::PyError`] if the image is stale or Blender's `scale` raises, for example
+    /// when the image buffer cannot be loaded.
     fn resize(&self, access: SessionAccess<'_, '_>, width: u32, height: u32) -> Result<()>;
 }
 
@@ -151,7 +220,7 @@ impl ImageExt for Image {
             .getattr(intern!(py, "images"))?
             .call_method(
                 intern!(py, "new"),
-                (name, width as i64, height as i64),
+                (name, i64::from(width), i64::from(height)),
                 Some(&kwargs),
             )?
             .extract()?)
@@ -226,7 +295,7 @@ impl ImageExt for Image {
     fn resize(&self, access: SessionAccess<'_, '_>, width: u32, height: u32) -> Result<()> {
         let py = access.raw_python();
         self.bind(py)
-            .call_method1(intern!(py, "scale"), (width as i64, height as i64))?;
+            .call_method1(intern!(py, "scale"), (i64::from(width), i64::from(height)))?;
         Ok(())
     }
 }

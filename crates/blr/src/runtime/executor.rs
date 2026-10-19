@@ -114,7 +114,7 @@ impl OperatorExecutionError {
 }
 
 /// Result returned by the object-safe operator execution seam.
-pub type OperatorResult<T> = std::result::Result<T, OperatorExecutionError>;
+pub type OperatorResult<T> = Result<T, OperatorExecutionError>;
 
 impl fmt::Display for OperatorExecutionError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -137,5 +137,13 @@ impl Error for OperatorExecutionError {
 /// Executes wire-neutral Blender operator requests.
 pub trait OperatorExecutor {
     /// Executes one request and returns Blender's parsed status outcome.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`OperatorExecutionError::Adapter`] when the adapter or runtime fails; wrap a
+    /// failure proven to precede invocation with [`OperatorExecutionError::preflight_adapter`] and
+    /// one that may follow it with [`OperatorExecutionError::dispatched_adapter`]. Returns
+    /// [`OperatorExecutionError::Outcome`] when the parsed outcome is rejected by the executor's
+    /// policy.
     fn execute(&mut self, request: &OperatorRequest) -> OperatorResult<OperatorOutcome>;
 }

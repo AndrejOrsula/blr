@@ -8,7 +8,7 @@
 //! `Object`) and `Object.modifiers` (polymorphic collection of `Modifier`, 83
 //! subtypes) are real cases from the pinned RNA schema.
 #![cfg(feature = "python")]
-#![allow(unused)]
+#![expect(unused, reason = "compile-only schema checks are never called")]
 
 // The generic collection wrapper is re-exported at the crate root (next to the
 // `PyObjectBase`/`PyTypeMarker` infrastructure).

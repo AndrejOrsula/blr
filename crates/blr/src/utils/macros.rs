@@ -21,7 +21,6 @@ pub(crate) use enum_expand_inner_match;
 macro_rules! enum_wrap_inner_fn {
     { { $(#[$meta:meta])* $vis:vis fn $fn_name:ident$(<$lf_fn:lifetime>)?(&mut self$(, $arg:ident: $arg_type:ty)*) $(-> $($return_value:tt)+)? } for [$($variant:path,)+]} => {
         $(#[$meta])*
-        #[allow(missing_docs)]
         $vis fn $fn_name$(<$lf_fn>)?(&mut self$(, $arg: $arg_type)*) $(-> $($return_value)+)? {
             $crate::macros::enum_expand_inner_match! {
                 match self for variant in [$($variant,)+] {
@@ -32,7 +31,6 @@ macro_rules! enum_wrap_inner_fn {
     };
     { { $(#[$meta:meta])* $vis:vis fn $fn_name:ident$(<$lf_fn:lifetime>)?(&self$(, $arg:ident: $arg_type:ty)*) $(-> $($return_value:tt)+)? } for [$($variant:path,)+]} => {
         $(#[$meta])*
-        #[allow(missing_docs)]
         $vis fn $fn_name$(<$lf_fn>)?(&self$(, $arg: $arg_type)*) $(-> $($return_value)+)? {
             $crate::macros::enum_expand_inner_match! {
                 match self for variant in [$($variant,)+] {
@@ -43,7 +41,6 @@ macro_rules! enum_wrap_inner_fn {
     };
     { { $(#[$meta:meta])* $vis:vis fn $fn_name:ident$(<$lf_fn:lifetime>)?(self$(, $arg:ident: $arg_type:ty)*) $(-> $($return_value:tt)+)? } for [$($variant:path,)+]} => {
         $(#[$meta])*
-        #[allow(missing_docs)]
         $vis fn $fn_name$(<$lf_fn>)?(self$(, $arg: $arg_type)*) $(-> $($return_value)+)? {
             $crate::macros::enum_expand_inner_match! {
                 match self for variant in [$($variant,)+] {
@@ -55,15 +52,106 @@ macro_rules! enum_wrap_inner_fn {
 }
 pub(crate) use enum_wrap_inner_fn;
 
+/// Defines a `derive_builder` struct and its documented builder round trip from one declaration:
+/// `T::builder()`, `T::configure(self)` and `From<T> for TBuilder`.
+///
+/// The leading `#[into_builder(TBuilder)]` marker names the builder that `#[derive(Builder)]`
+/// generates; `macro_rules!` cannot derive that identifier itself. The marker is consumed, and
+/// every other struct and field attribute is preserved verbatim. The conversion destructures and
+/// rebuilds every field, so it cannot drift from the struct.
+macro_rules! into_builder {
+    (
+        #[into_builder($builder:ident)]
+        $(#[$sattr:meta])*
+        $vis:vis struct $name:ident {
+            $(
+                $(#[$fattr:meta])*
+                $fvis:vis $field:ident : $fty:ty
+            ),* $(,)?
+        }
+    ) => {
+        $(#[$sattr])*
+        $vis struct $name {
+            $(
+                $(#[$fattr])*
+                $fvis $field: $fty,
+            )*
+        }
+
+        impl ::core::convert::From<$name> for $builder {
+            fn from($name { $($field),* }: $name) -> Self {
+                Self {
+                    $( $field: ::core::option::Option::Some($field), )*
+                }
+            }
+        }
+
+        impl $name {
+            /// Returns a builder with no field set.
+            #[must_use]
+            pub fn builder() -> $builder {
+                <$builder as ::core::default::Default>::default()
+            }
+
+            /// Returns a builder with every field set from `self`, for changing selected fields.
+            #[must_use]
+            pub fn configure(self) -> $builder {
+                self.into()
+            }
+        }
+    };
+}
+pub(crate) use into_builder;
+
 /// Defines an operator-argument config struct and, from the *same* field list,
 /// an inherent `build_arguments` that records every field as a wire-neutral value.
 ///
 /// This makes a dropped operator kwarg impossible: a field cannot exist on the
 /// struct without appearing in `build_arguments`. Struct-level attributes (derives,
-/// docs, `#[allow(...)]`) and per-field attributes (docs, `#[builder(...)]`) are
-/// preserved verbatim. The runtime adapter owns the only conversion from these
-/// domain values to a Python kwargs dictionary.
+/// docs, lint attributes) and per-field attributes (docs, `#[builder(...)]`) are
+/// preserved verbatim. A leading `#[into_builder(TBuilder)]` marker also defines the
+/// struct through [`into_builder!`]. The runtime adapter owns the only conversion from
+/// these domain values to a Python kwargs dictionary.
 macro_rules! operator_config {
+    (@arguments $name:ident { $($field:ident),* }) => {
+        impl $name {
+            /// Records every field as wire-neutral Blender operator arguments.
+            pub(crate) fn build_arguments(&self) -> $crate::domain::OperatorArguments {
+                #[allow(unused_mut)] // Empty operator configs still share this expansion.
+                let mut arguments = $crate::domain::OperatorArguments::new();
+                $(
+                    let _ = arguments.insert(
+                        ::std::stringify!($field),
+                        self.$field.clone(),
+                    );
+                )*
+                arguments
+            }
+        }
+    };
+    (
+        #[into_builder($builder:ident)]
+        $(#[$sattr:meta])*
+        $vis:vis struct $name:ident {
+            $(
+                $(#[$fattr:meta])*
+                $fvis:vis $field:ident : $fty:ty
+            ),* $(,)?
+        }
+    ) => {
+        $crate::macros::into_builder! {
+            #[into_builder($builder)]
+            $(#[$sattr])*
+            $vis struct $name {
+                $(
+                    $(#[$fattr])*
+                    $fvis $field: $fty,
+                )*
+            }
+        }
+
+        $crate::macros::operator_config!(@arguments $name { $($field),* });
+    };
     (
         $(#[$sattr:meta])*
         $vis:vis struct $name:ident {
@@ -81,31 +169,19 @@ macro_rules! operator_config {
             )*
         }
 
-        impl $name {
-            /// Records every field as wire-neutral Blender operator arguments.
-            pub(crate) fn build_arguments(&self) -> $crate::domain::OperatorArguments {
-                #[allow(unused_mut)] // Empty operator configs still share this expansion.
-                let mut arguments = $crate::domain::OperatorArguments::new();
-                $(
-                    let _ = arguments.insert(
-                        ::std::stringify!($field),
-                        self.$field.clone(),
-                    );
-                )*
-                arguments
-            }
-        }
+        $crate::macros::operator_config!(@arguments $name { $($field),* });
     };
 }
 pub(crate) use operator_config;
 
 /// Defines a string-backed operator-argument enum: a plain C-like enum plus the string
-/// round-trip glue every hand-authored enum needs — `TryFrom<&str>`, `Display`, `FromPyObject`,
-/// and `IntoPyObject` for both the value and its reference. Each variant's serialisation string
-/// is given inline (`Variant => "STRING"`), so a variant's wire encoding lives next to it.
+/// round-trip glue every hand-authored enum needs — `TryFrom<&str>`, `FromStr`, `Display`,
+/// `FromPyObject`, and `IntoPyObject` for both the value and its reference. Each variant's
+/// serialisation string is given inline (`Variant => "STRING"`), so a variant's wire encoding
+/// lives next to it.
 ///
 /// Mirrors [`operator_config!`]'s approach (generate the repetitive glue from one declaration);
-/// a generated round-trip test proves every variant survives `to_string()` → `try_from`.
+/// a generated round-trip test proves every variant survives `to_string()` → `parse`.
 macro_rules! string_enum {
     (
         $(#[$emeta:meta])*
@@ -131,6 +207,13 @@ macro_rules! string_enum {
                         ))
                     }
                 })
+            }
+        }
+
+        impl ::core::str::FromStr for $name {
+            type Err = $crate::BlError;
+            fn from_str(s: &str) -> ::core::result::Result<Self, Self::Err> {
+                Self::try_from(s)
             }
         }
 
@@ -161,7 +244,7 @@ macro_rules! string_enum {
                 self,
                 py: ::pyo3::Python<'py>,
             ) -> ::std::result::Result<Self::Output, Self::Error> {
-                ::pyo3::IntoPyObject::into_pyobject(self.to_string(), py)
+                <&$name as ::pyo3::IntoPyObject<'py>>::into_pyobject(&self, py)
             }
         }
 
@@ -173,12 +256,20 @@ macro_rules! string_enum {
                 self,
                 py: ::pyo3::Python<'py>,
             ) -> ::std::result::Result<Self::Output, Self::Error> {
-                ::pyo3::IntoPyObject::into_pyobject((*self).to_string(), py)
+                ::core::result::Result::Ok(::pyo3::types::PyString::new(
+                    py,
+                    match self {
+                        $( $name::$variant => $repr, )+
+                    },
+                ))
             }
         }
 
         #[cfg(test)]
         mod tests {
+            use ::pyo3::IntoPyObject as _;
+            use ::pyo3::types::{PyAnyMethods as _, PyStringMethods as _};
+
             use super::$name;
 
             #[test]
@@ -189,11 +280,39 @@ macro_rules! string_enum {
                         <$name as ::core::convert::TryFrom<&str>>::try_from(repr).unwrap(),
                         variant
                     );
+                    assert_eq!(repr.parse::<$name>().unwrap(), variant);
                 }
+                let try_from_error =
+                    <$name as ::core::convert::TryFrom<&str>>::try_from("nonsense").unwrap_err();
+                let from_str_error = "nonsense".parse::<$name>().unwrap_err();
+                assert_eq!(from_str_error.to_string(), try_from_error.to_string());
                 assert!(matches!(
-                    <$name as ::core::convert::TryFrom<&str>>::try_from("nonsense"),
-                    ::core::result::Result::Err($crate::BlError::ValueError(_))
+                    from_str_error,
+                    $crate::BlError::ValueError(_)
                 ));
+
+                ::pyo3::Python::initialize();
+                ::pyo3::Python::attach(|py| {
+                    for (variant, repr) in [$( ($name::$variant, $repr), )+] {
+                        let owned = ::pyo3::IntoPyObject::into_pyobject(variant, py).unwrap();
+                        assert!(owned.is_instance_of::<::pyo3::types::PyString>());
+                        assert_eq!(owned.to_str().unwrap(), repr);
+                        assert_eq!(owned.extract::<$name>().unwrap(), variant);
+
+                        let borrowed = ::pyo3::IntoPyObject::into_pyobject(&variant, py).unwrap();
+                        assert!(borrowed.is_instance_of::<::pyo3::types::PyString>());
+                        assert_eq!(borrowed.to_str().unwrap(), repr);
+                        assert_eq!(borrowed.extract::<$name>().unwrap(), variant);
+                    }
+
+                    let non_string = 7u8.into_pyobject(py).unwrap();
+                    let type_error = non_string.extract::<$name>().unwrap_err();
+                    assert!(type_error.is_instance_of::<::pyo3::exceptions::PyTypeError>(py));
+
+                    let unknown = ::pyo3::types::PyString::new(py, "nonsense");
+                    let value_error = unknown.extract::<$name>().unwrap_err();
+                    assert!(value_error.is_instance_of::<::pyo3::exceptions::PyValueError>(py));
+                });
             }
         }
     };
@@ -202,9 +321,9 @@ pub(crate) use string_enum;
 
 #[cfg(test)]
 mod operator_config_tests {
-    #![allow(dead_code)]
     // `operator_config!` is textually in scope here (this module is declared after
     // the macro definition in the same file), so no `use super::operator_config;`.
+    use crate::domain::OperatorValue;
 
     operator_config! {
         #[derive(Debug, Clone)]
@@ -216,9 +335,47 @@ mod operator_config_tests {
         }
     }
 
-    // Compile-time proof the struct, its fields, and `build_arguments` all exist.
-    fn _proves(c: &DemoConfig) {
-        let _ = (&c.flag, &c.count);
-        let _ = DemoConfig::build_arguments;
+    #[test]
+    fn build_arguments_records_every_field() {
+        let arguments = DemoConfig {
+            flag: true,
+            count: -3,
+        }
+        .build_arguments();
+        assert_eq!(arguments.len(), 2);
+        assert_eq!(arguments.get("flag"), Some(&OperatorValue::Bool(true)));
+        assert_eq!(arguments.get("count"), Some(&OperatorValue::Signed(-3)));
+    }
+}
+
+#[cfg(test)]
+mod into_builder_tests {
+    use derive_builder::Builder;
+
+    into_builder! {
+        #[into_builder(DemoBuilder)]
+        #[derive(Debug, Clone, Default, PartialEq, Builder)]
+        #[builder(default)]
+        struct Demo {
+            flag: bool,
+            count: i32,
+        }
+    }
+
+    #[test]
+    fn configure_round_trips_every_field_and_builder_starts_unset() {
+        let value = Demo {
+            flag: true,
+            count: -3,
+        };
+        assert_eq!(value.clone().configure().build().unwrap(), value);
+        assert_eq!(
+            Demo::builder().count(5).build().unwrap(),
+            Demo {
+                flag: false,
+                count: 5
+            }
+        );
+        assert_eq!(DemoBuilder::from(value.clone()).build().unwrap(), value);
     }
 }

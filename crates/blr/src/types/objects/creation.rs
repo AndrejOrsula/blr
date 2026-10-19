@@ -63,6 +63,10 @@ fn datablock_identities(collection: &Bound<'_, PyAny>) -> Result<Vec<DatablockId
 /// invalidates evaluated reservations before the absence readback; an unrelated or pointer-reused
 /// ID is never passed to Blender. Readback requires the complete collection identity sequence to
 /// equal its pre-removal sequence with exactly this ID removed.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "at-most-once rollback closures hand over their owned handle, consuming it here"
+)]
 pub(crate) fn remove_owned_datablock(
     py: Python<'_>,
     collection: &Bound<'_, PyAny>,
@@ -212,7 +216,7 @@ pub(crate) fn collection_instance(
         .getattr(intern!(py, "data"))?
         .getattr(intern!(py, "objects"))?;
     let scene_objects = scene_master_collection(py)?.getattr(intern!(py, "objects"))?;
-    let view_layer = crate::bpy::context::view_layer(py)?.ok_or_else(|| {
+    let view_layer = bpy::context::view_layer(py)?.ok_or_else(|| {
         crate::error::BlError::ValueError(
             "Blender context has no view layer to synchronize a new collection instance".to_owned(),
         )
@@ -270,7 +274,7 @@ pub(crate) fn armature_object(
     let armatures = data.getattr(intern!(py, "armatures"))?;
     let objects = data.getattr(intern!(py, "objects"))?;
     let scene_objects = scene_master_collection(py)?.getattr(intern!(py, "objects"))?;
-    let view_layer = crate::bpy::context::view_layer(py)?.ok_or_else(|| {
+    let view_layer = bpy::context::view_layer(py)?.ok_or_else(|| {
         crate::error::BlError::ValueError(
             "Blender context has no view layer to synchronize a new armature object".to_owned(),
         )

@@ -6,9 +6,9 @@
 
 #[cfg(test)]
 mod tests {
+    use blr::ViewLayer;
     use blr::bpy::RenderSettingsMethods;
     use blr::prelude::*;
-    use blr::{ImageFormatSettings_file_format, Object, ViewLayer};
     use pyo3::{intern, prelude::*};
     use tempfile::tempdir;
 
@@ -55,7 +55,7 @@ mod tests {
             let session = BlenderSession::from_attached(py)?;
             let access = session.access(py)?;
             let _blend = BlendProject::empty(&session)?;
-            let scene = blr::bpy::context::scene(py)?.expect("factory scene");
+            let scene = bpy::context::scene(py)?.expect("factory scene");
 
             // A camera is the only scene resource required for a tiny headless render.
             let camera = Object::new_camera(access, [0.0, 0.0, 5.0], [0.0; 3])?;
@@ -102,7 +102,7 @@ mod tests {
             let session = BlenderSession::from_attached(py)?;
             let access = session.access(py)?;
             let _blend = BlendProject::empty(&session)?;
-            let scene = blr::bpy::context::scene(py)?.expect("factory scene");
+            let scene = bpy::context::scene(py)?.expect("factory scene");
 
             scene.set_frame_range(access, 1, 250)?;
             let previous_range = (scene.frame_start(py)?, scene.frame_end(py)?);
@@ -217,14 +217,18 @@ mod tests {
 
     #[test]
     #[ignore = "requires a live bpy runtime; run with --ignored inside the bpy container"]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "linear live-Blender scenario checks each view-layer mode in one sequence"
+    )]
     fn view_layer_copy_and_empty_have_distinct_settings() -> BlResult<()> {
         Python::initialize();
         Python::attach(|py| -> BlResult<()> {
             let session = BlenderSession::from_attached(py)?;
             let access = session.access(py)?;
             let _blend = BlendProject::empty(&session)?;
-            let scene = blr::bpy::context::scene(py)?.expect("factory scene");
-            let base = blr::bpy::context::view_layer(py)?.expect("factory view layer");
+            let scene = bpy::context::scene(py)?.expect("factory scene");
+            let base = bpy::context::view_layer(py)?.expect("factory view layer");
             let initial_layers = scene.view_layers(py)?.len(py)?;
             let initial_pointers = scene
                 .view_layers(py)?
@@ -253,7 +257,7 @@ mod tests {
                 copied.use_pass_z(py)?,
                 "COPY should preserve source settings"
             );
-            let active_after_copy = blr::bpy::context::view_layer(py)?.expect("copied layer");
+            let active_after_copy = bpy::context::view_layer(py)?.expect("copied layer");
             assert_eq!(
                 active_after_copy.name(py)?,
                 copied.name(py)?,
@@ -292,7 +296,7 @@ mod tests {
                 !empty.use_pass_z(py)?,
                 "EMPTY should use blank layer settings"
             );
-            let active_after_empty = blr::bpy::context::view_layer(py)?.expect("empty layer");
+            let active_after_empty = bpy::context::view_layer(py)?.expect("empty layer");
             assert_eq!(
                 active_after_empty.name(py)?,
                 empty.name(py)?,

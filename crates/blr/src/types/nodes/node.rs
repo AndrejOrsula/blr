@@ -15,7 +15,7 @@ use crate::{error::BlError, result::Result, runtime::SessionAccess};
 /// Finds a socket by name in a typed `inputs`/`outputs` collection (first match, like bpy);
 /// unknown names produce a `ValueError` listing the available socket names.
 fn socket_by_name(
-    py: Python,
+    py: Python<'_>,
     sockets: &PyCollection<NodeSocket>,
     name: &str,
     side: &str,
@@ -35,7 +35,7 @@ fn socket_by_name(
 /// Finds a socket by positional index in a typed collection; out-of-range indices produce a
 /// `ValueError` with the socket count.
 fn socket_by_index(
-    py: Python,
+    py: Python<'_>,
     sockets: &PyCollection<NodeSocket>,
     index: usize,
     side: &str,
@@ -50,7 +50,7 @@ fn socket_by_index(
 }
 
 /// Converts a value before Python assignment dispatch, then invalidates evaluated-mesh
-/// reservations even when Blender rejects the assignment.
+/// reservations and preserves dispatch uncertainty when Blender rejects the assignment.
 fn set_socket_default_value<'py, V: IntoPyObject<'py>>(
     py: Python<'py>,
     socket: &NodeSocket,
@@ -59,41 +59,115 @@ fn set_socket_default_value<'py, V: IntoPyObject<'py>>(
     let value = value.into_bound_py_any(py)?;
     let result = socket.bind(py).setattr(intern!(py, "default_value"), value);
     crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
-    Ok(result?)
+    result.map_err(|source| BlError::PartialMutation {
+        operation: "set node input default",
+        completed_steps: 0,
+        source: Box::new(source.into()),
+    })
 }
 
 /// Generic socket access for any node (blanket-implemented over the generated `NodeMethods`).
 pub trait NodeExt: NodeMethods {
     /// Returns the input socket named `name` (first match; nodes can have duplicate socket
     /// names — use [`NodeExt::input_at`] to disambiguate).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] listing the available input socket names when none is
+    /// named `name`. Python exceptions from reading the node's `inputs` are propagated.
     fn input(&self, access: SessionAccess<'_, '_>, name: &str) -> Result<NodeSocket> {
         let py = access.raw_python();
         socket_by_name(py, &self.inputs(py)?, name, "input")
     }
     /// Returns the input socket at positional `index`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] with the socket count when `index` is out of range.
+    /// Python exceptions from reading the node's `inputs` are propagated.
     fn input_at(&self, access: SessionAccess<'_, '_>, index: usize) -> Result<NodeSocket> {
         let py = access.raw_python();
         socket_by_index(py, &self.inputs(py)?, index, "input")
     }
     /// Returns the output socket named `name` (first match).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] listing the available output socket names when none is
+    /// named `name`. Python exceptions from reading the node's `outputs` are propagated.
     fn output(&self, access: SessionAccess<'_, '_>, name: &str) -> Result<NodeSocket> {
         let py = access.raw_python();
         socket_by_name(py, &self.outputs(py)?, name, "output")
     }
     /// Returns the output socket at positional `index`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] with the socket count when `index` is out of range.
+    /// Python exceptions from reading the node's `outputs` are propagated.
     fn output_at(&self, access: SessionAccess<'_, '_>, index: usize) -> Result<NodeSocket> {
         let py = access.raw_python();
         socket_by_index(py, &self.outputs(py)?, index, "output")
     }
     /// Returns the input socket named `name` downcast to the concrete socket newtype `S`
     /// (e.g. `NodeSocketFloat`) for typed `default_value` access; wrong socket types error.
-    fn input_as<S: PyTypeMarker>(&self, access: SessionAccess<'_, '_>, name: &str) -> Result<S> {
+    ///
+    /// # Errors
+    ///
+    /// Returns the lookup errors of [`NodeExt::input`], and a Python `TypeError` converted to
+    /// [`BlError::PyError`] when the socket is not an `S`.
+    ///
+    /// ```compile_fail
+    /// use blr::blr_sys::bpy::types::ShaderNodeMath;
+    /// use blr::{Mesh, NodeExt, SessionAccess};
+    ///
+    /// fn reject_non_socket(node: &ShaderNodeMath, access: SessionAccess<'_, '_>) {
+    ///     let _ = node.input_as::<Mesh>(access, "Geometry");
+    /// }
+    /// ```
+    fn input_as<S: NodeSocketMethods + PyTypeMarker>(
+        &self,
+        access: SessionAccess<'_, '_>,
+        name: &str,
+    ) -> Result<S> {
         let py = access.raw_python();
         Ok(self.input(access, name)?.downcast::<S>(py)?)
+    }
+    /// Returns the input socket at positional `index` downcast to the concrete socket newtype
+    /// `S` (e.g. `NodeSocketFloat`) for typed `default_value` access; wrong socket types error.
+    /// This disambiguates duplicate socket names while retaining the same lookup and downcast
+    /// errors as [`NodeExt::input_at`] followed by [`NodeSocket::downcast`].
+    ///
+    /// # Errors
+    ///
+    /// Returns the lookup errors of [`NodeExt::input_at`], and a Python `TypeError` converted to
+    /// [`BlError::PyError`] when the socket is not an `S`.
+    ///
+    /// ```compile_fail
+    /// use blr::blr_sys::bpy::types::ShaderNodeMath;
+    /// use blr::{Mesh, NodeExt, SessionAccess};
+    ///
+    /// fn reject_non_socket(node: &ShaderNodeMath, access: SessionAccess<'_, '_>) {
+    ///     let _ = node.input_at_as::<Mesh>(access, 0);
+    /// }
+    /// ```
+    fn input_at_as<S: NodeSocketMethods + PyTypeMarker>(
+        &self,
+        access: SessionAccess<'_, '_>,
+        index: usize,
+    ) -> Result<S> {
+        let py = access.raw_python();
+        Ok(self.input_at(access, index)?.downcast::<S>(py)?)
     }
     /// Sets the unlinked default (`socket.default_value`) of the input named `name`; pyo3
     /// converts `value`, bpy validates it. Value-less sockets (e.g. Geometry) error at the bpy
     /// layer.
+    ///
+    /// # Errors
+    ///
+    /// Returns the lookup errors of [`NodeExt::input`] and Python exceptions from converting
+    /// `value`; these preserve evaluated-mesh reservations. When Blender rejects the dispatched
+    /// assignment, returns [`BlError::PartialMutation`] after invalidating those reservations.
     fn set_input<'py, V: IntoPyObject<'py>>(
         &self,
         access: SessionAccess<'_, 'py>,
@@ -107,6 +181,12 @@ pub trait NodeExt: NodeMethods {
     /// Sets the unlinked default (`socket.default_value`) of the input at positional `index`;
     /// useful when a node has duplicate socket names. Rust-to-Python conversion happens before
     /// assignment dispatch. Value-less sockets (e.g. Geometry) error at the bpy layer.
+    ///
+    /// # Errors
+    ///
+    /// Returns the lookup errors of [`NodeExt::input_at`] and Python exceptions from converting
+    /// `value`; these preserve evaluated-mesh reservations. When Blender rejects the dispatched
+    /// assignment, returns [`BlError::PartialMutation`] after invalidating those reservations.
     fn set_input_at<'py, V: IntoPyObject<'py>>(
         &self,
         access: SessionAccess<'_, 'py>,
@@ -120,3 +200,140 @@ pub trait NodeExt: NodeMethods {
 }
 
 impl<T: NodeMethods> NodeExt for T {}
+
+#[cfg(test)]
+mod tests {
+    use super::set_socket_default_value;
+    use crate::{
+        error::BlError,
+        types::{nodes::NodeSocket, objects::mesh_geometry::EvaluatedMeshReservation},
+    };
+    use blr_sys::{PyObjectBase, PyTypeMarker};
+    use pyo3::{exceptions::PyValueError, prelude::*, types::PyDict};
+    use std::ffi::CString;
+
+    struct FailingPyConversion;
+
+    impl<'py> IntoPyObject<'py> for FailingPyConversion {
+        type Target = PyAny;
+        type Output = Bound<'py, PyAny>;
+        type Error = PyErr;
+
+        fn into_pyobject(self, _py: Python<'py>) -> PyResult<Self::Output> {
+            Err(PyValueError::new_err("intentional conversion failure"))
+        }
+    }
+
+    fn fake_socket(py: Python<'_>, code: &str) -> NodeSocket {
+        let globals = PyDict::new(py);
+        let source = CString::new(code).expect("fake socket source has no interior NUL");
+        py.run(source.as_c_str(), Some(&globals), None)
+            .expect("create fake socket");
+        let socket = globals
+            .get_item("socket")
+            .expect("read fake socket")
+            .expect("fake socket exists");
+        NodeSocket::__from_obj(socket.unbind())
+    }
+
+    fn reserve_slot(evaluated_object: usize) -> EvaluatedMeshReservation {
+        EvaluatedMeshReservation::reserve(u64::MAX - 2, i64::MAX, evaluated_object)
+            .expect("unique evaluated mesh slot is available")
+    }
+
+    #[test]
+    fn setter_mutation_then_error_is_typed_partial_and_invalidates_reservation() {
+        let _python = crate::utils::test_tracing::python_test_lock();
+        Python::initialize();
+        Python::attach(|py| {
+            let socket = fake_socket(
+                py,
+                r"
+class FakeSocket:
+    def __init__(self):
+        self.events = []
+        self.value = 0
+    @property
+    def default_value(self):
+        return self.value
+    @default_value.setter
+    def default_value(self, value):
+        self.events.append(value)
+        self.value = value
+        raise RuntimeError('setter failed after mutation')
+socket = FakeSocket()
+",
+            );
+            let reservation = reserve_slot(usize::MAX - 2);
+            let result = set_socket_default_value(py, &socket, 17_i64);
+            assert!(matches!(
+                &result,
+                Err(BlError::PartialMutation {
+                    operation: "set node input default",
+                    completed_steps: 0,
+                    source,
+                }) if matches!(source.as_ref(), BlError::PyError(_))
+            ));
+            let raw = socket.bind(py);
+            assert_eq!(
+                raw.getattr("value")
+                    .expect("read fake socket value")
+                    .extract::<i64>()
+                    .expect("extract fake socket value"),
+                17
+            );
+            assert_eq!(
+                raw.getattr("events")
+                    .expect("read setter events")
+                    .len()
+                    .expect("count setter events"),
+                1
+            );
+            assert!(matches!(
+                EvaluatedMeshReservation::reserve(u64::MAX - 2, i64::MAX, usize::MAX - 2),
+                Err(BlError::ValueError(message)) if message.contains("uncertain after cleanup failure")
+            ));
+            drop(reservation);
+        });
+    }
+
+    #[test]
+    fn conversion_failure_does_not_dispatch_or_invalidate_reservation() {
+        let _python = crate::utils::test_tracing::python_test_lock();
+        Python::initialize();
+        Python::attach(|py| {
+            let socket = fake_socket(
+                py,
+                r"
+class FakeSocket:
+    def __init__(self):
+        self.events = []
+    @property
+    def default_value(self):
+        return None
+    @default_value.setter
+    def default_value(self, value):
+        self.events.append(value)
+socket = FakeSocket()
+",
+            );
+            let reservation = reserve_slot(usize::MAX - 1);
+            let result = set_socket_default_value(py, &socket, FailingPyConversion);
+            assert!(matches!(result, Err(BlError::PyError(_))));
+            assert_eq!(
+                socket
+                    .bind(py)
+                    .getattr("events")
+                    .expect("read setter events")
+                    .len()
+                    .expect("count setter events"),
+                0
+            );
+            assert!(matches!(
+                EvaluatedMeshReservation::reserve(u64::MAX - 2, i64::MAX, usize::MAX - 1),
+                Err(BlError::ValueError(message)) if message.contains("outstanding")
+            ));
+            drop(reservation);
+        });
+    }
+}

@@ -1,0 +1,89 @@
+use blr::types::objects::mesh_geometry::MeshCoordinateSpace;
+use blr::{BlError, MeshPolygonRange, MeshSnapshot};
+
+fn snapshot(loop_vertices: Vec<u32>, polygon_loop_ranges: Vec<MeshPolygonRange>) -> MeshSnapshot {
+    MeshSnapshot {
+        positions: Vec::new(),
+        edges: Vec::new(),
+        triangles: Vec::new(),
+        triangle_loops: Vec::new(),
+        triangle_polygons: Vec::new(),
+        loop_vertices,
+        loop_edges: Vec::new(),
+        polygon_loop_ranges,
+        vertex_normals: None,
+        corner_normals: None,
+        attributes: Vec::new(),
+        space: MeshCoordinateSpace::Local,
+        mirrored: false,
+    }
+}
+
+fn assert_standard_iterator<'a, I>(iter: &I)
+where
+    I: ExactSizeIterator<Item = &'a [u32]> + DoubleEndedIterator + std::iter::FusedIterator,
+{
+    let _ = iter.len();
+}
+
+#[test]
+fn polygon_indices_borrows_slices_in_order_and_exposes_standard_iterator_bounds() {
+    let snapshot = snapshot(
+        vec![4, 7, 9, 12],
+        vec![
+            MeshPolygonRange { start: 0, len: 2 },
+            MeshPolygonRange { start: 2, len: 0 },
+            MeshPolygonRange { start: 2, len: 2 },
+        ],
+    );
+
+    let mut polygons = snapshot.polygon_indices().expect("valid loop ranges");
+    assert_standard_iterator(&polygons);
+    assert_eq!(polygons.len(), 3);
+
+    let first = polygons.next().expect("first polygon");
+    assert_eq!(first, [4, 7]);
+    assert!(std::ptr::eq(
+        first.as_ptr(),
+        snapshot.loop_vertices[0..2].as_ptr()
+    ));
+    assert_eq!(polygons.next_back(), Some(&snapshot.loop_vertices[2..4]));
+    assert_eq!(polygons.next(), Some(&snapshot.loop_vertices[2..2]));
+    assert_eq!(polygons.len(), 0);
+    assert_eq!(polygons.next(), None);
+    assert_eq!(polygons.next_back(), None);
+}
+
+#[test]
+fn polygon_indices_rejects_malformed_ranges_before_returning_iterator() {
+    for (loop_vertices, ranges) in [
+        (vec![0, 1], vec![MeshPolygonRange { start: 1, len: 2 }]),
+        (
+            vec![0],
+            vec![MeshPolygonRange {
+                start: u32::MAX,
+                len: 1,
+            }],
+        ),
+        (
+            vec![],
+            vec![MeshPolygonRange {
+                start: u32::MAX,
+                len: u32::MAX,
+            }],
+        ),
+        (
+            vec![0],
+            vec![
+                MeshPolygonRange { start: 0, len: 1 },
+                MeshPolygonRange { start: 1, len: 1 },
+            ],
+        ),
+    ] {
+        let snapshot = snapshot(loop_vertices, ranges);
+        assert!(matches!(
+            snapshot.polygon_indices(),
+            Err(BlError::ValueError(message)) if message.contains("polygon") && message.contains("range")
+        ));
+    }
+}

@@ -19,13 +19,13 @@ use blr_sys::bpy::types::Mesh;
 use pyo3::{
     intern,
     prelude::*,
-    types::{PyDict, PyList, PyModule},
+    types::{PyDict, PyList},
 };
 use std::{
     any::Any,
     collections::HashSet,
     marker::PhantomData,
-    panic::{AssertUnwindSafe, catch_unwind},
+    panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
     rc::Rc,
     sync::atomic::{AtomicU64, Ordering},
     thread::ThreadId,
@@ -39,7 +39,7 @@ fn log_bmesh_operator_failure(error: &BlError) {
     );
 }
 
-fn log_bmesh_cleanup_failure(_error: &pyo3::PyErr, bmesh_id: u64, generation: u64) {
+fn log_bmesh_cleanup_failure(_error: &PyErr, bmesh_id: u64, generation: u64) {
     tracing::warn!(
         resource = "bmesh",
         operation = "free",
@@ -80,6 +80,8 @@ fn import_bmesh(py: Python<'_>) -> Result<Bound<'_, PyModule>> {
 
 mod ops;
 pub use ops::{Affect, DeleteContext, NgonMethod, QuadMethod};
+mod scope;
+pub use scope::BMeshScope;
 
 /// Partitions an iterable of bmesh elements into a [`BmGeom`] by element kind, deduping by wrapper
 /// identity (`as_ptr`). Shared by every operator that returns geometry: it collapses each op's
@@ -179,8 +181,26 @@ pub struct BMesh {
     _not_send_sync: PhantomData<Rc<()>>,
 }
 
+/// Formats identity and lifecycle state only; it never calls into Python.
+impl std::fmt::Debug for BMesh {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BMesh")
+            .field("id", &self.id)
+            .field("generation", &self.generation)
+            .field("generation_exhausted", &self.generation_exhausted)
+            .field("closed", &self.obj.is_none())
+            .field("vertex_tokens", &self.verts.len())
+            .finish_non_exhaustive()
+    }
+}
+
 impl BMesh {
     /// Creates a new, empty bmesh (`bmesh.new()`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] when called off the session's owner thread. Python
+    /// exceptions from importing `bmesh` or calling `bmesh.new()` are propagated.
     pub fn new(access: SessionAccess<'_, '_>) -> Result<BMesh> {
         ensure_access_thread(access)?;
         let py = access.raw_python();
@@ -201,9 +221,16 @@ impl BMesh {
     }
 
     /// Adds a vertex at `co` and returns its handle (`bm.verts.new(co)`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] if `access` belongs to a different owner or thread, the
+    /// bmesh is closed, its topology generation is exhausted, or a component of `co` is not finite
+    /// and representable as a Blender float. Python exceptions from `bm.verts.new` are propagated.
     pub fn add_vert(&mut self, access: SessionAccess<'_, '_>, co: [f64; 3]) -> Result<BmVert> {
         let py = self.checked_python(access)?;
         self.ensure_generation_available("BmVert")?;
+        ops::validate_blender_vector(co, "vertex coordinate")?;
         let vert = self
             .live_object(py)?
             .getattr(intern!(py, "verts"))?
@@ -250,6 +277,12 @@ impl BMesh {
     }
 
     /// Adds an edge between two vertices (`bm.edges.new((a, b))`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] if `access` belongs to a different owner or thread, the
+    /// bmesh is closed, or either vertex token is foreign, stale or out of range. Python
+    /// exceptions from `bm.edges.new` are propagated.
     pub fn add_edge(&mut self, access: SessionAccess<'_, '_>, a: BmVert, b: BmVert) -> Result<()> {
         let py = self.checked_python(access)?;
         let a = self.resolve(py, a)?;
@@ -264,6 +297,12 @@ impl BMesh {
     }
 
     /// Adds a face from three or more vertices (`bm.faces.new((v, ...))`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] if `access` belongs to a different owner or thread, the
+    /// bmesh is closed, or any vertex token is foreign, stale or out of range. Python exceptions
+    /// from `bm.faces.new` are propagated, including Blender's rejection of the vertex list.
     pub fn add_face(&mut self, access: SessionAccess<'_, '_>, verts: &[BmVert]) -> Result<()> {
         let py = self.checked_python(access)?;
         let handles = verts
@@ -283,13 +322,27 @@ impl BMesh {
     ///
     /// Takes `&self` so the free-on-drop still runs afterward. The mesh is a valid data-block
     /// after this call; Blender computes normals from the geometry, so no explicit recalculation
-    /// is needed for basic construction.
+    /// is needed for basic construction. Access, live-handle, and method lookup errors are
+    /// preflight failures and preserve evaluated-mesh reservations. Once the method is called,
+    /// reservations are invalidated on success or error; an error is reported as
+    /// [`BlError::PartialMutation`] because Blender may have changed the mesh before raising.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] if `access` belongs to a different owner or thread or the
+    /// bmesh is closed, and propagates Python errors from looking up `to_mesh`. A failure of the
+    /// dispatched `to_mesh` call is returned as [`BlError::PartialMutation`].
     pub fn to_mesh(&self, access: SessionAccess<'_, '_>, mesh: &Mesh) -> Result<()> {
         let py = self.checked_python(access)?;
-        let result = self
-            .live_object(py)?
-            .call_method1(intern!(py, "to_mesh"), (mesh.bind(py),));
-        crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+        let callable = self.live_object(py)?.getattr(intern!(py, "to_mesh"))?;
+        let result = crate::types::objects::mesh_geometry::invalidate_after_dispatch(
+            callable.call1((mesh.bind(py),)),
+        );
+        result.map_err(|source| BlError::PartialMutation {
+            operation: "BMesh::to_mesh",
+            completed_steps: 0,
+            source: Box::new(source.into()),
+        })?;
         Ok(())
     }
 
@@ -298,6 +351,12 @@ impl BMesh {
     ///
     /// Geometry loaded this way is reached through the [`BmGeom`] selectors
     /// ([`BMesh::all_faces`] etc.), not through [`BmVert`] (which is only for `add_vert`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] when called off the session's owner thread. Python
+    /// exceptions from `bmesh.new()` or `bm.from_mesh(mesh)` are propagated; if population fails
+    /// and freeing the new bmesh also fails, both are returned as [`BlError::PrimaryAndCleanup`].
     pub fn from_mesh(access: SessionAccess<'_, '_>, mesh: &Mesh) -> Result<BMesh> {
         ensure_access_thread(access)?;
         let py = access.raw_python();
@@ -319,6 +378,76 @@ impl BMesh {
         }
     }
 
+    /// Runs an operation with this bmesh, then closes its owner.
+    ///
+    /// Owner and live-handle validation runs before the callback. On every normal callback return,
+    /// `close` is attempted exactly once; callback and cleanup failures are both preserved. A
+    /// callback panic is resumed after cleanup is attempted. If cleanup also fails during a panic,
+    /// that failure is logged because Rust can resume only the original panic. Calling `close`
+    /// inside the callback is allowed and remains at-most-once. This method does not call
+    /// [`BMesh::to_mesh`]; writeback remains explicit.
+    ///
+    /// The callback receives a borrowed [`BMeshScope`] so it can edit the bmesh without replacing
+    /// or extracting the owner that `with` must close.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] before `operation` runs if `access` belongs to a different
+    /// owner or thread or the bmesh is already closed. Otherwise returns the error from
+    /// `operation` or from closing the bmesh; when both fail, [`BlError::PrimaryAndCleanup`]
+    /// carries both.
+    ///
+    /// ```compile_fail
+    /// use blr::{BMesh, BlResult, SessionAccess};
+    ///
+    /// fn replace_owner(access: SessionAccess<'_, '_>) -> BlResult<()> {
+    ///     BMesh::new(access)?.with(access, |access, scope| {
+    ///         let replacement = BMesh::new(access)?;
+    ///         let original = std::mem::replace(&mut **scope, replacement);
+    ///         drop(original);
+    ///         Ok(())
+    ///     })
+    /// }
+    /// ```
+    ///
+    /// ```compile_fail
+    /// use blr::{BMesh, BlResult, SessionAccess};
+    ///
+    /// fn return_owner(access: SessionAccess<'_, '_>) -> BlResult<BMesh> {
+    ///     BMesh::new(access)?.with(access, |_access, scope| Ok(**scope))
+    /// }
+    /// ```
+    ///
+    /// ```compile_fail
+    /// use blr::{BMesh, BlResult, SessionAccess};
+    ///
+    /// fn return_borrowed_owner<'a>(access: SessionAccess<'_, '_>) -> BlResult<&'a BMesh> {
+    ///     BMesh::new(access)?.with(access, |_access, scope| Ok(&**scope))
+    /// }
+    /// ```
+    pub fn with<R>(
+        mut self,
+        access: SessionAccess<'_, '_>,
+        operation: impl FnOnce(SessionAccess<'_, '_>, &mut BMeshScope<'_>) -> Result<R>,
+    ) -> Result<R> {
+        self.checked_python(access)?;
+        let callback = {
+            let mut scope = BMeshScope::new(&mut self);
+            catch_unwind(AssertUnwindSafe(|| operation(access, &mut scope)))
+        };
+        let cleanup = self.close(access);
+
+        match callback {
+            Ok(primary) => finish_with_cleanup(primary, cleanup),
+            Err(payload) => {
+                if let Err(error) = cleanup {
+                    log_bmesh_cleanup_after_callback_panic(&error, self.id, self.generation);
+                }
+                resume_unwind(payload);
+            }
+        }
+    }
+
     /// Frees the live bmesh object using an owner-checked session access.
     ///
     /// The operation is idempotent: calling `close` after the first successful or failed free
@@ -327,6 +456,12 @@ impl BMesh {
     /// are released as part of that same transition. While the handle is live, a wrong owner
     /// thread, a session access for a different owner, or a Python free failure is returned as a
     /// [`BlError`]. Repeated close calls return before validating the supplied access.
+    ///
+    /// # Errors
+    ///
+    /// While the handle is live, returns [`BlError::ValueError`] if `access` belongs to a
+    /// different owner or thread. Python exceptions from `free()` are propagated, and a panic
+    /// during `free()` is returned as [`BlError::DependencyError`].
     pub fn close(&mut self, access: SessionAccess<'_, '_>) -> Result<()> {
         if self.obj.is_none() {
             self.verts.clear();
@@ -355,6 +490,17 @@ impl BMesh {
             ))),
         }
     }
+}
+
+fn log_bmesh_cleanup_after_callback_panic(error: &BlError, bmesh_id: u64, generation: u64) {
+    tracing::warn!(
+        resource = "bmesh",
+        operation = "free",
+        bmesh_id,
+        generation,
+        category = error.tracing_category(),
+        "bmesh cleanup failed after callback panic"
+    );
 }
 
 /// An owned, heterogeneous set of bmesh elements (verts, edges, faces).
@@ -401,8 +547,22 @@ pub struct BmGeom {
     _not_send_sync: PhantomData<Rc<()>>,
 }
 
+/// Formats identity and element counts only; it never calls into Python.
+impl std::fmt::Debug for BmGeom {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BmGeom")
+            .field("owner_id", &self.owner_id)
+            .field("generation", &self.generation)
+            .field("verts", &self.verts.len())
+            .field("edges", &self.edges.len())
+            .field("faces", &self.faces.len())
+            .finish_non_exhaustive()
+    }
+}
+
 impl BmGeom {
     /// A subset containing only this set's vertices (chainable into an operator).
+    #[must_use]
     pub fn verts(&self, access: SessionAccess<'_, '_>) -> BmGeom {
         let py = access.raw_python();
         BmGeom {
@@ -416,6 +576,7 @@ impl BmGeom {
     }
 
     /// A subset containing only this set's edges.
+    #[must_use]
     pub fn edges(&self, access: SessionAccess<'_, '_>) -> BmGeom {
         let py = access.raw_python();
         BmGeom {
@@ -429,6 +590,7 @@ impl BmGeom {
     }
 
     /// A subset containing only this set's faces.
+    #[must_use]
     pub fn faces(&self, access: SessionAccess<'_, '_>) -> BmGeom {
         let py = access.raw_python();
         BmGeom {
@@ -442,11 +604,13 @@ impl BmGeom {
     }
 
     /// Element counts as `(n_verts, n_edges, n_faces)`.
+    #[must_use]
     pub fn counts(&self) -> (usize, usize, usize) {
         (self.verts.len(), self.edges.len(), self.faces.len())
     }
 
     /// True when the set holds no elements of any kind.
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.verts.is_empty() && self.edges.is_empty() && self.faces.is_empty()
     }
@@ -479,7 +643,7 @@ impl BmGeom {
 
 impl BMesh {
     /// Snapshots a live bmesh collection (`bm.<coll>`, e.g. `"verts"`) into owned handles.
-    fn snapshot(&self, py: Python, coll: &str) -> Result<Vec<Py<PyAny>>> {
+    fn snapshot(&self, py: Python<'_>, coll: &str) -> Result<Vec<Py<PyAny>>> {
         let collection = self.live_object(py)?.getattr(coll)?;
         let mut out = Vec::new();
         for elem in collection.try_iter()? {
@@ -489,6 +653,11 @@ impl BMesh {
     }
 
     /// All vertices currently in the bmesh, as a [`BmGeom`] (`list(bm.verts)`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] if `access` belongs to a different owner or thread or the
+    /// bmesh is closed. Python exceptions from iterating `bm.verts` are propagated.
     pub fn all_verts(&self, access: SessionAccess<'_, '_>) -> Result<BmGeom> {
         let py = self.checked_python(access)?;
         Ok(self.stamp(BmGeom {
@@ -498,6 +667,11 @@ impl BMesh {
     }
 
     /// All edges currently in the bmesh, as a [`BmGeom`] (`list(bm.edges)`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] if `access` belongs to a different owner or thread or the
+    /// bmesh is closed. Python exceptions from iterating `bm.edges` are propagated.
     pub fn all_edges(&self, access: SessionAccess<'_, '_>) -> Result<BmGeom> {
         let py = self.checked_python(access)?;
         Ok(self.stamp(BmGeom {
@@ -507,6 +681,11 @@ impl BMesh {
     }
 
     /// All faces currently in the bmesh, as a [`BmGeom`] (`list(bm.faces)`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] if `access` belongs to a different owner or thread or the
+    /// bmesh is closed. Python exceptions from iterating `bm.faces` are propagated.
     pub fn all_faces(&self, access: SessionAccess<'_, '_>) -> Result<BmGeom> {
         let py = self.checked_python(access)?;
         Ok(self.stamp(BmGeom {
@@ -519,10 +698,10 @@ impl BMesh {
     /// [`BmGeom`]. The bmesh is passed as the first positional arg; `kwargs` carries the rest.
     fn run_op_returning(
         &mut self,
-        py: Python,
+        py: Python<'_>,
         name: &str,
         geom: &BmGeom,
-        kwargs: &Bound<PyDict>,
+        kwargs: &Bound<'_, PyDict>,
     ) -> Result<BmGeom> {
         let (input_verts, input_edges, input_faces) = geom.counts();
         let span = tracing::debug_span!(
@@ -549,7 +728,7 @@ impl BMesh {
                 let dict = result.cast_into::<PyDict>().map_err(|e| {
                     BlError::TypeError(format!("bmesh.ops.{name} did not return a dict: {e}"))
                 })?;
-                let mut all: Vec<Bound<PyAny>> = Vec::new();
+                let mut all: Vec<Bound<'_, PyAny>> = Vec::new();
                 for (_key, value) in dict.iter() {
                     // Harvest only list-valued entries. Some ops (e.g. triangulate) also return
                     // dict-valued metadata (face_map / face_map_double) whose iteration would
@@ -592,10 +771,10 @@ impl BMesh {
     /// Calls an in-place `bmesh.ops` operator (one that returns no geometry, e.g. translate/delete).
     fn run_op_inplace(
         &mut self,
-        py: Python,
+        py: Python<'_>,
         name: &str,
         geom: &BmGeom,
-        kwargs: &Bound<PyDict>,
+        kwargs: &Bound<'_, PyDict>,
     ) -> Result<()> {
         let (input_verts, input_edges, input_faces) = geom.counts();
         let span = tracing::debug_span!(
@@ -791,13 +970,16 @@ mod tests {
     use super::{
         BMesh, Mesh, log_bmesh_cleanup_failure, log_bmesh_cleanup_panic, log_bmesh_operator_failure,
     };
-    use crate::{error::BlError, result::Result, runtime::BlenderSession};
+    use crate::{
+        error::BlError, result::Result, runtime::BlenderSession,
+        types::objects::mesh_geometry::EvaluatedMeshReservation,
+    };
     use pyo3::{
         Bound, Python,
         exceptions::PyReferenceError,
         types::{PyAnyMethods, PyDict, PyDictMethods, PyList},
     };
-    use std::{ffi::CString, process::Command};
+    use std::ffi::CString;
 
     #[test]
     fn bmesh_failure_traces_keep_categories_and_omit_private_paths() {
@@ -811,7 +993,7 @@ mod tests {
             ));
             let panic_payload = Box::new(format!("cleanup panic at {secret_path}"));
 
-            let (_, capture) = crate::utils::test_tracing::with_capture(|| {
+            let ((), capture) = crate::utils::test_tracing::with_capture(|| {
                 log_bmesh_operator_failure(&operator_error);
                 log_bmesh_cleanup_failure(&cleanup_error, 9, 4);
                 log_bmesh_cleanup_panic(panic_payload.as_ref(), 9, 4);
@@ -830,16 +1012,6 @@ mod tests {
             assert!(operator_error.to_string().contains(secret_path));
             assert!(cleanup_error.to_string().contains(secret_path));
         });
-    }
-
-    fn run_child(test_name: &str, variable: &str) {
-        let status = Command::new(std::env::current_exe().expect("test binary path"))
-            .arg(test_name)
-            .arg("--nocapture")
-            .env(variable, "1")
-            .status()
-            .expect("child test process should start");
-        assert!(status.success(), "child test process failed: {status}");
     }
 
     fn install_fake_bmesh(py: Python<'_>) -> Result<Bound<'_, PyDict>> {
@@ -971,9 +1143,10 @@ mod tests {
     fn acquisition_guard_and_close_release_contract() {
         const CHILD: &str = "BLR_BMESH_ACQUISITION_GUARD_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child(
+            crate::utils::test_child::run_exact_child(
                 "bmesh::tests::acquisition_guard_and_close_release_contract",
                 CHILD,
+                "1",
             );
             return;
         }
@@ -1033,12 +1206,129 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one child-process test enumerates every `with` cleanup scenario in a single match"
+    )]
+    fn scoped_with_checks_cleanup_contract() {
+        const CHILD: &str = "BLR_BMESH_WITH_CHILD";
+        let Some(scenario) = std::env::var_os(CHILD) else {
+            for scenario in [
+                "success",
+                "body-error",
+                "cleanup-error",
+                "both-errors",
+                "panic",
+                "panic-cleanup-error",
+                "early-close",
+                "closed-input",
+            ] {
+                crate::utils::test_child::run_exact_child(
+                    "bmesh::tests::scoped_with_checks_cleanup_contract",
+                    CHILD,
+                    scenario,
+                );
+            }
+            return;
+        };
+        let scenario = scenario.to_string_lossy();
+
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            let stats = install_fake_bmesh(py)?;
+            let session = BlenderSession::from_attached(py)?;
+            session.with_python(|access| -> Result<()> {
+                let mut bmesh = BMesh::new(access)?;
+                if matches!(
+                    scenario.as_ref(),
+                    "cleanup-error" | "both-errors" | "panic-cleanup-error"
+                ) {
+                    stats.set_item("free_error", true)?;
+                }
+
+                match scenario.as_ref() {
+                    "success" => {
+                        let result = bmesh.with(access, |access, bm| {
+                            let _vertex = bm.add_vert(access, [0.0, 0.0, 0.0])?;
+                            Ok(17)
+                        })?;
+                        assert_eq!(result, 17);
+                    }
+                    "body-error" => {
+                        let result = bmesh.with(access, |_access, _bm| -> Result<()> {
+                            Err(BlError::ValueError("callback failure".to_owned()))
+                        });
+                        assert!(matches!(result, Err(BlError::ValueError(message)) if message == "callback failure"));
+                    }
+                    "cleanup-error" => {
+                        let result = bmesh.with(access, |_access, _bm| Ok(()));
+                        assert!(matches!(result, Err(BlError::PyError(error)) if error.to_string().contains("free failure")));
+                    }
+                    "both-errors" => {
+                        let result = bmesh.with(access, |_access, _bm| -> Result<()> {
+                            Err(BlError::ValueError("callback failure".to_owned()))
+                        });
+                        match result {
+                            Err(BlError::PrimaryAndCleanup { primary, cleanup }) => {
+                                assert!(primary.to_string().contains("callback failure"));
+                                assert!(cleanup.to_string().contains("free failure"));
+                            }
+                            other => panic!("callback and cleanup failures must both survive: {other:?}"),
+                        }
+                    }
+                    "panic" | "panic-cleanup-error" => {
+                        let (panic, capture) = crate::utils::test_tracing::with_capture(|| {
+                            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                let _ = bmesh.with(access, |_access, _bm| -> Result<()> {
+                                    panic!("callback panic")
+                                });
+                            }))
+                        });
+                        assert!(panic.is_err(), "callback panic must resume after cleanup");
+                        if scenario == "panic-cleanup-error" {
+                            assert_eq!(
+                                capture
+                                    .events_named("bmesh cleanup failed after callback panic")
+                                    .len(),
+                                1,
+                                "cleanup failure during panic must be logged"
+                            );
+                        }
+                    }
+                    "early-close" => {
+                        bmesh.with(access, |access, bm| {
+                            bm.close(access)?;
+                            Ok(())
+                        })?;
+                    }
+                    "closed-input" => {
+                        bmesh.close(access)?;
+                        let callback_ran = std::cell::Cell::new(false);
+                        let result = bmesh.with(access, |_access, _bm| {
+                            callback_ran.set(true);
+                            Ok(())
+                        });
+                        assert!(matches!(result, Err(BlError::ValueError(_))));
+                        assert!(!callback_ran.get(), "closed owner must be rejected before callback");
+                    }
+                    other => panic!("unknown scoped BMesh scenario {other}"),
+                }
+
+                assert_eq!(stat(&stats, "free")?, 1, "free must be attempted at most once");
+                Ok(())
+            })
+        })
+        .expect("scoped BMesh test child must complete");
+    }
+
+    #[test]
     fn drop_releases_cached_vertices_before_free() {
         const CHILD: &str = "BLR_BMESH_DROP_CACHE_ORDER_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child(
+            crate::utils::test_child::run_exact_child(
                 "bmesh::tests::drop_releases_cached_vertices_before_free",
                 CHILD,
+                "1",
             );
             return;
         }
@@ -1062,12 +1352,17 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "linear child-process scenario checks lookup, failure and poisoning in sequence"
+    )]
     fn operator_failure_poisoning_stays_after_lookup_preflight() {
         const CHILD: &str = "BLR_BMESH_OPERATOR_FAILURE_PHASE_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child(
+            crate::utils::test_child::run_exact_child(
                 "bmesh::tests::operator_failure_poisoning_stays_after_lookup_preflight",
                 CHILD,
+                "1",
             );
             return;
         }
@@ -1139,8 +1434,7 @@ mod tests {
                         &returning_geom,
                         &kwargs,
                     )
-                    .err()
-                    .expect("returning bmesh failure must be reported");
+                    .expect_err("returning bmesh failure must be reported");
                 assert!(matches!(
                     returning_failure,
                     BlError::PartialMutation {
@@ -1176,8 +1470,7 @@ mod tests {
                 });
                 let malformed = bmesh
                     .run_op_returning(py, "returning_malformed", &malformed_geom, &kwargs)
-                    .err()
-                    .expect("malformed returning bmesh result must be reported");
+                    .expect_err("malformed returning bmesh result must be reported");
                 assert!(matches!(
                     malformed,
                     BlError::PartialMutation {
@@ -1211,12 +1504,129 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one child-process test covers the lookup, failure and success `to_mesh` phases"
+    )]
+    fn to_mesh_preflight_and_dispatch_reservation_contract() {
+        const CHILD: &str = "BLR_BMESH_TO_MESH_CHILD";
+        let Some(scenario) = std::env::var_os(CHILD) else {
+            for scenario in ["lookup", "failure", "success"] {
+                crate::utils::test_child::run_exact_child(
+                    "bmesh::tests::to_mesh_preflight_and_dispatch_reservation_contract",
+                    CHILD,
+                    scenario,
+                );
+            }
+            return;
+        };
+        let scenario = scenario.to_string_lossy();
+
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            install_fake_bmesh(py)?;
+            let session = BlenderSession::from_attached(py)?;
+            session.with_python(|access| -> Result<()> {
+                let mesh_obj = py.import("bpy.types")?.getattr("Mesh")?.call0()?;
+                let mesh = Mesh::from_py_any(mesh_obj)?;
+                let bmesh = BMesh::new(access)?;
+                let events = PyList::empty(py);
+                if scenario != "lookup" {
+                    let globals = PyDict::new(py);
+                    globals.set_item("events", &events)?;
+                    let body = if scenario == "failure" {
+                        "    raise RuntimeError('to_mesh failed after call')\n"
+                    } else {
+                        "    return None\n"
+                    };
+                    let code = CString::new(format!(
+                        "def write(_mesh):\n    events.append('called')\n{body}"
+                    ))
+                    .expect("fake to_mesh source has no interior NUL");
+                    py.run(code.as_c_str(), Some(&globals), None)?;
+                    let write = globals
+                        .get_item("write")?
+                        .ok_or_else(|| BlError::ValueError("fake write callable missing".into()))?;
+                    bmesh
+                        .obj
+                        .as_ref()
+                        .expect("live BMesh has Python object")
+                        .bind(py)
+                        .setattr("to_mesh", write)?;
+                }
+
+                let key = (
+                    u64::MAX - 2,
+                    i64::MAX,
+                    match scenario.as_ref() {
+                        "lookup" => usize::MAX - 10,
+                        "failure" => usize::MAX - 11,
+                        "success" => usize::MAX - 12,
+                        other => panic!("unknown scenario {other}"),
+                    },
+                );
+                let _reservation = EvaluatedMeshReservation::reserve(key.0, key.1, key.2)?;
+                let result = bmesh.to_mesh(access, &mesh);
+                let Err(still_reserved) = EvaluatedMeshReservation::reserve(key.0, key.1, key.2)
+                else {
+                    panic!("reservation unexpectedly became available");
+                };
+                match scenario.as_ref() {
+                    "lookup" => {
+                        assert!(matches!(result, Err(BlError::PyError(_))));
+                        assert!(matches!(
+                            still_reserved,
+                            BlError::ValueError(message)
+                                if message.contains("outstanding mesh temporary")
+                        ));
+                        assert_eq!(events.len()?, 0);
+                    }
+                    "failure" => {
+                        assert!(matches!(
+                            result,
+                            Err(BlError::PartialMutation {
+                                operation: "BMesh::to_mesh",
+                                completed_steps: 0,
+                                source,
+                            }) if matches!(source.as_ref(), BlError::PyError(error)
+                                if error.to_string().contains("to_mesh failed after call"))
+                        ));
+                        assert!(matches!(
+                            still_reserved,
+                            BlError::ValueError(message)
+                                if message.contains("uncertain after cleanup failure")
+                        ));
+                        assert_eq!(events.extract::<Vec<String>>()?, ["called"]);
+                    }
+                    "success" => {
+                        result?;
+                        assert!(matches!(
+                            still_reserved,
+                            BlError::ValueError(message)
+                                if message.contains("uncertain after cleanup failure")
+                        ));
+                        assert_eq!(events.extract::<Vec<String>>()?, ["called"]);
+                    }
+                    _ => unreachable!(),
+                }
+                Ok(())
+            })
+        })
+        .expect("to_mesh phase child must initialize Python");
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "linear child-process scenario installs fake operators and checks each token phase"
+    )]
     fn topology_invalidation_releases_cached_vertices_and_rejects_old_tokens() {
         const CHILD: &str = "BLR_BMESH_CACHE_INVALIDATION_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child(
+            crate::utils::test_child::run_exact_child(
                 "bmesh::tests::topology_invalidation_releases_cached_vertices_and_rejects_old_tokens",
                 CHILD,
+                "1",
             );
             return;
         }

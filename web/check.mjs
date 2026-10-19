@@ -45,10 +45,11 @@ async function main() {
   }
   process.stdout.write(`${rustc.stdout.trim()}\n`);
 
-  const syntaxRoots = ['build', 'protocol', 'site', 'tests'].map((name) => path.join(webRoot, name));
+  const syntaxRoots = ['build', 'guest/tools', 'protocol', 'site', 'tests'].map((name) => path.join(webRoot, name));
   const syntaxFiles = (await Promise.all(syntaxRoots.map((root) => filesUnder(root, ['.js', '.mjs'])))).flat();
   for (const filename of syntaxFiles) run(process.execPath, ['--check', filename]);
 
+  run(process.execPath, ['web/guest/tools/build_authoring_library.mjs', '--check']);
   run(process.execPath, ['web/build/verify-lock.mjs', '--lock', 'web/assets.lock.json',
     '--site-root', 'web/site', '--guest-root', 'web/guest',
     '--protocol-root', 'web/protocol', '--notices-root', 'web/notices']);
@@ -80,7 +81,7 @@ async function main() {
   run('cargo', ['fmt', '--manifest-path', bridgeManifest, '--', '--check']);
   run('cargo', ['check', '--locked', '--manifest-path', bridgeManifest, '--all-targets']);
   run('cargo', ['test', '--locked', '--manifest-path', bridgeManifest, '--lib']);
-  run('cargo', ['clippy', '--locked', '--manifest-path', bridgeManifest, '--lib', '--example', 'native', '--', '-D', 'warnings']);
+  run('cargo', ['clippy', '--locked', '--manifest-path', bridgeManifest, '--lib', '--example', 'native', '--example', 'recipe_parity', '--', '-D', 'warnings']);
   run('bash', ['scripts/check_deny_fixture_test.sh']);
   run('bash', ['scripts/check_deny.sh', '--manifest-path', 'web/bridge/Cargo.toml']);
   process.stdout.write('\nweb source checks: PASS\n');

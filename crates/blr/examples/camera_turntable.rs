@@ -1,6 +1,9 @@
 //! Eight keyed camera poses around the asymmetric procedural asset; CPU PNGs and a saved scene.
 
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "this target uses only part of the included example, never its `main`"
+)]
 mod procedural_asset;
 
 use blr::{
@@ -18,6 +21,10 @@ pub(crate) fn run(options: &Options) -> BlResult<()> {
     run_with_checkpoint(options, |_, _| Ok(()))
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the example reads as one linear scene, keyframe, render and export walkthrough"
+)]
 pub(crate) fn run_with_checkpoint(
     options: &Options,
     mut before_render: impl FnMut(&Path, i32) -> BlResult<()>,
@@ -32,7 +39,9 @@ pub(crate) fn run_with_checkpoint(
         session.with_python(|access| procedural_asset::author_scene(access, options, &output))?;
     session.with_python(|access| {
         let py = access.raw_python();
-        let camera = scene.camera(py)?.ok_or_else(|| invalid("missing camera"))?;
+        let camera = scene
+            .active_camera(access)?
+            .ok_or_else(|| invalid("missing camera"))?;
         let sun = Object::from_name(access, "AssetSun")?;
         let extent = options.height.max(2.0 * options.radius);
         let start_angle = (-2.6_f64).atan2(1.8);
@@ -84,7 +93,7 @@ pub(crate) fn run_with_checkpoint(
         Ok(())
     })?;
     project.export(
-        GltfExporter {
+        &GltfExporter {
             use_selection: true,
             ..GltfExporter::default()
         },
@@ -98,7 +107,7 @@ pub(crate) fn run_with_checkpoint(
             scene.render_to_file(access, &output.join(format!("frames/frame-{frame:04}.png")))?;
             let py = access.raw_python();
             Ok(scene
-                .camera(py)?
+                .active_camera(access)?
                 .ok_or_else(|| invalid("missing camera"))?
                 .bind(py)
                 .getattr("matrix_world")?
@@ -144,7 +153,7 @@ pub(crate) fn run_with_checkpoint(
             let file = procedural_asset::file_record(py, &output, &name, "image/png")?;
             file.set_item("size", [options.resolution; 2])?;
             files.set_item(&name, file)?;
-            let pose = blr::pyo3::types::PyDict::new(py);
+            let pose = pyo3::types::PyDict::new(py);
             pose.set_item("frame", frame)?;
             pose.set_item("file", name)?;
             pose.set_item("camera_to_world", matrix)?;

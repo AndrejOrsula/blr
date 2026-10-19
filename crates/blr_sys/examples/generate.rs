@@ -1,4 +1,4 @@
-//! Generator for `blr_sys`: pinned RNA dump -> generic SchemaIr envelope -> `pyo3_bindgen` emit.
+//! Generator for `blr_sys`: pinned RNA dump -> generic `SchemaIr` envelope -> `pyo3_bindgen` emit.
 //!
 //! Pipeline:
 //! 1. `python3 tools/build_schema_ir.py schema/rna_5_2.json <tmp>/schema_ir.json` — the
@@ -7,7 +7,7 @@
 //!    `pyo3_bindgen` stays Blender-free. The provider validates pinned schema
 //!    invariants before emitting.
 //! 2. `pyo3_bindgen --ir <tmp>/schema_ir.json -o <private-tmp>/generated.rs --report ...` —
-//!    the generic SchemaIr -> Rust emit via the external schema-source seam. The owner then
+//!    the generic `SchemaIr` -> Rust emit via the external schema-source seam. The owner then
 //!    stages that completed artifact beside `generated/blr.rs` and publishes it atomically.
 //!
 //! ```bash
@@ -87,15 +87,14 @@ fn main() -> Result<(), Box<dyn Error>> {
     let report = temp.path("report.json");
 
     // Step 1 — RNA -> generic SchemaIr envelope (always runs; deterministic transform).
-    let status = Command::new(
-        std::env::var_os("PYO3_PYTHON").unwrap_or_else(|| std::ffi::OsString::from("python3")),
-    )
-    .env_remove("BLR_SCHEMA_IR_ALLOW_ABSENT_USED_TYPES")
-    .arg(provider)
-    .arg("--reserved-output")
-    .arg(dump)
-    .arg(ir_out.path())
-    .status()?;
+    let status =
+        Command::new(env::var_os("PYO3_PYTHON").unwrap_or_else(|| OsString::from("python3")))
+            .env_remove("BLR_SCHEMA_IR_ALLOW_ABSENT_USED_TYPES")
+            .arg(provider)
+            .arg("--reserved-output")
+            .arg(dump)
+            .arg(ir_out.path())
+            .status()?;
     if !status.success() {
         return Err("RNA -> SchemaIr provider (tools/build_schema_ir.py) failed".into());
     }

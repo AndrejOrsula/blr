@@ -1,4 +1,7 @@
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "this target uses only part of the included example, never its `main`"
+)]
 #[path = "../examples/geometry_nodes.rs"]
 mod recipe;
 mod workflow_support;
@@ -29,8 +32,8 @@ fn verify(output: &Path, gltf: bool, height: f64) -> BlResult<()> {
         BlendProject::open(&session, output.join("asset.blend"))?
     };
     session.with_python(|access| {
-        let object = blr::Object::from_name(access, "ProceduralAsset")?;
-        let graph = blr::bpy::evaluated_depsgraph_get(access.raw_python())?;
+        let object = Object::from_name(access, "ProceduralAsset")?;
+        let graph = bpy::evaluated_depsgraph_get(access.raw_python())?;
         // A failing reader must release its temporary, allowing immediate reacquisition.
         let failure: BlResult<()> = object.with_evaluated_mesh(access, &graph, false, |_, _| {
             Err(BlError::ValueError("reader failed".into()))
@@ -48,11 +51,11 @@ fn verify(output: &Path, gltf: bool, height: f64) -> BlResult<()> {
             {
                 let min = points
                     .iter()
-                    .map(|point| point[axis] as f64)
+                    .map(|point| f64::from(point[axis]))
                     .fold(f64::INFINITY, f64::min);
                 let max = points
                     .iter()
-                    .map(|point| point[axis] as f64)
+                    .map(|point| f64::from(point[axis]))
                     .fold(f64::NEG_INFINITY, f64::max);
                 assert!(
                     (min - low).abs() < 1e-5 && (max - high).abs() < 1e-5,

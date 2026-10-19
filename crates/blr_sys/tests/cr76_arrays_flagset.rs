@@ -8,7 +8,7 @@
 //!   * `Bone.matrix_local` — a fixed 4x4 matrix -> `[[f64; 4]; 4]`  (CR7 2-D, row-major)
 //!   * `AssetShelf.bl_options` — an RNA flag enum -> `HashSet<AssetShelf_bl_options>` (CR6)
 #![cfg(feature = "python")]
-#![allow(unused)]
+#![expect(unused, reason = "compile-only schema checks are never called")]
 
 use std::collections::HashSet;
 

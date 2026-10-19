@@ -271,7 +271,7 @@ function validateSceneCommands(rawText) {
           ? [segments + 1, 2 * segments - 2]
           : [2 * segments, 4 * segments - 4];
         radius = Math.hypot(Math.max(r1, r2), depth / 2);
-        minimumFeature = Math.min(r1, depth);
+        minimumFeature = r2 === 0 ? Math.min(r1, depth) : Math.min(r1, r2, depth);
         break;
       }
       case 'torus': {

@@ -7,13 +7,11 @@
 //! atomic transaction.
 
 use blr::{
-    BlError,
     prelude::*,
     project::{
         ObjectEditReport, ObjectEditState, ObjectInventoryScope, ObjectNameSelection,
         ObjectTransform, ObjectTransformEdit,
     },
-    types::Object,
 };
 use std::{error::Error, fmt, process::ExitCode};
 
@@ -120,7 +118,7 @@ fn recovery_decision(
     }
 }
 
-fn require_target(report: ObjectEditReport, target: ObjectTransform) -> BlResult<()> {
+fn require_target(report: &ObjectEditReport, target: ObjectTransform) -> BlResult<()> {
     if report.observed != target {
         return Err(example_error("transform readback did not match the target"));
     }
@@ -163,7 +161,7 @@ fn recover_partial_mutation(
     // The observed state still satisfies the original precondition. Retry this absolute edit once.
     println!("PARTIAL_MUTATION_EXPECTED_STATE_RETRY_ONCE");
     match project.set_object_transform(selector, edit) {
-        Ok(Some(report)) => require_target(report, edit.target).map_err(Into::into),
+        Ok(Some(report)) => require_target(&report, edit.target).map_err(Into::into),
         Ok(None) => {
             Err(example_error("object disappeared during the bounded recovery retry").into())
         }
@@ -210,7 +208,7 @@ fn apply_with_recovery(
     edit: ObjectTransformEdit,
 ) -> Result<(), ObjectEditError> {
     match project.set_object_transform(selector, edit) {
-        Ok(Some(report)) => require_target(report, edit.target).map_err(ObjectEditError::Blender),
+        Ok(Some(report)) => require_target(&report, edit.target).map_err(ObjectEditError::Blender),
         Ok(None) => Err(ObjectEditError::Blender(example_error(
             "selected object disappeared before the edit",
         ))),
@@ -241,11 +239,6 @@ pub(crate) fn run() -> Result<(), ObjectEditError> {
 
     let inventory =
         project.inventory_objects(ObjectInventoryScope::CurrentScene, INVENTORY_LIMIT)?;
-    if !inventory.complete {
-        return Err(edit_error(
-            "object inventory was truncated; refusing to select by name",
-        ));
-    }
     let snapshot = match inventory.select_unique_name(OBJECT_NAME) {
         ObjectNameSelection::Unique(snapshot) => snapshot,
         ObjectNameSelection::NotFound => {
@@ -256,7 +249,7 @@ pub(crate) fn run() -> Result<(), ObjectEditError> {
         }
         ObjectNameSelection::Incomplete => {
             return Err(edit_error(
-                "unique-name selection requires a complete inventory",
+                "object inventory was truncated; refusing to select by name",
             ));
         }
     };
@@ -365,6 +358,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::float_cmp,
+        reason = "RNA rounding to f32 precision is exact, so bitwise equality is the contract"
+    )]
     fn validated_target_uses_rna_precision_before_state_comparison() {
         let requested = transform([0.1, 0.0, 0.0]);
         let validated = requested.validated().expect("finite target is valid");

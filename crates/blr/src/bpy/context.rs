@@ -18,6 +18,11 @@ use pyo3::{intern, prelude::*};
 pub use blr_sys::bpy::types::ContextMethods;
 
 /// Borrows the generated `bpy.context` newtype.
+///
+/// # Errors
+///
+/// Propagates the Python exception raised when `bpy` cannot be imported or `bpy.context` cannot
+/// be read.
 pub fn context(py: Python<'_>) -> Result<Context> {
     Ok(blr_sys::bpy::context(py)?)
 }
@@ -28,13 +33,23 @@ macro_rules! tier1 {
     // the tier-2 `ctx_opt!` accessors in [`super::context_manifest`].
     ($fn:ident, Option<$ty:ty>) => {
         #[doc = concat!("`bpy.context.", stringify!($fn), "` (RNA-backed; unset -> `None`).")]
-        pub fn $fn(py: Python) -> Result<Option<$ty>> {
+        ///
+        /// # Errors
+        ///
+        /// Propagates Python exceptions from reading `bpy.context` or this member, or from
+        /// converting a set value to the generated type. An unset member is `Ok(None)`.
+        pub fn $fn(py: Python<'_>) -> Result<Option<$ty>> {
             Ok(blr_sys::bpy::context(py)?.$fn(py)?)
         }
     };
     ($fn:ident, $ty:ty) => {
         #[doc = concat!("`bpy.context.", stringify!($fn), "` (RNA-backed).")]
-        pub fn $fn(py: Python) -> Result<$ty> {
+        ///
+        /// # Errors
+        ///
+        /// Propagates Python exceptions from reading `bpy.context` or this member, or from
+        /// converting its value to the generated type.
+        pub fn $fn(py: Python<'_>) -> Result<$ty> {
             Ok(blr_sys::bpy::context(py)?.$fn(py)?)
         }
     };
@@ -62,7 +77,12 @@ tier1!(preferences, Option<Preferences>);
 tier1!(mode, Context_mode);
 
 /// Evaluates and returns the current dependency graph.
-pub fn evaluated_depsgraph_get(py: Python) -> Result<Depsgraph> {
+///
+/// # Errors
+///
+/// Propagates Python exceptions from reading `bpy.context` or from calling
+/// `bpy.context.evaluated_depsgraph_get()`.
+pub fn evaluated_depsgraph_get(py: Python<'_>) -> Result<Depsgraph> {
     Ok(blr_sys::bpy::context(py)?.evaluated_depsgraph_get(py)?)
 }
 

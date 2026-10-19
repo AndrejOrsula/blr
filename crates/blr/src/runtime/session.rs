@@ -14,7 +14,7 @@ use pyo3::{
     exceptions::PyAttributeError,
     prelude::*,
     pyfunction,
-    types::{PyDict, PyDictMethods, PyModule, PyTuple},
+    types::{PyDict, PyTuple},
     wrap_pyfunction,
 };
 use semver::Version;
@@ -128,7 +128,7 @@ static PROCESS_RUNTIME: OnceLock<Arc<ProcessRuntime>> = OnceLock::new();
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 impl ProcessRuntime {
@@ -316,18 +316,15 @@ impl ProcessRuntime {
                     false
                 }
                 DocumentState::Transitioning(TransitionOrigin::External) => {
-                    match Self::allocate_epoch(&mut lifecycle) {
-                        Ok(epoch) => {
-                            lifecycle.document = DocumentState::Ready {
-                                epoch,
-                                ownership: ReadyOwnership::External,
-                            };
-                            false
-                        }
-                        Err(_) => {
-                            Self::invalidate_document_locked(&mut lifecycle);
-                            true
-                        }
+                    if let Ok(epoch) = Self::allocate_epoch(&mut lifecycle) {
+                        lifecycle.document = DocumentState::Ready {
+                            epoch,
+                            ownership: ReadyOwnership::External,
+                        };
+                        false
+                    } else {
+                        Self::invalidate_document_locked(&mut lifecycle);
+                        true
                     }
                 }
                 DocumentState::Ready { .. } | DocumentState::Invalidated => return,
@@ -795,7 +792,7 @@ impl SessionRuntime {
         // The owner/state gate must run before attachment so an invalid capability cannot touch
         // Python even when an interpreter happens to remain attachable. The same check is
         // repeated after attachment because a raw foreign callback may race this boundary.
-        match Python::try_attach(|py| {
+        Python::try_attach(|py| {
             self.validate_python_state(entry, false)?;
             if let Err(error) = verify_handlers(py, self.process.handler_identities()) {
                 self.invalidate();
@@ -808,7 +805,7 @@ impl SessionRuntime {
             let body = f(Self::access_unchecked(session, py));
             // Check lifecycle state before another Python call. A callback which invalidated the
             // runtime/document must make this body fail closed, even when the body returned Ok.
-            let integrity = self.validate_python_state(entry, true).and_then(|_| {
+            let integrity = self.validate_python_state(entry, true).and_then(|()| {
                 match verify_handlers(py, self.process.handler_identities()) {
                     Err(error) => {
                         // Handler mutation is a process-terminal raw escape. Document changes
@@ -821,14 +818,12 @@ impl SessionRuntime {
                 }
             });
             finish_with_cleanup(body, integrity)
-        }) {
-            Some(result) => result,
-            None => {
-                tracing::debug!("blender session python attachment failed");
-                self.invalidate();
-                Err(interpreter_unavailable())
-            }
-        }
+        })
+        .unwrap_or_else(|| {
+            tracing::debug!("blender session python attachment failed");
+            self.invalidate();
+            Err(interpreter_unavailable())
+        })
     }
 
     fn verify_compatibility(&self, session: &BlenderSession) -> BlResult<()> {
@@ -904,12 +899,12 @@ impl SessionRuntime {
     fn attach_current_document(&self, session: &BlenderSession) -> BlResult<u64> {
         let entry = self.entry_state(false)?;
         match entry.document {
-            DocumentState::Invalidated => {}
-            DocumentState::Transitioning(_) => return Err(stale_document(0, None)),
-            DocumentState::Ready {
+            DocumentState::Invalidated
+            | DocumentState::Ready {
                 ownership: ReadyOwnership::External,
                 ..
             } => {}
+            DocumentState::Transitioning(_) => return Err(stale_document(0, None)),
             DocumentState::Ready { epoch, .. } => return Err(stale_document(0, Some(epoch))),
         }
         self.with_python_entry(
@@ -983,7 +978,7 @@ fn invoke_load_callback(process: &ProcessRuntime, callback: impl FnOnce()) {
     }
 }
 
-fn handlers<'py>(py: Python<'py>) -> BlResult<Bound<'py, PyAny>> {
+fn handlers(py: Python<'_>) -> BlResult<Bound<'_, PyAny>> {
     Ok(py.import("bpy")?.getattr("app")?.getattr("handlers")?)
 }
 
@@ -992,7 +987,7 @@ const HANDLER_REGISTRY_MODULE: &str = "_blr_runtime_handlers";
 /// Returns the ordinary Python module that owns our persistent callback wrappers. Blender's
 /// handler container is a restricted RNA object and does not accept arbitrary marker attributes,
 /// so callback retention and integrity markers live in this dedicated `sys.modules` entry instead.
-fn handler_registry<'py>(py: Python<'py>, create: bool) -> BlResult<Bound<'py, PyModule>> {
+fn handler_registry(py: Python<'_>, create: bool) -> BlResult<Bound<'_, PyModule>> {
     let sys = PyModule::import(py, "sys")?;
     let modules_object = sys.getattr("modules")?;
     let modules = modules_object
@@ -1357,7 +1352,7 @@ pub struct BlenderSession {
 impl BlenderSession {
     /// Initializes Python, attaches without a panic-producing fallback, and validates Blender.
     ///
-    /// `Python::initialize` is the one PyO3 lifecycle operation which may panic. Its panic is
+    /// `Python::initialize` is the one `PyO3` lifecycle operation which may panic. Its panic is
     /// caught and translated to [`BlError`]. After initialization, [`Python::try_attach`] is used
     /// so an unavailable or finalizing interpreter becomes an error rather than a panic.
     ///
@@ -1371,6 +1366,14 @@ impl BlenderSession {
     /// it to settle before activation. If activation already occurred, the initial session-owned
     /// epoch and a late `load_post` are not proof; remain in the raw embedding tier until a
     /// subsequent load initiated through this API completes its callbacks.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] when another thread already owns the Blender runtime.
+    /// Returns [`BlError::DependencyError`] when the runtime is already invalidated, Python
+    /// initialization panics, the interpreter cannot be attached, Python is older than 3.10, or
+    /// `bpy` cannot be imported or is not exactly version 5.2.0. Failure to install or verify
+    /// the persistent load handlers is also returned and invalidates the runtime.
     pub fn initialize() -> BlResult<Self> {
         Ok(Self {
             runtime: Rc::new(SessionRuntime::initialize()?),
@@ -1380,7 +1383,7 @@ impl BlenderSession {
     /// Creates a session from an already attached Python token.
     ///
     /// The owner-thread check runs before importing `bpy` or reading any Blender state. This is
-    /// useful for callers which own the PyO3 initialization/attachment boundary themselves.
+    /// useful for callers which own the `PyO3` initialization/attachment boundary themselves.
     ///
     /// Activation cannot certify a load which the embedding application started before this
     /// call: the handlers installed here cannot retroactively observe its `load_pre`. Blender 5.2
@@ -1388,6 +1391,14 @@ impl BlenderSession {
     /// it to settle before activation. If activation already occurred, the initial session-owned
     /// epoch and a late `load_post` are not proof; remain in the raw embedding tier until a
     /// subsequent load initiated through this API completes its callbacks.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] when another thread already owns the Blender runtime.
+    /// Returns [`BlError::DependencyError`] when the runtime is already invalidated, Python is
+    /// older than 3.10, or `bpy` cannot be imported or is not exactly version 5.2.0. Failure to
+    /// install or verify the persistent load handlers is also returned and invalidates the
+    /// runtime.
     pub fn from_attached(py: Python<'_>) -> BlResult<Self> {
         Ok(Self {
             runtime: Rc::new(SessionRuntime::from_attached(py)?),
@@ -1406,6 +1417,13 @@ impl BlenderSession {
     /// runtime/raw recovery tier; use [`crate::BlendProject::attach_current`] before treating
     /// handles as safe. If a body invokes a load callback, the post-body generation check returns a
     /// stale-document or invalidated-runtime error even when the body itself returns `Ok`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] off the owner thread, [`BlError::DependencyError`] when
+    /// the runtime is invalidated, and [`BlError::StaleDocument`] while a document load is
+    /// transitioning or the document changes during the check. A failed persistent-handler check
+    /// is returned and terminally invalidates the runtime.
     pub fn access<'session, 'py>(
         &'session self,
         py: Python<'py>,
@@ -1420,6 +1438,16 @@ impl BlenderSession {
     /// [`Self::from_attached`] when the embedding application owns initialization. When the
     /// document is invalidated, this is a runtime/raw capability for explicit recovery only;
     /// document-bound handles must use an epoch-checked [`crate::BlendProject`].
+    ///
+    /// # Errors
+    ///
+    /// Before `f` runs, returns [`BlError::ValueError`] off the owner thread,
+    /// [`BlError::DependencyError`] when the runtime is invalidated or Python cannot be attached,
+    /// and [`BlError::StaleDocument`] while a document load is transitioning. A failed
+    /// persistent-handler check terminally invalidates the runtime and is returned. Otherwise the
+    /// error from `f` is returned; if the post-body lifecycle or handler check also fails, both
+    /// are returned as [`BlError::PrimaryAndCleanup`], and a post-body failure alone is returned
+    /// even when `f` succeeded.
     pub fn with_python<'session, R>(
         &'session self,
         f: impl for<'py> FnOnce(SessionAccess<'session, 'py>) -> BlResult<R>,
@@ -1483,7 +1511,7 @@ impl BlenderSession {
 
 /// A borrowed, owner-checked view of Python for one [`BlenderSession`].
 ///
-/// This is intentionally a capability wrapper, not a safe replacement for PyO3. Calling
+/// This is intentionally a capability wrapper, not a safe replacement for `PyO3`. Calling
 /// [`raw_python`](Self::raw_python) explicitly opts into the raw `Python`/`blr_sys` layer for the
 /// duration of the borrow. It carries runtime validity, not a document epoch; generated Blender
 /// handles obtained through it are therefore a deliberate raw-handle liveness tier after a load.
@@ -1510,8 +1538,17 @@ pub struct SessionAccess<'session, 'py> {
     _not_send_sync: std::marker::PhantomData<Rc<()>>,
 }
 
-impl<'session, 'py> SessionAccess<'session, 'py> {
-    /// Returns the raw PyO3 token for explicitly raw `bpy`, `blr_sys`, or PyO3 operations.
+/// Formats the session only; the attached-interpreter token has no `Debug` representation.
+impl std::fmt::Debug for SessionAccess<'_, '_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SessionAccess")
+            .field("session", self.session)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<'py> SessionAccess<'_, 'py> {
+    /// Returns the raw `PyO3` token for explicitly raw `bpy`, `blr_sys`, or `PyO3` operations.
     ///
     /// Raw calls are a liveness escape: if they replace the current document, callers must not
     /// reuse document-bound safe handles unless they recover with
@@ -1631,17 +1668,13 @@ fn panic_payload_message(payload: &(dyn Any + Send)) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{
-        cell::Cell,
-        process::{Command, Output},
-        thread,
-    };
+    use std::{cell::Cell, process::Command, thread};
 
     #[test]
     fn compatibility_rejection_trace_omits_path() {
         let secret_path = "/private/users/alice/blender/python";
         let error = BlError::DependencyError(format!("interpreter at {secret_path} is invalid"));
-        let (_, capture) = crate::utils::test_tracing::with_capture(|| {
+        let ((), capture) = crate::utils::test_tracing::with_capture(|| {
             log_compatibility_rejection(&error);
         });
         let event = capture.events_named("blender session compatibility rejected")[0];
@@ -1657,50 +1690,12 @@ mod tests {
         }
     }
 
-    fn run_child(test_name: &str, variable: &str) {
-        let output = Command::new(std::env::current_exe().expect("test binary path"))
-            .args(["--exact", test_name])
-            .env(variable, "1")
-            .output()
-            .expect("child test process should start");
-        assert_child_test_passed(&output, test_name);
-    }
-
-    fn assert_child_test_passed(output: &Output, test_name: &str) {
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let details = format!("stdout:\n{stdout}\nstderr:\n{stderr}");
-        assert!(
-            output.status.success(),
-            "child test process failed: {details}"
-        );
-        assert!(
-            stdout
-                .lines()
-                .any(|line| line.trim() == format!("test {test_name} ... ok")),
-            "child did not report the exact intended test as passed: {details}"
-        );
-        let summaries = stdout
-            .lines()
-            .filter(|line| line.starts_with("test result:"))
-            .collect::<Vec<_>>();
-        assert_eq!(
-            summaries.len(),
-            1,
-            "child test summary missing or ambiguous: {details}"
-        );
-        assert!(
-            summaries[0].starts_with("test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured;"),
-            "child did not execute exactly one passing test: {details}"
-        );
-    }
-
     #[test]
     fn wrong_thread_is_rejected_before_python_access() {
         const CHILD: &str = "BLR_SESSION_WRONG_THREAD_CHILD";
         if std::env::var_os(CHILD).is_some() {
             thread_safety::claim_owner().expect("test thread should claim the owner");
-            let result = std::thread::spawn(|| {
+            let result = thread::spawn(|| {
                 matches!(BlenderSession::initialize(), Err(BlError::ValueError(_)))
             })
             .join()
@@ -1709,9 +1704,10 @@ mod tests {
             return;
         }
 
-        run_child(
+        crate::utils::test_child::run_exact_child(
             "runtime::session::tests::wrong_thread_is_rejected_before_python_access",
             CHILD,
+            "1",
         );
     }
 
@@ -1726,9 +1722,10 @@ mod tests {
 
         // A child process starts with a fresh owner registry. There is intentionally no in-process
         // reset API because Python/Blender finalization is not safe for this embedded runtime.
-        run_child(
+        crate::utils::test_child::run_exact_child(
             "runtime::session::tests::runtime_reset_is_process_scoped",
             CHILD,
+            "1",
         );
     }
 
@@ -1748,7 +1745,10 @@ mod tests {
             line.starts_with("test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured;")
         }));
         assert!(
-            std::panic::catch_unwind(|| assert_child_test_passed(&output, missing_test)).is_err(),
+            std::panic::catch_unwind(|| {
+                crate::utils::test_child::assert_child_test_passed(&output, missing_test);
+            })
+            .is_err(),
             "zero-test child must fail the exact-child-result assertion"
         );
     }
@@ -1757,9 +1757,10 @@ mod tests {
     fn invalidation_is_shared_and_blocks_attachment_entry() {
         const CHILD: &str = "BLR_SESSION_INVALIDATION_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child(
+            crate::utils::test_child::run_exact_child(
                 "runtime::session::tests::invalidation_is_shared_and_blocks_attachment_entry",
                 CHILD,
+                "1",
             );
             return;
         }
@@ -1822,19 +1823,19 @@ mod tests {
             Err(BlError::StaleDocument { .. })
         ));
         assert!(matches!(
-            project.import(crate::import::ObjImporter::default(), "missing.obj"),
+            project.import(&crate::import::ObjImporter::default(), "missing.obj"),
             Err(BlError::StaleDocument { .. })
         ));
         assert!(matches!(
-            project.export(crate::export::ObjExporter::default(), "stale.obj"),
+            project.export(&crate::export::ObjExporter::default(), "stale.obj"),
             Err(BlError::StaleDocument { .. })
         ));
         assert!(matches!(
-            project.append_objects("missing-library.blend", &[]),
+            project.append_objects("missing-library.blend", &[] as &[&str]),
             Err(BlError::StaleDocument { .. })
         ));
         assert!(matches!(
-            project.link_objects("missing-library.blend", &[]),
+            project.link_objects("missing-library.blend", &[] as &[&str]),
             Err(BlError::StaleDocument { .. })
         ));
     }
@@ -1843,9 +1844,10 @@ mod tests {
     fn stale_project_operations_do_not_dispatch_python_operators() {
         const CHILD: &str = "BLR_SESSION_STALE_PROJECT_OPERATIONS_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child(
+            crate::utils::test_child::run_exact_child(
                 "runtime::session::tests::stale_project_operations_do_not_dispatch_python_operators",
                 CHILD,
+                "1",
             );
             return;
         }
@@ -1896,19 +1898,19 @@ mod tests {
                 Err(BlError::StaleDocument { .. })
             ));
             assert!(matches!(
-                project.import(crate::import::ObjImporter::default(), &import_path),
+                project.import(&crate::import::ObjImporter::default(), &import_path),
                 Err(BlError::StaleDocument { .. })
             ));
             assert!(matches!(
-                project.export(crate::export::ObjExporter::default(), "stale.obj"),
+                project.export(&crate::export::ObjExporter::default(), "stale.obj"),
                 Err(BlError::StaleDocument { .. })
             ));
             assert!(matches!(
-                project.append_objects("missing-library.blend", &[]),
+                project.append_objects("missing-library.blend", &[] as &[&str]),
                 Err(BlError::StaleDocument { .. })
             ));
             assert!(matches!(
-                project.link_objects("missing-library.blend", &[]),
+                project.link_objects("missing-library.blend", &[] as &[&str]),
                 Err(BlError::StaleDocument { .. })
             ));
             py.run(
@@ -2148,9 +2150,10 @@ mod tests {
     fn reentrant_load_post_fail_invalidates_with_python_success() {
         const CHILD: &str = "BLR_SESSION_REENTRANT_POST_FAIL_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child(
+            crate::utils::test_child::run_exact_child(
                 "runtime::session::tests::reentrant_load_post_fail_invalidates_with_python_success",
                 CHILD,
+                "1",
             );
             return;
         }
@@ -2188,9 +2191,10 @@ mod tests {
     fn foreign_python_load_callback_invalidates_before_safe_entry() {
         const CHILD: &str = "BLR_SESSION_FOREIGN_CALLBACK_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child(
+            crate::utils::test_child::run_exact_child(
                 "runtime::session::tests::foreign_python_load_callback_invalidates_before_safe_entry",
                 CHILD,
+                "1",
             );
             return;
         }
@@ -2206,7 +2210,7 @@ mod tests {
             Python::attach(|py| {
                 let handlers = py.import("bpy")?.getattr("app")?.getattr("handlers")?;
                 handlers.getattr("load_pre")?.get_item(0)?.call0()?;
-                Ok::<bool, pyo3::PyErr>(true)
+                Ok::<bool, PyErr>(true)
             })
             .expect("foreign Python callback attachment must not panic")
         })
@@ -2248,7 +2252,7 @@ mod tests {
     fn transition_guard_invalidates_after_dispatch_unwinds() {
         // The fake session does not initialize Python; the unwind path must remain Rust-only.
         let session = active_test_session();
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let result = std::panic::catch_unwind(AssertUnwindSafe(|| {
             let mut guard = session.document_transition_guard();
             guard
                 .begin()
@@ -2358,9 +2362,10 @@ mod tests {
     fn independently_constructed_sessions_share_process_runtime() {
         const CHILD: &str = "BLR_SESSION_SHARED_PROCESS_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child(
+            crate::utils::test_child::run_exact_child(
                 "runtime::session::tests::independently_constructed_sessions_share_process_runtime",
                 CHILD,
+                "1",
             );
             return;
         }
@@ -2393,9 +2398,10 @@ mod tests {
     fn preexisting_handler_registry_is_rejected_before_callback_installation() {
         const CHILD: &str = "BLR_SESSION_HOSTILE_REGISTRY_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child(
+            crate::utils::test_child::run_exact_child(
                 "runtime::session::tests::preexisting_handler_registry_is_rejected_before_callback_installation",
                 CHILD,
+                "1",
             );
             return;
         }
@@ -2428,9 +2434,10 @@ sys.modules['_blr_runtime_handlers'] = types.ModuleType('_blr_runtime_handlers')
     fn persistent_marker_removal_invalidates_safe_access() {
         const CHILD: &str = "BLR_SESSION_HANDLER_MARKER_REMOVAL_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child(
+            crate::utils::test_child::run_exact_child(
                 "runtime::session::tests::persistent_marker_removal_invalidates_safe_access",
                 CHILD,
+                "1",
             );
             return;
         }
@@ -2468,9 +2475,10 @@ del registry._blr_load_pre_callback._bpy_persistent\n",
     fn persistent_marker_wrong_value_invalidates_safe_access() {
         const CHILD: &str = "BLR_SESSION_HANDLER_MARKER_VALUE_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child(
+            crate::utils::test_child::run_exact_child(
                 "runtime::session::tests::persistent_marker_wrong_value_invalidates_safe_access",
                 CHILD,
+                "1",
             );
             return;
         }
@@ -2508,9 +2516,10 @@ registry._blr_load_pre_callback._bpy_persistent = True\n",
     fn external_load_post_can_be_attached_once() {
         const CHILD: &str = "BLR_SESSION_EXTERNAL_LOAD_ATTACH_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child(
+            crate::utils::test_child::run_exact_child(
                 "runtime::session::tests::external_load_post_can_be_attached_once",
                 CHILD,
+                "1",
             );
             return;
         }
@@ -2567,9 +2576,10 @@ registry._blr_load_pre_callback._bpy_persistent = True\n",
     fn ambiguous_project_load_can_be_recovered_with_explicit_attachment() {
         const CHILD: &str = "BLR_SESSION_AMBIGUOUS_PROJECT_ATTACH_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child(
+            crate::utils::test_child::run_exact_child(
                 "runtime::session::tests::ambiguous_project_load_can_be_recovered_with_explicit_attachment",
                 CHILD,
+                "1",
             );
             return;
         }
@@ -2619,9 +2629,10 @@ bpy.ops.wm.read_factory_settings = ambiguous_read
     fn late_external_load_post_after_activation_is_not_certification() {
         const CHILD: &str = "BLR_SESSION_LATE_ACTIVATION_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child(
+            crate::utils::test_child::run_exact_child(
                 "runtime::session::tests::late_external_load_post_after_activation_is_not_certification",
                 CHILD,
+                "1",
             );
             return;
         }
@@ -2685,12 +2696,17 @@ bpy.ops.wm.read_factory_settings = ambiguous_read
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "linear child-process scenario drives every fake load callback in lifecycle order"
+    )]
     fn fake_load_callbacks_drive_lifecycle_and_explicit_attachment() {
         const CHILD: &str = "BLR_SESSION_DOCUMENT_CALLBACK_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child(
+            crate::utils::test_child::run_exact_child(
                 "runtime::session::tests::fake_load_callbacks_drive_lifecycle_and_explicit_attachment",
                 CHILD,
+                "1",
             );
             return;
         }
@@ -2944,9 +2960,10 @@ bpy.ops.wm.read_factory_settings = op\n",
     fn handler_native_mutation_during_load_is_detected_before_project_return() {
         const CHILD: &str = "BLR_SESSION_HANDLER_NATIVE_MUTATION_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child(
+            crate::utils::test_child::run_exact_child(
                 "runtime::session::tests::handler_native_mutation_during_load_is_detected_before_project_return",
                 CHILD,
+                "1",
             );
             return;
         }
@@ -2958,9 +2975,10 @@ bpy.ops.wm.read_factory_settings = op\n",
     fn handler_code_mutation_during_load_is_detected_before_project_return() {
         const CHILD: &str = "BLR_SESSION_HANDLER_CODE_MUTATION_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child(
+            crate::utils::test_child::run_exact_child(
                 "runtime::session::tests::handler_code_mutation_during_load_is_detected_before_project_return",
                 CHILD,
+                "1",
             );
             return;
         }
@@ -2977,9 +2995,10 @@ bpy.ops.wm.read_factory_settings = op\n",
 
         const CHILD: &str = "BLR_SESSION_TRACE_LIFECYCLE_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child(
+            crate::utils::test_child::run_exact_child(
                 "runtime::session::tests::session_lifecycle_events_cover_claim_activation_operator_and_release",
                 CHILD,
+                "1",
             );
             return;
         }
@@ -3067,9 +3086,10 @@ bpy.ops.wm.read_factory_settings = op\n",
 
         const CHILD: &str = "BLR_SESSION_TRACE_REJECTION_CHILD";
         if std::env::var_os(CHILD).is_none() {
-            run_child(
+            crate::utils::test_child::run_exact_child(
                 "runtime::session::tests::session_compatibility_rejection_events_are_captured",
                 CHILD,
+                "1",
             );
             return;
         }

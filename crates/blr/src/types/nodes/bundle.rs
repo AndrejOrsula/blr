@@ -51,11 +51,26 @@ pub use blr_sys::bpy::types::{
 pub trait NodeCombineBundleExt {
     /// Returns the safe dynamic item collection. Its [`NodeItemCollection::get`] method yields
     /// generation-checked [`NodeItemKey`] values rather than generated item wrappers.
+    ///
+    /// # Errors
+    ///
+    /// Returns `BlError::StaleDocument` when no document is ready, and `BlError::ValueError` or
+    /// `BlError::TypeError` when the node's RNA type, `bundle_items` collection, or tree membership
+    /// cannot be proven; a failed Python read of the node is returned as `BlError::PyError`.
     fn bundle_items(&self, access: SessionAccess<'_, '_>) -> Result<NodeItemCollection>;
     /// Adds an item (`bundle_items.new`); the node gains a matching input socket.
     ///
     /// The returned key is rejected after any mutation of this collection — see [the items
     /// module](super::items) for the validity rules.
+    ///
+    /// # Errors
+    ///
+    /// Returns `BlError::StaleDocument` when no document is ready, and `BlError::ValueError` or
+    /// `BlError::TypeError` when the node's RNA type, `bundle_items` collection, or tree membership
+    /// cannot be proven; a failed Python read before dispatch is returned as `BlError::PyError`.
+    /// Once `bundle_items.new` is dispatched, a Blender error, a missing item, or a readback
+    /// mismatch is returned as `BlError::PartialMutation`, or as `BlError::PrimaryAndCleanup` when
+    /// removing the created item also fails.
     fn add_bundle_item(
         &self,
         access: SessionAccess<'_, '_>,
@@ -63,14 +78,48 @@ pub trait NodeCombineBundleExt {
         name: &str,
     ) -> Result<NodeItemKey>;
     /// Removes `item` (`bundle_items.remove`).
+    ///
+    /// # Errors
+    ///
+    /// Returns `BlError::StaleDocument` when the document changed since `item` was issued or none
+    /// is ready, `BlError::TypeError` when `item` belongs to another item family, and
+    /// `BlError::ValueError` when `item` is stale, belongs to another collection, or the node
+    /// cannot be proven; Python read failures before dispatch, including an out-of-range item
+    /// index, are returned as `BlError::PyError`. Once `bundle_items.remove` is dispatched, a
+    /// Blender error or a failed collection readback is returned as `BlError::PartialMutation`.
     fn remove_bundle_item(&self, access: SessionAccess<'_, '_>, item: &NodeItemKey) -> Result<()>;
     /// Removes the item at `index` (fetches a fresh handle via `bundle_items[index]`); the
     /// handle-free removal path — see [the items module](super::items) for why this matters when
     /// no live item handle exists.
+    ///
+    /// # Errors
+    ///
+    /// Returns `BlError::StaleDocument` when no document is ready, and `BlError::ValueError` or
+    /// `BlError::TypeError` when the node's RNA type, `bundle_items` collection, or tree membership
+    /// cannot be proven; Python read failures before dispatch, including an `index` outside the
+    /// collection, are returned as `BlError::PyError`. Once `bundle_items.remove` is dispatched, a
+    /// Blender error or a failed collection readback is returned as `BlError::PartialMutation`.
     fn remove_bundle_item_at(&self, access: SessionAccess<'_, '_>, index: usize) -> Result<()>;
     /// Removes all items (`bundle_items.clear`).
+    ///
+    /// # Errors
+    ///
+    /// Returns `BlError::StaleDocument` when no document is ready, and `BlError::ValueError` or
+    /// `BlError::TypeError` when the node's RNA type, `bundle_items` collection, or tree membership
+    /// cannot be proven; a failed Python read before dispatch is returned as `BlError::PyError`.
+    /// Once `bundle_items.clear` is dispatched, a Blender error or a failed collection readback is
+    /// returned as `BlError::PartialMutation`.
     fn clear_bundle_items(&self, access: SessionAccess<'_, '_>) -> Result<()>;
     /// Moves the item at `from_index` to `to_index` (`bundle_items.move`).
+    ///
+    /// # Errors
+    ///
+    /// Returns `BlError::StaleDocument` when no document is ready, and `BlError::ValueError` or
+    /// `BlError::TypeError` when the node's RNA type, `bundle_items` collection, or tree membership
+    /// cannot be proven, or `BlError::ValueError` when `from_index` or `to_index` is outside the
+    /// collection; a failed Python read before dispatch is returned as `BlError::PyError`. Once
+    /// `bundle_items.move` is dispatched, a Blender error or a failed collection readback is
+    /// returned as `BlError::PartialMutation`.
     fn move_bundle_item(
         &self,
         access: SessionAccess<'_, '_>,
@@ -160,11 +209,26 @@ impl<T: NodeCombineBundleMethods> NodeCombineBundleExt for T {
 pub trait NodeSeparateBundleExt {
     /// Returns the safe dynamic item collection. Its [`NodeItemCollection::get`] method yields
     /// generation-checked [`NodeItemKey`] values rather than generated item wrappers.
+    ///
+    /// # Errors
+    ///
+    /// Returns `BlError::StaleDocument` when no document is ready, and `BlError::ValueError` or
+    /// `BlError::TypeError` when the node's RNA type, `bundle_items` collection, or tree membership
+    /// cannot be proven; a failed Python read of the node is returned as `BlError::PyError`.
     fn bundle_items(&self, access: SessionAccess<'_, '_>) -> Result<NodeItemCollection>;
     /// Adds an item (`bundle_items.new`); the node gains a matching output socket.
     ///
     /// The returned key is rejected after any mutation of this collection — see [the items
     /// module](super::items) for the validity rules.
+    ///
+    /// # Errors
+    ///
+    /// Returns `BlError::StaleDocument` when no document is ready, and `BlError::ValueError` or
+    /// `BlError::TypeError` when the node's RNA type, `bundle_items` collection, or tree membership
+    /// cannot be proven; a failed Python read before dispatch is returned as `BlError::PyError`.
+    /// Once `bundle_items.new` is dispatched, a Blender error, a missing item, or a readback
+    /// mismatch is returned as `BlError::PartialMutation`, or as `BlError::PrimaryAndCleanup` when
+    /// removing the created item also fails.
     fn add_bundle_item(
         &self,
         access: SessionAccess<'_, '_>,
@@ -172,14 +236,48 @@ pub trait NodeSeparateBundleExt {
         name: &str,
     ) -> Result<NodeItemKey>;
     /// Removes `item` (`bundle_items.remove`).
+    ///
+    /// # Errors
+    ///
+    /// Returns `BlError::StaleDocument` when the document changed since `item` was issued or none
+    /// is ready, `BlError::TypeError` when `item` belongs to another item family, and
+    /// `BlError::ValueError` when `item` is stale, belongs to another collection, or the node
+    /// cannot be proven; Python read failures before dispatch, including an out-of-range item
+    /// index, are returned as `BlError::PyError`. Once `bundle_items.remove` is dispatched, a
+    /// Blender error or a failed collection readback is returned as `BlError::PartialMutation`.
     fn remove_bundle_item(&self, access: SessionAccess<'_, '_>, item: &NodeItemKey) -> Result<()>;
     /// Removes the item at `index` (fetches a fresh handle via `bundle_items[index]`); the
     /// handle-free removal path — see [the items module](super::items) for why this matters when
     /// no live item handle exists.
+    ///
+    /// # Errors
+    ///
+    /// Returns `BlError::StaleDocument` when no document is ready, and `BlError::ValueError` or
+    /// `BlError::TypeError` when the node's RNA type, `bundle_items` collection, or tree membership
+    /// cannot be proven; Python read failures before dispatch, including an `index` outside the
+    /// collection, are returned as `BlError::PyError`. Once `bundle_items.remove` is dispatched, a
+    /// Blender error or a failed collection readback is returned as `BlError::PartialMutation`.
     fn remove_bundle_item_at(&self, access: SessionAccess<'_, '_>, index: usize) -> Result<()>;
     /// Removes all items (`bundle_items.clear`).
+    ///
+    /// # Errors
+    ///
+    /// Returns `BlError::StaleDocument` when no document is ready, and `BlError::ValueError` or
+    /// `BlError::TypeError` when the node's RNA type, `bundle_items` collection, or tree membership
+    /// cannot be proven; a failed Python read before dispatch is returned as `BlError::PyError`.
+    /// Once `bundle_items.clear` is dispatched, a Blender error or a failed collection readback is
+    /// returned as `BlError::PartialMutation`.
     fn clear_bundle_items(&self, access: SessionAccess<'_, '_>) -> Result<()>;
     /// Moves the item at `from_index` to `to_index` (`bundle_items.move`).
+    ///
+    /// # Errors
+    ///
+    /// Returns `BlError::StaleDocument` when no document is ready, and `BlError::ValueError` or
+    /// `BlError::TypeError` when the node's RNA type, `bundle_items` collection, or tree membership
+    /// cannot be proven, or `BlError::ValueError` when `from_index` or `to_index` is outside the
+    /// collection; a failed Python read before dispatch is returned as `BlError::PyError`. Once
+    /// `bundle_items.move` is dispatched, a Blender error or a failed collection readback is
+    /// returned as `BlError::PartialMutation`.
     fn move_bundle_item(
         &self,
         access: SessionAccess<'_, '_>,

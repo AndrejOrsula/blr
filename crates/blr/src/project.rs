@@ -49,7 +49,7 @@ mod tracing_tests {
             "Filepath '{secret_path}' does not point to a valid file."
         )));
 
-        let (_, capture) = with_capture(|| log_lifecycle_result(&result));
+        let ((), capture) = with_capture(|| log_lifecycle_result(&result));
         let events = capture.events_named("project lifecycle operation failed");
         let [event] = events.as_slice() else {
             panic!("expected one project lifecycle failure event: {capture:?}");
@@ -289,10 +289,13 @@ impl BlendProject {
     ///
     /// # Errors
     ///
-    /// Returns an error if the given `filepath` is not valid.
-    /// Furthermore, exceptions from the Python API of Blender are propagated. The importer is
-    /// invoked only after this project's session has accepted the owner-thread access.
-    pub fn import<E: BlendImport>(&self, importer: E, filepath: impl AsRef<Path>) -> Result<()> {
+    /// Delegates to `importer` after this project's session accepts owner-thread access.
+    ///
+    /// With the default [`BlendImport::import`] implementation, preflight errors are returned
+    /// unchanged. Once the Blender operator may have been attempted, failures are returned as
+    /// [`crate::BlError::PartialMutation`]; a Python exception is retained as its source. Custom
+    /// implementations define their own error behavior.
+    pub fn import<E: BlendImport>(&self, importer: &E, filepath: impl AsRef<Path>) -> Result<()> {
         self.ensure_current()?;
         let filepath = filepath.as_ref();
         self.with_python(|access| importer.import(access, filepath))
@@ -307,9 +310,9 @@ impl BlendProject {
     ///
     /// # Errors
     ///
-    /// Returns an error if the given `filepath` is not valid or if it cannot be mapped to a
-    /// supported importer.
-    /// Furthermore, exceptions from the Python API of Blender are propagated.
+    /// Returns an error if `filepath` cannot be mapped to a supported importer or if preflight
+    /// fails. Once the Blender operator may have been attempted, failures are returned as
+    /// [`crate::BlError::PartialMutation`]; a Python exception is retained as its source.
     pub fn import_default(&self, filepath: impl AsRef<Path>) -> Result<()> {
         self.ensure_current()?;
         let importer = BlendImporter::from_filepath_extension(&filepath)?;
@@ -326,11 +329,15 @@ impl BlendProject {
     ///
     /// # Errors
     ///
-    /// Returns an error if the given `filepath` is not valid.
-    /// Furthermore, exceptions from the Python API of Blender are propagated.
+    /// Delegates to `exporter` after this project's session accepts owner-thread access.
+    ///
+    /// With the default [`BlendExport::export`] implementation, preflight errors are returned
+    /// unchanged. Once the Blender operator may have been attempted, failures are returned as
+    /// [`crate::BlError::PartialMutation`]; a Python exception is retained as its source. Custom
+    /// implementations define their own error behavior.
     pub fn export<E: BlendExport>(
         &self,
-        exporter: E,
+        exporter: &E,
         filepath: impl AsRef<Path>,
     ) -> Result<PathBuf> {
         self.ensure_current()?;
@@ -343,9 +350,19 @@ impl BlendProject {
     /// The candidate list does not prove Blender serialized every candidate. This method rejects
     /// an existing destination and validates the resulting fixed GLB header; its existence check
     /// does not make writing atomic. Blender state and partial output are retained on failure.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`GlbConversionError`] whose `stage` locates the primary failure:
+    /// `GlbConversionStage::Preflight` when this project is stale or the session cannot be
+    /// entered, the exporter or destination is invalid (including a non-GLB format or an existing
+    /// output), or the scene scale or selection cannot be observed; `Operation` when the export
+    /// call fails; `Observation` when an observation after a successful export fails, including
+    /// the GLB header check; and `DocumentValidation` when this project becomes stale after a
+    /// successful export. The partial report and observation errors are kept when available.
     pub fn export_glb_observed(
         &self,
-        exporter: GltfExporter,
+        exporter: &GltfExporter,
         filepath: impl AsRef<Path>,
     ) -> std::result::Result<GlbExportReport, GlbConversionError<GlbExportReport>> {
         let result = self
@@ -358,9 +375,19 @@ impl BlendProject {
     ///
     /// Object identity is compared only within this operation; reports contain no RNA pointers.
     /// Blender retains created objects and its resulting selection if conversion fails.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`GlbConversionError`] whose `stage` locates the primary failure:
+    /// `GlbConversionStage::Preflight` when this project is stale or the session cannot be
+    /// entered, `filepath` is not a regular file with a `.glb` (or no) extension and a valid GLB
+    /// header, the importer options are invalid, or the scene scale or objects cannot be
+    /// observed; `Operation` when the import call fails; `Observation` when an observation after
+    /// a successful import fails; and `DocumentValidation` when this project becomes stale after
+    /// a successful import. The partial report and observation errors are kept when available.
     pub fn import_glb_observed(
         &self,
-        importer: GltfImporter,
+        importer: &GltfImporter,
         filepath: impl AsRef<Path>,
     ) -> std::result::Result<GlbImportReport, GlbConversionError<GlbImportReport>> {
         let result = self
@@ -378,9 +405,9 @@ impl BlendProject {
     ///
     /// # Errors
     ///
-    /// Returns an error if the given `filepath` is not valid or if it cannot be mapped to a
-    /// supported exporter.
-    /// Furthermore, exceptions from the Python API of Blender are propagated.
+    /// Returns an error if `filepath` cannot be mapped to a supported exporter or if preflight
+    /// fails. Once the Blender operator may have been attempted, failures are returned as
+    /// [`crate::BlError::PartialMutation`]; a Python exception is retained as its source.
     pub fn export_default(&self, filepath: impl AsRef<Path>) -> Result<PathBuf> {
         self.ensure_current()?;
         let exporter = BlendExporter::from_filepath_extension(&filepath)?;
@@ -399,6 +426,13 @@ impl BlendProject {
     /// handlers must still be valid; callers using raw Python remain responsible for liveness after
     /// removing them. A raw remove/load/exact-reinsert sequence cannot be certified after the fact
     /// and requires a fresh process before safe use resumes.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::StaleDocument`] while a document load is in progress or when the ready
+    /// document is already owned by a safe project, and [`BlError::DependencyError`] when the
+    /// runtime is invalidated. Calls off the owner thread, failed load-handler validation and
+    /// Python exceptions from reading `bpy.data` are also returned as errors.
     pub fn attach_current(session: &BlenderSession) -> Result<Self> {
         let epoch = session.attach_current_document()?;
         Ok(Self {
