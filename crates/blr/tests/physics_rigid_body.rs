@@ -1,5 +1,8 @@
 //! Live rigid-body round-trip (`#[ignore]`: needs a bpy runtime).
+mod common;
+
 use blr::prelude::*;
+use common::{restore_ops, rna_pointer};
 use pyo3::{intern, prelude::*, types::PyDict};
 use std::collections::HashSet;
 use std::ffi::CString;
@@ -8,12 +11,6 @@ use std::ffi::CString;
 struct ContextSnapshot {
     selected: HashSet<usize>,
     active: Option<usize>,
-}
-
-fn rna_pointer(value: &Bound<'_, PyAny>) -> BlResult<usize> {
-    Ok(value
-        .call_method0(intern!(value.py(), "as_pointer"))?
-        .extract()?)
 }
 
 fn context_snapshot(py: Python<'_>) -> BlResult<ContextSnapshot> {
@@ -123,12 +120,6 @@ fn install_failing_rigidbody_remove_ops(py: Python<'_>) -> BlResult<Bound<'_, Py
     .expect("failing rigid-body remove source has no interior NUL");
     py.run(code.as_c_str(), Some(&globals), None)?;
     Ok(original_ops)
-}
-
-fn restore_ops(py: Python<'_>, original_ops: &Bound<'_, PyAny>) -> BlResult<()> {
-    py.import(intern!(py, "bpy"))?
-        .setattr(intern!(py, "ops"), original_ops)?;
-    Ok(())
 }
 
 #[test]

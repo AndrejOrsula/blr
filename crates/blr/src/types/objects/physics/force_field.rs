@@ -223,6 +223,36 @@ pub(crate) fn clear_document_cache() {
     }
 }
 
+/// Seeds a real lookup and returns its post-transition behavioral assertion.
+/// Caller must run in an isolated test process.
+#[cfg(test)]
+pub(crate) fn document_cache_probe_for_test() -> impl FnOnce() {
+    let key = SurfaceModifierOwnerKey {
+        document_epoch: 1,
+        object_session_uid: 34,
+    };
+    let surface = BTreeSet::from([34_usize]);
+    lock_surface_modifier_owners().insert(key, 34);
+    let permits_removal = move || {
+        let owner = lock_surface_modifier_owners().get(&key).copied();
+        surface_transition_is_safe(
+            &surface,
+            owner,
+            FieldSettings_type::Force,
+            FieldSettings_shape::Surface,
+            FieldSettings_type::None,
+            FieldSettings_shape::Point,
+        )
+    };
+    assert!(permits_removal());
+    move || {
+        assert!(
+            !permits_removal(),
+            "old ownership must not authorize removal"
+        );
+    }
+}
+
 pub(crate) fn invalidate_surface_modifier_owner(
     document_epoch: u64,
     object_session_uid: i64,

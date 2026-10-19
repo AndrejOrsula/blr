@@ -298,6 +298,11 @@ pub trait NodeTreeExt: NodeTreeMethods {
     /// Removes `node` from this tree (`tree.nodes.remove(node)`). The collection is duck-typed
     /// (`isinstance(nodes, bpy.types.Nodes)` is False in 5.2), so the call goes on the live handle.
     ///
+    /// Every [`NodeItemCollection`](super::NodeItemCollection) and
+    /// [`NodeItemKey`](super::NodeItemKey) issued for `node` is retired before Blender is called,
+    /// and stays retired even if the removal fails: Blender reuses a removed node's address for
+    /// the next node of the same type in this tree, so those handles must not re-acquire it.
+    ///
     /// # Errors
     ///
     /// Returns [`BlError::StaleDocument`] if no document is current and [`BlError::ValueError`] if
@@ -311,8 +316,8 @@ pub trait NodeTreeExt: NodeTreeMethods {
         let identity = node_identity_for_tree(tree, node)?;
         let removed_pointer: u64 = node.call_method0(intern!(py, "as_pointer"))?.extract()?;
         let before = node_collection_pointers(tree)?;
-        // Invalidate every collection generation before Blender can free or reuse the node's RNA
-        // storage. A failed Python removal remains conservatively invalidated.
+        // Invalidate and retire every collection generation before Blender can free or reuse the
+        // node's RNA storage. A failed Python removal remains conservatively retired.
         invalidate_node_generations(&identity)?;
         let nodes = tree.getattr(intern!(py, "nodes"))?;
         transaction::run("remove node", |runner| {

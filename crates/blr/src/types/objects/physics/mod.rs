@@ -24,6 +24,9 @@ pub use particles::ParticleSpec;
 pub use rigid_body::{RigidBodyConstraintSpec, RigidBodySpec};
 pub use sim::{ClothSpec, CollisionSpec, SoftBodySpec};
 
+#[cfg(test)]
+pub(crate) use force_field::document_cache_probe_for_test;
+
 pub(crate) fn clear_document_cache() {
     force_field::clear_document_cache();
 }

@@ -1,13 +1,16 @@
 //! Host proof for the public custom-executor error boundary.
 
-use blr::domain::{OperatorOutcome, OperatorOutcomeError, OperatorRequest, OperatorStatus};
+mod common;
+
+use blr::domain::{OperatorOutcome, OperatorOutcomeError, OperatorStatus};
 use blr::{
     BlError,
     error::BlErrorKind,
     export::{BlendExport, ObjExporter},
     import::{BlendImport, ObjImporter},
-    runtime::{OperatorExecutionError, OperatorExecutor, OperatorResult},
+    runtime::OperatorExecutionError,
 };
+use common::RecordingOperatorExecutor;
 use pyo3::types::{PyAnyMethods, PyStringMethods};
 use std::{error::Error, fmt};
 
@@ -24,64 +27,24 @@ impl fmt::Display for AdapterError {
 
 impl Error for AdapterError {}
 
-struct FailingExecutor;
-
-impl OperatorExecutor for FailingExecutor {
-    fn execute(&mut self, _request: &OperatorRequest) -> OperatorResult<OperatorOutcome> {
-        Err(OperatorExecutionError::Adapter(Box::new(AdapterError {
-            detail: "custom adapter failed for /private/assets/secret.obj",
-        })))
-    }
+/// An unclassified custom adapter failure carrying a private path in its diagnostic text.
+fn failing_executor() -> RecordingOperatorExecutor {
+    RecordingOperatorExecutor::failing(OperatorExecutionError::Adapter(Box::new(AdapterError {
+        detail: "custom adapter failed for /private/assets/secret.obj",
+    })))
 }
 
-struct PreflightExecutor;
-
-impl OperatorExecutor for PreflightExecutor {
-    fn execute(&mut self, _request: &OperatorRequest) -> OperatorResult<OperatorOutcome> {
-        Err(OperatorExecutionError::preflight_adapter(AdapterError {
-            detail: "preflight rejected request",
-        }))
-    }
-}
-
-struct DispatchedExecutor;
-
-impl OperatorExecutor for DispatchedExecutor {
-    fn execute(&mut self, _request: &OperatorRequest) -> OperatorResult<OperatorOutcome> {
-        Err(OperatorExecutionError::dispatched_adapter(AdapterError {
-            detail: "operator failed after dispatch",
-        }))
-    }
-}
-
-struct BlErrorAdapterExecutor;
-
-impl OperatorExecutor for BlErrorAdapterExecutor {
-    fn execute(&mut self, _request: &OperatorRequest) -> OperatorResult<OperatorOutcome> {
-        Err(OperatorExecutionError::Adapter(Box::new(
-            BlError::TypeError("typed adapter error".to_owned()),
-        )))
-    }
-}
-
-struct CancelledExecutor;
-
-impl OperatorExecutor for CancelledExecutor {
-    fn execute(&mut self, _request: &OperatorRequest) -> OperatorResult<OperatorOutcome> {
-        Err(OperatorExecutionError::Outcome(
-            OperatorOutcomeError::Cancelled {
-                statuses: vec![OperatorStatus::Cancelled],
-            },
-        ))
-    }
-}
-
-struct ReturnedOutcomeExecutor(OperatorOutcome);
-
-impl OperatorExecutor for ReturnedOutcomeExecutor {
-    fn execute(&mut self, _request: &OperatorRequest) -> OperatorResult<OperatorOutcome> {
-        Ok(self.0.clone())
-    }
+/// Asserts that the facade dispatched exactly one request to the adapter, so the error under
+/// test came from that adapter call rather than from validation before dispatch.
+fn assert_dispatched_once(executor: &RecordingOperatorExecutor, operator: &str) {
+    let [request] = executor.requests.as_slice() else {
+        panic!(
+            "expected exactly one {operator} request, got {:?}",
+            executor.requests
+        );
+    };
+    let id = request.operator();
+    assert_eq!(format!("{}.{}", id.module(), id.name()), operator);
 }
 
 fn assert_rejected_returned_outcome(
@@ -119,12 +82,13 @@ fn import_and_export_preserve_typed_rejected_returned_outcomes() {
     let import_path = dir.path().join("asset.obj");
     std::fs::write(&import_path, b"obj").expect("import fixture must be written");
 
-    let mut cancelled = ReturnedOutcomeExecutor(
+    let mut cancelled = RecordingOperatorExecutor::returning(
         OperatorOutcome::from_statuses(["CANCELLED"]).expect("cancelled is a known status"),
     );
     let error = ObjImporter::default()
         .import_with(&mut cancelled, &import_path)
         .expect_err("cancelled returned outcome must reach import facade");
+    assert_dispatched_once(&cancelled, "wm.obj_import");
     assert_rejected_returned_outcome(
         &error,
         "asset import",
@@ -134,12 +98,13 @@ fn import_and_export_preserve_typed_rejected_returned_outcomes() {
         "CANCELLED",
     );
 
-    let mut pending = ReturnedOutcomeExecutor(
+    let mut pending = RecordingOperatorExecutor::returning(
         OperatorOutcome::from_statuses(["RUNNING_MODAL"]).expect("running is a known status"),
     );
     let error = ObjExporter::default()
         .export_with(&mut pending, dir.path().join("pending.obj"))
         .expect_err("pending returned outcome must reach export facade");
+    assert_dispatched_once(&pending, "wm.obj_export");
     assert_rejected_returned_outcome(
         &error,
         "asset export",
@@ -149,21 +114,25 @@ fn import_and_export_preserve_typed_rejected_returned_outcomes() {
         "RunningModal",
     );
 
-    let mut finished = ReturnedOutcomeExecutor(OperatorOutcome::finished());
+    let mut finished = RecordingOperatorExecutor::returning(OperatorOutcome::finished());
     ObjImporter::default()
         .import_with(&mut finished, &import_path)
         .expect("finished returned outcome must still succeed");
-    let mut finished = ReturnedOutcomeExecutor(OperatorOutcome::finished());
+    assert_dispatched_once(&finished, "wm.obj_import");
+    let mut finished = RecordingOperatorExecutor::returning(OperatorOutcome::finished());
     ObjExporter::default()
         .export_with(&mut finished, dir.path().join("finished.obj"))
         .expect("finished returned outcome must still succeed");
+    assert_dispatched_once(&finished, "wm.obj_export");
 }
 
 #[test]
 fn facade_preserves_custom_adapter_diagnostic_text_but_flattens_its_type() {
+    let mut executor = failing_executor();
     let error = ObjExporter::default()
-        .export_with(&mut FailingExecutor, "out.obj")
+        .export_with(&mut executor, "out.obj")
         .expect_err("custom adapter failure must reach the facade");
+    assert_dispatched_once(&executor, "wm.obj_export");
 
     let BlError::PartialMutation { source, .. } = &error else {
         panic!("dispatched adapter failure must be marked partial: {error:?}");
@@ -179,9 +148,15 @@ fn facade_preserves_custom_adapter_diagnostic_text_but_flattens_its_type() {
 
 #[test]
 fn facade_preserves_typed_operator_outcome() {
+    let mut executor = RecordingOperatorExecutor::failing(OperatorExecutionError::Outcome(
+        OperatorOutcomeError::Cancelled {
+            statuses: vec![OperatorStatus::Cancelled],
+        },
+    ));
     let error = ObjExporter::default()
-        .export_with(&mut CancelledExecutor, "out.obj")
+        .export_with(&mut executor, "out.obj")
         .expect_err("cancelled operator outcome must reach the facade");
+    assert_dispatched_once(&executor, "wm.obj_export");
 
     let BlError::PartialMutation { source, .. } = &error else {
         panic!("an attempted operator call must remain partial: {error:?}");
@@ -211,28 +186,62 @@ fn facade_preserves_typed_operator_outcome() {
 
 #[test]
 fn custom_adapter_phase_is_explicit_and_unknown_stays_conservative() {
+    let mut executor = RecordingOperatorExecutor::failing(
+        OperatorExecutionError::preflight_adapter(AdapterError {
+            detail: "preflight rejected request",
+        }),
+    );
     let preflight = ObjExporter::default()
-        .export_with(&mut PreflightExecutor, "preflight.obj")
+        .export_with(&mut executor, "preflight.obj")
         .expect_err("preflight failure must reach the facade");
-    assert_eq!(preflight.kind(), BlErrorKind::DependencyError);
-    assert!(!matches!(preflight, BlError::PartialMutation { .. }));
+    assert_dispatched_once(&executor, "wm.obj_export");
+    assert!(
+        matches!(&preflight, BlError::DependencyError(message) if message == "Operator adapter failed: preflight rejected request"),
+        "a preflight adapter failure must stay an unwrapped dependency error: {preflight:?}"
+    );
 
+    let mut executor = RecordingOperatorExecutor::failing(
+        OperatorExecutionError::dispatched_adapter(AdapterError {
+            detail: "operator failed after dispatch",
+        }),
+    );
     let dispatched = ObjExporter::default()
-        .export_with(&mut DispatchedExecutor, "dispatched.obj")
+        .export_with(&mut executor, "dispatched.obj")
         .expect_err("dispatched failure must reach the facade");
-    assert!(matches!(dispatched, BlError::PartialMutation { .. }));
+    assert_dispatched_once(&executor, "wm.obj_export");
+    assert!(
+        matches!(
+            &dispatched,
+            BlError::PartialMutation { operation: "asset export", completed_steps: 0, source }
+                if matches!(source.as_ref(), BlError::DependencyError(message) if message == "Operator adapter failed: operator failed after dispatch")
+        ),
+        "a dispatched adapter failure must be a partial asset export: {dispatched:?}"
+    );
 
+    let mut executor = failing_executor();
     let unknown = ObjExporter::default()
-        .export_with(&mut FailingExecutor, "unknown.obj")
+        .export_with(&mut executor, "unknown.obj")
         .expect_err("unclassified failure must reach the facade");
-    assert!(matches!(unknown, BlError::PartialMutation { .. }));
+    assert_dispatched_once(&executor, "wm.obj_export");
+    assert!(
+        matches!(
+            &unknown,
+            BlError::PartialMutation { operation: "asset export", completed_steps: 0, source }
+                if matches!(source.as_ref(), BlError::DependencyError(message) if message.contains("custom adapter failed"))
+        ),
+        "an unclassified adapter failure must stay conservatively partial: {unknown:?}"
+    );
 }
 
 #[test]
 fn typed_blerror_adapter_source_survives_partial_mutation_wrapper() {
+    let mut executor = RecordingOperatorExecutor::failing(OperatorExecutionError::Adapter(
+        Box::new(BlError::TypeError("typed adapter error".to_owned())),
+    ));
     let error = ObjExporter::default()
-        .export_with(&mut BlErrorAdapterExecutor, "typed.obj")
+        .export_with(&mut executor, "typed.obj")
         .expect_err("typed adapter error must reach the facade");
+    assert_dispatched_once(&executor, "wm.obj_export");
 
     let causes = error.causes().collect::<Vec<_>>();
     let [source] = causes.as_slice() else {

@@ -1,8 +1,11 @@
 //! Live round-trip for evaluated-geometry readback — run one-test-per-process in the bpy
 //! container (`bpy` is thread-bound). Compile-verified locally with `--no-run`.
 
+mod common;
+
 #[cfg(test)]
 mod tests {
+    use crate::common::rna_pointer;
     use blr::blr_sys::bpy::types::{
         NodeSocketColor, NodeSocketFloat, NodeSocketFloatFactor, ShaderNodeBackground,
         ShaderNodeBsdfPrincipled,
@@ -12,10 +15,42 @@ mod tests {
     use pyo3::{intern, prelude::*};
     use std::panic::{AssertUnwindSafe, catch_unwind};
 
-    fn rna_pointer(value: &Bound<'_, PyAny>) -> BlResult<usize> {
-        Ok(value
-            .call_method0(intern!(value.py(), "as_pointer"))?
-            .extract()?)
+    #[test]
+    #[ignore = "requires a live bpy interpreter; run in the bpy container"]
+    fn document_transition_abandons_old_mesh_without_clearing_fresh_mesh() {
+        Python::initialize();
+        Python::attach(|py| -> BlResult<()> {
+            let session = BlenderSession::from_attached(py)?;
+            let _first = BlendProject::empty(&session)?;
+            let access = session.access(py)?;
+            let cube =
+                Object::new_mesh_primitive_cube(access, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
+            let graph = bpy::evaluated_depsgraph_get(py)?;
+            let mut old = cube.evaluated_mesh(access, &graph)?;
+            assert_eq!(old.positions(access)?.len(), 8);
+
+            let _second = BlendProject::empty(&session)?;
+            let access = session.access(py)?;
+            let cube =
+                Object::new_mesh_primitive_cube(access, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
+            let graph = bpy::evaluated_depsgraph_get(py)?;
+            let mut fresh = cube.evaluated_mesh(access, &graph)?;
+            assert!(matches!(
+                old.positions(access),
+                Err(BlError::StaleDocument { .. })
+            ));
+            assert!(matches!(
+                old.close(access),
+                Err(BlError::StaleDocument { .. })
+            ));
+            drop(old);
+            assert_eq!(fresh.positions(access)?.len(), 8);
+            fresh.close(access)?;
+            let mut next = cube.evaluated_mesh(access, &graph)?;
+            assert_eq!(next.positions(access)?.len(), 8);
+            next.close(access)
+        })
+        .expect("document-transition mesh lifecycle");
     }
 
     /// Holds an evaluated temporary for a fresh cube at `x`, runs `mutate`, and reports whether

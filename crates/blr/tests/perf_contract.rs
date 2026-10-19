@@ -5,19 +5,102 @@
 //! the probe, no benchmark harness may enter the dependency graph, and no timing artifact may be
 //! committed. It is excluded from the published `blr` archive.
 
-use std::{fs, path::PathBuf};
+mod common;
 
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
-        .expect("repository root above crates/blr")
+use common::{assert_fixture_passed, read, repo_root};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Output,
+};
+
+/// The Python fixtures are `unittest` suites. Success requires the runner's own summary for
+/// every top-level `test_` method in the fixture, so an interpreter or launcher that exits 0
+/// without loading the suite, or a suite that silently stopped collecting tests, fails here.
+fn assert_unittest_fixture_passed(output: &Output, fixture: &Path) {
+    let source = fs::read_to_string(fixture)
+        .unwrap_or_else(|error| panic!("failed to read {}: {error}", fixture.display()));
+    let expected = source
+        .lines()
+        .filter(|line| line.starts_with("    def test_"))
+        .count();
+    assert!(
+        expected > 0,
+        "{} defines no unittest methods",
+        fixture.display()
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "{} failed ({}):\n{stdout}\n{stderr}",
+        fixture.display(),
+        output.status,
+    );
+    let ran = format!(
+        "Ran {expected} test{} in ",
+        if expected == 1 { "" } else { "s" }
+    );
+    assert!(
+        stderr.lines().any(|line| line.starts_with(&ran)),
+        "{} exited successfully without running its {expected} unittest method(s):\n{stderr}",
+        fixture.display(),
+    );
+    assert_eq!(
+        stderr.lines().last(),
+        Some("OK"),
+        "{} must end with unittest's OK summary:\n{stderr}",
+        fixture.display(),
+    );
 }
 
-fn read(relative: &str) -> String {
-    let path = repo_root().join(relative);
-    fs::read_to_string(&path)
-        .unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()))
+/// Negative control for [`assert_unittest_fixture_passed`]: a zero exit status is rejected
+/// unless unittest reports running every defined method and ends with `OK`.
+#[cfg(unix)]
+#[test]
+fn unittest_fixture_check_rejects_partial_or_unreported_runs() {
+    let dir = tempfile::tempdir().expect("temporary fixture directory");
+    let fixture = dir.path().join("fixture_test.py");
+    fs::write(
+        &fixture,
+        "class Fixture:\n    def test_one(self):\n        pass\n    def test_two(self):\n        pass\n",
+    )
+    .expect("write synthetic unittest fixture");
+    let status = |program: &str| {
+        std::process::Command::new(program)
+            .status()
+            .unwrap_or_else(|error| panic!("failed to spawn {program}: {error}"))
+    };
+    let (success, failure) = (status("true"), status("false"));
+    let output = |status, stderr: &str| Output {
+        status,
+        stdout: Vec::new(),
+        stderr: stderr.as_bytes().to_vec(),
+    };
+    let complete = "..\n------\nRan 2 tests in 0.001s\n\nOK";
+    for (label, rejected) in [
+        ("zero-exit no-op", output(success, "")),
+        (
+            "one of two methods ran",
+            output(success, "Ran 1 test in 0.001s\n\nOK"),
+        ),
+        (
+            "failure summary with a zero exit",
+            output(success, "Ran 2 tests in 0.001s\n\nFAILED (failures=1)"),
+        ),
+        (
+            "complete summary from a failing run",
+            output(failure, complete),
+        ),
+    ] {
+        let result =
+            std::panic::catch_unwind(|| assert_unittest_fixture_passed(&rejected, &fixture));
+        assert!(
+            result.is_err(),
+            "{label} satisfied the unittest fixture check"
+        );
+    }
+    assert_unittest_fixture_passed(&output(success, complete), &fixture);
 }
 
 #[test]
@@ -228,12 +311,10 @@ fn driver_failure_and_output_guards_are_exercised_with_mock_tools() {
         .env_remove("CARGO")
         .output()
         .expect("run benchmark-driver fixture with mock tools");
-    assert!(
-        output.status.success(),
-        "mock driver fixture failed ({}):\n{}\n{}",
-        output.status,
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
+    assert_fixture_passed(
+        &output,
+        "scripts/perf_baseline_fixture_test.sh",
+        "perf baseline mocked fixture: PASS — status capture, partial artifacts, path guards, and atomic ownership",
     );
 }
 
@@ -252,13 +333,7 @@ fn synthetic_sample_validation_covers_matrix_and_failure_cases() {
         .arg(&fixture)
         .output()
         .expect("run synthetic sample fixtures without any measurement");
-    assert!(
-        output.status.success(),
-        "sample validation fixtures failed ({}):\n{}\n{}",
-        output.status,
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert_unittest_fixture_passed(&output, &fixture);
 }
 
 #[test]
@@ -277,13 +352,7 @@ fn native_driver_orchestration_uses_only_mocked_subprocesses_in_gates() {
         .env("PYTHONDONTWRITEBYTECODE", "1")
         .output()
         .expect("run native orchestration with mocked subprocesses only");
-    assert!(
-        output.status.success(),
-        "native driver mock fixtures failed ({}):\n{}\n{}",
-        output.status,
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert_unittest_fixture_passed(&output, &fixture);
 }
 
 #[test]
@@ -302,13 +371,7 @@ fn cold_build_collection_uses_only_mocked_subprocesses_in_gates() {
         .env("PYTHONDONTWRITEBYTECODE", "1")
         .output()
         .expect("run cold build orchestration with mocked subprocesses only");
-    assert!(
-        output.status.success(),
-        "cold build driver mock fixtures failed ({}):\n{}\n{}",
-        output.status,
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert_unittest_fixture_passed(&output, &fixture);
 }
 
 #[test]

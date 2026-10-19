@@ -1,16 +1,15 @@
 //! Live round-trip for `MeshAttributeExt` — run one-test-per-process in the bpy container
 //! (`bpy` is thread-bound). Compile-verified locally with `--no-run`.
 
+mod common;
+
 #[cfg(test)]
 mod tests {
+    use crate::common::rna_pointer;
     use blr::Mesh;
     use blr::prelude::*;
     use pyo3::intern;
     use pyo3::prelude::*;
-
-    fn rna_pointer(py: Python<'_>, value: &Bound<'_, PyAny>) -> BlResult<usize> {
-        Ok(value.call_method0(intern!(py, "as_pointer"))?.extract()?)
-    }
 
     fn foreach_get_f32(
         py: Python<'_>,
@@ -220,8 +219,8 @@ mod tests {
                 "the sole color attribute must be active at index zero"
             );
             assert_eq!(
-                rna_pointer(py, &colors.getattr(intern!(py, "active_color")).unwrap()).unwrap(),
-                rna_pointer(py, col_attr.bind(py).as_any()).unwrap(),
+                rna_pointer(&colors.getattr(intern!(py, "active_color")).unwrap()).unwrap(),
+                rna_pointer(col_attr.bind(py).as_any()).unwrap(),
                 "active color pointer must be the returned attribute"
             );
             assert_eq!(
@@ -255,7 +254,7 @@ mod tests {
             let first_uv = uv_layers
                 .call_method1(intern!(py, "get"), ("UVMap",))
                 .unwrap();
-            let first_uv_pointer = rna_pointer(py, &first_uv).unwrap();
+            let first_uv_pointer = rna_pointer(&first_uv).unwrap();
             let display_uv: String = uv_layers
                 .getattr(intern!(py, "active"))
                 .unwrap()
@@ -273,11 +272,7 @@ mod tests {
                 .unwrap();
             assert_eq!(render_uv, "UVMap");
             assert_eq!(
-                rna_pointer(
-                    py,
-                    &uv_layers.getattr(intern!(py, "active_render")).unwrap()
-                )
-                .unwrap(),
+                rna_pointer(&uv_layers.getattr(intern!(py, "active_render")).unwrap()).unwrap(),
                 first_uv_pointer,
                 "new UV map becomes the exact active-render layer"
             );
@@ -312,7 +307,6 @@ mod tests {
             );
             assert_eq!(
                 rna_pointer(
-                    py,
                     &uv_layers
                         .call_method1(intern!(py, "get"), ("UVMap",))
                         .unwrap()
@@ -344,13 +338,8 @@ mod tests {
                 "prior UV map must no longer be the active render UV"
             );
             assert_eq!(
+                rna_pointer(&uv_layers.getattr(intern!(py, "active_render")).unwrap()).unwrap(),
                 rna_pointer(
-                    py,
-                    &uv_layers.getattr(intern!(py, "active_render")).unwrap()
-                )
-                .unwrap(),
-                rna_pointer(
-                    py,
                     &uv_layers
                         .call_method1(intern!(py, "get"), ("Secondary",))
                         .unwrap()
@@ -395,32 +384,25 @@ mod tests {
             uv_layers
                 .setattr(intern!(py, "active_index"), 0_i64)
                 .unwrap();
-            let display_pointer_before = rna_pointer(py, &display_uv).unwrap();
+            let display_pointer_before = rna_pointer(&display_uv).unwrap();
             let display_index_before: i64 = uv_layers
                 .getattr(intern!(py, "active_index"))
                 .unwrap()
                 .extract()
                 .unwrap();
-            let render_pointer_before = rna_pointer(
-                py,
-                &uv_layers.getattr(intern!(py, "active_render")).unwrap(),
-            )
-            .unwrap();
+            let render_pointer_before =
+                rna_pointer(&uv_layers.getattr(intern!(py, "active_render")).unwrap()).unwrap();
             let render_index_before: i64 = uv_layers
                 .getattr(intern!(py, "active_render_index"))
                 .unwrap()
                 .extract()
                 .unwrap();
-            assert_eq!(
-                render_pointer_before,
-                rna_pointer(py, &secondary_uv).unwrap()
-            );
+            assert_eq!(render_pointer_before, rna_pointer(&secondary_uv).unwrap());
             mesh.set_uv_map(access, "Secondary", &uvs2)
                 .expect("reuse existing uv with distinct display/render state");
             let uv_layers_after_reuse = mesh.bind(py).getattr(intern!(py, "uv_layers")).unwrap();
             assert_eq!(
                 rna_pointer(
-                    py,
                     &uv_layers_after_reuse
                         .getattr(intern!(py, "active"))
                         .unwrap()
@@ -440,7 +422,6 @@ mod tests {
             );
             assert_eq!(
                 rna_pointer(
-                    py,
                     &uv_layers_after_reuse
                         .getattr(intern!(py, "active_render"))
                         .unwrap()
@@ -507,7 +488,7 @@ mod tests {
                 .extract()
                 .unwrap();
             let active_color_before = colors.getattr(intern!(py, "active_color")).unwrap();
-            let active_color_pointer = rna_pointer(py, &active_color_before).unwrap();
+            let active_color_pointer = rna_pointer(&active_color_before).unwrap();
             let bad_color = mesh.set_color_attribute(
                 access,
                 "bad_color",
@@ -530,11 +511,7 @@ mod tests {
                 "color length mismatch preserves exact default color name"
             );
             assert_eq!(
-                rna_pointer(
-                    py,
-                    &colors_after.getattr(intern!(py, "active_color")).unwrap()
-                )
-                .unwrap(),
+                rna_pointer(&colors_after.getattr(intern!(py, "active_color")).unwrap()).unwrap(),
                 active_color_pointer,
                 "color length mismatch preserves active RNA identity"
             );
@@ -544,19 +521,16 @@ mod tests {
                 .call_method1(intern!(py, "get"), ("Secondary",))
                 .unwrap();
             let uv_count = uv_layers.len().unwrap();
-            let secondary_pointer = rna_pointer(py, &secondary).unwrap();
+            let secondary_pointer = rna_pointer(&secondary).unwrap();
             let active_pointer =
-                rna_pointer(py, &uv_layers.getattr(intern!(py, "active")).unwrap()).unwrap();
+                rna_pointer(&uv_layers.getattr(intern!(py, "active")).unwrap()).unwrap();
             let active_index: i64 = uv_layers
                 .getattr(intern!(py, "active_index"))
                 .unwrap()
                 .extract()
                 .unwrap();
-            let active_render_pointer = rna_pointer(
-                py,
-                &uv_layers.getattr(intern!(py, "active_render")).unwrap(),
-            )
-            .unwrap();
+            let active_render_pointer =
+                rna_pointer(&uv_layers.getattr(intern!(py, "active_render")).unwrap()).unwrap();
             let active_render_index: i64 = uv_layers
                 .getattr(intern!(py, "active_render_index"))
                 .unwrap()
@@ -569,13 +543,9 @@ mod tests {
             let secondary_after = uv_layers_after
                 .call_method1(intern!(py, "get"), ("Secondary",))
                 .unwrap();
-            assert_eq!(
-                rna_pointer(py, &secondary_after).unwrap(),
-                secondary_pointer
-            );
+            assert_eq!(rna_pointer(&secondary_after).unwrap(), secondary_pointer);
             assert_eq!(
                 rna_pointer(
-                    py,
                     &uv_layers_after
                         .getattr(intern!(py, "active_render"))
                         .unwrap()
@@ -585,7 +555,7 @@ mod tests {
                 "UV length mismatch preserves active-render RNA identity"
             );
             assert_eq!(
-                rna_pointer(py, &uv_layers_after.getattr(intern!(py, "active")).unwrap()).unwrap(),
+                rna_pointer(&uv_layers_after.getattr(intern!(py, "active")).unwrap()).unwrap(),
                 active_pointer,
                 "UV length mismatch preserves display-active RNA identity"
             );

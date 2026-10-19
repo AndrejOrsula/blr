@@ -485,7 +485,11 @@ impl ProcessRuntime {
 
 // Document-owned caches clear at the runtime boundary before Blender replaces its data. Keep the
 // hook narrow: feature modules own their registries, while the process runtime owns transition
-// ordering.
+// ordering. Invalidate override state first; its manager destructors can reenter. The caller
+// terminally invalidates the runtime before releasing those managers when any override is live.
+// Object clearing includes mode snapshots followed by evaluated slots; nodes and physics follow.
+// The remaining caches contain Rust identities only. PROCESS_RUNTIME and unique ID counters are
+// process-owned and must not be registered here. Keep this fan-out explicit and test each lookup.
 fn clear_document_caches() -> bool {
     let had_overrides = crate::types::temp_override::invalidate_all();
     crate::types::objects::object::clear_mode_contexts();
@@ -1682,6 +1686,100 @@ mod tests {
         assert_eq!(event.field("category"), Some("dependency"));
         assert!(!format!("{event:?}").contains(secret_path));
         assert!(error.to_string().contains(secret_path));
+    }
+
+    // Override state needs Python managers, and a live override changes each transition's outcome
+    // (terminal invalidation or rejection), so the Python-backed `temp_override` tests cover it:
+    // `external_load_with_live_override_stays_terminal`, `project_transition_rejects_live_override`
+    // and `invalidation_releases_managers_after_registry_borrow`. Every transition below reaches it
+    // through the same `clear_document_caches` call these probes observe.
+    fn assert_document_cache_fanout(transition: impl FnOnce()) {
+        let mode = crate::types::objects::object::document_cache_probe_for_test();
+        let mesh = crate::types::objects::mesh_geometry::document_cache_probe_for_test();
+        let nodes = crate::types::nodes::document_cache_probe_for_test();
+        let physics = crate::types::objects::physics::document_cache_probe_for_test();
+        transition();
+        mode();
+        mesh();
+        nodes();
+        physics();
+    }
+
+    #[test]
+    fn document_lifecycle_clears_each_cache_through_its_lookup() {
+        const CHILD: &str = "BLR_DOCUMENT_CACHE_FANOUT_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            crate::utils::test_child::run_exact_child(
+                "runtime::session::tests::document_lifecycle_clears_each_cache_through_its_lookup",
+                CHILD,
+                "1",
+            );
+            return;
+        }
+        let transitions: [fn(&ProcessRuntime); 5] = [
+            |process| {
+                process
+                    .begin_project_transition()
+                    .expect("begin transition");
+            },
+            ProcessRuntime::load_pre,
+            ProcessRuntime::load_post_fail,
+            ProcessRuntime::invalidate_document,
+            ProcessRuntime::invalidate,
+        ];
+        for transition in transitions {
+            let process = ProcessRuntime::active_for_test(thread::current().id());
+            assert_document_cache_fanout(|| transition(&process));
+        }
+        // Seed AFTER begin so this proves finish's own failure clear, not begin's clear.
+        for success in [false, true] {
+            let process = ProcessRuntime::active_for_test(thread::current().id());
+            process
+                .begin_project_transition()
+                .expect("begin transition");
+            assert_document_cache_fanout(|| {
+                let result = process.finish_project_transition(success);
+                if success {
+                    assert!(matches!(result, Err(BlError::DependencyError(_))));
+                } else {
+                    result.expect("failed dispatch finishes without claiming a document");
+                }
+                assert_eq!(process.document(), DocumentState::Invalidated);
+            });
+        }
+        // Seed AFTER begin so this proves load_post_fail's project-phase clear.
+        let process = ProcessRuntime::active_for_test(thread::current().id());
+        process
+            .begin_project_transition()
+            .expect("begin transition");
+        assert_document_cache_fanout(|| {
+            process.load_post_fail();
+            assert_eq!(
+                process.document(),
+                DocumentState::Transitioning(TransitionOrigin::Project)
+            );
+        });
+        let process = ProcessRuntime::active_for_test(thread::current().id());
+        process.load_pre();
+        process.set_next_epoch_for_test(u64::MAX);
+        assert_document_cache_fanout(|| {
+            process.load_post();
+            assert_eq!(process.document(), DocumentState::Invalidated);
+        });
+        let process = ProcessRuntime::active_for_test(thread::current().id());
+        process
+            .begin_project_transition()
+            .expect("begin transition");
+        process.load_pre();
+        process.load_post();
+        process.set_next_epoch_for_test(u64::MAX);
+        assert_document_cache_fanout(|| {
+            assert!(matches!(
+                process.finish_project_transition(true),
+                Err(BlError::ValueError(_))
+            ));
+            assert_eq!(process.document(), DocumentState::Invalidated);
+        });
     }
 
     fn active_test_session() -> BlenderSession {

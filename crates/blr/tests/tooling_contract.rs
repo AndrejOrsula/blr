@@ -8,23 +8,16 @@
 //! note instead of failing: the canonical enforcement point is the host gate / CI
 //! `cargo` job, which always runs on a full checkout where the guard cannot trigger.
 
-use std::{
-    path::{Path, PathBuf},
-    process::Command,
-};
+mod common;
+
+use common::{assert_fixture_passed, repo_root};
+use std::{path::Path, process::Command};
 
 #[cfg(unix)]
 use std::{ffi::OsString, fs, os::unix::fs::PermissionsExt};
 
 #[cfg(unix)]
 use tempfile::tempdir;
-
-fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
-        .expect("repository root above crates/blr")
-}
 
 /// The native Linux Docker build context intentionally excludes this host-only fixture;
 /// a full checkout must contain it so the deadline contract cannot silently skip.
@@ -60,17 +53,89 @@ fn live_test_deadline_process_contract() {
         .arg(&fixture)
         .output()
         .expect("failed to spawn scripts/run_live_tests_timeout_fixture_test.sh");
-    assert!(
-        output.status.success(),
-        "live-test deadline fixture failed ({}):\n--- stdout ---\n{}--- stderr ---\n{}",
-        output.status,
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr),
+    assert_fixture_passed(
+        &output,
+        "scripts/run_live_tests_timeout_fixture_test.sh",
+        "live test deadline fixture passed",
     );
-    assert!(
-        String::from_utf8_lossy(&output.stdout).contains("live test deadline fixture passed"),
-        "fixture exited successfully without proving it ran"
+}
+
+/// Returns the check count from a `<probe>: all <count> checks passed` summary line, the
+/// completion marker the wrapper probe prints only after every check in that section ran.
+fn passed_check_count(stdout: &str, probe: &str) -> Option<u32> {
+    let summaries: Vec<u32> = stdout
+        .lines()
+        .filter_map(|line| {
+            line.strip_prefix(probe)?
+                .strip_prefix(": all ")?
+                .strip_suffix(" checks passed")?
+                .parse()
+                .ok()
+        })
+        .collect();
+    match summaries.as_slice() {
+        [count] if *count > 0 => Some(*count),
+        _ => None,
+    }
+}
+
+/// Negative control for the shared fixture check: a launcher that exits 0 without running the
+/// fixture, a marker embedded in a longer line, and a marker printed by a failing run are all
+/// rejected; only the exact marker line from a successful run passes.
+#[cfg(unix)]
+#[test]
+fn fixture_completion_check_rejects_exit_status_without_its_marker() {
+    let run = |program: &str| {
+        Command::new(program)
+            .output()
+            .unwrap_or_else(|error| panic!("failed to spawn {program}: {error}"))
+    };
+    let (silent, failed) = (run("true"), run("false"));
+    let with_stdout = |output: &std::process::Output, stdout: &str| std::process::Output {
+        status: output.status,
+        stdout: stdout.as_bytes().to_vec(),
+        stderr: Vec::new(),
+    };
+    let marker = "fixture: PASS";
+    for (label, rejected) in [
+        ("zero-exit no-op", with_stdout(&silent, "")),
+        (
+            "marker inside a longer line",
+            with_stdout(&silent, "fixture: PASS (partial)\n"),
+        ),
+        (
+            "marker from a failing run",
+            with_stdout(&failed, "fixture: PASS\n"),
+        ),
+    ] {
+        let result = std::panic::catch_unwind(|| assert_fixture_passed(&rejected, label, marker));
+        assert!(
+            result.is_err(),
+            "{label} satisfied the fixture completion check"
+        );
+    }
+    assert_fixture_passed(
+        &with_stdout(&silent, "setup\nfixture: PASS\n"),
+        "exact marker",
+        marker,
     );
+}
+
+/// Negative control for [`passed_check_count`]: only one exact summary with a positive count
+/// is a completion marker.
+#[test]
+fn wrapper_summary_requires_one_exact_positive_count() {
+    assert_eq!(passed_check_count("p: all 3 checks passed\n", "p"), Some(3));
+    for rejected in [
+        "",
+        "p: all 0 checks passed\n",
+        "p: all 3 checks passed\np: all 3 checks passed\n",
+        "# p: all 3 checks passed\n",
+        "p: all 3 checks passed (1 skipped)\n",
+        "q: all 3 checks passed\n",
+    ] {
+        assert_eq!(passed_check_count(rejected, "p"), None, "{rejected:?}");
+    }
 }
 
 /// Runs `scripts/check_wrapper_args.sh`: every wrapper, invoked with
@@ -92,12 +157,28 @@ fn wrapper_argument_paths_preserve_boundaries() {
         .arg(&probe)
         .output()
         .expect("failed to spawn bash for scripts/check_wrapper_args.sh");
+    let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
         output.status.success(),
-        "wrapper argument-path probe failed ({}):\n--- stdout ---\n{}--- stderr ---\n{}",
+        "wrapper argument-path probe failed ({}):\n--- stdout ---\n{stdout}--- stderr ---\n{}",
         output.status,
-        String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr),
+    );
+    // The probe runs the argument-path section, then the security negatives; each prints one
+    // positive-count summary after its last check, and the security summary ends the run.
+    assert!(
+        passed_check_count(&stdout, "wrapper argument-path probe").is_some(),
+        "wrapper probe exited successfully without its argument-path completion marker:\n{stdout}"
+    );
+    let security = passed_check_count(&stdout, "wrapper security probe").unwrap_or_else(|| {
+        panic!(
+            "wrapper probe exited successfully without its security completion marker:\n{stdout}"
+        )
+    });
+    assert_eq!(
+        stdout.lines().last(),
+        Some(format!("wrapper security probe: all {security} checks passed").as_str()),
+        "the security completion marker must end the wrapper probe"
     );
 }
 
@@ -123,12 +204,10 @@ fn local_container_security_contract() {
         .arg(&probe)
         .output()
         .expect("failed to spawn scripts/check_local_security.sh");
-    assert!(
-        output.status.success(),
-        "local security probe failed ({}):\n--- stdout ---\n{}--- stderr ---\n{}",
-        output.status,
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr),
+    assert_fixture_passed(
+        &output,
+        "scripts/check_local_security.sh",
+        "local security probe: all checks passed",
     );
 }
 

@@ -13,9 +13,10 @@ use std::{fs, path::Path};
 fn turntable_rejects_output_collisions_before_startup() -> BlResult<()> {
     let root = tempfile::tempdir()?;
     fs::write(root.path().join("keep"), "user data")?;
-    for output in [root.path().to_owned(), root.path().join("keep/child")] {
+    for (output, kind) in workflow_support::colliding_outputs(root.path()) {
         let options = recipe::Options::parse(workflow_support::args(&output))?.expect("options");
-        assert!(recipe::run(&options).is_err());
+        let error = recipe::run(&options).expect_err("a colliding output must be rejected");
+        workflow_support::assert_output_rejected(&error, &output, kind);
     }
     assert_eq!(fs::read_to_string(root.path().join("keep"))?, "user data");
     assert_eq!(fs::read_dir(root.path())?.count(), 1);
@@ -74,7 +75,9 @@ fn turntable_workflow_reopens_keyed_poses_and_reproduces_pixels() -> BlResult<()
                     }
                     Ok(())
                 });
-                assert!(failure.is_err());
+                workflow_support::assert_render_to_directory_failed(
+                    &failure.expect_err("rendering onto a directory must fail"),
+                );
                 assert!(output.join("frames/frame-0002.png").is_file());
                 assert!(output.join("frames/frame-0003.png").is_dir());
                 assert!(!output.join("manifest.json").exists());

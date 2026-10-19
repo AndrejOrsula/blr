@@ -548,6 +548,18 @@ fn save_mode_context(receiver: ObjectToken, snapshot: ObjectContextSnapshot) {
         .or_insert(snapshot);
 }
 
+/// Defers `snapshot` to the receiver's eventual Object-mode transition, but only while the document
+/// that issued `receiver` is still current. A failed `TempOverride::close` terminally invalidates
+/// the runtime and clears every document cache, these snapshots included, before `set_mode` reads
+/// the mode back; saving afterwards would resurrect a snapshot for a document that no safe call can
+/// reach again. The check is Python-free and runs on the owner thread, so no document transition
+/// can interleave between it and the save.
+fn defer_mode_context(receiver: ObjectToken, snapshot: ObjectContextSnapshot) {
+    if crate::runtime::current_document_epoch().ok() == Some(receiver.document_epoch) {
+        save_mode_context(receiver, snapshot);
+    }
+}
+
 fn take_mode_context(receiver: ObjectToken) -> Option<ObjectContextSnapshot> {
     lock_mode_context_snapshots().remove(&receiver)
 }
@@ -569,6 +581,32 @@ pub(super) fn clear_mode_context_for_object(receiver: ObjectToken) {
 /// replaced or leave the current view layer.
 pub(super) fn clear_mode_contexts() {
     lock_mode_context_snapshots().clear();
+}
+
+/// Seeds a real lookup and returns its post-transition behavioral assertion.
+/// Caller must run in an isolated test process.
+#[cfg(test)]
+pub(crate) fn document_cache_probe_for_test() -> impl FnOnce() {
+    let receiver = ObjectToken {
+        document_epoch: 1,
+        session_uid: 34,
+    };
+    let other = ObjectToken {
+        session_uid: 35,
+        ..receiver
+    };
+    save_mode_context(
+        receiver,
+        ObjectContextSnapshot {
+            selected: vec![receiver],
+            active: Some(receiver),
+        },
+    );
+    assert!(ensure_deferred_mode_receiver(other).is_err());
+    move || {
+        assert!(take_mode_context(receiver).is_none());
+        assert!(ensure_deferred_mode_receiver(other).is_ok());
+    }
 }
 
 const MODE_SET_OPERATION: &str = "object.mode_set";
@@ -745,7 +783,7 @@ pub(super) fn set_mode(
                 Some(_) => {
                     // Blender really left this receiver in a non-Object mode despite reporting
                     // an error. Preserve the original context for the eventual Object transition.
-                    save_mode_context(isolated_receiver_token, context_before);
+                    defer_mode_context(isolated_receiver_token, context_before);
                     Ok(())
                 }
                 None => {
@@ -776,7 +814,7 @@ pub(super) fn set_mode(
                     restore_object_context(access, &view_layer, &restore_to)
                 }
                 Some(_) => {
-                    save_mode_context(isolated_receiver_token, context_before);
+                    defer_mode_context(isolated_receiver_token, context_before);
                     Ok(())
                 }
                 None => {
@@ -1885,5 +1923,164 @@ sys.modules['bpy.types'] = fake_types
             Ok(())
         })
         .expect("production exit fault child must complete");
+    }
+
+    #[test]
+    fn deferred_mode_context_requires_the_issuing_document() {
+        let _guard = test_guard();
+        // No runtime document has this epoch, whether or not this process owns a runtime.
+        let token = ObjectToken {
+            document_epoch: u64::MAX,
+            session_uid: 61,
+        };
+        defer_mode_context(
+            token,
+            ObjectContextSnapshot {
+                selected: vec![token],
+                active: Some(token),
+            },
+        );
+        assert!(!has_mode_context(token));
+    }
+
+    #[test]
+    fn production_mode_exit_fault_does_not_resave_deferred_snapshot() {
+        const CHILD: &str = "BLR_CONTEXT_MODE_EXIT_FAULT_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            crate::utils::test_child::run_exact_child(
+                "types::objects::object::context::tests::production_mode_exit_fault_does_not_resave_deferred_snapshot",
+                CHILD,
+                "1",
+            );
+            return;
+        }
+
+        let _python = crate::utils::test_tracing::python_test_lock();
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            install_receiver_context_fake(py)?;
+            let session = crate::runtime::BlenderSession::from_attached(py)?;
+            let access = session.access(py)?;
+            let bpy = py.import(intern!(py, "bpy"))?;
+            let context = bpy.getattr(intern!(py, "context"))?;
+            let receiver = Object::__from_obj(bpy.getattr(intern!(py, "receiver"))?.unbind());
+            let token = token_for_access(&receiver, access)?;
+
+            // The mode operator succeeds and leaves Edit Mode, then the override exit fails.
+            // That failure invalidates the runtime and clears every document cache before
+            // `set_mode` reads the mode back, so no deferred snapshot may be saved afterwards.
+            context.call_method1(intern!(py, "reset"), ("both",))?;
+            context.setattr(intern!(py, "fail_exit"), true)?;
+            let error = set_mode(&receiver, access, Object_mode::Edit)
+                .expect_err("an override exit fault must fail set_mode");
+            assert!(
+                matches!(
+                    error,
+                    BlError::PartialMutation {
+                        operation: "object.mode_set",
+                        completed_steps: 1,
+                        ..
+                    }
+                ),
+                "{error:?}"
+            );
+            assert!(error.to_string().contains("injected override exit failure"));
+            assert_eq!(receiver.mode(py)?, Object_mode::Edit);
+            assert!(matches!(
+                session.access(py),
+                Err(BlError::DependencyError(message)) if message.contains("invalidated")
+            ));
+            assert!(
+                !has_mode_context(token),
+                "an invalidated runtime must not retain a deferred mode snapshot"
+            );
+            Ok(())
+        })
+        .expect("production mode exit fault child must complete");
+    }
+
+    /// The wrapper is installed on `bpy.types.Context.temp_override`, the attribute
+    /// `TempOverride::new` resolves.
+    #[test]
+    #[ignore = "requires a live bpy runtime; run alone (one process per test) inside the bpy container"]
+    fn live_mode_exit_fault_does_not_resave_deferred_snapshot() -> Result<()> {
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            let session = crate::runtime::BlenderSession::from_attached(py)?;
+            let _project = crate::BlendProject::empty(&session)?;
+            let access = session.access(py)?;
+            let ops = py
+                .import(intern!(py, "bpy"))?
+                .getattr(intern!(py, "ops"))?
+                .getattr(intern!(py, "mesh"))?;
+            ops.call_method0(intern!(py, "primitive_cube_add"))?;
+            let receiver = bpy::context_manifest::active_object(py)?
+                .ok_or_else(|| BlError::ValueError("cube add left no active object".to_owned()))?;
+            assert_eq!(receiver.mode(py)?, Object_mode::Object);
+            let token = token_for_access(&receiver, access)?;
+
+            let injection = PyModule::from_code(
+                py,
+                c"import bpy
+real = bpy.types.Context.temp_override
+exits = []
+
+class FailingExit:
+    def __init__(self, inner):
+        self.inner = inner
+
+    def __enter__(self):
+        return self.inner.__enter__()
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        exits.append(self.inner.__exit__(exc_type, exc_value, traceback))
+        raise RuntimeError('injected temp_override exit failure')
+
+def patched(self, **kwargs):
+    return FailingExit(real(self, **kwargs))
+
+def install():
+    bpy.types.Context.temp_override = patched
+
+def restore():
+    bpy.types.Context.temp_override = real
+",
+                c"blr_live_mode_exit_fault.py",
+                c"blr_live_mode_exit_fault",
+            )?;
+            injection.getattr(intern!(py, "install"))?.call0()?;
+            let result = set_mode(&receiver, access, Object_mode::Edit);
+            injection.getattr(intern!(py, "restore"))?.call0()?;
+
+            let error = result.expect_err("an override exit fault must fail set_mode");
+            assert!(
+                matches!(
+                    error,
+                    BlError::PartialMutation {
+                        operation: "object.mode_set",
+                        completed_steps: 1,
+                        ..
+                    }
+                ),
+                "{error:?}"
+            );
+            assert!(
+                error
+                    .to_string()
+                    .contains("injected temp_override exit failure"),
+                "{error}"
+            );
+            assert_eq!(injection.getattr(intern!(py, "exits"))?.len()?, 1);
+            assert_eq!(receiver.mode(py)?, Object_mode::Edit);
+            assert!(matches!(
+                session.access(py),
+                Err(BlError::DependencyError(message)) if message.contains("invalidated")
+            ));
+            assert!(
+                !has_mode_context(token),
+                "an invalidated runtime must not retain a deferred mode snapshot"
+            );
+            Ok(())
+        })
     }
 }

@@ -96,6 +96,9 @@ pub use interface::{
 };
 pub use items::{NodeItemCollection, NodeItemKey, SocketItemType, StructureType};
 
+#[cfg(test)]
+pub(crate) use items::document_cache_probe_for_test;
+
 /// Clears process-wide node-item identity state before Blender replaces its current document.
 pub(crate) fn clear_document_cache() {
     items::clear_document_cache();

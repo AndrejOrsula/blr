@@ -7,8 +7,11 @@
 //! run ONE test per process inside the bpy container:
 //! `bash scripts/run_live_tests.sh --only modcon` in the bpy container.
 
+mod common;
+
 #[cfg(test)]
 mod tests {
+    use crate::common::{restore_ops, rna_pointer};
     use blr::prelude::*;
     use blr::{TrackToConstraint_track_axis, TrackToConstraint_up_axis, ViewLayer};
     use pyo3::{intern, prelude::*, types::PyDict};
@@ -16,12 +19,6 @@ mod tests {
         ffi::CString,
         panic::{AssertUnwindSafe, catch_unwind},
     };
-
-    fn rna_pointer(value: &Bound<'_, PyAny>) -> BlResult<usize> {
-        Ok(value
-            .call_method0(intern!(value.py(), "as_pointer"))?
-            .extract()?)
-    }
 
     fn select_object(
         py: Python<'_>,
@@ -64,12 +61,6 @@ mod tests {
         .expect("failing modifier operator source has no interior NUL");
         py.run(code.as_c_str(), Some(&globals), None)?;
         Ok(original_ops)
-    }
-
-    fn restore_ops(py: Python<'_>, original_ops: &Bound<'_, PyAny>) -> BlResult<()> {
-        py.import(intern!(py, "bpy"))?
-            .setattr(intern!(py, "ops"), original_ops)?;
-        Ok(())
     }
 
     fn install_modifier_add_mutator<'py>(

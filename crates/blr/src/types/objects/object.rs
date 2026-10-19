@@ -35,6 +35,9 @@ use blr_sys::bpy::types::{
 };
 use nalgebra::UnitQuaternion;
 
+#[cfg(test)]
+pub(crate) use context::document_cache_probe_for_test;
+
 /// Clears all document-owned object caches during a document transition.
 ///
 /// Safe collection membership changes use [`clear_mode_contexts_only`] or the identity-based

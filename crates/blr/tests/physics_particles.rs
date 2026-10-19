@@ -1,13 +1,10 @@
 //! Live particle-system round-trip (`#[ignore]`: needs a bpy runtime).
+mod common;
+
 use blr::prelude::*;
+use common::{restore_ops, rna_pointer};
 use pyo3::{intern, prelude::*, types::PyDict};
 use std::ffi::CString;
-
-fn rna_pointer(value: &Bound<'_, PyAny>) -> BlResult<usize> {
-    Ok(value
-        .call_method0(intern!(value.py(), "as_pointer"))?
-        .extract()?)
-}
 
 fn install_failing_particle_ops(
     py: Python<'_>,
@@ -46,12 +43,6 @@ fn install_failing_particle_ops(
     .expect("failing particle operator source has no interior NUL");
     py.run(code.as_c_str(), Some(&globals), None)?;
     Ok(original_ops)
-}
-
-fn restore_ops(py: Python<'_>, original_ops: &Bound<'_, PyAny>) -> BlResult<()> {
-    py.import(intern!(py, "bpy"))?
-        .setattr(intern!(py, "ops"), original_ops)?;
-    Ok(())
 }
 
 #[test]

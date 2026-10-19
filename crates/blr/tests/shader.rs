@@ -12,7 +12,7 @@ mod tests {
         ShaderNodeBsdfPrincipled, ShaderNodeTexImage, ShaderNodeTexImageMethods, World,
     };
     use blr::prelude::*;
-    use pyo3::{intern, prelude::*};
+    use pyo3::{exceptions::PyRuntimeError, intern, prelude::*};
     use std::path::PathBuf;
 
     /// Seeds a tiny PNG on disk via bpy so the load-from-path material/world methods have a file.
@@ -73,6 +73,31 @@ mod tests {
         })
     }
 
+    /// Asserts that a zone builder failed at its first step: Blender's `nodes.new` raised for the
+    /// zone input node type, so no node was created and the zone transaction confirmed no step.
+    fn assert_zone_input_rejected(py: Python<'_>, operation: &str, result: BlResult<()>) {
+        let Err(error) = result else {
+            panic!("{operation} must fail on a compositor tree");
+        };
+        let BlError::PartialMutation {
+            operation: actual,
+            completed_steps: 0,
+            source,
+        } = &error
+        else {
+            panic!("{operation} must fail before its first confirmed step: {error:?}");
+        };
+        assert_eq!(*actual, operation, "{error:?}");
+        assert!(
+            matches!(
+                source.as_ref(),
+                BlError::PartialMutation { operation: "add node", completed_steps: 0, source }
+                    if matches!(source.as_ref(), BlError::PyError(python) if python.is_instance_of::<PyRuntimeError>(py))
+            ),
+            "{operation} must fail because Blender's nodes.new raised RuntimeError: {error:?}"
+        );
+    }
+
     #[test]
     #[ignore = "requires a live bpy runtime; run alone (one test per process) inside the bpy container"]
     fn zone_families_match_shader_and_dynamic_tree_support() -> BlResult<()> {
@@ -105,9 +130,21 @@ mod tests {
             let compositor = blr::CompositorNodeTree::new(access, "UnsupportedCompositorZones")?;
             let dynamic = blr::NodeTree::from_py_any(compositor.into_py_any().into_bound(py))?;
             let before = dynamic.nodes(py)?.len(py)?;
-            assert!(dynamic.add_repeat_zone(access).is_err());
-            assert!(dynamic.add_closure_zone(access).is_err());
-            assert!(dynamic.add_simulation_zone(access).is_err());
+            assert_zone_input_rejected(
+                py,
+                "add repeat zone",
+                dynamic.add_repeat_zone(access).map(drop),
+            );
+            assert_zone_input_rejected(
+                py,
+                "add closure zone",
+                dynamic.add_closure_zone(access).map(drop),
+            );
+            assert_zone_input_rejected(
+                py,
+                "add simulation zone",
+                dynamic.add_simulation_zone(access).map(drop),
+            );
             assert_eq!(dynamic.nodes(py)?.len(py)?, before);
             Ok(())
         })

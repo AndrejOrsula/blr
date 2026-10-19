@@ -1,6 +1,9 @@
 //! Live force-field round-trip (`#[ignore]`: needs a bpy runtime).
+mod common;
+
 use blr::blr_sys::bpy::types::{Modifier, Texture};
 use blr::prelude::*;
+use common::restore_ops;
 use pyo3::{intern, prelude::*, types::PyDict};
 use std::ffi::CString;
 
@@ -29,12 +32,6 @@ fn install_failing_force_field_ops(py: Python<'_>) -> BlResult<Bound<'_, PyAny>>
     .expect("failing force-field operator source has no interior NUL");
     py.run(code.as_c_str(), Some(&globals), None)?;
     Ok(original_ops)
-}
-
-fn restore_ops(py: Python<'_>, original_ops: &Bound<'_, PyAny>) -> BlResult<()> {
-    py.import(intern!(py, "bpy"))?
-        .setattr(intern!(py, "ops"), original_ops)?;
-    Ok(())
 }
 
 fn install_failing_strength_setter<'py>(

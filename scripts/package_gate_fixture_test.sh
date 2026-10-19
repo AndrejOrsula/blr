@@ -683,3 +683,5 @@ grep -Fq 'staging root remains after cleanup' "${FIXTURE_ROOT}/cleanup-remains.o
   echo 'package gate accepted a staging root left behind by a successful rm' >&2
   exit 1
 }
+
+echo 'package gate fixture: PASS — executable, discovery, staging, consumer, lock-pin and cleanup cases passed'

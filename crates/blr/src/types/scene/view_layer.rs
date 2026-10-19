@@ -30,6 +30,43 @@ fn view_layer_pointers(
         .collect()
 }
 
+/// Returns the members of `layers` whose RNA pointer is absent from `previous_pointers`, in
+/// collection order, with the error that stopped the scan, if any. Layers identified before a
+/// failed pointer read are still returned so the caller can remove them; a failed scan never
+/// counts as a complete delta.
+fn new_view_layers(
+    py: Python<'_>,
+    layers: &blr_sys::PyCollection<ViewLayer>,
+    previous_pointers: &[usize],
+) -> (Vec<ViewLayer>, Result<()>) {
+    let mut added = Vec::new();
+    let candidates = match layers.iter(py) {
+        Ok(candidates) => candidates,
+        Err(error) => return (added, Err(error.into())),
+    };
+    for candidate in candidates {
+        match rna_pointer(candidate.bind(py).as_any()) {
+            Ok(pointer) if !previous_pointers.contains(&pointer) => added.push(candidate),
+            Ok(_) => {}
+            Err(error) => return (added, Err(error)),
+        }
+    }
+    (added, Ok(()))
+}
+
+fn sole_new_view_layer(py: Python<'_>, added: &[ViewLayer]) -> Result<ViewLayer> {
+    match added {
+        [created] => Ok(created.clone_ref(py)),
+        [] => Err(BlError::ValueError(
+            "view_layer_add did not increase the scene view-layer collection".to_owned(),
+        )),
+        _ => Err(BlError::ValueError(format!(
+            "view_layer_add created {} new view layers, expected one",
+            added.len()
+        ))),
+    }
+}
+
 fn validate_view_layer_order(expected: &[usize], actual: &[usize]) -> Result<()> {
     if expected == actual {
         Ok(())
@@ -171,9 +208,10 @@ pub trait ViewLayerExt: Sized {
     /// Returns [`BlError::ValueError`] before the operator if the context has no scene, active view
     /// layer, or active window, and propagates Python errors from reading the scene's view layers.
     /// If `bpy.ops.scene.view_layer_add(type='NEW')` fails, does not create exactly one new layer,
-    /// or does not leave it active, the error is [`BlError::PartialMutation`] after removal of the
-    /// new layer and restoration of the previous active layer are attempted; a cleanup failure is
-    /// paired with it.
+    /// or does not leave it active, the error is [`BlError::PartialMutation`] after removal of
+    /// every new layer and restoration of the previous active layer are attempted; a cleanup
+    /// failure, including a layer count or order that cannot be verified as restored, is paired
+    /// with it.
     fn new(access: SessionAccess<'_, '_>) -> Result<Self>;
     /// Adds a new view layer copied from the active one.
     ///
@@ -182,9 +220,10 @@ pub trait ViewLayerExt: Sized {
     /// Returns [`BlError::ValueError`] before the operator if the context has no scene, active view
     /// layer, or active window, and propagates Python errors from reading the scene's view layers.
     /// If `bpy.ops.scene.view_layer_add(type='COPY')` fails, does not create exactly one new layer,
-    /// or does not leave it active, the error is [`BlError::PartialMutation`] after removal of the
-    /// new layer and restoration of the previous active layer are attempted; a cleanup failure is
-    /// paired with it.
+    /// or does not leave it active, the error is [`BlError::PartialMutation`] after removal of
+    /// every new layer and restoration of the previous active layer are attempted; a cleanup
+    /// failure, including a layer count or order that cannot be verified as restored, is paired
+    /// with it.
     fn new_copy(access: SessionAccess<'_, '_>) -> Result<ViewLayer>;
     /// Adds a new, empty view layer.
     ///
@@ -194,8 +233,9 @@ pub trait ViewLayerExt: Sized {
     /// layer, or active window, and propagates Python errors from reading the scene's view layers.
     /// If `bpy.ops.scene.view_layer_add(type='EMPTY')` fails, does not create exactly one new
     /// layer, or does not leave it active, the error is [`BlError::PartialMutation`] after removal
-    /// of the new layer and restoration of the previous active layer are attempted; a cleanup
-    /// failure is paired with it.
+    /// of every new layer and restoration of the previous active layer are attempted; a cleanup
+    /// failure, including a layer count or order that cannot be verified as restored, is paired
+    /// with it.
     fn new_empty(access: SessionAccess<'_, '_>) -> Result<ViewLayer>;
     /// Enables (or disables) the render passes most useful as observation channels in one call:
     /// depth (`use_pass_z`), surface `use_pass_normal`, and `use_pass_object_index` (segmentation
@@ -237,7 +277,7 @@ fn add_view_layer(access: SessionAccess<'_, '_>, kind: &str) -> Result<ViewLayer
     transaction::run("create view layer", |runner| {
         // Capture the exact pre-operation active layer before the operator. Register this restore
         // before the uncertain operator so even a failing operator that changed the active layer
-        // gets repaired. The created-layer inverse is registered later and therefore runs first.
+        // gets repaired. The created-layer inverses are registered later and therefore run first.
         let rollback_window = &window;
         let rollback_active = &previous_active;
         let rollback_layers = &layers;
@@ -256,38 +296,26 @@ fn add_view_layer(access: SessionAccess<'_, '_>, kind: &str) -> Result<ViewLayer
         kwargs.set_item(intern!(py, "type"), kind)?;
         runner.non_restorable_step(|| bpy::ops_call(py, "scene", "view_layer_add", &kwargs))?;
 
-        // The operator returns only an enum status. Identify the sole new collection member by
-        // RNA pointer before trusting the context handoff; this cannot select a pre-existing layer
-        // even when Blender uniquifies its name. The inverse is registered immediately after this
-        // identity capture, before any post-create context validation.
-        let created = runner.non_restorable_step(|| {
-            let mut created = None;
-            for candidate in layers.iter(py)? {
-                let candidate_pointer = rna_pointer(candidate.bind(py).as_any())?;
-                if !previous_pointers.contains(&candidate_pointer) {
-                    if created.is_some() {
-                        return Err(BlError::ValueError(
-                            "view_layer_add created more than one new view layer".to_owned(),
-                        ));
-                    }
-                    created = Some(candidate);
-                }
-            }
-            created.ok_or_else(|| {
-                BlError::ValueError(
-                    "view_layer_add did not increase the scene view-layer collection".to_owned(),
-                )
-            })
-        })?;
-
-        let rollback_layer = created.clone_ref(py);
-        let rollback_layers = &layers;
-        runner.register_rollback(move || {
-            rollback_layers
-                .bind(py)
-                .call_method1(intern!(py, "remove"), (rollback_layer.bind(py),))?;
-            Ok(())
-        });
+        // The operator returns only an enum status. Collect every collection member whose RNA
+        // pointer is not a pre-operation identity; this cannot select a pre-existing layer even
+        // when Blender uniquifies its name. An exact inverse is registered for each new layer
+        // before the delta is required to be a single layer, so a multi-layer delta cannot leak
+        // layers. A scan that fails after identifying new layers still removes those; whatever it
+        // could not identify is left to the earlier restore, which reports the unverified count
+        // and order as a cleanup failure.
+        let (added, scan) = new_view_layers(py, &layers, &previous_pointers);
+        for layer in &added {
+            let rollback_layer = layer.clone_ref(py);
+            let rollback_layers = &layers;
+            runner.register_rollback(move || {
+                rollback_layers
+                    .bind(py)
+                    .call_method1(intern!(py, "remove"), (rollback_layer.bind(py),))?;
+                Ok(())
+            });
+        }
+        runner.non_restorable_step(|| scan)?;
+        let created = runner.non_restorable_step(|| sole_new_view_layer(py, &added))?;
 
         // `view_layer_add` normally makes the new layer active. Check that postcondition only
         // after the exact inverse is installed, so a missing or stale context handoff cannot leak
@@ -599,14 +627,18 @@ def persistent(callback):
     return callback
 fake_bpy.app.handlers.persistent = persistent
 
-stats = {'remove_calls': [], 'created_names': [], 'remove_mode': 'exact', 'active_mode': 'new', 'next_pointer': 303}
+stats = {'remove_calls': [], 'created_names': [], 'remove_mode': 'exact', 'active_mode': 'new', 'next_pointer': 303, 'create_count': 1, 'second_failed_reads': 0}
 
 class FakeViewLayer:
     def __init__(self, pointer, name):
         self.pointer = pointer
         self.name = name
+        self.failed_reads = 0
 
     def as_pointer(self):
+        if self.failed_reads:
+            self.failed_reads -= 1
+            raise RuntimeError('injected view-layer pointer read failure')
         return self.pointer
 
 class FakeViewLayers:
@@ -659,11 +691,14 @@ class FakeSceneOps:
     def view_layer_add(self, **kwargs):
         if kwargs['type'] not in ('NEW', 'COPY', 'EMPTY'):
             raise RuntimeError('unexpected view-layer add type')
-        pointer = stats['next_pointer']
-        stats['next_pointer'] += 1
-        created = FakeViewLayer(pointer, 'Layer')
-        stats['created_names'].append(created.name)
-        fake_bpy.scene.view_layers.items.append(created)
+        for index in range(stats['create_count']):
+            pointer = stats['next_pointer']
+            stats['next_pointer'] += 1
+            created = FakeViewLayer(pointer, 'Layer')
+            if index == 1:
+                created.failed_reads = stats['second_failed_reads']
+            stats['created_names'].append(created.name)
+            fake_bpy.scene.view_layers.items.append(created)
         if stats['active_mode'] == 'new':
             fake_bpy.context.view_layer = created
         elif stats['active_mode'] == 'wrong':
@@ -678,11 +713,13 @@ fake_bpy.scene = FakeScene(FakeViewLayers([fake_bpy.base, fake_bpy.sibling]))
 fake_bpy.context = FakeContext()
 fake_bpy.ops = types.SimpleNamespace(scene=FakeSceneOps())
 
-def reset(remove_mode, active_mode):
+def reset(remove_mode, active_mode, create_count=1, second_failed_reads=0):
     stats['remove_calls'] = []
     stats['created_names'] = []
     stats['remove_mode'] = remove_mode
     stats['active_mode'] = active_mode
+    stats['create_count'] = create_count
+    stats['second_failed_reads'] = second_failed_reads
     fake_bpy.scene.view_layers.items[:] = [fake_bpy.base, fake_bpy.sibling]
     fake_bpy.context.view_layer = fake_bpy.sibling
 
@@ -704,9 +741,30 @@ sys.modules['bpy.types'] = fake_types
     }
 
     fn reset_view_layer_fake(py: Python<'_>, remove_mode: &str, active_mode: &str) -> Result<()> {
+        reset_view_layer_fake_creating(py, remove_mode, active_mode, 1)
+    }
+
+    fn reset_view_layer_fake_creating(
+        py: Python<'_>,
+        remove_mode: &str,
+        active_mode: &str,
+        create_count: usize,
+    ) -> Result<()> {
+        reset_view_layer_fake_failing(py, remove_mode, active_mode, create_count, 0)
+    }
+
+    /// Like [`reset_view_layer_fake_creating`], but the second layer the operator creates fails its
+    /// first `second_failed_reads` pointer reads.
+    fn reset_view_layer_fake_failing(
+        py: Python<'_>,
+        remove_mode: &str,
+        active_mode: &str,
+        create_count: usize,
+        second_failed_reads: usize,
+    ) -> Result<()> {
         py.import(intern!(py, "bpy"))?
             .getattr(intern!(py, "reset"))?
-            .call1((remove_mode, active_mode))?;
+            .call1((remove_mode, active_mode, create_count, second_failed_reads))?;
         Ok(())
     }
 
@@ -801,9 +859,94 @@ sys.modules['bpy.types'] = fake_types
                 }
                 assert_eq!(fake_active_pointer(py)?, 202);
             }
+
             Ok(())
         })
         .expect("production view-layer identity child must complete");
+    }
+
+    #[test]
+    fn production_view_layer_multi_create_removes_every_identified_layer() {
+        const CHILD: &str = "BLR_VIEW_LAYER_MULTI_CREATE_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            crate::utils::test_child::run_exact_child(
+                "types::scene::view_layer::tests::production_view_layer_multi_create_removes_every_identified_layer",
+                CHILD,
+                "1",
+            );
+            return;
+        }
+
+        let _python = crate::utils::test_tracing::python_test_lock();
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            install_view_layer_fake(py)?;
+            let session = crate::runtime::BlenderSession::from_attached(py)?;
+            let access = session.access(py)?;
+
+            // An operator that adds more than one layer must have every new layer removed
+            // before the multi-create error is returned. The successful removals leave nothing
+            // for the restore validation to pair, so the error stays a plain partial mutation.
+            reset_view_layer_fake_creating(py, "exact", "new", 2)?;
+            let error = ViewLayer::new(access).expect_err("a two-layer delta must fail");
+            let BlError::PartialMutation {
+                operation,
+                completed_steps,
+                source,
+            } = &error
+            else {
+                panic!("multi-create cleanup must succeed and keep the partial primary: {error:?}");
+            };
+            assert_eq!(*operation, "create view layer");
+            assert_eq!(*completed_steps, 2);
+            assert!(
+                source.to_string().contains("created 2 new view layers"),
+                "{source}"
+            );
+            let remove_calls = fake_remove_calls(py)?;
+            assert_eq!(remove_calls.len(), 2);
+            assert!(
+                remove_calls
+                    .iter()
+                    .all(|pointer| ![101, 202].contains(pointer))
+            );
+            assert!(
+                remove_calls[0] > remove_calls[1],
+                "inverses run newest first"
+            );
+            assert_eq!(fake_layer_pointers(py)?, [101, 202]);
+            assert_eq!(fake_active_pointer(py)?, 202);
+
+            // A scan that fails on the second new layer still removes the first one it
+            // identified; the layer it could not identify stays for the restore to report.
+            reset_view_layer_fake_failing(py, "exact", "new", 2, 1)?;
+            let error = ViewLayer::new(access).expect_err("a failed identity scan must fail");
+            assert!(
+                matches!(error, BlError::PrimaryAndCleanup { .. }),
+                "{error:?}"
+            );
+            let message = error.to_string();
+            assert!(
+                message.contains("injected view-layer pointer read failure"),
+                "{message}"
+            );
+            assert!(message.contains("identity/order"), "{message}");
+            let remove_calls = fake_remove_calls(py)?;
+            assert_eq!(
+                remove_calls.len(),
+                1,
+                "only the identified layer is removed"
+            );
+            let unidentified = fake_layer_pointers(py)?;
+            assert_eq!(unidentified.len(), 3);
+            assert_eq!(unidentified[..2], [101, 202]);
+            assert!(
+                remove_calls[0] < unidentified[2],
+                "the first new layer was removed"
+            );
+            Ok(())
+        })
+        .expect("production view-layer multi-create child must complete");
     }
 
     fn fake_observation_passes(
