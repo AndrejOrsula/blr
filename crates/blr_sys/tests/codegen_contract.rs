@@ -110,7 +110,7 @@ fn provenance_fixture(path: &std::path::Path, output_path: &str, classes: &str) 
     let manifest = format!(
         r#"{{
   "manifest_version": 1,
-  "blender": "5.2.0",
+  "blender": "5.2.2",
   "schema": {{"path": "schema/rna_5_2.json", "sha256": "{hash}"}},
   "provider": {{"path": "tools/build_schema_ir.py", "sha256": "{hash}"}},
   "generator": {{"repository": "https://github.com/AndrejOrsula/pyo3_bindgen", "revision": "{revision}"}},
@@ -132,8 +132,8 @@ fn schema_count_fixture(path: &std::path::Path, types_count: &str) {
     fs::create_dir_all(path.join("tools")).expect("create fixture tools directory");
     let schema = format!(
         r#"{{
-  "blender_version": [5, 2, 0],
-  "blender_version_string": "5.2.0 LTS",
+  "blender_version": [5, 2, 2],
+  "blender_version_string": "5.2.2 LTS",
   "types": {{}},
   "operators": {{}},
   "counts": {{"types": {types_count}, "operators": 0, "functions": 0, "functions_on_types": 0, "function_args_total": 0, "operator_args_total": 0, "properties_total": 0, "enum_properties": 0, "typed_pointer_props": 0, "max_inheritance_depth": 0}}
@@ -147,7 +147,7 @@ fn schema_count_fixture(path: &std::path::Path, types_count: &str) {
     let manifest = format!(
         r#"{{
   "manifest_version": 1,
-  "blender": "5.2.0",
+  "blender": "5.2.2",
   "schema": {{"path": "schema/rna_5_2.json", "sha256": "{schema_hash}"}},
   "provider": {{"path": "tools/build_schema_ir.py", "sha256": "{provider_hash}"}},
   "generator": {{"repository": "https://github.com/AndrejOrsula/pyo3_bindgen", "revision": "{revision}"}},

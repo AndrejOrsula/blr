@@ -22,7 +22,7 @@ output path beginning with `-`, pass it after `--`, for example `dump_rna.py -- 
 ## Producing the pinned dump
 
 To reproduce the pinned schema independently of external wheel availability, build `bpy` from
-Blender tag `v5.2.0` in the toolchain container, then run the dumper with Blender's bundled Python.
+Blender tag `v5.2.2` in the toolchain container, then run the dumper with Blender's bundled Python.
 
 All paths below are anchored to a single **workspace root** `$WS` — the directory that
 contains this repository checkout (`$WS/blr`) alongside a sibling `external/` holding the
@@ -31,7 +31,7 @@ actually produced with; keep every command anchored to `$WS` so the paths stay c
 
 ```
 $WS/blr/                       ← this repository
-$WS/external/blender-v5.2/     ← Blender source at tag v5.2.0
+$WS/external/blender-v5.2/     ← Blender source at tag v5.2.2
 $WS/external/build_linux_bpy/  ← incremental `make bpy` output
 ```
 
@@ -39,12 +39,12 @@ $WS/external/build_linux_bpy/  ← incremental `make bpy` output
 WS="$(cd "$(git rev-parse --show-toplevel)/.." && pwd)"   # parent of the repo checkout
 
 # 1. Blender 5.2 source at the pinned tag + precompiled libs (large; out of repo).
-#    `--branch v5.2.0 --depth 1` avoids cloning Blender's full history for a one-off dump.
-git clone --branch v5.2.0 --depth 1 \
+#    `--branch v5.2.2 --depth 1` avoids cloning Blender's full history for a one-off dump.
+git clone --branch v5.2.2 --depth 1 \
   https://projects.blender.org/blender/blender.git "$WS/external/blender-v5.2"
-( cd "$WS/external/blender-v5.2" && test "$(git rev-parse HEAD)" = "fbe6228777e7d9afefcd61a413844e790ae75db7" )
+( cd "$WS/external/blender-v5.2" && test "$(git rev-parse HEAD)" = "d13f752e3b9c4f8c261cda552b1021f8bcc0382c" )
 ( cd "$WS/external/blender-v5.2" && python3 build_files/utils/make_update.py --no-blender )
-( cd "$WS/external/blender-v5.2" && test "$(git -C lib/linux_x64 rev-parse HEAD)" = "30d9f881c4b62c52323fd11637eeea56d460e35c" && ( cd lib/linux_x64 && git lfs fsck --objects --pointers ) )
+( cd "$WS/external/blender-v5.2" && test "$(git -C lib/linux_x64 rev-parse HEAD)" = "ecbd06cf6d2a4aa6b00a61ffb479fc81b17aba08" && ( cd lib/linux_x64 && git lfs fsck --objects --pointers ) )
 
 # 2. Build bpy in the gcc-14 container.
 #

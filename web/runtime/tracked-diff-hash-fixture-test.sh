@@ -29,8 +29,8 @@ revision="$(git -C "$source" rev-parse HEAD)"
 
 printf 'changed\n%.0s' {1..32} > "$source/tracked.txt"
 printf '%b' "$payload" > "$source/release/datafiles/startup.blend"
-git -C "$source" -c core.abbrev=12 diff --binary --full-index HEAD > "$tools/patches/blender-5.2.0-emscripten-headless.patch"
-patch_sha="$(sha256sum "$tools/patches/blender-5.2.0-emscripten-headless.patch" | cut -d ' ' -f1)"
+git -C "$source" -c core.abbrev=12 diff --binary --full-index HEAD > "$tools/patches/blender-fixture-headless.patch"
+patch_sha="$(sha256sum "$tools/patches/blender-fixture-headless.patch" | cut -d ' ' -f1)"
 diff_sha="$(git -C "$source" -c core.abbrev=12 diff --binary --full-index HEAD | sha256sum | cut -d ' ' -f1)"
 python3 - "$tools/pins.json" "$revision" "$patch_sha" "$diff_sha" <<'PY'
 import json
@@ -42,6 +42,7 @@ pathlib.Path(path).write_text(json.dumps({
     "blender": {
         "revision": revision,
         "patch": {
+            "path": "patches/blender-fixture-headless.patch",
             "sha256": patch_sha,
             "tracked_diff_sha256": diff_sha,
         },

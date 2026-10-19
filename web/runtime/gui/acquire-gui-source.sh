@@ -7,6 +7,7 @@ umask 077
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 source "$SCRIPT_DIR/../path_guard.sh"
+base_revision="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["blender"]["revision"])' "$SCRIPT_DIR/../pins.json")"
 
 source_dir="" cache_root="" repository="https://projects.blender.org/blender/blender.git"
 patch_file="" source_receipt="" source_freeze_receipt="" receipt=""
@@ -47,9 +48,9 @@ else
 fi
 git init -q "$source_dir"
 git -C "$source_dir" remote add origin "$repository"
-git -C "$source_dir" fetch --depth=1 origin fbe6228777e7d9afefcd61a413844e790ae75db7
+git -C "$source_dir" fetch --depth=1 origin "$base_revision"
 GIT_LFS_SKIP_SMUDGE=1 git -C "$source_dir" checkout --detach FETCH_HEAD
-[[ "$(git -C "$source_dir" rev-parse HEAD)" = fbe6228777e7d9afefcd61a413844e790ae75db7 ]] || { echo 'source checkout does not match exact Blender 5.2.0 base' >&2; exit 1; }
+[[ "$(git -C "$source_dir" rev-parse HEAD)" = "$base_revision" ]] || { echo 'source checkout does not match the pinned Blender base revision' >&2; exit 1; }
 git -C "$source_dir" apply --check "$patch_file"
 git -C "$source_dir" apply "$patch_file"
 if [[ -n "$receipt" ]]; then

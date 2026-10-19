@@ -42,7 +42,8 @@ configure_receipt="${build_dir}.configure-receipt.json"
 [[ -f "$configure_receipt" ]] || { echo "configure receipt missing: $configure_receipt" >&2; exit 2; }
 source_dir="$(sed -n 's/^CMAKE_HOME_DIRECTORY:INTERNAL=//p' "$build_dir/CMakeCache.txt")"
 source_dir="$(realpath -e -- "$source_dir")"
-[[ -n "$source_dir" && "$(git -C "$source_dir" rev-parse HEAD)" = fbe6228777e7d9afefcd61a413844e790ae75db7 ]] || { echo 'configured source does not match pinned Blender 5.2.0 base' >&2; exit 1; }
+base_revision="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["blender"]["revision"])' "$TOOLS_DIR/../pins.json")"
+[[ -n "$source_dir" && "$(git -C "$source_dir" rev-parse HEAD)" = "$base_revision" ]] || { echo 'configured source does not match the pinned Blender base revision' >&2; exit 1; }
 output_dir="$(blr_runtime_require_outside_checkout "$output_dir" output-dir "$REPO_ROOT")"
 log="${log_file:-$(dirname "$output_dir")/build-gui.log}"
 [[ "$log" = /* ]] || { echo 'build log path must be absolute' >&2; exit 2; }

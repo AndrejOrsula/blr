@@ -44,7 +44,7 @@ print(json.dumps({
 }, sort_keys=True))
 """
 CHUNK_SIZE = 1024 * 1024
-EXPECTED_BLENDER_BUILD_HASH = "fbe6228777e7"
+EXPECTED_BLENDER_BUILD_HASH = "d13f752e3b9c"
 CARGO_ARCHIVE_ROOTS = (Path("/opt/cargo/registry/cache"),)
 
 
@@ -527,10 +527,10 @@ def blender_runtime() -> dict[str, object]:
         IndexError,
     ) as error:
         fail(f"exact Python interpreter could not import/probe bpy: {error}")
-    if probe.get("version") != [5, 2, 0] or "5.2.0" not in str(
+    if probe.get("version") != [5, 2, 2] or "5.2.2" not in str(
         probe.get("version_string", "")
     ):
-        fail(f"expected Blender 5.2.0, found {probe.get('version_string')!r}")
+        fail(f"expected Blender 5.2.2, found {probe.get('version_string')!r}")
     build_hash = str(probe.get("build_hash", ""))
     if not re.fullmatch(r"[0-9a-f]{12,64}", build_hash):
         fail(f"unexpected Blender build hash: {build_hash!r}")

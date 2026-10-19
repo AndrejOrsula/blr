@@ -496,8 +496,8 @@ export function buildCompletedRuntimeAssetProof(record, { requests, fetchEvents,
   const results = runtimeEvents.filter(event => event.type === 'result' && event.scene?.schema === 'blr-scene-v1'
     && Array.isArray(event.scene.objects) && event.scene.objects.length > 0
     && event.identity?.module === '_blr_browser_probe' && event.identity?.origin === 'built-in'
-    && event.identity?.has_file === false && event.identity?.blender_version?.join('.') === '5.2.0'
-    && event.identity?.blender_build_hash === 'fbe6228777e7' && event.identity?.inventory_unchanged === true);
+    && event.identity?.has_file === false && event.identity?.blender_version?.join('.') === '5.2.2'
+    && event.identity?.blender_build_hash === 'd13f752e3b9c' && event.identity?.inventory_unchanged === true);
   if (wasmEntries.length !== 1 || wasmVerifies.length !== 1 || exits.length !== 1 || results.length !== 1) return null;
   const urlHash = new URL(record.url).searchParams.get('v');
   if (verifiedAsset === 'manifest.json') {

@@ -137,7 +137,7 @@ def valid_evidence():
     return {
         "schema": "blr-native-recipe-parity-v1",
         "example_id": "fixture",
-        "blender_version": [5, 2, 0],
+        "blender_version": [5, 2, 2],
         "native": {"objects": [capture("one")]},
         "python": {"objects": [capture("one")]},
         "parity": {

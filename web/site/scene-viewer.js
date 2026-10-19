@@ -1,8 +1,10 @@
 const SCHEMA = "blr-scene-v1";
+// BEGIN GENERATED: protocol limits from web/protocol/spec.json (web/build/protocol-limits.mjs)
 const MAX_OBJECTS = 64;
 const MAX_VERTICES = 100_000;
 const MAX_TRIANGLES = 200_000;
 const MAX_COORDINATE = 1_000_000;
+// END GENERATED: protocol limits
 const INITIAL_ORBIT = "35deg 65deg 105%";
 
 function invalid(message) {

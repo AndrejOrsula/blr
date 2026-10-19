@@ -12,7 +12,7 @@ import { sceneProtocolLimits, validateSceneCommands } from './protocol/validate.
   const MAX_VERTICES = sceneProtocolLimits.vertices;
   const MAX_TRIANGLES = sceneProtocolLimits.triangles;
   const SCENE_CHANNEL = 'blr-scene-v1';
-  const EXPECTED_BUILD_HASH = 'fbe6228777e7';
+  const EXPECTED_BUILD_HASH = 'd13f752e3b9c';
   const MAX_MANIFEST_BYTES = 16 * 1024;
   const MAX_LOADER_BYTES = 2 * 1024 * 1024;
   const MAX_COMPRESSED_WASM_BYTES = 99 * 1024 * 1024;
@@ -182,7 +182,7 @@ import { sceneProtocolLimits, validateSceneCommands } from './protocol/validate.
       'import bpy, json, sys',
       'probe = __import__("_blr_browser_probe")',
       'version = tuple(bpy.app.version)',
-      'if version != (5, 2, 0): raise RuntimeError("expected Blender 5.2.0; observed %r" % (version,))',
+      'if version != (5, 2, 2): raise RuntimeError("expected Blender 5.2.2; observed %r" % (version,))',
       'if hasattr(probe, "__file__"): raise AssertionError("Rust module unexpectedly has __file__")',
       'spec = getattr(probe, "__spec__", None)',
       'origin = getattr(spec, "origin", None)',
@@ -211,7 +211,7 @@ import { sceneProtocolLimits, validateSceneCommands } from './protocol/validate.
       'import bpy, json, sys',
       'probe = __import__("_blr_browser_probe")',
       'version = tuple(bpy.app.version)',
-      'if version != (5, 2, 0): raise RuntimeError("expected Blender 5.2.0; observed %r" % (version,))',
+      'if version != (5, 2, 2): raise RuntimeError("expected Blender 5.2.2; observed %r" % (version,))',
       'if hasattr(probe, "__file__"): raise AssertionError("Rust module unexpectedly has __file__")',
       'spec = getattr(probe, "__spec__", None)',
       'origin = getattr(spec, "origin", None)',
@@ -241,7 +241,7 @@ import { sceneProtocolLimits, validateSceneCommands } from './protocol/validate.
       'import bpy, json, sys',
       'probe = __import__("_blr_browser_probe")',
       'version = tuple(bpy.app.version)',
-      'if version != (5, 2, 0): raise RuntimeError("expected Blender 5.2.0; observed %r" % (version,))',
+      'if version != (5, 2, 2): raise RuntimeError("expected Blender 5.2.2; observed %r" % (version,))',
       'if hasattr(probe, "__file__"): raise AssertionError("Rust module unexpectedly has __file__")',
       'spec = getattr(probe, "__spec__", None)',
       'origin = getattr(spec, "origin", None)',
@@ -303,7 +303,7 @@ import { sceneProtocolLimits, validateSceneCommands } from './protocol/validate.
         const scene = validateScene(record.scene);
         if (!rust || rust.module !== '_blr_browser_probe' || rust.origin !== 'built-in'
           || rust.has_file !== false || rust.function_module !== '_blr_browser_probe'
-          || JSON.stringify(rust.blender_version) !== '[5,2,0]'
+          || JSON.stringify(rust.blender_version) !== '[5,2,2]'
           || typeof rust.python_version !== 'string' || !/^3\.13\./.test(rust.python_version)
           || rust.blender_build_hash !== EXPECTED_BUILD_HASH
           || rust.inventory_unchanged !== true) throw new Error('Blender identity or inventory preservation was not proven');
@@ -331,7 +331,7 @@ import { sceneProtocolLimits, validateSceneCommands } from './protocol/validate.
         const rust = record.identity;
         if (!rust || rust.module !== '_blr_browser_probe' || rust.origin !== 'built-in'
           || rust.has_file !== false || rust.function_module !== '_blr_browser_probe'
-          || JSON.stringify(rust.blender_version) !== '[5,2,0]'
+          || JSON.stringify(rust.blender_version) !== '[5,2,2]'
           || typeof rust.python_version !== 'string' || !/^3\.13\./.test(rust.python_version)
           || rust.blender_build_hash !== EXPECTED_BUILD_HASH || rust.inventory_unchanged !== true) {
           throw new Error('Python Blender identity or cleanup was not proven');
@@ -356,7 +356,7 @@ import { sceneProtocolLimits, validateSceneCommands } from './protocol/validate.
         const record = JSON.parse(line.slice(cubePrefix.length));
         const expectedSize = Number(params.get('size'));
         const rust = record.rust_module;
-        if (record.case !== 'browser-cube' || JSON.stringify(record.blender_version) !== '[5,2,0]'
+        if (record.case !== 'browser-cube' || JSON.stringify(record.blender_version) !== '[5,2,2]'
           || typeof record.python_version !== 'string' || !/^3\.13\./.test(record.python_version)
           || record.blender_build_hash !== EXPECTED_BUILD_HASH
           || !rust || rust.module !== '_blr_browser_probe' || rust.origin !== 'built-in'

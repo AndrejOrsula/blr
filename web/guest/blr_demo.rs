@@ -9,10 +9,12 @@
 
 use std::fmt::{self, Write as _};
 
-const MAX_TEXT_BYTES: usize = 256 * 1024;
+// BEGIN GENERATED: protocol limits from web/protocol/spec.json (web/build/protocol-limits.mjs)
+const MAX_TEXT_BYTES: usize = 262_144;
 const MAX_OBJECTS: usize = 64;
 const MAX_VERTICES: usize = 100_000;
 const MAX_TRIANGLES: usize = 200_000;
+// END GENERATED: protocol limits
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
@@ -247,7 +249,13 @@ impl Object {
             Kind::Plane => param("size", 2.0),
             Kind::UvSphere => param("radius", 1.0),
             Kind::Cylinder => param("radius", 1.0).min(param("depth", 2.0)),
-            Kind::Cone => param("radius1", 1.0).min(param("depth", 2.0)),
+            Kind::Cone => {
+                let feature = param("radius1", 1.0).min(param("depth", 2.0));
+                match param("radius2", 0.0) {
+                    radius2 if radius2 > 0.0 => feature.min(radius2),
+                    _ => feature,
+                }
+            }
             Kind::Torus => param("minor_radius", 0.25),
         };
         let min_scale = self

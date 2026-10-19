@@ -136,19 +136,19 @@ fn projection_pixel_matches_passes(camera_type: &str) -> BlResult<()> {
 }
 
 #[test]
-#[ignore = "requires Blender 5.2.0 Cycles CPU; run in an isolated native test process"]
+#[ignore = "requires Blender 5.2.2 Cycles CPU; run in an isolated native test process"]
 fn shifted_perspective_projection_matches_rendered_index_and_depth_pixels() -> BlResult<()> {
     projection_pixel_matches_passes("PERSP")
 }
 
 #[test]
-#[ignore = "requires Blender 5.2.0 Cycles CPU; run in an isolated native test process"]
+#[ignore = "requires Blender 5.2.2 Cycles CPU; run in an isolated native test process"]
 fn shifted_orthographic_projection_matches_rendered_index_and_depth_pixels() -> BlResult<()> {
     projection_pixel_matches_passes("ORTHO")
 }
 
 #[test]
-#[ignore = "requires Blender 5.2.0 Cycles CPU; run in an isolated native test process"]
+#[ignore = "requires Blender 5.2.2 Cycles CPU; run in an isolated native test process"]
 #[expect(
     clippy::float_cmp,
     reason = "Blender fills empty-scene passes with exact documented background constants"

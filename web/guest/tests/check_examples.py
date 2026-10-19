@@ -16,7 +16,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PREFIX = "BLR_SCENE_COMMANDS "
-LIMITS = {"text": 256 * 1024, "objects": 64, "vertices": 100_000, "triangles": 200_000}
+# BEGIN GENERATED: protocol limits from web/protocol/spec.json (web/build/protocol-limits.mjs)
+LIMITS = {"text": 262_144, "objects": 64, "vertices": 100_000, "triangles": 200_000}
+# END GENERATED: protocol limits
 RUSTC = shlex.split(os.environ.get("RUSTC", "rustc"))
 
 

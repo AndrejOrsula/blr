@@ -105,7 +105,7 @@ const scene = {
   schema: "blr-scene-v1",
   objects: [{ name: "Generated", positions: [[0, 0, 0], [1, 0, 0], [0, 1, 0]], triangles: [[0, 1, 2]], color: [1, 0, 0, 1] }],
 };
-const identity = { blender_version: [5, 2, 0], blender_build_hash: "fbe6228777e7", module: "_blr_browser_probe", backend: "webgpu" };
+const identity = { blender_version: [5, 2, 2], blender_build_hash: "d13f752e3b9c", module: "_blr_browser_probe", backend: "webgpu" };
 const validBoundary = {
   wasmImports: ["wasi_snapshot_preview1.fd_write"], memoryMaxBytes: 1024,
   preopens: 0, workerTerminated: true, termination: "completed",
@@ -317,7 +317,7 @@ function createFakeGuiFactory(options) {
         if (state.deferReset) {
           return new Promise((resolve, reject) => { state.pendingReset = { resolve, reject }; });
         }
-        return { reset: true, leaseToken: oldLease, removed: 1, missing: 0, identity };
+        return { reset: true, leaseToken: oldLease, removed: 1, missing: 0, relinquished: state.resetRelinquished ?? 0, identity };
       },
       dispose() {
         state.disposeCount += 1;
@@ -861,10 +861,11 @@ test("GUI runs replace the prior generated lease and preserve separate user Blen
   assert.equal(gui.state.created, 2, "a successful rerun replaces the active generated lease");
   assert.equal(gui.state.lease, "lease-2");
   assert.equal(globalThis.__userSceneObjects, 1, "objects outside the generated lease remain");
+  gui.state.resetRelinquished = 2;
   await app.clearGeneratedObjects();
   assert.equal(gui.state.resets, 1);
   assert.equal(gui.state.lease, null);
-  assert.match(document.querySelector("#runtime-note").textContent, /User-created Blender objects remain/);
+  assert.match(document.querySelector("#runtime-note").textContent, /Kept 2 generated datablocks still used by other Blender data\. User-created Blender objects remain/);
   await app.run();
   assert.equal(gui.state.created, 3);
 });

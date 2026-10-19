@@ -1376,8 +1376,8 @@ impl BlenderSession {
     /// Returns [`BlError::ValueError`] when another thread already owns the Blender runtime.
     /// Returns [`BlError::DependencyError`] when the runtime is already invalidated, Python
     /// initialization panics, the interpreter cannot be attached, Python is older than 3.10, or
-    /// `bpy` cannot be imported or is not exactly version 5.2.0. Failure to install or verify
-    /// the persistent load handlers is also returned and invalidates the runtime.
+    /// `bpy` cannot be imported or is not exactly [`blr_sys::BLENDER_VERSION`]. Failure to install
+    /// or verify the persistent load handlers is also returned and invalidates the runtime.
     pub fn initialize() -> BlResult<Self> {
         Ok(Self {
             runtime: Rc::new(SessionRuntime::initialize()?),
@@ -1400,9 +1400,9 @@ impl BlenderSession {
     ///
     /// Returns [`BlError::ValueError`] when another thread already owns the Blender runtime.
     /// Returns [`BlError::DependencyError`] when the runtime is already invalidated, Python is
-    /// older than 3.10, or `bpy` cannot be imported or is not exactly version 5.2.0. Failure to
-    /// install or verify the persistent load handlers is also returned and invalidates the
-    /// runtime.
+    /// older than 3.10, or `bpy` cannot be imported or is not exactly
+    /// [`blr_sys::BLENDER_VERSION`]. Failure to install or verify the persistent load handlers is
+    /// also returned and invalidates the runtime.
     pub fn from_attached(py: Python<'_>) -> BlResult<Self> {
         Ok(Self {
             runtime: Rc::new(SessionRuntime::from_attached(py)?),
@@ -1595,7 +1595,8 @@ impl<'py> SessionAccess<'_, 'py> {
 
 fn verify_runtime_compatibility(py: Python<'_>) -> BlResult<()> {
     let min_python = Version::new(3, 10, 0);
-    let required_bpy = Version::new(5, 2, 0);
+    let (major, minor, patch) = blr_sys::BLENDER_VERSION;
+    let required_bpy = Version::new(major, minor, patch);
 
     let python_info = py.version_info();
     let python_version = Version::new(
@@ -1618,7 +1619,7 @@ fn verify_runtime_compatibility(py: Python<'_>) -> BlResult<()> {
     let actual_bpy = crate::utils::version::bpy_version_raw(py)?;
     if actual_bpy != required_bpy {
         return Err(BlError::DependencyError(format!(
-            "The required version of the Python module of Blender (`bpy`) is exactly \"5.2.0\" but the current version is \"{actual_bpy}\""
+            "The required version of the Python module of Blender (`bpy`) is exactly \"{required_bpy}\" but the current version is \"{actual_bpy}\""
         )));
     }
 
@@ -1954,7 +1955,7 @@ mod tests {
         Python::attach(|py| {
             use std::ffi::CString;
 
-            install_fake_bpy(py, (5, 2, 0));
+            install_fake_bpy(py, (5, 2, 2));
             let session = BlenderSession::from_attached(py)?;
             let project = crate::project::BlendProject::empty(&session)?;
             let handlers = py.import("bpy")?.getattr("app")?.getattr("handlers")?;
@@ -2258,7 +2259,7 @@ mod tests {
 
         Python::initialize();
         Python::attach(|py| {
-            install_fake_bpy(py, (5, 2, 0));
+            install_fake_bpy(py, (5, 2, 2));
             let session = BlenderSession::from_attached(py)?;
             let project = crate::project::BlendProject::empty(&session)?;
             let entered = Cell::new(false);
@@ -2299,7 +2300,7 @@ mod tests {
 
         Python::initialize();
         let session = Python::attach(|py| {
-            install_fake_bpy(py, (5, 2, 0));
+            install_fake_bpy(py, (5, 2, 2));
             BlenderSession::from_attached(py)
         })
         .expect("fake bpy must activate");
@@ -2470,7 +2471,7 @@ mod tests {
 
         Python::initialize();
         Python::attach(|py| {
-            install_fake_bpy(py, (5, 2, 0));
+            install_fake_bpy(py, (5, 2, 2));
             let first = BlenderSession::from_attached(py)?;
             let _project = crate::project::BlendProject::empty(&first)?;
             let second = BlenderSession::from_attached(py)?;
@@ -2506,7 +2507,7 @@ mod tests {
 
         Python::initialize();
         Python::attach(|py| {
-            install_fake_bpy(py, (5, 2, 0));
+            install_fake_bpy(py, (5, 2, 2));
             py.run(
                 c"import sys, types\n\
 sys.modules['_blr_runtime_handlers'] = types.ModuleType('_blr_runtime_handlers')\n",
@@ -2542,7 +2543,7 @@ sys.modules['_blr_runtime_handlers'] = types.ModuleType('_blr_runtime_handlers')
 
         Python::initialize();
         Python::attach(|py| {
-            install_fake_bpy(py, (5, 2, 0));
+            install_fake_bpy(py, (5, 2, 2));
             let session = BlenderSession::from_attached(py)?;
             py.run(
                 c"import sys\n\
@@ -2583,7 +2584,7 @@ del registry._blr_load_pre_callback._bpy_persistent\n",
 
         Python::initialize();
         Python::attach(|py| {
-            install_fake_bpy(py, (5, 2, 0));
+            install_fake_bpy(py, (5, 2, 2));
             let session = BlenderSession::from_attached(py)?;
             py.run(
                 c"import sys\n\
@@ -2624,7 +2625,7 @@ registry._blr_load_pre_callback._bpy_persistent = True\n",
 
         Python::initialize();
         Python::attach(|py| {
-            install_fake_bpy(py, (5, 2, 0));
+            install_fake_bpy(py, (5, 2, 2));
             let session = BlenderSession::from_attached(py)?;
             let _project = crate::project::BlendProject::empty(&session)?;
             let handlers = py.import("bpy")?.getattr("app")?.getattr("handlers")?;
@@ -2684,7 +2685,7 @@ registry._blr_load_pre_callback._bpy_persistent = True\n",
 
         Python::initialize();
         Python::attach(|py| {
-            install_fake_bpy(py, (5, 2, 0));
+            install_fake_bpy(py, (5, 2, 2));
             let session = BlenderSession::from_attached(py)?;
             py.run(
                 c"import bpy
@@ -2737,7 +2738,7 @@ bpy.ops.wm.read_factory_settings = ambiguous_read
 
         Python::initialize();
         Python::attach(|py| {
-            install_fake_bpy(py, (5, 2, 0));
+            install_fake_bpy(py, (5, 2, 2));
             // Simulate an embedding-owned load that started before activation. No callback exists
             // yet, so this pre-event cannot be observed by the safe runtime.
             py.run(
@@ -2811,7 +2812,7 @@ bpy.ops.wm.read_factory_settings = ambiguous_read
 
         Python::initialize();
         Python::attach(|py| {
-            install_fake_bpy(py, (5, 2, 0));
+            install_fake_bpy(py, (5, 2, 2));
             let session = BlenderSession::from_attached(py).expect("fake bpy must activate");
             let first = crate::project::BlendProject::empty(&session)
                 .expect("fake factory-settings operation must complete");
@@ -3011,7 +3012,7 @@ bpy.ops.wm.read_factory_settings = op\n",
         Python::attach(|py| {
             use std::ffi::CString;
 
-            install_fake_bpy(py, (5, 2, 0));
+            install_fake_bpy(py, (5, 2, 2));
             let session = BlenderSession::from_attached(py)?;
             let mutation = if native_only {
                 "    registry._blr_load_post_callback.__globals__['_blr_native'] = foreign_callback\n"
@@ -3104,9 +3105,9 @@ bpy.ops.wm.read_factory_settings = op\n",
         Python::initialize();
         let ((), log) = with_capture(|| {
             Python::attach(|py| {
-                install_fake_bpy(py, (5, 2, 0));
+                install_fake_bpy(py, (5, 2, 2));
                 let session =
-                    BlenderSession::from_attached(py).expect("fake bpy 5.2.0 must activate");
+                    BlenderSession::from_attached(py).expect("fake bpy 5.2.2 must activate");
                 session
                     .with_python(|access| {
                         let mut executor = BlenderOperatorExecutor::new(access);
@@ -3195,11 +3196,17 @@ bpy.ops.wm.read_factory_settings = op\n",
         Python::initialize();
         let ((), log) = with_capture(|| {
             Python::attach(|py| {
-                install_fake_bpy(py, (4, 5, 0));
+                // The previous patch release is rejected: activation requires the exact version.
+                install_fake_bpy(py, (5, 2, 0));
                 let error =
-                    BlenderSession::from_attached(py).expect_err("fake bpy 4.5.0 must be rejected");
+                    BlenderSession::from_attached(py).expect_err("fake bpy 5.2.0 must be rejected");
                 assert!(matches!(error, BlError::DependencyError(_)));
-                assert!(error.to_string().contains("4.5.0"));
+                let message = error.to_string();
+                assert!(message.contains(r#"exactly "5.2.2""#), "{message}");
+                assert!(
+                    message.contains(r#"current version is "5.2.0""#),
+                    "{message}"
+                );
             });
         });
 

@@ -8,7 +8,9 @@ import sys
 import tempfile
 from pathlib import Path
 
-BASE = "fbe6228777e7d9afefcd61a413844e790ae75db7"
+BASE = json.loads(
+    (Path(__file__).resolve().parents[1] / "pins.json").read_text(encoding="utf-8")
+)["blender"]["revision"]
 SCRIPT = Path(__file__).with_name("verify-source-freeze.py")
 
 

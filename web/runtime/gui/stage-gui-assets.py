@@ -15,6 +15,9 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+BASE = json.loads(
+    (Path(__file__).resolve().parents[1] / "pins.json").read_text(encoding="utf-8")
+)["blender"]["revision"]
 GUI_PATHS = (
     "release/datafiles/startup.blend",
     "release/datafiles/fonts",
@@ -226,8 +229,7 @@ def main() -> None:
     lfs_metadata = json.loads(lfs_receipt.read_text(encoding="utf-8"))
     if (
         lfs_metadata.get("schema") != "blr-blender-gui-lfs-fetch-v1"
-        or lfs_metadata.get("blender_revision")
-        != "fbe6228777e7d9afefcd61a413844e790ae75db7"
+        or lfs_metadata.get("blender_revision") != BASE
         or Path(lfs_metadata.get("cache", "")).resolve() != lfs_cache
     ):
         raise SystemExit(
@@ -254,8 +256,8 @@ def main() -> None:
     disjoint(source, "Blender source", base, "headless assets")
     disjoint(source, "Blender source", lfs_cache, "LFS cache")
     disjoint(base, "headless assets", lfs_cache, "LFS cache")
-    if source_revision(source) != "fbe6228777e7d9afefcd61a413844e790ae75db7":
-        raise SystemExit("source is not the pinned Blender 5.2.0 base revision")
+    if source_revision(source) != BASE:
+        raise SystemExit("source is not the pinned Blender base revision")
     if (
         not (base / "MANIFEST.json").is_file()
         or not (base / "root/5.2/datafiles").is_dir()

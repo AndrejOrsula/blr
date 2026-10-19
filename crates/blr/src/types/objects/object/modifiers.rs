@@ -679,7 +679,7 @@ mod tests {
             "fake_types.BlendData = BlendData\n",
             "fake_types.Collection = Collection\n",
             "fake_bpy = types.ModuleType('bpy')\n",
-            "fake_bpy.app = types.SimpleNamespace(version=(5, 2, 0), handlers=Handlers())\n",
+            "fake_bpy.app = types.SimpleNamespace(version=(5, 2, 2), handlers=Handlers())\n",
             "fake_bpy.data = BlendData()\n",
             "fake_bpy.types = fake_types\n",
             "sys.modules['bpy'] = fake_bpy\n",

@@ -12,7 +12,9 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-BASE = "fbe6228777e7d9afefcd61a413844e790ae75db7"
+BASE = json.loads(
+    (Path(__file__).resolve().parents[1] / "pins.json").read_text(encoding="utf-8")
+)["blender"]["revision"]
 
 
 def canonical(path: Path, label: str, *, strict: bool) -> Path:
@@ -102,7 +104,7 @@ def main():
         ).strip()
         != BASE
     ):
-        raise SystemExit("candidate source is not the pinned Blender 5.2.0 base")
+        raise SystemExit("candidate source is not the pinned Blender base revision")
     status = subprocess.check_output(
         [
             "git",

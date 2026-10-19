@@ -6,7 +6,7 @@ use through `blr::raw`.
 
 ## Runtime requirements
 
-`pyo3` requires CPython 3.10 or newer, and `blr` also requires Blender 5.2.0's `bpy` module. The
+`pyo3` requires CPython 3.10 or newer, and `blr` also requires Blender 5.2.2's `bpy` module. The
 Python interpreter must match the ABI of that installed `bpy`; any CPython version above 3.10 is
 not interchangeable. The pinned local source and wheel environments use CPython 3.13. Adding the
 crate does not install Blender or configure the interpreter and library paths.

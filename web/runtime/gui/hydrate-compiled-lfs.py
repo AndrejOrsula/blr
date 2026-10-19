@@ -12,6 +12,9 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+BASE = json.loads(
+    (Path(__file__).resolve().parents[1] / "pins.json").read_text(encoding="utf-8")
+)["blender"]["revision"]
 ALLOWED_PREFIXES = ("release/datafiles/", "scripts/startup/bl_app_templates_system/")
 
 
@@ -78,8 +81,7 @@ def main() -> None:
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     if (
         manifest.get("schema") != "blr-blender-gui-assets-v1"
-        or manifest.get("blender_revision")
-        != "fbe6228777e7d9afefcd61a413844e790ae75db7"
+        or manifest.get("blender_revision") != BASE
     ):
         raise SystemExit("GUI asset manifest does not match pinned Blender source")
     revision = subprocess.check_output(

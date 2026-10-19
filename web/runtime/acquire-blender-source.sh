@@ -7,7 +7,6 @@ while IFS= read -r variable; do unset "$variable"; done < <(git rev-parse --loca
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 PIN_FILE="$SCRIPT_DIR/pins.json"
-PATCH_FILE="$SCRIPT_DIR/patches/blender-5.2.0-emscripten-headless.patch"
 source "$SCRIPT_DIR/path_guard.sh"
 REPOSITORY="https://projects.blender.org/blender/blender.git"
 SOURCE_DIR=""
@@ -66,6 +65,7 @@ if [[ -n "$RECEIPT" ]]; then
   }
 fi
 
+PATCH_FILE="$SCRIPT_DIR/$(python3 -c 'import json,re,sys; p=json.load(open(sys.argv[1]))["blender"]["patch"]["path"]; assert re.fullmatch(r"patches/[A-Za-z0-9._-]+[.]patch", p), p; print(p)' "$PIN_FILE")"
 PIN="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["blender"]["revision"])' "$PIN_FILE")"
 EXPECTED_PATCH_SHA="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["blender"]["patch"]["sha256"])' "$PIN_FILE")"
 ACTUAL_PATCH_SHA="$(sha256sum "$PATCH_FILE" | cut -d ' ' -f 1)"

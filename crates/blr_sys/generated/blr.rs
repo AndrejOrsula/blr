@@ -278,7 +278,7 @@ pub mod bpy {
     #[doc(hidden)]
     pub const PYO3_BINDGEN_MODULE_NAME: &str = "bpy";
     #[doc(hidden)]
-    pub const PYO3_BINDGEN_INPUT_HASH: &str = "fnv1a64:f0ef1dda192d5a8e";
+    pub const PYO3_BINDGEN_INPUT_HASH: &str = "fnv1a64:93788578c2eabf49";
     pub fn data<'py>(
         py: ::pyo3::marker::Python<'py>,
     ) -> ::pyo3::PyResult<types::BlendData> {
@@ -309,7 +309,7 @@ pub mod bpy {
         #[doc(hidden)]
         pub const PYO3_BINDGEN_MODULE_NAME: &str = "bpy.types";
         #[doc(hidden)]
-        pub const PYO3_BINDGEN_INPUT_HASH: &str = "fnv1a64:b8862fc7afee08a0";
+        pub const PYO3_BINDGEN_INPUT_HASH: &str = "fnv1a64:11265f568a43c5a5";
         /// Python enum mirror for `bpy.types.Area_type`.
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
         pub enum Area_type {
@@ -133583,6 +133583,7 @@ pub mod bpy {
                 py: ::pyo3::marker::Python<'py>,
                 p_operator: &Operator,
                 p_width: i64,
+                p_auto_keymap: bool,
             ) -> ::pyo3::PyResult<::std::string::String> {
                 ::std::result::Result::Ok(
                     ::pyo3::types::PyAnyMethods::extract(
@@ -133598,6 +133599,10 @@ pub mod bpy {
                                 [
                                     ::pyo3::IntoPyObjectExt::into_bound_py_any(p_operator, py)?,
                                     ::pyo3::IntoPyObjectExt::into_bound_py_any(p_width, py)?,
+                                    ::pyo3::IntoPyObjectExt::into_bound_py_any(
+                                        p_auto_keymap,
+                                        py,
+                                    )?,
                                 ],
                             )?,
                         )?,
@@ -134550,30 +134555,6 @@ pub mod bpy {
                     p_value,
                 )
             }
-            fn poselib_previous_action<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-            ) -> ::pyo3::PyResult<::std::option::Option<Action>> {
-                ::std::result::Result::Ok(
-                    ::pyo3::types::PyAnyMethods::extract(
-                        &::pyo3::types::PyAnyMethods::getattr(
-                            self.__pyo3_obj().bind(py),
-                            ::pyo3::intern!(py, "poselib_previous_action"),
-                        )?,
-                    )?,
-                )
-            }
-            fn set_poselib_previous_action<'py>(
-                &self,
-                py: ::pyo3::marker::Python<'py>,
-                p_value: ::std::option::Option<Action>,
-            ) -> ::pyo3::PyResult<()> {
-                ::pyo3::types::PyAnyMethods::setattr(
-                    self.__pyo3_obj().bind(py),
-                    ::pyo3::intern!(py, "poselib_previous_action"),
-                    p_value,
-                )
-            }
             fn addon_tags<'py>(
                 &self,
                 py: ::pyo3::marker::Python<'py>,
@@ -134741,6 +134722,30 @@ pub mod bpy {
                 ::pyo3::types::PyAnyMethods::setattr(
                     self.__pyo3_obj().bind(py),
                     ::pyo3::intern!(py, "extension_repo_filter"),
+                    p_value,
+                )
+            }
+            fn poselib_previous_action<'py>(
+                &self,
+                py: ::pyo3::marker::Python<'py>,
+            ) -> ::pyo3::PyResult<::std::option::Option<Action>> {
+                ::std::result::Result::Ok(
+                    ::pyo3::types::PyAnyMethods::extract(
+                        &::pyo3::types::PyAnyMethods::getattr(
+                            self.__pyo3_obj().bind(py),
+                            ::pyo3::intern!(py, "poselib_previous_action"),
+                        )?,
+                    )?,
+                )
+            }
+            fn set_poselib_previous_action<'py>(
+                &self,
+                py: ::pyo3::marker::Python<'py>,
+                p_value: ::std::option::Option<Action>,
+            ) -> ::pyo3::PyResult<()> {
+                ::pyo3::types::PyAnyMethods::setattr(
+                    self.__pyo3_obj().bind(py),
+                    ::pyo3::intern!(py, "poselib_previous_action"),
                     p_value,
                 )
             }

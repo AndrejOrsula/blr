@@ -122,7 +122,8 @@ sdk_cache="$(realpath -e -- "$emsdk/upstream/emscripten/cache")"
 case "$em_cache/" in "$sdk_cache/"*) echo 'em-cache must not be the SDK cache or its child' >&2; exit 2 ;; esac
 case "$sdk_cache/" in "$em_cache/"*) echo 'em-cache must not contain the SDK cache' >&2; exit 2 ;; esac
 [[ -f "$source_dir/CMakeLists.txt" && -f "$source_dir/.git/HEAD" ]] || { echo 'source-dir must be a Git checkout' >&2; exit 2; }
-[[ "$(git -C "$source_dir" rev-parse HEAD)" = fbe6228777e7d9afefcd61a413844e790ae75db7 ]] || { echo 'source base revision is not pinned Blender 5.2.0' >&2; exit 1; }
+base_revision="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["blender"]["revision"])' "$TOOLS_DIR/../pins.json")"
+[[ "$(git -C "$source_dir" rev-parse HEAD)" = "$base_revision" ]] || { echo 'source base revision is not the pinned Blender revision' >&2; exit 1; }
 [[ -f "$emsdk/emsdk_env.sh" && -f "$emsdk/upstream/emscripten/tools/ports/emdawnwebgpu.py" ]] || { echo 'pinned Emscripten SDK or WebGPU port is missing' >&2; exit 2; }
 [[ -f "$sysroot/lib/libpython3.13.a" && -f "$sysroot/lib/libexpat.a" ]] || { echo 'verified wasm sysroot is missing CPython or Expat' >&2; exit 2; }
 [[ -x "$python_native" && -f "$rust_staticlib" && -f "$bridge_receipt" && -x "$host_shader_tool" ]] || { echo 'Python, Rust archive/receipt, or host shader tool is invalid' >&2; exit 2; }
@@ -354,7 +355,7 @@ acquisition = json.loads(acquisition_path.read_text(encoding="utf-8"))
 if acquisition.get("schema") != "blr-blender-gui-source-acquisition-v1" or acquisition.get("draft_patch_sha256") != draft.get("patch_sha256") or acquisition.get("source_freeze_receipt_sha256") != sha(freeze_path) or acquisition.get("source_freeze_receipt_path") != str(freeze_path):
     raise SystemExit("source acquisition receipt differs from packaged draft")
 hydration = json.loads(hydration_path.read_text(encoding="utf-8"))
-if hydration.get("schema") != "blr-blender-gui-compiled-lfs-hydration-v1" or hydration.get("blender_revision") != "fbe6228777e7d9afefcd61a413844e790ae75db7":
+if hydration.get("schema") != "blr-blender-gui-compiled-lfs-hydration-v1" or hydration.get("blender_revision") != json.loads((repo / "web/runtime/pins.json").read_text(encoding="utf-8"))["blender"]["revision"]:
     raise SystemExit("compiled LFS hydration receipt does not match pinned Blender source")
 if hydration.get("manifest_sha256") != sha(assets_manifest) or hydration.get("hydrated_file_count") != 195:
     raise SystemExit("compiled LFS hydration receipt differs from staged exact asset set")

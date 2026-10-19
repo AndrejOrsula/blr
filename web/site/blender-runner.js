@@ -4,10 +4,12 @@ const MAX_OUTPUT_BYTES = 32 * 1024 * 1024;
 const MAX_ORDINARY_OUTPUT = 64 * 1024;
 const MAX_PYTHON_SOURCE_BYTES = 256 * 1024;
 const MAX_PYTHON_DIAGNOSTIC_BYTES = 64 * 1024;
+// BEGIN GENERATED: protocol limits from web/protocol/spec.json (web/build/protocol-limits.mjs)
 const MAX_OBJECTS = 64;
 const MAX_VERTICES = 100_000;
 const MAX_TRIANGLES = 200_000;
-const EXPECTED_BUILD_HASH = 'fbe6228777e7';
+// END GENERATED: protocol limits
+const EXPECTED_BUILD_HASH = 'd13f752e3b9c';
 const RUN_TIMEOUT_MS = 180_000;
 const READY_TIMEOUT_MS = 30_000;
 const CHANNEL = 'blr-scene-v1';
@@ -241,7 +243,7 @@ async function runBlenderRuntime(mode, { signal, onStatus, onOutput, onProgress 
           if (data.identity?.inventory_unchanged !== true) throw protocolError('Blender did not prove scene inventory preservation');
           if (data.identity?.module !== '_blr_browser_probe' || data.identity?.origin !== 'built-in'
             || data.identity?.has_file !== false || data.identity?.function_module !== '_blr_browser_probe'
-            || JSON.stringify(data.identity.blender_version) !== '[5,2,0]'
+            || JSON.stringify(data.identity.blender_version) !== '[5,2,2]'
             || typeof data.identity.python_version !== 'string' || !/^3\.13\./.test(data.identity.python_version)
             || data.identity.blender_build_hash !== EXPECTED_BUILD_HASH) {
             throw protocolError('Blender or built-in Rust identity was not proven');

@@ -276,6 +276,16 @@ fn id_inventories(data: &Bound<'_, PyAny>) -> BlResult<IdInventories> {
             continue;
         }
         let name = property.getattr("identifier")?.extract::<String>()?;
+        // `bpy.data.all_ids` is typed as the abstract `ID` and repeats every concrete collection's
+        // members; inventorying it would record each Blender ID twice.
+        if property
+            .getattr("fixed_type")?
+            .getattr("identifier")?
+            .extract::<String>()?
+            == "ID"
+        {
+            continue;
+        }
         let collection = data.getattr(&name)?;
         let mut ids = HashSet::new();
         for item in collection.try_iter()? {
@@ -334,13 +344,18 @@ fn remove_created_ids(
     }
 }
 
+/// Removes a retiring lease's unused owned IDs and returns the ones other data still uses.
+///
+/// The lease relinquishes those retained IDs instead of failing: their users are known, so the
+/// outcome is certain. Epoch changes and failed or unverified removals remain errors.
 fn remove_leased_ids(
     data: &Bound<'_, PyAny>,
     owned: &[GuiOwnedId],
     expected_epoch: u64,
-) -> BlResult<()> {
-    remove_unused_ids(data, owned, Some(expected_epoch))?;
-    Ok(())
+) -> BlResult<Vec<GuiOwnedId>> {
+    let retained = remove_unused_ids(data, owned, Some(expected_epoch))?;
+    ensure_gui_epoch(expected_epoch)?;
+    Ok(retained)
 }
 
 fn remove_unused_ids(
@@ -403,6 +418,20 @@ fn remove_unused_ids(
         }
         pending = retained;
     }
+}
+
+/// Moves a GUI envelope serialized by this module from schema `from` to `to` and adds the
+/// replaced lease's `relinquished` count.
+///
+/// Serde writes struct fields in declaration order and every envelope declares the literal
+/// `schema` first, so the input starts with exactly `{"schema":"<from>",`. Splicing keeps a large
+/// scene payload from being parsed and encoded again.
+fn with_relinquished(json: &str, from: &str, to: &str, relinquished: usize) -> BlResult<String> {
+    json.strip_prefix(&format!("{{\"schema\":\"{from}\","))
+        .map(|fields| format!("{{\"schema\":\"{to}\",\"relinquished\":{relinquished},{fields}"))
+        .ok_or_else(|| {
+            BlError::ValueError(format!("GUI envelope does not start with schema {from}"))
+        })
 }
 
 fn format_owned_ids(owned: &[GuiOwnedId]) -> String {
@@ -613,10 +642,12 @@ fn validate_cube(
     Ok((positions.len(), edge_count, triangle_count))
 }
 
-const MAX_SCENE_TEXT: usize = 256 * 1024;
+// BEGIN GENERATED: protocol limits from web/protocol/spec.json (web/build/protocol-limits.mjs)
+const MAX_SCENE_TEXT: usize = 262_144;
 const MAX_SCENE_OBJECTS: usize = 64;
 const MAX_SCENE_VERTICES: usize = 100_000;
 const MAX_SCENE_TRIANGLES: usize = 200_000;
+// END GENERATED: protocol limits
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -638,17 +669,58 @@ struct SceneObjectCommand {
     scale: [f64; 3],
     #[serde(default = "white")]
     color: [f32; 4],
-    size: Option<f64>,
-    radius: Option<f64>,
-    radius1: Option<f64>,
-    radius2: Option<f64>,
-    depth: Option<f64>,
-    segments: Option<u32>,
-    ring_count: Option<u32>,
-    major_segments: Option<u32>,
-    minor_segments: Option<u32>,
-    major_radius: Option<f64>,
-    minor_radius: Option<f64>,
+    #[serde(default)]
+    size: Param<f64>,
+    #[serde(default)]
+    radius: Param<f64>,
+    #[serde(default)]
+    radius1: Param<f64>,
+    #[serde(default)]
+    radius2: Param<f64>,
+    #[serde(default)]
+    depth: Param<f64>,
+    #[serde(default)]
+    segments: Param<u32>,
+    #[serde(default)]
+    ring_count: Param<u32>,
+    #[serde(default)]
+    major_segments: Param<u32>,
+    #[serde(default)]
+    minor_segments: Param<u32>,
+    #[serde(default)]
+    major_radius: Param<f64>,
+    #[serde(default)]
+    minor_radius: Param<f64>,
+}
+
+/// A kind-specific command parameter. An explicit JSON `null` selects the default for the command's
+/// own kind, but naming another kind's parameter is rejected even when it is `null`, matching the
+/// browser validator, so `null` stays distinguishable from an absent field.
+#[derive(Clone, Copy, Debug, Default)]
+enum Param<T> {
+    #[default]
+    Absent,
+    Null,
+    Value(T),
+}
+
+impl<T: Copy> Param<T> {
+    fn provided(self) -> bool {
+        !matches!(self, Self::Absent)
+    }
+
+    fn value(self) -> Option<T> {
+        match self {
+            Self::Value(value) => Some(value),
+            Self::Absent | Self::Null => None,
+        }
+    }
+}
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Param<T> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(Option::<T>::deserialize(deserializer)?.map_or(Self::Null, Self::Value))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -747,6 +819,8 @@ struct GuiResetOutput {
     lease_token: String,
     removed: usize,
     missing: usize,
+    /// Leased datablocks preserved because other Blender data still uses them.
+    relinquished: usize,
 }
 
 #[derive(Serialize)]
@@ -1037,6 +1111,10 @@ fn run_scene(py: Python<'_>, json_text: &str) -> PyResult<String> {
 
 /// Creates the persistent scene lease used by the interactive Blender UI.
 #[pyfunction]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the lease replacement keeps every validation, rollback and epoch check in one order"
+)]
 fn create_gui_scene(py: Python<'_>, json_text: &str) -> PyResult<String> {
     if RUNTIME_CLEANUP_UNCERTAIN.load(Ordering::Acquire) {
         return Err(gui_runtime_uncertain(
@@ -1073,25 +1151,44 @@ fn create_gui_scene(py: Python<'_>, json_text: &str) -> PyResult<String> {
                     "Blender document changed during Rust scene staging; staged cleanup was skipped",
                 ));
             }
-            if let Some(previous) = previous.as_ref()
-                && let Err(error) = reset_gui_scene_inner(py, previous, epoch)
+            let relinquished = match previous
+                .as_ref()
+                .map(|previous| reset_gui_scene_inner(py, previous, epoch))
             {
-                if GUI_LEASE_EPOCH.load(Ordering::Acquire) != epoch {
+                None => 0,
+                Some(Ok(retired)) => retired.relinquished,
+                Some(Err(error)) => {
+                    if GUI_LEASE_EPOCH.load(Ordering::Acquire) != epoch {
+                        RUNTIME_CLEANUP_UNCERTAIN.store(true, Ordering::Release);
+                        return Err(gui_runtime_uncertain(format!(
+                            "Blender document changed while retiring the old scene; staged cleanup was skipped: {error}"
+                        )));
+                    }
+                    RUNTIME_CLEANUP_UNCERTAIN.store(true, Ordering::Release);
+                    if let Err(rollback) = reset_gui_scene_inner(py, &lease, epoch) {
+                        return Err(gui_runtime_uncertain(format!(
+                            "replacement cleanup failed: {error}; staged scene cleanup also failed: {rollback}"
+                        )));
+                    }
+                    return Err(gui_runtime_uncertain(format!(
+                        "replacement cleanup failed after staging: {error}"
+                    )));
+                }
+            };
+            let json = match with_relinquished(
+                &json,
+                "blr-gui-scene-v1",
+                "blr-gui-scene-v2",
+                relinquished,
+            ) {
+                Ok(json) => json,
+                Err(error) => {
                     RUNTIME_CLEANUP_UNCERTAIN.store(true, Ordering::Release);
                     return Err(gui_runtime_uncertain(format!(
-                        "Blender document changed while retiring the old scene; staged cleanup was skipped: {error}"
+                        "replacement output encoding failed after retiring the old scene: {error}"
                     )));
                 }
-                RUNTIME_CLEANUP_UNCERTAIN.store(true, Ordering::Release);
-                if let Err(rollback) = reset_gui_scene_inner(py, &lease, epoch) {
-                    return Err(gui_runtime_uncertain(format!(
-                        "replacement cleanup failed: {error}; staged scene cleanup also failed: {rollback}"
-                    )));
-                }
-                return Err(gui_runtime_uncertain(format!(
-                    "replacement cleanup failed after staging: {error}"
-                )));
-            }
+            };
             let mut active = GUI_LEASE
                 .lock()
                 .map_err(|_| gui_runtime_uncertain("GUI scene lease state is poisoned"))?;
@@ -1129,11 +1226,33 @@ fn create_gui_scene(py: Python<'_>, json_text: &str) -> PyResult<String> {
 
 /// Execute real Python against Blender and atomically replace the persistent GUI scene lease.
 #[pyfunction]
+fn run_python_gui_scene(py: Python<'_>, source: &str) -> PyResult<String> {
+    let mut relinquished = 0;
+    let json = run_python_gui_scene_replacing(py, source, &mut relinquished)?;
+    with_relinquished(
+        &json,
+        "blr-python-scene-v1",
+        "blr-python-scene-v2",
+        relinquished,
+    )
+    .map_err(|error| {
+        // A replacement may already be committed, so an unencodable reply leaves the caller
+        // unable to name the active lease.
+        RUNTIME_CLEANUP_UNCERTAIN.store(true, Ordering::Release);
+        gui_runtime_uncertain(format!("Python GUI output encoding failed: {error}"))
+    })
+}
+
+/// Body of [`run_python_gui_scene`]; stores the replaced lease's relinquished count.
 #[expect(
     clippy::too_many_lines,
     reason = "the lease replacement keeps every validation, rollback and epoch check in one order"
 )]
-fn run_python_gui_scene(py: Python<'_>, source: &str) -> PyResult<String> {
+fn run_python_gui_scene_replacing(
+    py: Python<'_>,
+    source: &str,
+    relinquished: &mut usize,
+) -> PyResult<String> {
     if RUNTIME_CLEANUP_UNCERTAIN.load(Ordering::Acquire) {
         return Err(gui_runtime_uncertain(
             "previous scene cleanup was uncertain; restart Blender",
@@ -1181,26 +1300,33 @@ fn run_python_gui_scene(py: Python<'_>, source: &str) -> PyResult<String> {
             .map_err(|error| PyRuntimeError::new_err(error.to_string()))
         }
         Ok(Ok((json, Some(lease)))) => {
-            if let Some(previous) = previous.as_ref()
-                && let Err(error) = reset_gui_scene_inner(py, previous, epoch)
+            match previous
+                .as_ref()
+                .map(|previous| reset_gui_scene_inner(py, previous, epoch))
             {
-                if GUI_LEASE_EPOCH.load(Ordering::Acquire) != epoch {
-                    return python_failure_json(
-                        python_execution_from_json(&json),
-                        format!("Blender document changed while retiring the old scene: {error}"),
-                        None,
-                    )
-                    .map_err(|encode_error| PyRuntimeError::new_err(encode_error.to_string()));
-                }
-                RUNTIME_CLEANUP_UNCERTAIN.store(true, Ordering::Release);
-                if let Err(rollback) = reset_gui_scene_inner(py, &lease, epoch) {
+                None => {}
+                Some(Ok(retired)) => *relinquished = retired.relinquished,
+                Some(Err(error)) => {
+                    if GUI_LEASE_EPOCH.load(Ordering::Acquire) != epoch {
+                        return python_failure_json(
+                            python_execution_from_json(&json),
+                            format!(
+                                "Blender document changed while retiring the old scene: {error}"
+                            ),
+                            None,
+                        )
+                        .map_err(|encode_error| PyRuntimeError::new_err(encode_error.to_string()));
+                    }
+                    RUNTIME_CLEANUP_UNCERTAIN.store(true, Ordering::Release);
+                    if let Err(rollback) = reset_gui_scene_inner(py, &lease, epoch) {
+                        return Err(gui_runtime_uncertain(format!(
+                            "replacement cleanup failed: {error}; staged Python scene cleanup also failed: {rollback}"
+                        )));
+                    }
                     return Err(gui_runtime_uncertain(format!(
-                        "replacement cleanup failed: {error}; staged Python scene cleanup also failed: {rollback}"
+                        "replacement cleanup failed after Python execution: {error}"
                     )));
                 }
-                return Err(gui_runtime_uncertain(format!(
-                    "replacement cleanup failed after Python execution: {error}"
-                )));
             }
             let mut active = GUI_LEASE
                 .lock()
@@ -1367,7 +1493,11 @@ fn reset_gui_scene(py: Python<'_>, lease_token: &str) -> PyResult<String> {
         active.take().expect("validated active GUI lease")
     };
     match catch_unwind(AssertUnwindSafe(|| {
-        reset_gui_scene_inner(py, &lease, epoch)
+        reset_gui_scene_inner(py, &lease, epoch).and_then(|output| {
+            serde_json::to_string(&output).map_err(|error| {
+                BlError::ValueError(format!("GUI reset output encoding failed: {error}"))
+            })
+        })
     })) {
         Ok(Ok(json)) if GUI_LEASE_EPOCH.load(Ordering::Acquire) == epoch => Ok(json),
         Ok(Ok(_)) => Err(gui_runtime_uncertain(
@@ -1561,7 +1691,7 @@ fn normalize_scene(command: &SceneCommand) -> BlResult<ValidatedScene> {
         };
         let (v, t, primitive, primitive_radius, minimum_feature) = match item.kind {
             PrimitiveKind::Cube => {
-                let size = positive(item.size, 1.0, "size")?;
+                let size = positive(item.size.value(), 1.0, "size")?;
                 (
                     8,
                     12,
@@ -1574,7 +1704,7 @@ fn normalize_scene(command: &SceneCommand) -> BlResult<ValidatedScene> {
                 )
             }
             PrimitiveKind::Plane => {
-                let size = positive(item.size, 2.0, "size")?;
+                let size = positive(item.size.value(), 2.0, "size")?;
                 (
                     4,
                     2,
@@ -1587,9 +1717,9 @@ fn normalize_scene(command: &SceneCommand) -> BlResult<ValidatedScene> {
                 )
             }
             PrimitiveKind::UvSphere => {
-                let segments = count(item.segments, 16, 3, 64, "segments")?;
-                let ring_count = count(item.ring_count, 8, 3, 64, "ring_count")?;
-                let radius = positive(item.radius, 1.0, "radius")?;
+                let segments = count(item.segments.value(), 16, 3, 64, "segments")?;
+                let ring_count = count(item.ring_count.value(), 8, 3, 64, "ring_count")?;
+                let radius = positive(item.radius.value(), 1.0, "radius")?;
                 // Conservative upper bounds across Blender 5.2's pole/ring conventions.
                 (
                     segments as usize * ring_count as usize + 2,
@@ -1605,9 +1735,9 @@ fn normalize_scene(command: &SceneCommand) -> BlResult<ValidatedScene> {
                 )
             }
             PrimitiveKind::Cylinder => {
-                let segments = count(item.segments, 32, 3, 128, "segments")?;
-                let radius = positive(item.radius, 1.0, "radius")?;
-                let depth = positive(item.depth, 2.0, "depth")?;
+                let segments = count(item.segments.value(), 32, 3, 128, "segments")?;
+                let radius = positive(item.radius.value(), 1.0, "radius")?;
+                let depth = positive(item.depth.value(), 2.0, "depth")?;
                 let n = segments as usize;
                 (
                     2 * n,
@@ -1624,10 +1754,10 @@ fn normalize_scene(command: &SceneCommand) -> BlResult<ValidatedScene> {
                 )
             }
             PrimitiveKind::Cone => {
-                let segments = count(item.segments, 32, 3, 128, "segments")?;
-                let radius1 = positive(item.radius1, 1.0, "radius1")?;
-                let depth = positive(item.depth, 2.0, "depth")?;
-                let r2 = item.radius2.unwrap_or(0.0);
+                let segments = count(item.segments.value(), 32, 3, 128, "segments")?;
+                let radius1 = positive(item.radius1.value(), 1.0, "radius1")?;
+                let depth = positive(item.depth.value(), 2.0, "depth")?;
+                let r2 = item.radius2.value().unwrap_or(0.0);
                 if !r2.is_finite() || !(0.0..=1000.0).contains(&r2) {
                     return Err(BlError::ValueError(
                         "radius2 must be finite and within 0..=1000".into(),
@@ -1660,10 +1790,12 @@ fn normalize_scene(command: &SceneCommand) -> BlResult<ValidatedScene> {
                 )
             }
             PrimitiveKind::Torus => {
-                let major_segments = count(item.major_segments, 32, 3, 64, "major_segments")?;
-                let minor_segments = count(item.minor_segments, 12, 3, 64, "minor_segments")?;
-                let major_radius = positive(item.major_radius, 1.0, "major_radius")?;
-                let minor_radius = positive(item.minor_radius, 0.25, "minor_radius")?;
+                let major_segments =
+                    count(item.major_segments.value(), 32, 3, 64, "major_segments")?;
+                let minor_segments =
+                    count(item.minor_segments.value(), 12, 3, 64, "minor_segments")?;
+                let major_radius = positive(item.major_radius.value(), 1.0, "major_radius")?;
+                let minor_radius = positive(item.minor_radius.value(), 0.25, "minor_radius")?;
                 if minor_radius >= major_radius {
                     return Err(BlError::ValueError(
                         "minor_radius must be less than major_radius".into(),
@@ -1735,17 +1867,17 @@ fn normalize_scene(command: &SceneCommand) -> BlResult<ValidatedScene> {
 
 fn reject_unused_parameters(item: &SceneObjectCommand) -> BlResult<()> {
     let fields = [
-        ("size", item.size.is_some()),
-        ("radius", item.radius.is_some()),
-        ("radius1", item.radius1.is_some()),
-        ("radius2", item.radius2.is_some()),
-        ("depth", item.depth.is_some()),
-        ("segments", item.segments.is_some()),
-        ("ring_count", item.ring_count.is_some()),
-        ("major_segments", item.major_segments.is_some()),
-        ("minor_segments", item.minor_segments.is_some()),
-        ("major_radius", item.major_radius.is_some()),
-        ("minor_radius", item.minor_radius.is_some()),
+        ("size", item.size.provided()),
+        ("radius", item.radius.provided()),
+        ("radius1", item.radius1.provided()),
+        ("radius2", item.radius2.provided()),
+        ("depth", item.depth.provided()),
+        ("segments", item.segments.provided()),
+        ("ring_count", item.ring_count.provided()),
+        ("major_segments", item.major_segments.provided()),
+        ("minor_segments", item.minor_segments.provided()),
+        ("major_radius", item.major_radius.provided()),
+        ("minor_radius", item.minor_radius.provided()),
     ];
     for (name, provided) in fields {
         let allowed = match item.kind {
@@ -2955,9 +3087,9 @@ fn scene_output_object(
     })
 }
 
-fn reset_gui_scene_inner(py: Python<'_>, lease: &GuiLease, epoch: u64) -> BlResult<String> {
+fn reset_gui_scene_inner(py: Python<'_>, lease: &GuiLease, epoch: u64) -> BlResult<GuiResetOutput> {
     let session = BlenderSession::from_attached(py)?;
-    let (removed, missing) = session.with_python(|access| {
+    let (removed, missing, relinquished) = session.with_python(|access| {
         ensure_gui_epoch(epoch)?;
         let py = access.raw_python();
         let data = py.import("bpy")?.getattr("data")?;
@@ -2966,6 +3098,7 @@ fn reset_gui_scene_inner(py: Python<'_>, lease: &GuiLease, epoch: u64) -> BlResu
         let mut removed = 0usize;
         let mut missing = 0usize;
         let mut first_error = None;
+        let mut used_meshes = Vec::new();
         for identity in &lease.objects {
             ensure_gui_epoch(epoch)?;
             match find_id_by_session_uid(&objects, identity.object_uid) {
@@ -3010,7 +3143,11 @@ fn reset_gui_scene_inner(py: Python<'_>, lease: &GuiLease, epoch: u64) -> BlResu
                             ),
                         }
                     }
-                    Ok(_) => {}
+                    // A later leased object may release this mesh; decide after the loop.
+                    Ok(_) => used_meshes.push(GuiOwnedId {
+                        collection: "meshes".to_owned(),
+                        session_uid: mesh_uid,
+                    }),
                     Err(error) => record_cleanup_error(&mut first_error, error.into()),
                 },
                 Ok(None) => {}
@@ -3018,22 +3155,34 @@ fn reset_gui_scene_inner(py: Python<'_>, lease: &GuiLease, epoch: u64) -> BlResu
             }
         }
         ensure_gui_epoch(epoch)?;
-        if let Err(error) = remove_leased_ids(&data, &lease.owned_ids, epoch) {
-            record_cleanup_error(&mut first_error, error);
-        }
+        let mut pending_uids = HashSet::new();
+        let pending = lease
+            .owned_ids
+            .iter()
+            .cloned()
+            .chain(used_meshes)
+            .filter(|owned| pending_uids.insert(owned.session_uid))
+            .collect::<Vec<_>>();
+        let relinquished = match remove_leased_ids(&data, &pending, epoch) {
+            Ok(retained) => retained.len(),
+            Err(error) => {
+                record_cleanup_error(&mut first_error, error);
+                0
+            }
+        };
         ensure_gui_epoch(epoch)?;
         match first_error {
             Some(error) => Err(error),
-            None => Ok((removed, missing)),
+            None => Ok((removed, missing, relinquished)),
         }
     })?;
-    serde_json::to_string(&GuiResetOutput {
-        schema: "blr-gui-reset-v1",
+    Ok(GuiResetOutput {
+        schema: "blr-gui-reset-v2",
         lease_token: format!("gui-{}", lease.token),
         removed,
         missing,
+        relinquished,
     })
-    .map_err(|error| BlError::ValueError(format!("GUI reset output encoding failed: {error}")))
 }
 
 /// Runs a previously validated recipe on the session owner thread.
@@ -3530,8 +3679,9 @@ fn _blr_browser_probe(module: &Bound<'_, PyModule>) -> PyResult<()> {
 #[cfg(test)]
 mod tests {
     use super::{
-        GUI_LEASE_EPOCH, MAX_SCENE_TEXT, MeshPrimitive, PrimitiveFill, PrimitivePlacement,
-        SceneCommand, TorusRadii, id_inventories, normalize_scene, remove_created_ids,
+        GUI_LEASE_EPOCH, GuiOwnedId, MAX_SCENE_TEXT, MeshPrimitive, PrimitiveFill,
+        PrimitivePlacement, SceneCommand, TorusRadii, id_inventories, newly_created_ids,
+        normalize_scene, remove_created_ids, remove_leased_ids, with_relinquished,
     };
     use blr::BlError;
     use pyo3::{exceptions::PyTypeError, prelude::*, types::PyDict};
@@ -3830,6 +3980,8 @@ class BrokenIterator:
 class Property:
     type = 'COLLECTION'
     identifier = 'objects'
+    class fixed_type:
+        identifier = 'Object'
 class Rna:
     properties = BrokenIterator()
 class Data:
@@ -3843,6 +3995,8 @@ class Item:
 class Property:
     type = 'COLLECTION'
     identifier = 'objects'
+    class fixed_type:
+        identifier = 'Object'
 class Rna:
     properties = [Property()]
 class Data:
@@ -3856,6 +4010,8 @@ class Item:
 class Property:
     type = 'COLLECTION'
     identifier = 'objects'
+    class fixed_type:
+        identifier = 'Object'
 class Rna:
     properties = [Property()]
 class Data:
@@ -3888,6 +4044,8 @@ class Item:
 class Property:
     type = 'COLLECTION'
     identifier = 'objects'
+    class fixed_type:
+        identifier = 'Object'
 class Rna:
     properties = [Property()]
 class Data:
@@ -3908,6 +4066,8 @@ class Item:
 class Property:
     type = 'COLLECTION'
     identifier = 'objects'
+    class fixed_type:
+        identifier = 'Object'
 class Rna:
     properties = [Property()]
 class Data:
@@ -3938,6 +4098,8 @@ class Item:
 class Property:
     type = 'COLLECTION'
     identifier = 'objects'
+    class fixed_type:
+        identifier = 'Object'
 class Rna:
     properties = [Property()]
 class Collection(list):
@@ -3964,5 +4126,141 @@ data = Data()
                 .unwrap();
             assert_eq!(removals, 0, "incomplete inventory must block deletion");
         });
+    }
+
+    #[test]
+    fn leased_cleanup_returns_retained_ids_after_removing_unused_ones() {
+        Python::initialize();
+        Python::attach(|py| {
+            let data = fake_data(
+                py,
+                r"
+class Item:
+    def __init__(self, uid, users):
+        self.session_uid = uid
+        self.users = users
+class Data:
+    objects = []
+    meshes = [Item(7, 1), Item(8, 0)]
+    def batch_remove(self, ids):
+        for removed in ids:
+            type(self).meshes.remove(removed)
+data = Data()
+",
+            )
+            .unwrap();
+            let owned = [7, 8].map(|session_uid| GuiOwnedId {
+                collection: "meshes".to_owned(),
+                session_uid,
+            });
+            let epoch = GUI_LEASE_EPOCH.load(std::sync::atomic::Ordering::Acquire);
+            let retained = remove_leased_ids(&data, &owned, epoch).unwrap();
+            assert_eq!(
+                retained
+                    .iter()
+                    .map(|id| (id.collection.as_str(), id.session_uid))
+                    .collect::<Vec<_>>(),
+                [("meshes", 7)],
+                "the lease relinquishes exactly the still-used ID"
+            );
+            let remaining = data
+                .getattr("meshes")
+                .unwrap()
+                .try_iter()
+                .unwrap()
+                .map(|item| {
+                    item.unwrap()
+                        .getattr("session_uid")
+                        .unwrap()
+                        .extract::<i64>()
+                        .unwrap()
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(remaining, [7], "only the unused leased ID is removed");
+        });
+    }
+
+    #[test]
+    fn id_inventory_counts_each_id_once_by_skipping_the_all_ids_view() {
+        Python::initialize();
+        Python::attach(|py| {
+            let data = fake_data(
+                py,
+                r"
+class Item:
+    def __init__(self, uid): self.session_uid = uid
+class Property:
+    type = 'COLLECTION'
+    def __init__(self, identifier, element):
+        self.identifier = identifier
+        self.fixed_type = type('Element', (), {'identifier': element})()
+class Rna:
+    properties = [Property('objects', 'Object'), Property('meshes', 'Mesh'), Property('all_ids', 'ID')]
+class Data:
+    bl_rna = Rna()
+    objects = [Item(1)]
+    meshes = [Item(2)]
+    all_ids = [Item(1), Item(2)]
+data = Data()
+",
+            )
+            .unwrap();
+            let after = id_inventories(&data).unwrap();
+            assert_eq!(
+                after
+                    .keys()
+                    .map(String::as_str)
+                    .collect::<std::collections::BTreeSet<_>>(),
+                ["meshes", "objects"].into_iter().collect(),
+                "the aggregate all_ids view must not be inventoried"
+            );
+            let mut created = newly_created_ids(&HashMap::default(), &after)
+                .into_iter()
+                .map(|id| (id.collection, id.session_uid))
+                .collect::<Vec<_>>();
+            created.sort_unstable();
+            assert_eq!(
+                created,
+                [("meshes".to_owned(), 2), ("objects".to_owned(), 1)],
+                "each new Blender ID is owned exactly once"
+            );
+        });
+    }
+
+    #[test]
+    fn relinquished_count_moves_envelopes_to_the_next_schema() {
+        let upgraded = with_relinquished(
+            r#"{"schema":"blr-gui-scene-v1","lease_token":"gui-2","scene":{"schema":"blr-scene-v1","objects":[]},"missing":[]}"#,
+            "blr-gui-scene-v1",
+            "blr-gui-scene-v2",
+            3,
+        )
+        .unwrap();
+        let value: serde_json::Value = serde_json::from_str(&upgraded).unwrap();
+        assert_eq!(value["schema"], "blr-gui-scene-v2");
+        assert_eq!(value["relinquished"], 3);
+        assert_eq!(value["scene"]["schema"], "blr-scene-v1");
+        let mut keys = value
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>();
+        keys.sort_unstable();
+        assert_eq!(
+            keys,
+            ["lease_token", "missing", "relinquished", "scene", "schema"]
+        );
+        let error = with_relinquished(
+            r#"{"ok":true,"schema":"blr-python-scene-v1"}"#,
+            "blr-python-scene-v1",
+            "blr-python-scene-v2",
+            0,
+        )
+        .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "Value error: GUI envelope does not start with schema blr-python-scene-v1"
+        );
     }
 }

@@ -5,15 +5,15 @@
     "runtime": {
       "blender.js": {
         "size": 224813,
-        "sha256": "562cce8059f290b3c34459b9ca5c1688a9c9664a317b7bac0efdd2f77f81f217"
+        "sha256": "a6396985bebe06f1e1b12cab401f8d0f91e6d531be0ca69a3b0451c33b861abd"
       },
       "blender.wasm": {
-        "size": 111256738,
-        "sha256": "b5f3b342e1d1540df1f35a329787e84fc7d6ea5fb368e5eaea8a08f4e574b1a0"
+        "size": 111478776,
+        "sha256": "e4453f262315beee16053cc51e313adb070569fadd23feb4cd28f2fbc07bf83c"
       },
       "blender.wasm.gz": {
-        "size": 33040621,
-        "sha256": "cd2675bca502b93f94f11d4e721bc31d15f6ef52a72d3b6a8ebf1e950cbec0bc"
+        "size": 33121404,
+        "sha256": "b760180816a07d5dd04b2f909d590caaab7c43da03f3e59b572540a1f16fcb48"
       },
       "compression": {
         "tool": "node",
@@ -22,36 +22,36 @@
         "level": 9,
         "mtime": 0,
         "command": "node zlib.gzipSync(level=9,mtime=0)",
-        "raw_sha256": "b5f3b342e1d1540df1f35a329787e84fc7d6ea5fb368e5eaea8a08f4e574b1a0",
-        "gzip_sha256": "cd2675bca502b93f94f11d4e721bc31d15f6ef52a72d3b6a8ebf1e950cbec0bc"
+        "raw_sha256": "e4453f262315beee16053cc51e313adb070569fadd23feb4cd28f2fbc07bf83c",
+        "gzip_sha256": "b760180816a07d5dd04b2f909d590caaab7c43da03f3e59b572540a1f16fcb48"
       }
     },
     "guiRuntime": {
       "blender.js": {
-        "sha256": "d1a2ff9e0cfcd1ab7e5708fcd422a8a1f95686e6fdf458d7b26d286d15efa011",
+        "sha256": "521d8d0f91a66ab8be77e7667dae33712e70d74a92f41f12342ebb14f85a3757",
         "size": 317487
       },
       "blender.wasm": {
-        "sha256": "58b1fadb3bd508a89cd9bbd79c019f77d9a69cfcae96bb7dfc442049a35ab1ed",
-        "size": 147129404
+        "sha256": "f616b87083f908e97e4ba79cd187f1cb37a35c24c46be4549fb410d36a8e3966",
+        "size": 147352606
       },
       "blender.wasm.gz": {
-        "sha256": "804ee03c9f7002fa0ba6d79e49d9b9813a98813f3e6551d6037cb246bc7ae4ff",
-        "size": 60273249
+        "sha256": "5aa52f42fa9877f29992abd3cd88bc6a9d84f99e0fec2ee189ff028fb4c6e0cb",
+        "size": 60353325
       },
       "compression": {
         "command": "node zlib.gzipSync(level=9,mtime=0)",
-        "gzip_sha256": "804ee03c9f7002fa0ba6d79e49d9b9813a98813f3e6551d6037cb246bc7ae4ff",
+        "gzip_sha256": "5aa52f42fa9877f29992abd3cd88bc6a9d84f99e0fec2ee189ff028fb4c6e0cb",
         "level": 9,
         "mtime": 0,
         "node_version": "v22.16.0",
-        "raw_sha256": "58b1fadb3bd508a89cd9bbd79c019f77d9a69cfcae96bb7dfc442049a35ab1ed",
+        "raw_sha256": "f616b87083f908e97e4ba79cd187f1cb37a35c24c46be4549fb410d36a8e3966",
         "tool": "node",
         "zlib_version": "1.3.0.1-motley-780819f"
       },
       "buildReceipt": {
         "size": 19713,
-        "sha256": "0df80512e3d4122cb2f449e01fd260ba200a57e939c9a7594d64799b297b36e5"
+        "sha256": "5edc14cc118fbe6c06ddd51904e468cf9e743a8b0872f960da74b8f82639bc6a"
       }
     }
   },
@@ -170,21 +170,21 @@
     {
       "source": "site:app.js",
       "target": "app.js",
-      "size": 95104,
-      "sha256": "023350bceb2ba5d05ac804f97f13130462ae636c80ce34582b7beca6584bbf4e"
+      "size": 95776,
+      "sha256": "c041a022e2093cfa5d981f6529d7ed788252f9bbb376488d79d52efaf2361393"
     },
     {
       "source": "site:blender-runner.js",
       "target": "blender-runner.js",
-      "size": 14324,
-      "sha256": "29b58c906104d8cbefe234daa71f8475767b0fa727b68c872c7c2a69e33492d4"
+      "size": 14454,
+      "sha256": "2496621a230260d739ea29b243c3bb3f07304c74d9433c8970e4c57ada95bedd"
     },
     {
       "source": "guest:blr_demo.rs",
       "target": "blr_demo.rs",
       "publicHelper": true,
-      "size": 15730,
-      "sha256": "c1550e09a9b5240a1ea578062b4ed17f387bb5c9f7f86403887110c700469e05"
+      "size": 16071,
+      "sha256": "13dd9ebec367584f8cd177ccf31a9bfe941bed9dd04b1360d90693c86d13ce47"
     },
     {
       "source": "site:coi-serviceworker.js",
@@ -506,14 +506,14 @@
       "target": "examples.json",
       "publicHelper": false,
       "size": 16123,
-      "sha256": "70caa45129ac3c5a4ab4e6c51ce0a7cc2d4209f21c959dbf471ca1bcb9577b95"
+      "sha256": "27ad2325147ad8c04399d72cf6c3e793797d0b46fc7ed251fefa1dfd9ac7dbcb"
     },
     {
       "source": "guest:libblr.rlib",
       "target": "libblr.rlib",
       "publicAuthoringLibrary": true,
-      "size": 541788,
-      "sha256": "d8eb1c45327777d2426f63a312e375314566c69fcfca894550b04e3b88d93fb4"
+      "size": 542100,
+      "sha256": "6031b8b3ad4f7357eba362ffb23e78cac534647a86e7108b7b7464e0017cab53"
     },
     {
       "source": "site:gui-capability-worker.js",
@@ -542,14 +542,14 @@
     {
       "source": "site:gui-transport.js",
       "target": "gui-transport.js",
-      "size": 32120,
-      "sha256": "7519cbcab4a0f5ca0cdbba07eb8b481c310dfd479d80db51dec00af69a8c17c5"
+      "size": 33250,
+      "sha256": "8740fde0ca23f7de06a838dc86551bd111f3e20ebbc53c91974a9d0ae5825b28"
     },
     {
       "source": "site:index.html",
       "target": "index.html",
       "size": 11780,
-      "sha256": "d70c91220e2d47d08a2660bb3bf31baa40f265f0d88c4228d4184726f6f17c78"
+      "sha256": "9f08b5c79543f91efcda7fec685c2e66631bafac826c9bd945f5db8ae2613feb"
     },
     {
       "source": "site:isolation.js",
@@ -572,8 +572,8 @@
     {
       "source": "site:protocol/validate.js",
       "target": "protocol/validate.js",
-      "size": 11723,
-      "sha256": "410359e906cd5ce8f2e3e8f6fa8f99f6595cf7ce37cda7213e9b5f9f93aaa303"
+      "size": 11850,
+      "sha256": "70a364b7787235bd3ffb8e7b69c15619b7a075bd265033d3d21cdcd1fa6c39b6"
     },
     {
       "source": "site:runtime-frame.html",
@@ -585,7 +585,7 @@
       "source": "site:runtime-frame.js",
       "target": "runtime-frame.js",
       "size": 29994,
-      "sha256": "c2131fd1a765c1a803aff58b85dfc307b499cfc5dcf26e9c8f7ab05c01b20520"
+      "sha256": "921a1a8200957e8ac26977e60407f00d656ae30d6bdb18f12c7999dc29a765d6"
     },
     {
       "source": "notices:runtime-licenses/Apache-2.0.txt",
@@ -596,8 +596,8 @@
     {
       "source": "notices:runtime-licenses/blender-5.2-third-party-licenses.md",
       "target": "runtime-licenses/blender-5.2-third-party-licenses.md",
-      "size": 219846,
-      "sha256": "6539df65e78fea926cbd46e45aeae6f6f1a54a48a3414e41236ad1ad4935bb97"
+      "size": 185150,
+      "sha256": "cdac130f03722dff2953d7da27035289bff8533d0bb3029d23e22ffe95a0bf7e"
     },
     {
       "source": "notices:runtime-licenses/BSD-3-Clause.txt",
@@ -606,8 +606,8 @@
       "sha256": "7c0bceba5d7abaa63ead2e9af971468b5b26f4cb753aeb2a5e706625555885a6"
     },
     {
-      "source": "notices:runtime-licenses/cpython-3.13.13-LICENSE.txt",
-      "target": "runtime-licenses/cpython-3.13.13-LICENSE.txt",
+      "source": "notices:runtime-licenses/cpython-3.13.16-LICENSE.txt",
+      "target": "runtime-licenses/cpython-3.13.16-LICENSE.txt",
       "size": 13809,
       "sha256": "78b12c3a81360b357002334f0e70ea0e92eebf7a9b358805c03c48484945f3bb"
     },
@@ -1460,8 +1460,8 @@
     {
       "source": "notices:runtime-licenses/rust/scene-bridge-notices/index.html",
       "target": "runtime-licenses/rust/scene-bridge-notices/index.html",
-      "size": 2671,
-      "sha256": "0801ffa3e55884cad89040e906d374f85d73d8e654de7a73d5dff7c049142dc4"
+      "size": 2586,
+      "sha256": "cf71b1b6908d5690a7bef106a0993ef46645a814358f879813585d1282463721"
     },
     {
       "source": "notices:runtime-licenses/rust/scene-bridge-notices/packages/itoa-1.0.18/LICENSE-APACHE",
@@ -1488,62 +1488,56 @@
       "sha256": "7e12e5df4bae12cb21581ba157ced20e1986a0508dd10d0e8a4ab9a4cf94e85c"
     },
     {
-      "source": "notices:runtime-licenses/rust/scene-bridge-notices/packages/ryu-1.0.23/LICENSE-APACHE",
-      "target": "runtime-licenses/rust/scene-bridge-notices/packages/ryu-1.0.23/LICENSE-APACHE",
-      "size": 9723,
-      "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
-    },
-    {
-      "source": "notices:runtime-licenses/rust/scene-bridge-notices/packages/ryu-1.0.23/LICENSE-BOOST",
-      "target": "runtime-licenses/rust/scene-bridge-notices/packages/ryu-1.0.23/LICENSE-BOOST",
-      "size": 1338,
-      "sha256": "c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566"
-    },
-    {
-      "source": "notices:runtime-licenses/rust/scene-bridge-notices/packages/serde_core-1.0.228/LICENSE-APACHE",
-      "target": "runtime-licenses/rust/scene-bridge-notices/packages/serde_core-1.0.228/LICENSE-APACHE",
-      "size": 9723,
-      "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
-    },
-    {
-      "source": "notices:runtime-licenses/rust/scene-bridge-notices/packages/serde_core-1.0.228/LICENSE-MIT",
-      "target": "runtime-licenses/rust/scene-bridge-notices/packages/serde_core-1.0.228/LICENSE-MIT",
+      "source": "notices:runtime-licenses/rust/scene-bridge-notices/packages/zmij-1.0.23/LICENSE-MIT",
+      "target": "runtime-licenses/rust/scene-bridge-notices/packages/zmij-1.0.23/LICENSE-MIT",
       "size": 1023,
       "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
     },
     {
-      "source": "notices:runtime-licenses/rust/scene-bridge-notices/packages/serde_derive-1.0.228/LICENSE-APACHE",
-      "target": "runtime-licenses/rust/scene-bridge-notices/packages/serde_derive-1.0.228/LICENSE-APACHE",
+      "source": "notices:runtime-licenses/rust/scene-bridge-notices/packages/serde_core-1.0.229/LICENSE-APACHE",
+      "target": "runtime-licenses/rust/scene-bridge-notices/packages/serde_core-1.0.229/LICENSE-APACHE",
       "size": 9723,
       "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
     },
     {
-      "source": "notices:runtime-licenses/rust/scene-bridge-notices/packages/serde_derive-1.0.228/LICENSE-MIT",
-      "target": "runtime-licenses/rust/scene-bridge-notices/packages/serde_derive-1.0.228/LICENSE-MIT",
+      "source": "notices:runtime-licenses/rust/scene-bridge-notices/packages/serde_core-1.0.229/LICENSE-MIT",
+      "target": "runtime-licenses/rust/scene-bridge-notices/packages/serde_core-1.0.229/LICENSE-MIT",
       "size": 1023,
       "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
     },
     {
-      "source": "notices:runtime-licenses/rust/scene-bridge-notices/packages/serde_json-1.0.145/LICENSE-APACHE",
-      "target": "runtime-licenses/rust/scene-bridge-notices/packages/serde_json-1.0.145/LICENSE-APACHE",
+      "source": "notices:runtime-licenses/rust/scene-bridge-notices/packages/serde_derive-1.0.229/LICENSE-APACHE",
+      "target": "runtime-licenses/rust/scene-bridge-notices/packages/serde_derive-1.0.229/LICENSE-APACHE",
       "size": 9723,
       "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
     },
     {
-      "source": "notices:runtime-licenses/rust/scene-bridge-notices/packages/serde_json-1.0.145/LICENSE-MIT",
-      "target": "runtime-licenses/rust/scene-bridge-notices/packages/serde_json-1.0.145/LICENSE-MIT",
+      "source": "notices:runtime-licenses/rust/scene-bridge-notices/packages/serde_derive-1.0.229/LICENSE-MIT",
+      "target": "runtime-licenses/rust/scene-bridge-notices/packages/serde_derive-1.0.229/LICENSE-MIT",
       "size": 1023,
       "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
     },
     {
-      "source": "notices:runtime-licenses/rust/scene-bridge-notices/packages/serde-1.0.228/LICENSE-APACHE",
-      "target": "runtime-licenses/rust/scene-bridge-notices/packages/serde-1.0.228/LICENSE-APACHE",
+      "source": "notices:runtime-licenses/rust/scene-bridge-notices/packages/serde_json-1.0.154/LICENSE-APACHE",
+      "target": "runtime-licenses/rust/scene-bridge-notices/packages/serde_json-1.0.154/LICENSE-APACHE",
       "size": 9723,
       "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
     },
     {
-      "source": "notices:runtime-licenses/rust/scene-bridge-notices/packages/serde-1.0.228/LICENSE-MIT",
-      "target": "runtime-licenses/rust/scene-bridge-notices/packages/serde-1.0.228/LICENSE-MIT",
+      "source": "notices:runtime-licenses/rust/scene-bridge-notices/packages/serde_json-1.0.154/LICENSE-MIT",
+      "target": "runtime-licenses/rust/scene-bridge-notices/packages/serde_json-1.0.154/LICENSE-MIT",
+      "size": 1023,
+      "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    {
+      "source": "notices:runtime-licenses/rust/scene-bridge-notices/packages/serde-1.0.229/LICENSE-APACHE",
+      "target": "runtime-licenses/rust/scene-bridge-notices/packages/serde-1.0.229/LICENSE-APACHE",
+      "size": 9723,
+      "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+    },
+    {
+      "source": "notices:runtime-licenses/rust/scene-bridge-notices/packages/serde-1.0.229/LICENSE-MIT",
+      "target": "runtime-licenses/rust/scene-bridge-notices/packages/serde-1.0.229/LICENSE-MIT",
       "size": 1023,
       "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
     },
@@ -1587,13 +1581,13 @@
       "source": "notices:runtime-notices.html",
       "target": "runtime-notices.html",
       "size": 4976,
-      "sha256": "faacfda08e112139e24daf3eb3e3d497220486f69aacd17ad49e857abfa1a5dc"
+      "sha256": "8262f3c48022ef99a7cf10365f824d139923f517a3759d76b63ad953ed1073ab"
     },
     {
       "source": "site:scene-viewer.js",
       "target": "scene-viewer.js",
-      "size": 17348,
-      "sha256": "5c409f714f54f26da0ece7e09e39d38849607cea38c677dac1b397c7b4b9e5bc"
+      "size": 17478,
+      "sha256": "3d191b666ce28a0864b6d533d3f5b2c3ea7d42a47c3fd912e3eeae057470c783"
     },
     {
       "source": "site:showcase/index.html",

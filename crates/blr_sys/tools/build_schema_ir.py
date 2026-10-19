@@ -834,7 +834,7 @@ USED_TYPES = {
 # that is absent from the pinned schema (e.g. an audited type that disappeared
 # upstream mid-re-pin, kept while the hand layer migrates off it). Every entry MUST
 # carry a comment naming the divergence and its removal condition. It is EMPTY
-# because the pinned Blender 5.2.0 schema satisfies every audited entry; do not add
+# because the pinned Blender 5.2.2 schema satisfies every audited entry; do not add
 # to it without recording the reason.
 USED_TYPES_ABSENCE_ALLOWLIST = set()
 

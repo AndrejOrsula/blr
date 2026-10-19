@@ -8,8 +8,8 @@
   },
   "output": {
     "file": "libblr.rlib",
-    "bytes": 541788,
-    "sha256": "d8eb1c45327777d2426f63a312e375314566c69fcfca894550b04e3b88d93fb4"
+    "bytes": 542100,
+    "sha256": "6031b8b3ad4f7357eba362ffb23e78cac534647a86e7108b7b7464e0017cab53"
   },
   "inputs": [
     {
@@ -29,8 +29,8 @@
     },
     {
       "path": "web/guest/blr_demo.rs",
-      "size": 15730,
-      "sha256": "c1550e09a9b5240a1ea578062b4ed17f387bb5c9f7f86403887110c700469e05"
+      "size": 16071,
+      "sha256": "13dd9ebec367584f8cd177ccf31a9bfe941bed9dd04b1360d90693c86d13ce47"
     },
     {
       "path": "web/guest/tools/build_authoring_library.mjs",
@@ -38,7 +38,7 @@
       "sha256": "8b562ac3cb8cfd901702b35c53441db039ead9f57ad3016a738c4ee27d957282"
     }
   ],
-  "sourceDigest": "aa97b7dafd78727d8f74b125106afc23546f88dd20d82d53e10bfa76b6f16793",
+  "sourceDigest": "fcd92429626be765fd7a6665e26d7cefa4f94b9a84717a28457515b242cbdd6d",
   "compilerRawSha256": "bfa0423877e4f9821f728524aaa8c0eec252cf6aec7ce1fafaf281fc063a0f67",
   "args": [
     "rustc",

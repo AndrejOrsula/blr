@@ -1,7 +1,7 @@
 # Quarantined and unsupported Blender reproductions
 
 These minimal probes use pure `bpy` with no `blr` code. Run them only inside the repository's Docker
-`bpy` image, which uses Blender 5.2.0 and the configured `PYO3_PYTHON` from the top-level
+`bpy` image, which uses Blender 5.2.2 and the configured `PYO3_PYTHON` from the top-level
 `Dockerfile`.
 
 ## Live-suite quarantine
@@ -11,7 +11,7 @@ Only `physics_fluid` is excluded from the live suite.
 
 | Reproduction | Quarantined binary | Expected on Blender 5.2 |
 | --- | --- | --- |
-| `mantaflow_fluid_crash.py` | `crates/blr/tests/physics_fluid.rs` | Pinned Blender 5.2.0 Mantaflow callback error (`'LevelsetGrid' object has no attribute 'setConst'`), followed by a process crash during normal shutdown (observed exit 139) |
+| `mantaflow_fluid_crash.py` | `crates/blr/tests/physics_fluid.rs` | Pinned Blender 5.2.2 Mantaflow callback error (`'LevelsetGrid' object has no attribute 'setConst'`), followed by a process crash during normal shutdown (observed exit 139) |
 
 Run inside the image:
 
@@ -19,7 +19,7 @@ Run inside the image:
 "$PYO3_PYTHON" scripts/quarantine/mantaflow_fluid_crash.py
 ```
 
-The `EVALUATION_REACHED` marker only means the script's dependency-graph calls returned; it prints before normal Python/Blender shutdown and is not a success signal. On the pinned Blender 5.2.0 runtime, the callback logs the missing `LevelsetGrid.setConst` error and normal shutdown currently exits nonzero (observed exit 139). A successful reproduction run requires a direct process exit of 0 after normal shutdown. Remove the quarantine entry and reproduction only after the restored `physics_fluid` live test and the full live suite pass.
+The `EVALUATION_REACHED` marker only means the script's dependency-graph calls returned; it prints before normal Python/Blender shutdown and is not a success signal. On the pinned Blender 5.2.2 runtime, the callback logs the missing `LevelsetGrid.setConst` error and normal shutdown currently exits nonzero (observed exit 139). A successful reproduction run requires a direct process exit of 0 after normal shutdown. Remove the quarantine entry and reproduction only after the restored `physics_fluid` live test and the full live suite pass.
 
 ## Unsupported recursive raw document loading
 
@@ -46,7 +46,7 @@ BLR_TRUSTED_LOCAL=true BLR_CONTAINER_INTERACTIVE=false .docker/run.bash \
   latest bash -c '"$PYO3_PYTHON" /tmp/nested_document_load_crash.py'
 ```
 
-On Blender 5.2.0, expect `nested load entered` and `nested load returned`, then a nonzero process
+On Blender 5.2.2, expect `nested load entered` and `nested load returned`, then a nonzero process
 exit (observed 139) before `outer load returned`. The nested return marker is not a success signal;
 the outer operation does not return normally. See the root README's
 [document loading contract](../../README.md#runtime) for the safe

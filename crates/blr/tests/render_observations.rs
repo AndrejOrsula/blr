@@ -7,7 +7,7 @@ use blr::{
 };
 
 #[test]
-#[ignore = "requires Blender 5.2.0 Cycles CPU; run in an isolated native test process"]
+#[ignore = "requires Blender 5.2.2 Cycles CPU; run in an isolated native test process"]
 #[expect(
     clippy::too_many_lines,
     reason = "linear live-Blender oracle configures, renders and checks every pass in one sequence"

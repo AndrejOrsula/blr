@@ -16,15 +16,20 @@ REQUESTS = ROOT / "requests"
 COMMANDS = ROOT / "commands"
 RESULTS = ROOT / "results"
 EVENTS = ROOT / "events"
-MAX_COMMAND_BYTES = 256 * 1024
+# BEGIN GENERATED: protocol limits from web/protocol/spec.json (web/build/protocol-limits.mjs)
+MAX_COMMAND_BYTES = 262_144
+MAX_OBJECTS = 64
+# END GENERATED: protocol limits
 MAX_PYTHON_SOURCE_BYTES = 256 * 1024
 MAX_REQUEST_BYTES = 4096
 MAX_DIAGNOSTIC_BYTES = 64 * 1024
 MAX_RESULT_BYTES = 32 * 1024 * 1024 + 3 * MAX_DIAGNOSTIC_BYTES + 8192
 MAX_SMALL_BYTES = 4096
 POLL_SECONDS = 0.05
-EXPECTED_BUILD_HASH = "fbe6228777e7"
+EXPECTED_BUILD_HASH = "d13f752e3b9c"
 SCENE_KEYS = {"schema", "objects"}
+# Leased datablocks a replacement or reset may relinquish; a Python lease owns at most 4096 IDs.
+MAX_RELINQUISHED_IDS = 4096
 
 _probe: Any = None
 _next_request_id = 1
@@ -125,8 +130,8 @@ def _atomic_write(path: Path, raw: bytes) -> None:
 
 def _identity() -> dict[str, Any]:
     version = tuple(bpy.app.version)
-    if version != (5, 2, 0):
-        raise DriverError("expected Blender 5.2.0")
+    if version != (5, 2, 2):
+        raise DriverError("expected Blender 5.2.2")
     raw_hash = bpy.app.build_hash
     build_hash = (
         raw_hash.decode("ascii", "strict") if isinstance(raw_hash, bytes) else raw_hash
@@ -191,7 +196,10 @@ def _validate_commands(text: Any) -> str:
         or parsed.get("schema") != "blr-scene-commands-v1"
     ):
         raise DriverError("unsupported scene command shape")
-    if not isinstance(parsed.get("objects"), list) or len(parsed["objects"]) > 64:
+    if (
+        not isinstance(parsed.get("objects"), list)
+        or len(parsed["objects"]) > MAX_OBJECTS
+    ):
         raise DriverError("unsupported scene command object count")
     return text
 
@@ -259,15 +267,17 @@ def _validate_result(
             "stdout",
             "stderr",
             "traceback",
+            "relinquished",
         }
         if (
             not isinstance(record, dict)
             or set(record) != expected
-            or record.get("schema") != "blr-python-scene-v1"
+            or record.get("schema") != "blr-python-scene-v2"
         ):
             raise DriverError("built-in Python result has an unsupported shape")
         if type(record.get("ok")) is not bool:
             raise DriverError("built-in Python result status is invalid")
+        _validate_relinquished(record, "built-in Python")
         returned_token = record.get("lease_token")
         if returned_token is not None and (
             not isinstance(returned_token, str)
@@ -276,7 +286,10 @@ def _validate_result(
             or not returned_token.isascii()
         ):
             raise DriverError("built-in Python result lease token is invalid")
-        if not isinstance(record.get("missing"), list) or len(record["missing"]) > 64:
+        if (
+            not isinstance(record.get("missing"), list)
+            or len(record["missing"]) > MAX_OBJECTS
+        ):
             raise DriverError("built-in Python missing-object list is invalid")
         if any(
             not isinstance(name, str)
@@ -300,7 +313,10 @@ def _validate_result(
                 or set(scene) != SCENE_KEYS
             ):
                 raise DriverError("built-in Python scene has an unsupported shape")
-            if not isinstance(scene.get("objects"), list) or len(scene["objects"]) > 64:
+            if (
+                not isinstance(scene.get("objects"), list)
+                or len(scene["objects"]) > MAX_OBJECTS
+            ):
                 raise DriverError("built-in Python scene object count is invalid")
             if not isinstance(returned_token, str):
                 raise DriverError(
@@ -314,13 +330,20 @@ def _validate_result(
             raise DriverError("failed Python result does not preserve the active lease")
         return record, returned_token if record["ok"] else token
     if operation in {"create", "snapshot"}:
+        # Only create can replace a lease, so only its envelope reports relinquished data.
         expected = {"schema", "lease_token", "scene", "missing"}
+        schema = "blr-gui-scene-v1"
+        if operation == "create":
+            expected.add("relinquished")
+            schema = "blr-gui-scene-v2"
         if (
             not isinstance(record, dict)
             or set(record) != expected
-            or record.get("schema") != "blr-gui-scene-v1"
+            or record.get("schema") != schema
         ):
             raise DriverError("built-in Rust scene result has an unsupported shape")
+        if operation == "create":
+            _validate_relinquished(record, "built-in Rust create")
         returned_token = record.get("lease_token")
         if (
             not isinstance(returned_token, str)
@@ -331,7 +354,10 @@ def _validate_result(
             raise DriverError("built-in Rust scene result has an invalid lease token")
         if operation == "snapshot" and returned_token != token:
             raise DriverError("built-in Rust returned a different lease token")
-        if not isinstance(record.get("missing"), list) or len(record["missing"]) > 64:
+        if (
+            not isinstance(record.get("missing"), list)
+            or len(record["missing"]) > MAX_OBJECTS
+        ):
             raise DriverError("built-in Rust missing-object list is invalid")
         scene = record.get("scene")
         if (
@@ -342,27 +368,43 @@ def _validate_result(
             raise DriverError(
                 "built-in Rust scene result has an unsupported scene shape"
             )
-        if not isinstance(scene.get("objects"), list) or len(scene["objects"]) > 64:
+        if (
+            not isinstance(scene.get("objects"), list)
+            or len(scene["objects"]) > MAX_OBJECTS
+        ):
             raise DriverError("built-in Rust scene object count is invalid")
         if any(not isinstance(name, str) or not name for name in record["missing"]):
             raise DriverError("built-in Rust missing-object entry is invalid")
         if operation == "create" and record["missing"]:
             raise DriverError("create result unexpectedly reports missing objects")
         return record, returned_token
-    expected = {"schema", "lease_token", "removed", "missing"}
+    expected = {"schema", "lease_token", "removed", "missing", "relinquished"}
     if (
         not isinstance(record, dict)
         or set(record) != expected
-        or record.get("schema") != "blr-gui-reset-v1"
+        or record.get("schema") != "blr-gui-reset-v2"
     ):
         raise DriverError("built-in Rust reset result has an unsupported shape")
     if record.get("lease_token") != token:
         raise DriverError("built-in Rust reset result has a different lease token")
-    if type(record.get("removed")) is not int or not 0 <= record["removed"] <= 64:
+    if (
+        type(record.get("removed")) is not int
+        or not 0 <= record["removed"] <= MAX_OBJECTS
+    ):
         raise DriverError("built-in Rust reset removed count is invalid")
-    if type(record.get("missing")) is not int or not 0 <= record["missing"] <= 64:
+    if (
+        type(record.get("missing")) is not int
+        or not 0 <= record["missing"] <= MAX_OBJECTS
+    ):
         raise DriverError("built-in Rust reset missing count is invalid")
+    _validate_relinquished(record, "built-in Rust reset")
     return record, None
+
+
+def _validate_relinquished(record: dict[str, Any], label: str) -> None:
+    value = record.get("relinquished")
+    if type(value) is not int or not 0 <= value <= MAX_RELINQUISHED_IDS:
+        raise DriverError(f"{label} relinquished count is invalid")
 
 
 def _publish_response(

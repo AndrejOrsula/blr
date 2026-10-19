@@ -28,8 +28,9 @@ blr_runtime_require_not_within "$output" output "$source_dir" >/dev/null
 receipt="$output.receipt.json"
 [[ ! -e "$receipt" ]] || { echo "refusing to overwrite receipt: $receipt" >&2; exit 2; }
 [[ -x "$cxx" ]] || { echo "C++ compiler is not executable: $cxx" >&2; exit 2; }
-[[ "$(git -C "$source_dir" rev-parse HEAD)" = fbe6228777e7d9afefcd61a413844e790ae75db7 ]] || {
-  echo 'host shader tool requires Blender revision fbe6228777e7d9afefcd61a413844e790ae75db7' >&2
+expected_revision="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["blender"]["revision"])' "$SCRIPT_DIR/pins.json")"
+[[ "$(git -C "$source_dir" rev-parse HEAD)" = "$expected_revision" ]] || {
+  printf 'host shader tool requires the pinned Blender revision %s\n' "$expected_revision" >&2
   exit 1
 }
 version="$("$cxx" --version | head -n 1)"
