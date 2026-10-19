@@ -8,7 +8,9 @@ import os
 import re
 from pathlib import Path, PurePosixPath
 
-BASE = "fbe6228777e7d9afefcd61a413844e790ae75db7"
+BASE = json.loads(
+    (Path(__file__).resolve().parents[1] / "pins.json").read_text(encoding="utf-8")
+)["blender"]["revision"]
 KEYCONFIG_PATHS = (
     "scripts/presets/keyconfig/Blender.py",
     "scripts/presets/keyconfig/Blender_27x.py",

@@ -552,10 +552,10 @@ fn base_image(dockerfile: &str, context: &str) -> String {
 }
 
 const UBUNTU_IMAGE: &str =
-    "ubuntu:24.04@sha256:33ceb71981b602c1a7443a53469e4dba065f7503eab3078a2d7a57a2ab987517";
-const UBUNTU_SNAPSHOT: &str = "20260810T000000Z";
-const BLENDER_COMMIT: &str = "fbe6228777e7d9afefcd61a413844e790ae75db7";
-const BLENDER_LIB_COMMIT: &str = "30d9f881c4b62c52323fd11637eeea56d460e35c";
+    "ubuntu:24.04@sha256:68ee22004a9109b44973313b02ff7b1de250f1de0f5ecb628d73f579aaff33ac";
+const UBUNTU_SNAPSHOT: &str = "20261019T000000Z";
+const BLENDER_COMMIT: &str = "d13f752e3b9c4f8c261cda552b1021f8bcc0382c";
+const BLENDER_LIB_COMMIT: &str = "ecbd06cf6d2a4aa6b00a61ffb479fc81b17aba08";
 const RUSTUP_INIT_SHA256: &str = "dda7234360b7f578ca8b0ddcb80145646fa61a67c1720a5abc7051b35c9fcb71";
 const RUSTUP_INIT_URL: &str =
     "https://static.rust-lang.org/rustup/archive/1.29.1/x86_64-unknown-linux-gnu/rustup-init";
@@ -685,10 +685,10 @@ fn docker_recipe_policy(dockerfile: &str, require_blender: bool) -> Result<(), S
                 && command_has(command, "--depth")
                 && command_has(command, "1")
                 && command_has(command, "--branch")
-                && command_has(command, "v5.2.0")
+                && command_has(command, "v5.2.2")
                 && command_has(command, "https://projects.blender.org/blender/blender.git")
         }) else {
-            return Err("recipe lacks the pinned Blender v5.2.0 clone".into());
+            return Err("recipe lacks the pinned Blender v5.2.2 clone".into());
         };
         let Some(source_position) = commands.iter().position(|(_, command)| {
             command_name(command) == Some("test")
@@ -900,8 +900,8 @@ fn wheel_snapshot_ignores_expiry_but_keeps_signature_checks() {
         "wheel recipe must not enable insecure Debian repositories"
     );
     assert!(
-        wheel_text.contains("snapshot.debian.org/archive/debian/20260927T000000Z")
-            && wheel_text.contains("snapshot.debian.org/archive/debian-security/20260927T000000Z"),
+        wheel_text.contains("snapshot.debian.org/archive/debian/20261019T000000Z")
+            && wheel_text.contains("snapshot.debian.org/archive/debian-security/20261019T000000Z"),
         "wheel recipe must retain both pinned Debian snapshots"
     );
 }
@@ -1027,7 +1027,7 @@ fn docker_supply_chain_rejects_shell_decoys_and_unlocked_wrappers() {
         .join("\n");
     without_snapshot.push_str(
         "\nRUN echo 'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] \
-https://snapshot.ubuntu.com/ubuntu/20260810T000000Z noble main restricted universe multiverse'",
+https://snapshot.ubuntu.com/ubuntu/20261019T000000Z noble main restricted universe multiverse'",
     );
     assert!(
         docker_recipe_policy(&without_snapshot, true).is_err(),

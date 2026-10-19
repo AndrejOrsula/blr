@@ -112,7 +112,7 @@ fn diagnose() -> Report {
             "build.PYO3_PYTHON",
             option_env!("PYO3_PYTHON").unwrap_or("not explicitly set"),
         ),
-        ("required.runtime", "Blender 5.2.0; CPython >=3.10"),
+        ("required.runtime", "Blender 5.2.2; CPython >=3.10"),
     ] {
         report.fields.push((key, value.to_owned()));
     }
@@ -210,7 +210,7 @@ mod tests {
                 let code = match case.as_str() {
                     "missing" => c"import sys; sys.modules['bpy'] = None",
                     "version" => c"import sys, types; bpy = types.ModuleType('bpy'); bpy.app = types.SimpleNamespace(version=(5, 1, 0)); sys.modules['bpy'] = bpy",
-                    "activation" => c"import sys, types; bpy = types.ModuleType('bpy'); bpy.app = types.SimpleNamespace(version=(5, 2, 0)); sys.modules['bpy'] = bpy",
+                    "activation" => c"import sys, types; bpy = types.ModuleType('bpy'); bpy.app = types.SimpleNamespace(version=(5, 2, 2)); sys.modules['bpy'] = bpy",
                     _ => panic!("unexpected child case"),
                 };
                 py.run(code, None, None).expect("install isolated fixture");

@@ -154,7 +154,7 @@ fn has_python_error(error: &BlError, text: &str) -> bool {
 }
 
 #[test]
-#[ignore = "requires Blender 5.2.0; run in an isolated native test process"]
+#[ignore = "requires Blender 5.2.2; run in an isolated native test process"]
 fn render_dispatch_failure_restores_exact_state_and_removes_owned_group() {
     Python::initialize();
     Python::attach(|py| {
@@ -184,7 +184,7 @@ fn render_dispatch_failure_restores_exact_state_and_removes_owned_group() {
 }
 
 #[test]
-#[ignore = "requires Blender 5.2.0; run in an isolated native test process"]
+#[ignore = "requires Blender 5.2.2; run in an isolated native test process"]
 fn render_and_restore_failure_are_paired_and_safe_entry_is_invalidated() {
     Python::initialize();
     Python::attach(|py| -> PyResult<()> {
@@ -237,7 +237,7 @@ fn render_and_restore_failure_are_paired_and_safe_entry_is_invalidated() {
 }
 
 #[test]
-#[ignore = "requires Blender 5.2.0; run in an isolated native test process"]
+#[ignore = "requires Blender 5.2.2; run in an isolated native test process"]
 fn finished_render_without_exr_is_an_io_error_and_restores_state() {
     Python::initialize();
     Python::attach(|py| {
@@ -289,7 +289,7 @@ fn finished_render_without_exr_is_an_io_error_and_restores_state() {
 }
 
 #[test]
-#[ignore = "requires Blender 5.2.0; run in an isolated native test process"]
+#[ignore = "requires Blender 5.2.2; run in an isolated native test process"]
 fn object_index_change_during_render_rejects_observation_and_restores_state() {
     Python::initialize();
     Python::attach(|py| {
@@ -379,7 +379,7 @@ fn object_index_change_during_render_rejects_observation_and_restores_state() {
 }
 
 #[test]
-#[ignore = "requires Blender 5.2.0; run in an isolated native test process"]
+#[ignore = "requires Blender 5.2.2; run in an isolated native test process"]
 fn pixel_budget_preflight_preserves_held_evaluated_mesh() {
     Python::initialize();
     Python::attach(|py| {

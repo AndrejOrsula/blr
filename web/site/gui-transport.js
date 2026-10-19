@@ -2,20 +2,24 @@ import { validateSceneCommands } from './protocol/validate.js';
 
 const CHANNEL = 'blr-gui-transport-v1';
 const MAX_QUEUE = 8;
-const MAX_COMMAND_BYTES = 256 * 1024;
+// BEGIN GENERATED: protocol limits from web/protocol/spec.json (web/build/protocol-limits.mjs)
+const MAX_COMMAND_BYTES = 262_144;
+const MAX_OBJECTS = 64;
+const MAX_VERTICES = 100_000;
+const MAX_TRIANGLES = 200_000;
+// END GENERATED: protocol limits
 const MAX_PYTHON_SOURCE_BYTES = 256 * 1024;
 const MAX_SCENE_BYTES = 32 * 1024 * 1024;
 const MAX_PYTHON_DIAGNOSTIC_BYTES = 64 * 1024;
 const MAX_RESULT_BYTES = MAX_SCENE_BYTES + 3 * MAX_PYTHON_DIAGNOSTIC_BYTES + 8192;
 const MAX_SMALL_BYTES = 4096;
 const typedArrayTag = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), Symbol.toStringTag)?.get;
-const MAX_OBJECTS = 64;
-const MAX_VERTICES = 100_000;
-const MAX_TRIANGLES = 200_000;
+// Leased datablocks a replacement or reset may relinquish; a Python lease owns at most 4096 IDs.
+const MAX_RELINQUISHED_IDS = 4096;
 const REQUEST_TIMEOUT_MS = 180_000;
 const START_TIMEOUT_MS = 180_000;
 const POLL_MS = 50;
-const EXPECTED_BUILD_HASH = 'fbe6228777e7';
+const EXPECTED_BUILD_HASH = 'd13f752e3b9c';
 
 function guiError(message) {
   return new Error(`Blender GUI transport: ${message}`);
@@ -109,7 +113,7 @@ function validateIdentity(identity) {
   if (!identity || typeof identity !== 'object' || Array.isArray(identity)
     || identity.module !== '_blr_browser_probe' || identity.origin !== 'built-in'
     || identity.has_file !== false || identity.function_module !== '_blr_browser_probe'
-    || JSON.stringify(identity.blender_version) !== '[5,2,0]'
+    || JSON.stringify(identity.blender_version) !== '[5,2,2]'
     || identity.blender_build_hash !== EXPECTED_BUILD_HASH || identity.gpu_backend !== 'WEBGPU') {
     throw guiError('Blender 5.2, built-in Rust, or WebGPU identity was not proven');
   }
@@ -174,11 +178,16 @@ function validateProgress(record) {
   return record;
 }
 
+function validRelinquished(value) {
+  return Number.isSafeInteger(value) && value >= 0 && value <= MAX_RELINQUISHED_IDS;
+}
+
 function validatePythonResult(record, currentLease) {
-  const keys = ['schema', 'ok', 'scene', 'lease_token', 'missing', 'stdout', 'stderr', 'traceback'];
+  const keys = ['schema', 'ok', 'scene', 'lease_token', 'missing', 'stdout', 'stderr', 'traceback', 'relinquished'];
   if (!record || typeof record !== 'object' || Array.isArray(record)
     || Object.keys(record).sort().join(',') !== [...keys].sort().join(',')
-    || record.schema !== 'blr-python-scene-v1' || typeof record.ok !== 'boolean'
+    || record.schema !== 'blr-python-scene-v2' || typeof record.ok !== 'boolean'
+    || !validRelinquished(record.relinquished)
     || (record.lease_token !== null && (typeof record.lease_token !== 'string'
       || !/^[\x21-\x7e]{1,128}$/.test(record.lease_token)))
     || !Array.isArray(record.missing) || record.missing.length > MAX_OBJECTS
@@ -207,6 +216,7 @@ function validatePythonResult(record, currentLease) {
     stdout: record.stdout,
     stderr: record.stderr,
     traceback: record.traceback,
+    relinquished: record.relinquished,
   };
 }
 
@@ -216,10 +226,15 @@ function validateBridgeResult(operation, record, currentLease) {
   if (operation === 'run_python') return { ...validatePythonResult(record.result, currentLease), identity };
   if (operation === 'create' || operation === 'snapshot') {
     const result = record.result;
+    // Only create can replace a lease, so only its envelope reports relinquished datablocks.
+    const keys = operation === 'create'
+      ? ['schema', 'lease_token', 'scene', 'missing', 'relinquished']
+      : ['schema', 'lease_token', 'scene', 'missing'];
     if (!result || typeof result !== 'object' || Array.isArray(result)
-      || result.schema !== 'blr-gui-scene-v1'
-      || Object.keys(result).some(key => !['schema', 'lease_token', 'scene', 'missing'].includes(key))
-      || Object.keys(result).length !== 4
+      || result.schema !== (operation === 'create' ? 'blr-gui-scene-v2' : 'blr-gui-scene-v1')
+      || Object.keys(result).some(key => !keys.includes(key))
+      || Object.keys(result).length !== keys.length
+      || (operation === 'create' && !validRelinquished(result.relinquished))
       || typeof result.lease_token !== 'string' || !result.lease_token || result.lease_token.length > 128
       || !/^[\x21-\x7e]{1,128}$/.test(result.lease_token)
       || !Array.isArray(result.missing) || result.missing.length > MAX_OBJECTS
@@ -229,18 +244,29 @@ function validateBridgeResult(operation, record, currentLease) {
     if (operation === 'snapshot' && result.lease_token !== currentLease) throw guiError('snapshot returned a stale lease');
     if (operation === 'create' && result.missing.length !== 0) throw guiError('create reported missing objects');
     const scene = validateScene(result.scene);
+    if (operation === 'create') {
+      return { scene, leaseToken: result.lease_token, missing: result.missing, relinquished: result.relinquished, identity };
+    }
     return { scene, leaseToken: result.lease_token, missing: result.missing, identity };
   }
   const result = record.result;
   if (!result || typeof result !== 'object' || Array.isArray(result)
-    || Object.keys(result).length !== 4 || result.schema !== 'blr-gui-reset-v1'
-    || Object.keys(result).some(key => !['schema', 'lease_token', 'removed', 'missing'].includes(key))
+    || Object.keys(result).length !== 5 || result.schema !== 'blr-gui-reset-v2'
+    || Object.keys(result).some(key => !['schema', 'lease_token', 'removed', 'missing', 'relinquished'].includes(key))
     || result.lease_token !== currentLease
     || !Number.isSafeInteger(result.removed) || result.removed < 0 || result.removed > MAX_OBJECTS
-    || !Number.isSafeInteger(result.missing) || result.missing < 0 || result.missing > MAX_OBJECTS) {
+    || !Number.isSafeInteger(result.missing) || result.missing < 0 || result.missing > MAX_OBJECTS
+    || !validRelinquished(result.relinquished)) {
     throw guiError('built-in Rust reset result has an unsupported shape');
   }
-  return { reset: true, leaseToken: result.lease_token, removed: result.removed, missing: result.missing, identity };
+  return {
+    reset: true,
+    leaseToken: result.lease_token,
+    removed: result.removed,
+    missing: result.missing,
+    relinquished: result.relinquished,
+    identity,
+  };
 }
 
 function randomRunId() {

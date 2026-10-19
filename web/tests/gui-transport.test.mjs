@@ -7,8 +7,8 @@ const identity = {
   origin: 'built-in',
   has_file: false,
   function_module: '_blr_browser_probe',
-  blender_version: [5, 2, 0],
-  blender_build_hash: 'fbe6228777e7',
+  blender_version: [5, 2, 2],
+  blender_build_hash: 'd13f752e3b9c',
   gpu_backend: 'WEBGPU',
 };
 
@@ -96,14 +96,21 @@ function installBrowser(t) {
   return { fs, frame, window, location, host };
 }
 
+// The data: URL module cannot resolve the transport's relative import, so point that one import
+// at the production validator's absolute file URL. Every create request crosses the real validator.
+const VALIDATOR_IMPORT = "import { validateSceneCommands } from './protocol/validate.js';";
+const validatorUrl = new URL('../site/protocol/validate.js', import.meta.url).href;
+
 async function loadTransport({ moduleUrl = 'https://blr.test/site/gui-transport.js', graphRevision } = {}) {
   const { readFile } = await import('node:fs/promises');
   const { fileURLToPath } = await import('node:url');
   const path = fileURLToPath(new URL('../site/gui-transport.js', import.meta.url));
-  const source = (await readFile(path, 'utf8')).replace(
-    "import { validateSceneCommands } from './protocol/validate.js';",
-    'const validateSceneCommands = value => value;',
-  ).replaceAll('import.meta.url', JSON.stringify(moduleUrl));
+  const original = await readFile(path, 'utf8');
+  assert.equal(original.split(VALIDATOR_IMPORT).length, 2, 'GUI transport imports the shared validator exactly once');
+  const source = original.replaceAll('import.meta.url', JSON.stringify(moduleUrl)).replace(
+    VALIDATOR_IMPORT,
+    () => `import { validateSceneCommands } from ${JSON.stringify(validatorUrl)};`,
+  );
   const graphSource = graphRevision
     ? source.replace("'./gui-frame.html'", `"./gui-frame.html?blr_app=${graphRevision}"`)
     : source;
@@ -122,7 +129,17 @@ test('GUI frame run query coexists with the application graph revision', async t
   assert.equal([...frameUrl.searchParams.keys()].length, 2);
 });
 
-function sceneResult(leaseToken = 'lease-1') {
+function sceneResult(leaseToken = 'lease-1', relinquished = 0) {
+  return {
+    schema: 'blr-gui-scene-v2',
+    lease_token: leaseToken,
+    scene: { schema: 'blr-scene-v1', objects: [] },
+    missing: [],
+    relinquished,
+  };
+}
+
+function snapshotResult(leaseToken = 'lease-1') {
   return {
     schema: 'blr-gui-scene-v1',
     lease_token: leaseToken,
@@ -131,12 +148,17 @@ function sceneResult(leaseToken = 'lease-1') {
   };
 }
 
-function pythonResult({ ok = true, leaseToken = 'lease-python', stdout = 'hello' } = {}) {
+function resetResult(leaseToken, relinquished = 0) {
+  return { schema: 'blr-gui-reset-v2', lease_token: leaseToken, removed: 1, missing: 0, relinquished };
+}
+
+function pythonResult({ ok = true, leaseToken = 'lease-python', stdout = 'hello', relinquished = 0 } = {}) {
   return {
-    schema: 'blr-python-scene-v1', ok,
+    schema: 'blr-python-scene-v2', ok,
     scene: ok ? { schema: 'blr-scene-v1', objects: [] } : null,
     lease_token: leaseToken, missing: [], stdout, stderr: '',
     traceback: ok ? null : 'Traceback (most recent call last):\nValueError: bad',
+    relinquished,
   };
 }
 
@@ -169,6 +191,47 @@ test('startup and response bytes from the iframe MEMFS realm are accepted', asyn
   const result = await controller.createScene('{"schema":"blr-scene-commands-v1","objects":[]}');
   assert.equal(result.leaseToken, 'lease-1');
   assert.equal(controller.ready, true);
+});
+
+test('malformed scene commands fail at the shared validator before any request is enqueued', async t => {
+  const browser = installBrowser(t);
+  const { createBlenderGui } = await loadTransport();
+  const states = [];
+  const controller = createBlenderGui({ host: browser.host, onState: state => states.push(state.state) });
+  t.after(() => controller.dispose());
+  await controller.start();
+  const requests = [];
+  browser.fs.onRequest = (request, id) => {
+    requests.push({ request, id });
+    respond(browser.fs, id, sceneResult());
+  };
+  const queuedFiles = () => [...browser.fs.files.keys()].filter(path => /^\/blr_gui\/(?:requests|commands)\//.test(path));
+  const statesBefore = states.length;
+  const cases = [
+    ['unknown kind', '{"schema":"blr-scene-commands-v1","objects":[{"kind":"monkey","name":"A"}]}', 'invalid primitive command'],
+    ['torus radius order', '{"schema":"blr-scene-commands-v1","objects":[{"kind":"torus","name":"T","minor_radius":2}]}',
+      'torus minor radius must be smaller than major radius'],
+    ['duplicate key', '{"schema":"blr-scene-commands-v1","objects":[{"kind":"cube","name":"A","na\\u006de":"B"}]}',
+      'scene commands contain a duplicate JSON object field'],
+    ['command bytes', `{"schema":"blr-scene-commands-v1","objects":[]}${' '.repeat(256 * 1024)}`, 'scene commands exceed the 256 KiB limit'],
+    ['missing text', undefined, 'scene command text is missing'],
+  ];
+  for (const [label, commands, message] of cases) {
+    await assert.rejects(controller.createScene(commands), { message }, label);
+    assert.deepEqual(requests, [], `${label}: no request reached the runtime`);
+    assert.deepEqual(queuedFiles(), [], `${label}: no request or command file was written`);
+    assert.equal(controller.busy, false, label);
+    assert.equal(controller.ready, true, label);
+    assert.equal(controller.lease, null, label);
+  }
+  assert.equal(states.length, statesBefore, 'rejected commands emit no transport state change');
+
+  const valid = '{"schema":"blr-scene-commands-v1","objects":[{"kind":"cube","name":"A"}]}';
+  const result = await controller.createScene(valid);
+  assert.equal(result.leaseToken, 'lease-1');
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].id, 1, 'rejected commands did not consume a request id');
+  assert.equal(requests[0].request.operation, 'create');
 });
 
 test('GUI progress callback receives only validated records and callback errors stay advisory', async t => {
@@ -260,7 +323,7 @@ test('create abort after dispatch retains late lease and reset remains callable'
   let dispatched;
   browser.fs.onRequest = (request, id) => {
     if (request.operation === 'create') dispatched = { request, id };
-    else if (request.operation === 'reset') respond(browser.fs, id, { schema: 'blr-gui-reset-v1', lease_token: request.lease_token, removed: 1, missing: 0 });
+    else if (request.operation === 'reset') respond(browser.fs, id, resetResult(request.lease_token));
   };
   const abort = new AbortController();
   const pendingCreate = controller.createScene('{"schema":"blr-scene-commands-v1","objects":[]}', { signal: abort.signal });
@@ -273,7 +336,7 @@ test('create abort after dispatch retains late lease and reset remains callable'
   assert.equal(controller.lastSnapshot.source, 'create');
   assert.equal(controller.lastSnapshotStale, false);
   const reset = await controller.reset();
-  assert.deepEqual(reset, { reset: true, leaseToken: 'lease-1', removed: 1, missing: 0, identity });
+  assert.deepEqual(reset, { reset: true, leaseToken: 'lease-1', removed: 1, missing: 0, relinquished: 0, identity });
   assert.equal(controller.lease, null);
 });
 
@@ -472,7 +535,7 @@ test('recoverable reset preflight keeps the active lease and controller ready', 
   browser.fs.onRequest = (request, id) => {
     if (request.operation === 'create') respond(browser.fs, id, sceneResult());
     else if (request.operation === 'reset') respondFailure(browser.fs, id, 'reset requires Object Mode');
-    else respond(browser.fs, id, sceneResult(request.lease_token));
+    else respond(browser.fs, id, snapshotResult(request.lease_token));
   };
   await controller.createScene('{"schema":"blr-scene-commands-v1","objects":[]}');
   await assert.rejects(controller.reset(), /requires Object Mode/);
@@ -485,13 +548,76 @@ test('recoverable reset preflight keeps the active lease and controller ready', 
   assert.equal(controller.lastSnapshotStale, false);
 });
 
+test('replacement and reset results report relinquished shared datablocks without poisoning', async t => {
+  const browser = installBrowser(t);
+  const { createBlenderGui } = await loadTransport();
+  const controller = createBlenderGui({ host: browser.host });
+  t.after(() => controller.dispose());
+  await controller.start();
+  let creates = 0;
+  browser.fs.onRequest = (request, id) => {
+    if (request.operation === 'create') {
+      creates += 1;
+      respond(browser.fs, id, sceneResult(`lease-${creates}`, creates === 1 ? 0 : 2));
+    } else if (request.operation === 'run_python') respond(browser.fs, id, pythonResult({ relinquished: 3 }));
+    else if (request.operation === 'reset') respond(browser.fs, id, resetResult(request.lease_token, 2));
+  };
+  assert.equal((await controller.createScene('{"schema":"blr-scene-commands-v1","objects":[]}')).relinquished, 0);
+  const replaced = await controller.createScene('{"schema":"blr-scene-commands-v1","objects":[]}');
+  assert.equal(replaced.relinquished, 2);
+  assert.equal(controller.lease, 'lease-2');
+  const python = await controller.runPython('pass');
+  assert.equal(python.relinquished, 3);
+  assert.equal(controller.lease, 'lease-python');
+  const reset = await controller.reset();
+  assert.deepEqual(reset, { reset: true, leaseToken: 'lease-python', removed: 1, missing: 0, relinquished: 2, identity });
+  assert.equal(controller.fatal, false);
+  assert.equal(controller.ready, true);
+  assert.equal(controller.lease, null);
+  assert.equal((await controller.createScene('{"schema":"blr-scene-commands-v1","objects":[]}')).leaseToken, 'lease-3');
+});
+
+for (const [name, operation, result] of [
+  ['v1 reset envelope', 'reset', { schema: 'blr-gui-reset-v1', lease_token: 'lease-1', removed: 1, missing: 0 }],
+  ['reset without relinquished', 'reset', { schema: 'blr-gui-reset-v2', lease_token: 'lease-1', removed: 1, missing: 0 }],
+  ['negative relinquished reset', 'reset', resetResult('lease-1', -1)],
+  ['boolean relinquished reset', 'reset', resetResult('lease-1', true)],
+  ['oversized relinquished reset', 'reset', resetResult('lease-1', 4097)],
+  ['v1 create envelope', 'create', snapshotResult('lease-2')],
+  ['fractional relinquished create', 'create', sceneResult('lease-2', 1.5)],
+  ['v1 Python envelope', 'run_python', (({ relinquished: _ignored, ...rest }) => ({ ...rest, schema: 'blr-python-scene-v1' }))(pythonResult())],
+]) {
+  test(`${name} is rejected as an untrusted result`, async t => {
+    const browser = installBrowser(t);
+    const { createBlenderGui } = await loadTransport();
+    const controller = createBlenderGui({ host: browser.host });
+    t.after(() => controller.dispose());
+    await controller.start();
+    let created = false;
+    browser.fs.onRequest = (request, id) => {
+      if (request.operation === 'create' && !created) {
+        created = true;
+        respond(browser.fs, id, sceneResult('lease-1'));
+      } else respond(browser.fs, id, result);
+    };
+    await controller.createScene('{"schema":"blr-scene-commands-v1","objects":[]}');
+    const call = operation === 'reset'
+      ? controller.reset()
+      : operation === 'create'
+        ? controller.createScene('{"schema":"blr-scene-commands-v1","objects":[]}')
+        : controller.runPython('pass');
+    await assert.rejects(call, /unsupported shape/);
+    assert.equal(controller.fatal, true);
+  });
+}
+
 test('invalid successful create response fails closed without inventing a lease', async t => {
   const browser = installBrowser(t);
   const { createBlenderGui } = await loadTransport();
   const controller = createBlenderGui({ host: browser.host });
   t.after(() => controller.dispose());
   await controller.start();
-  browser.fs.onRequest = (_request, id) => respond(browser.fs, id, { schema: 'blr-gui-scene-v1', lease_token: 'unknown', scene: { schema: 'bad', objects: [] }, missing: [] });
+  browser.fs.onRequest = (_request, id) => respond(browser.fs, id, { schema: 'blr-gui-scene-v2', lease_token: 'unknown', scene: { schema: 'bad', objects: [] }, missing: [], relinquished: 0 });
   await assert.rejects(controller.createScene('{"schema":"blr-scene-commands-v1","objects":[]}'), /unsupported scene schema/);
   assert.equal(controller.fatal, true);
   assert.equal(controller.lease, null);
@@ -561,7 +687,7 @@ test('document recovery drains old in-flight work before dispatching a new-docum
   const newDocumentCreate = controller.createScene('{"schema":"blr-scene-commands-v1","objects":[]}');
   await new Promise(resolve => setTimeout(resolve, 70));
   assert.equal(requests.length, 2, 'new request must wait for old correlation to drain');
-  respond(browser.fs, oldSnapshotRequest.id, sceneResult('lease-1'));
+  respond(browser.fs, oldSnapshotRequest.id, snapshotResult('lease-1'));
   const result = await newDocumentCreate;
   assert.equal(result.leaseToken, 'lease-2');
   assert.equal(requests.length, 3);

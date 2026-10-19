@@ -73,7 +73,7 @@ pub fn version_cycle(py: Python<'_>) -> Result<String> {
     Ok(app(py)?.getattr(intern!(py, "version_cycle"))?.extract()?)
 }
 
-/// `bpy.app.version_string` — version as a human-readable string, e.g. `"5.2.0"`.
+/// `bpy.app.version_string` — version as a human-readable string, e.g. `"5.2.2 LTS"`.
 ///
 /// # Errors
 ///

@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 umask 077
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+base_revision="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["blender"]["revision"])' "$SCRIPT_DIR/../pins.json")"
 
 source_dir="" lfs_cache=""
 while (($#)); do
@@ -8,7 +10,7 @@ while (($#)); do
     --source-dir) source_dir="${2:?}"; shift 2 ;;
     --lfs-cache) lfs_cache="${2:?}"; shift 2 ;;
     -h|--help)
-      printf '%s\n' 'Usage: fetch-gui-lfs-assets.sh --source-dir EXACT_5_2_GIT --lfs-cache ABSENT_EXTERNAL_CACHE'
+      printf '%s\n' 'Usage: fetch-gui-lfs-assets.sh --source-dir PINNED_BLENDER_GIT --lfs-cache ABSENT_EXTERNAL_CACHE'
       exit 0
       ;;
     *) printf 'unknown option: %s\n' "$1" >&2; exit 2 ;;
@@ -28,9 +30,9 @@ log_path="$(dirname "$lfs_cache")/fetch-gui-lfs-assets-$(basename "$lfs_cache").
 receipt_path="$(dirname "$lfs_cache")/gui-lfs-fetch-receipt-$(basename "$lfs_cache").json"
 [[ ! -e "$log_path" && ! -L "$log_path" ]] || { echo "fetch log already exists: $log_path" >&2; exit 2; }
 [[ ! -e "$receipt_path" && ! -L "$receipt_path" ]] || { echo "fetch receipt already exists: $receipt_path" >&2; exit 2; }
-[[ "$(git -C "$source_dir" rev-parse HEAD)" = fbe6228777e7d9afefcd61a413844e790ae75db7 ]] || { echo 'input source is not pinned Blender 5.2.0' >&2; exit 1; }
+[[ "$(git -C "$source_dir" rev-parse HEAD)" = "$base_revision" ]] || { echo 'input source is not the pinned Blender base revision' >&2; exit 1; }
 
-python3 - "$source_dir" "$lfs_cache" <<'PY'
+python3 - "$source_dir" "$lfs_cache" "$base_revision" <<'PY'
 import hashlib
 import json
 from pathlib import Path
@@ -39,7 +41,8 @@ import subprocess
 import sys
 import tempfile
 
-source, cache = map(Path, sys.argv[1:])
+source, cache = map(Path, sys.argv[1:3])
+revision = sys.argv[3]
 log = cache.parent / f"fetch-gui-lfs-assets-{cache.name}.log"
 receipt = cache.parent / f"gui-lfs-fetch-receipt-{cache.name}.json"
 if cache.exists() or cache.is_symlink() or log.exists() or log.is_symlink() or receipt.exists() or receipt.is_symlink():
@@ -104,7 +107,7 @@ try:
 
     payload = {
         "schema": "blr-blender-gui-lfs-fetch-v1",
-        "blender_revision": "fbe6228777e7d9afefcd61a413844e790ae75db7",
+        "blender_revision": revision,
         "endpoint": "https://projects.blender.org/blender/blender.git/info/lfs",
         "cache": str(cache),
         "objects": sorted(objects.values(), key=lambda row: row["oid"]),

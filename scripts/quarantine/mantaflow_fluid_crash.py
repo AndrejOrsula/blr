@@ -2,7 +2,7 @@
 """Minimal upstream reproduction for the `physics_fluid` live-suite quarantine.
 
 Pure `bpy`, no blr code involved: create a Fluid DOMAIN modifier and request
-dependency-graph evaluation. On the pinned Blender 5.2.0 runtime (tag v5.2.0),
+dependency-graph evaluation. On the pinned Blender 5.2.2 runtime (tag v5.2.2),
 the bundled Mantaflow callback raises
 ``AttributeError: 'LevelsetGrid' object has no attribute 'setConst'``. The
 callback error is logged, but these calls can return; normal Blender shutdown
@@ -15,7 +15,7 @@ layout come from the image; see the top-level Dockerfile):
 
     "$PYO3_PYTHON" scripts/quarantine/mantaflow_fluid_crash.py
 
-On the pinned Blender 5.2.0 runtime, expect the ``EVALUATION_REACHED`` marker,
+On the pinned Blender 5.2.2 runtime, expect the ``EVALUATION_REACHED`` marker,
 Mantaflow callback errors, and a nonzero process exit (observed 139) during
 normal shutdown. The marker alone does not indicate that the process survived.
 The quarantine rationale for ``crates/blr/tests/physics_fluid.rs`` is the direct

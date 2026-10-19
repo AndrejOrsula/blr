@@ -1,4 +1,4 @@
-# Blender 5.2.0 headless Emscripten build. All path-valued inputs are supplied
+# Blender 5.2 headless Emscripten build. All path-valued inputs are supplied
 # by configure-blender.sh so this preset contains no machine-specific paths.
 set(WITH_BLENDER ON CACHE BOOL "" FORCE)
 set(WITH_CYCLES OFF CACHE BOOL "" FORCE)

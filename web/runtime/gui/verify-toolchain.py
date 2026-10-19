@@ -474,7 +474,10 @@ def main():
             native,
             profile_dependencies_root,
         )
-    print("GUI_TOOLCHAIN_INPUTS_OK emsdk=6.0.1 cpython=3.13.13 sysroot=exact")
+    print(
+        f"GUI_TOOLCHAIN_INPUTS_OK emsdk={PINS['emscripten']['emsdk_tag']} "
+        f"cpython={cpython['version']} sysroot=exact"
+    )
 
 
 if __name__ == "__main__":

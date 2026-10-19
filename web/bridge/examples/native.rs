@@ -62,9 +62,9 @@ fn run_registered_probe(
         .getattr("app")?
         .getattr("version")?
         .extract::<(u32, u32, u32)>()?;
-    if version != (5, 2, 0) {
+    if version != (5, 2, 2) {
         return Err(PyImportError::new_err(format!(
-            "qualified native launcher requires Blender 5.2.0; found {version:?}"
+            "qualified native launcher requires Blender 5.2.2; found {version:?}"
         )));
     }
 
@@ -510,7 +510,8 @@ fn exercise_reentrant_document_load(py: Python<'_>, module: &Bound<'_, PyAny>) -
     .expect("test teardown source has no interior NUL");
     py.run(teardown.as_c_str(), Some(&setup), None)?;
 
-    if result["schema"] != "blr-python-scene-v1"
+    if result["schema"] != "blr-python-scene-v2"
+        || result["relinquished"] != 0
         || result["ok"] != false
         || !result["scene"].is_null()
         || !result["lease_token"].is_null()
@@ -788,7 +789,8 @@ fn exercise_gui_normalized_primitives(
     let objects = created["scene"]["objects"]
         .as_array()
         .ok_or_else(|| PyAssertionError::new_err("normalized GUI scene omitted objects"))?;
-    if created["schema"] != "blr-gui-scene-v1"
+    if created["schema"] != "blr-gui-scene-v2"
+        || created["relinquished"] != 0
         || created["scene"]["schema"] != "blr-scene-v1"
         || objects.len() != 6
     {
@@ -845,7 +847,11 @@ fn exercise_gui_normalized_primitives(
     .map_err(|error| {
         PyAssertionError::new_err(format!("normalized GUI scene reset was invalid: {error}"))
     })?;
-    if reset["schema"] != "blr-gui-reset-v1" || reset["removed"] != 6 || reset["missing"] != 0 {
+    if reset["schema"] != "blr-gui-reset-v2"
+        || reset["removed"] != 6
+        || reset["missing"] != 0
+        || reset["relinquished"] != 0
+    {
         return Err(PyAssertionError::new_err(
             "normalized GUI scene reset did not remove all six owned objects",
         ));
@@ -884,7 +890,8 @@ fn exercise_gui_scene_lease(
     .map_err(|error| {
         PyAssertionError::new_err(format!("GUI create returned invalid JSON: {error}"))
     })?;
-    if created["schema"] != "blr-gui-scene-v1"
+    if created["schema"] != "blr-gui-scene-v2"
+        || created["relinquished"] != 0
         || created["scene"]["schema"] != "blr-scene-v1"
         || created["scene"]["objects"].as_array().map(Vec::len) != Some(1)
         || created["missing"].as_array().map(Vec::len) != Some(0)
@@ -1033,7 +1040,11 @@ fn exercise_gui_scene_lease(
     .map_err(|error| {
         PyAssertionError::new_err(format!("GUI reset returned invalid JSON: {error}"))
     })?;
-    if reset["schema"] != "blr-gui-reset-v1" || reset["removed"] != 1 || reset["missing"] != 0 {
+    if reset["schema"] != "blr-gui-reset-v2"
+        || reset["removed"] != 1
+        || reset["missing"] != 0
+        || reset["relinquished"] != 0
+    {
         return Err(PyAssertionError::new_err(
             "GUI reset did not report one removed lease object",
         ));
@@ -1225,7 +1236,8 @@ fn exercise_python_scene_authoring(
     .map_err(|error| {
         PyAssertionError::new_err(format!("Python GUI result was invalid JSON: {error}"))
     })?;
-    if initial["schema"] != "blr-python-scene-v1"
+    if initial["schema"] != "blr-python-scene-v2"
+        || initial["relinquished"] != 0
         || initial["ok"] != true
         || initial["scene"]["objects"].as_array().map(Vec::len) != Some(1)
         || initial["stdout"] != "python-out\n"
@@ -1805,6 +1817,11 @@ fn exercise_python_scene_authoring(
     shared_python["lease_token"]
         .as_str()
         .ok_or_else(|| PyAssertionError::new_err("shared Python lease token missing"))?;
+    if shared_python["relinquished"] != 0 {
+        return Err(PyAssertionError::new_err(
+            "Python run without an active lease reported relinquished data",
+        ));
+    }
     let shared_generated = data_object_by_name(py, "python-simple")?
         .ok_or_else(|| PyAssertionError::new_err("shared Python generated object missing"))?;
     let shared_user = shared_generated.call_method0("copy")?;
@@ -1829,6 +1846,12 @@ fn exercise_python_scene_authoring(
             .extract::<String>()?,
     )
     .map_err(|error| PyAssertionError::new_err(format!("shared mixed replacement was invalid: {error}")))?;
+    if mixed_replacement["schema"] != "blr-gui-scene-v2" || mixed_replacement["relinquished"] != 2 {
+        return Err(PyAssertionError::new_err(format!(
+            "Python lease replacement did not relinquish the shared mesh and material: {}",
+            mixed_replacement["relinquished"]
+        )));
+    }
     ensure_shared_user_survived(
         &data,
         "python-shared-alt-d-user",
@@ -1836,9 +1859,20 @@ fn exercise_python_scene_authoring(
         shared_mesh_uid,
         shared_material_uid,
     )?;
-    module
-        .getattr("reset_gui_scene")?
-        .call1((mixed_replacement["lease_token"].as_str().unwrap(),))?;
+    let mixed_reset: serde_json::Value = serde_json::from_str(
+        &module
+            .getattr("reset_gui_scene")?
+            .call1((mixed_replacement["lease_token"].as_str().unwrap(),))?
+            .extract::<String>()?,
+    )
+    .map_err(|error| {
+        PyAssertionError::new_err(format!("shared mixed reset was invalid: {error}"))
+    })?;
+    if mixed_reset["removed"] != 1 || mixed_reset["relinquished"] != 0 {
+        return Err(PyAssertionError::new_err(
+            "reset after a relinquishing replacement did not remove only the Rust lease",
+        ));
+    }
     ensure_shared_user_survived(
         &data,
         "python-shared-alt-d-user",
@@ -1881,9 +1915,28 @@ fn exercise_python_scene_authoring(
         .getattr("materials")?
         .call_method1("get", ("python-owned-material",))?;
     let clear_material_uid = clear_material.getattr("session_uid")?.extract::<i64>()?;
-    module
-        .getattr("reset_gui_scene")?
-        .call1((clear_python["lease_token"].as_str().unwrap(),))?;
+    if clear_python["relinquished"] != 0 {
+        return Err(PyAssertionError::new_err(
+            "Python run without an active lease reported relinquished data",
+        ));
+    }
+    let clear_reset: serde_json::Value = serde_json::from_str(
+        &module
+            .getattr("reset_gui_scene")?
+            .call1((clear_python["lease_token"].as_str().unwrap(),))?
+            .extract::<String>()?,
+    )
+    .map_err(|error| {
+        PyAssertionError::new_err(format!("shared Clear reset was invalid: {error}"))
+    })?;
+    if clear_reset["schema"] != "blr-gui-reset-v2"
+        || clear_reset["removed"] != 1
+        || clear_reset["relinquished"] != 2
+    {
+        return Err(PyAssertionError::new_err(format!(
+            "Python lease reset did not relinquish the shared mesh and material: {clear_reset}"
+        )));
+    }
     ensure_shared_user_survived(
         &data,
         "python-shared-clear-user",
@@ -1899,6 +1952,7 @@ fn exercise_python_scene_authoring(
         clear_mesh_uid,
         clear_material_uid,
     )?;
+    ensure_gui_round_trip_after_relinquish(module)?;
 
     let current_sentinel = data_object_by_name(py, "python-authoring-user-object")?
         .ok_or_else(|| PyAssertionError::new_err("final replacement removed the user object"))?;
@@ -1924,10 +1978,39 @@ fn exercise_python_scene_authoring(
         ));
     }
     println!(
-        "BLR_PYTHON_SCENE_BRIDGE_NATIVE examples=4 headless=passed gui=passed parity=names+order+world-positions+triangles+colors+bounds max-position-delta={max_position_delta:.8e} max-bounds-delta={max_bounds_delta:.8e} max-color-delta={max_color_delta:.8e} position-tolerance={POSITION_TOLERANCE:.1e} color-tolerance={COLOR_TOLERANCE:.1e} totals=headless:{total_parity_vertices}v/{total_parity_triangles}t gui:{total_parity_vertices}v/{total_parity_triangles}t [{}, {}, {}, {}] replacement=mixed-language diagnostics=traceback+stdout+stderr output-limit=65536 user-id=preserved shared-alt-d=preserved by=replace+reset",
+        "BLR_PYTHON_SCENE_BRIDGE_NATIVE examples=4 headless=passed gui=passed parity=names+order+world-positions+triangles+colors+bounds max-position-delta={max_position_delta:.8e} max-bounds-delta={max_bounds_delta:.8e} max-color-delta={max_color_delta:.8e} position-tolerance={POSITION_TOLERANCE:.1e} color-tolerance={COLOR_TOLERANCE:.1e} totals=headless:{total_parity_vertices}v/{total_parity_triangles}t gui:{total_parity_vertices}v/{total_parity_triangles}t [{}, {}, {}, {}] replacement=mixed-language diagnostics=traceback+stdout+stderr output-limit=65536 user-id=preserved shared-alt-d=preserved relinquished=2 by=replace+reset poisoned=no",
         parity_rows[0], parity_rows[1], parity_rows[2], parity_rows[3]
     );
     let _ = after_sentinel;
+    Ok(())
+}
+
+/// Relinquishing shared data is a certain outcome, so the bridge stays usable afterwards.
+fn ensure_gui_round_trip_after_relinquish(module: &Bound<'_, PyAny>) -> PyResult<()> {
+    let created: serde_json::Value = serde_json::from_str(
+        &module
+            .getattr("create_gui_scene")?
+            .call1((r#"{"schema":"blr-scene-commands-v1","objects":[{"kind":"cube","name":"after-relinquish"}]}"#,))?
+            .extract::<String>()?,
+    )
+    .map_err(|error| PyAssertionError::new_err(format!("post-relinquish create was invalid: {error}")))?;
+    let token = created["lease_token"].as_str().ok_or_else(|| {
+        PyAssertionError::new_err("post-relinquish create omitted its lease token")
+    })?;
+    let reset: serde_json::Value = serde_json::from_str(
+        &module
+            .getattr("reset_gui_scene")?
+            .call1((token,))?
+            .extract::<String>()?,
+    )
+    .map_err(|error| {
+        PyAssertionError::new_err(format!("post-relinquish reset was invalid: {error}"))
+    })?;
+    if created["relinquished"] != 0 || reset["removed"] != 1 || reset["relinquished"] != 0 {
+        return Err(PyAssertionError::new_err(
+            "GUI calls after relinquishing shared data did not round-trip",
+        ));
+    }
     Ok(())
 }
 

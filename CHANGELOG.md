@@ -33,6 +33,13 @@ change increments the minor version.
 
 ### Changed
 
+- **Breaking:** `blr` targets Blender 5.2.2 and its activation guard accepts exactly `bpy` 5.2.2
+  (was 5.2.0). The accepted version is now `blr_sys::BLENDER_VERSION`, the release the bindings
+  were generated from, so the guard, the generated provenance and the pinned RNA schema can no
+  longer disagree. `blr_sys` is regenerated from the 5.2.2 schema. The source-built image builds
+  Blender `v5.2.2` with library bundle `ecbd06cf` (bundled CPython 3.13.13), and the wheel image
+  installs `bpy` 5.2.2 on CPython 3.13.16. Both images move to the current Ubuntu 24.04 and
+  `python:3.13.16-slim-bookworm` base digests and to apt snapshots of 2026-10-19.
 - Grid primitive creation (`new_mesh_primitive_grid`, `add_primitive_grid` and grid recipes)
   rejects a grid whose vertex count `(x_subdivisions + 1) * (y_subdivisions + 1)` exceeds the
   documented 10,000,000-vertex grid budget, with `BlError::ValueError` before any Blender state
@@ -83,8 +90,8 @@ change increments the minor version.
   and Rust entrypoint. Imports validate before mutation and preserve other drafts. Keyboard
   reverse navigation follows editor controls, and streaming diagnostics no longer form a live
   announcement region.
-- The private bridge includes a cone's positive top radius in its existing minimum world-feature
-  check, retaining zero-radius tips. This source change does not update the deployed runtime.
+- The private bridge and the browser Rust helper include a cone's positive top radius in their
+  minimum world-feature checks, retaining zero-radius tips.
 - Node-group assignment walks nested groups with explicit iterator frames, so a deeply nested
   group chain can no longer overflow the Rust stack and abort the process. Lazy node iteration,
   visited pruning and error propagation are unchanged.
@@ -116,8 +123,15 @@ change increments the minor version.
   failure or unwind. Package qualification runs its tests in both feature modes and separates
   Cargo metadata JSON from diagnostic output.
 - The private bridge propagates failed Blender ID identity reads instead of accepting an incomplete
-  inventory. Cleanup rejects an unreadable inventory before deletion. This source change does not
-  update the deployed browser runtime.
+  inventory. Cleanup rejects an unreadable inventory before deletion.
+- The private bridge's GUI lease replacement and reset report how many leased datablocks they
+  preserved and relinquished because other Blender data still uses them, such as a mesh shared with
+  an Alt-D duplicate, instead of silently dropping that list. Reset returns `blr-gui-reset-v2`, Rust
+  GUI creation `blr-gui-scene-v2` and GUI Python `blr-python-scene-v2`, each with a
+  `relinquished` count; snapshot and headless Python keep their v1 envelopes. Relinquishing does
+  not poison the bridge. Python ID inventories skip the aggregate `bpy.data.all_ids` view, which
+  recorded every ID twice. The editor transport and driver require the new envelopes, and the
+  editor reports relinquished data.
 - The private bridge and browser guest sources follow the workspace lint standard: pedantic
   Clippy, the four rustc idiom lints and reasoned local expectations. Checked integer
   conversions replace truncating casts in the native examples. The committed guest library is
@@ -130,8 +144,7 @@ change increments the minor version.
   node-creation validation counts identity multiplicities while preserving ordered diagnostics.
   Private NURBS plans derive their point count from their validated input.
 - The private browser bridge resolves and validates primitive defaults once before scene creation,
-  preserving the v1 protocol, limits and lease cleanup behavior. This source change does not update
-  the deployed browser runtime.
+  preserving the v1 protocol, limits and lease cleanup behavior.
 - Active validated finite import/export choices are now enum-typed in public fields and builders;
   `FbxExporter::object_types` is a `HashSet<FbxObjectType>`. `VertexColorMode` is shared by FBX
   and PLY; `PlyImportColors` remains an alias. Evaluation modes retain distinct scene and
@@ -234,9 +247,22 @@ change increments the minor version.
   and drops bytecode caches; the sysroot pin hashes the tree with its path replaced by `/assets`.
   `stage-runtime-assets.py` stages the headless asset root from `runtime-assets.lock.tsv`, and
   `gui/build-gui-bridge.sh` writes the bridge attestation GUI configure requires. Source acquisition
-  also hydrates the colour-management LFS profiles. The headless and GUI runtimes were rebuilt for
-  the existing Blender 5.2.0 pin, and browser acceptance uses the Playwright 1.64.1 image that
-  matches the probe modules.
+  also hydrates the colour-management LFS profiles. Browser acceptance uses the Playwright 1.64.1
+  image that matches the probe modules.
+- The headless and GUI browser runtimes are rebuilt for Blender 5.2.2 (`d13f752e3b9c`) with the
+  Emscripten patch rebased onto it and the cross-built CPython sysroot moved to 3.13.16. They link
+  the private bridge with the changes in this release and `serde` 1.0.229 / `serde_json` 1.0.154,
+  now caret requirements with exact versions kept by `web/bridge/Cargo.lock`. The site, editor
+  transport, GUI driver and native parity tools require Blender 5.2.2 and build hash
+  `d13f752e3b9c`, and `web/assets.lock.json` pins the rebuilt runtimes. Headless configure reads
+  the expected native CPython version from `web/runtime/pins.json`.
+- Browser protocol limits are generated from `web/protocol/spec.json`. `web/build/protocol-limits.mjs`
+  writes the marked limit regions in the validator, site, runtime frame, scene viewer, bridge, Rust
+  helper, example checker and GUI driver, and `web/check.mjs` fails when a region is stale.
+  Boundary fixtures cover each limit, the editor transport and runtime-frame tests run the real
+  validator, and a selector contract test pins the element IDs the scripts query. The bridge now
+  rejects an explicit `null` for another kind's parameter, matching the browser validator; `null`
+  for the command's own kind still selects its default.
 - Operator outcome failures retain their typed domain value through `BlError`. Public error kinds,
   primary-first cause traversal and distinct cleanup/validation pairs support structured recovery;
   custom executors can explicitly certify preflight or mark dispatched failures. Existing Rust
@@ -390,7 +416,7 @@ change increments the minor version.
 - The allocator diagnostic harness rejects malformed reports and existing, symlinked or
   repository-local output destinations. Its parser and path fixtures run in the host gate.
 - Both workspace crates use Rust edition 2024 and Cargo resolver 3. The minimum Rust
-  version remains 1.92, and the Blender target remains 5.2.0.
+  version remains 1.92.
 
 Performance timings below are historical September 3 diagnostic measurements from a dirty
 worktree, not release benchmarks.
@@ -766,6 +792,14 @@ worktree, not release benchmarks.
 
 ## blr_sys [0.1.0] - unreleased
 
+- Added `BLENDER_VERSION`, the `(major, minor, patch)` Blender release the bindings were generated
+  from. `blr` accepts exactly this `bpy` version, and the provenance contract requires
+  `generated/provenance.json` and the pinned RNA schema to match it.
+- Regenerated from the Blender 5.2.2 LTS RNA schema, which keeps the 1,865 types and 2,491
+  operators of 5.2.0. **Breaking:** `bpy.types.WindowManager::invoke_popup` takes the new
+  `auto_keymap: bool` argument. Other 5.2.2 schema changes do not alter the emitted bindings: two
+  operators gain arguments (`SEQUENCER_OT_change_path.use_sequence_detection`,
+  `WM_OT_drop_blend_file.use_scripts`), and operators are called dynamically.
 - The exact generator revision and output identity are recorded in the
   [provenance manifest](crates/blr_sys/generated/provenance.json). Recent generator updates
   preserve the committed binding bytes.

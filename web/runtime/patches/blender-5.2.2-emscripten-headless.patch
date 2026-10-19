@@ -34,7 +34,7 @@ index 02d0377e4c8..2606ec3240b 100644
  # Used for: `source/creator/creator_signals.c`.
  # The function `feenableexcept` is not present non-GLIBC systems,
 diff --git a/build_files/cmake/macros.cmake b/build_files/cmake/macros.cmake
-index 860a6f1aa0f..3ea9bd4c466 100644
+index fb0085a34df..a8e1f0285fe 100644
 --- a/build_files/cmake/macros.cmake
 +++ b/build_files/cmake/macros.cmake
 @@ -1173,11 +1173,22 @@ function(glsl_to_c
@@ -62,7 +62,7 @@ index 860a6f1aa0f..3ea9bd4c466 100644
  
    add_custom_command(
      OUTPUT  ${_file_to}
-@@ -1699,3 +1710,18 @@ macro(optimize_debug_target executable)
+@@ -1704,3 +1715,18 @@ macro(optimize_debug_target executable)
      endif()
    endif()
  endmacro()
@@ -98,7 +98,7 @@ index f711326cc51..358e97bdc4a 100644
  # -----------------------------------------------------------------------------
  # Configure USD
 diff --git a/build_files/cmake/platform/platform_unix.cmake b/build_files/cmake/platform/platform_unix.cmake
-index 5f559a5f744..6af77f9763b 100644
+index 4719eb4b87e..4236fe330cc 100644
 --- a/build_files/cmake/platform/platform_unix.cmake
 +++ b/build_files/cmake/platform/platform_unix.cmake
 @@ -138,7 +138,10 @@ find_package_wrapper(JPEG REQUIRED)
@@ -129,7 +129,7 @@ index 5f559a5f744..6af77f9763b 100644
    endif()
    check_freetype_for_brotli()
  endif()
-@@ -597,6 +605,8 @@ add_bundled_libraries(hiprt/lib)
+@@ -600,6 +608,8 @@ add_bundled_libraries(hiprt/lib)
  # OpenSuse needs lutil, ArchLinux not, for now keep, can avoid by using --as-needed
  if(HAIKU)
    list(APPEND PLATFORM_LINKLIBS -lnetwork)
@@ -138,7 +138,7 @@ index 5f559a5f744..6af77f9763b 100644
  else()
    list(APPEND PLATFORM_LINKLIBS -lutil -lc -lm)
  endif()
-@@ -1035,8 +1045,10 @@ unset(_IS_LINKER_DEFAULT)
+@@ -1038,8 +1048,10 @@ unset(_IS_LINKER_DEFAULT)
  
  # Avoid conflicts with Mesa llvmpipe, Luxrender, and other plug-ins that may
  # use the same libraries as Blender with a different version or build options.
@@ -208,7 +208,7 @@ index 48c36ac6cc8..601c487bccb 100644
      intern/image_test.cc
      intern/key_test.cc
 diff --git a/source/blender/blenkernel/intern/image.cc b/source/blender/blenkernel/intern/image.cc
-index f7636903c93..0d6ba2c8135 100644
+index ea2f9b02adc..33a406733dd 100644
 --- a/source/blender/blenkernel/intern/image.cc
 +++ b/source/blender/blenkernel/intern/image.cc
 @@ -239,7 +239,7 @@ static void image_foreach_cache(ID *id,
@@ -878,10 +878,10 @@ index 6f39b235356..91955708b54 100644
    if (PyType_Ready(&bpy_prop_deferred_Type) < 0) {
      return nullptr;
 diff --git a/source/creator/CMakeLists.txt b/source/creator/CMakeLists.txt
-index d563215d864..d4de516ce5d 100644
+index 985b969e727..d8c9252896e 100644
 --- a/source/creator/CMakeLists.txt
 +++ b/source/creator/CMakeLists.txt
-@@ -1947,6 +1947,40 @@ endif()
+@@ -1958,6 +1958,40 @@ endif()
  
  add_dependencies(blender makesdna)
  target_link_libraries(blender PRIVATE ${LIB})

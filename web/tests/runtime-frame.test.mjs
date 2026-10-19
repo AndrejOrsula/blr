@@ -8,9 +8,22 @@ import { gzipSync } from 'node:zlib';
 const hex = bytes => Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
 const digest = async bytes => hex(new Uint8Array(await webcrypto.subtle.digest('SHA-256', bytes)));
 
-async function startPythonRuntime(runId, query = '', expectRuntime = true) {
-  const source = (await readFile(new URL('../site/runtime-frame.js', import.meta.url), 'utf8'))
-    .replace("import { sceneProtocolLimits, validateSceneCommands } from './protocol/validate.js';", 'const sceneProtocolLimits = { objects: 64, vertices: 100000, triangles: 200000 }; const validateSceneCommands = value => value;');
+// The frame runs as a classic script in a VM context, so inline the production validator module in
+// place of its one import. Its own export statement supplies both imported bindings unchanged.
+const FRAME_VALIDATOR_IMPORT = "import { sceneProtocolLimits, validateSceneCommands } from './protocol/validate.js';";
+const VALIDATOR_EXPORT = 'export { validateSceneCommands, LIMITS as sceneProtocolLimits };';
+const validatorSource = await readFile(new URL('../site/protocol/validate.js', import.meta.url), 'utf8');
+
+async function runtimeFrameSource() {
+  const frame = await readFile(new URL('../site/runtime-frame.js', import.meta.url), 'utf8');
+  assert.equal(frame.split(FRAME_VALIDATOR_IMPORT).length, 2, 'runtime frame imports the shared validator exactly once');
+  assert.equal(validatorSource.split(VALIDATOR_EXPORT).length, 2, 'validator exports its public bindings exactly once');
+  const validator = validatorSource.replace(VALIDATOR_EXPORT, () => 'return { validateSceneCommands, sceneProtocolLimits: LIMITS };');
+  return frame.replace(FRAME_VALIDATOR_IMPORT, () => `const { sceneProtocolLimits, validateSceneCommands } = (() => {\n${validator}\n})();`);
+}
+
+async function startPythonRuntime(runId, query = '', expectRuntime = true, input = { language: 'python', source: 'pass' }) {
+  const source = await runtimeFrameSource();
   const loader = new TextEncoder().encode('loader');
   const wasm = new TextEncoder().encode('verified wasm payload');
   const compressed = gzipSync(wasm);
@@ -31,7 +44,7 @@ async function startPythonRuntime(runId, query = '', expectRuntime = true) {
       if (message.type === 'ready') setTimeout(() => windowListeners.get('message')?.({
         source: window.parent,
         origin: 'https://blr.test',
-        data: { channel: 'blr-scene-v1', runId, type: 'run', language: 'python', source: 'pass' },
+        data: { channel: 'blr-scene-v1', runId, type: 'run', ...input },
       }), 0);
     } },
     blrIsolationReady: Promise.resolve(),
@@ -39,10 +52,11 @@ async function startPythonRuntime(runId, query = '', expectRuntime = true) {
     addEventListener(type, callback) { windowListeners.set(type, callback); },
     removeEventListener(type) { windowListeners.delete(type); },
   };
+  const appended = [];
   const document = {
     querySelector: () => status,
     createElement: () => ({}),
-    head: { append() {} },
+    head: { append(script) { appended.push(script); } },
   };
   const fetch = async url => {
     const pathname = new URL(url).pathname;
@@ -64,7 +78,7 @@ async function startPythonRuntime(runId, query = '', expectRuntime = true) {
   const deadline = Date.now() + (expectRuntime ? 1000 : 50);
   while (!window.Module && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 10));
   if (expectRuntime) assert.ok(window.Module, JSON.stringify(messages));
-  return { window, status, messages, progress, fetched };
+  return { window, status, messages, progress, fetched, appended };
 }
 
 test('headless frame accepts one application revision query before runtime startup', async () => {
@@ -91,10 +105,30 @@ test('headless frame rejects malformed, duplicate, empty, and unknown URL parame
   }
 });
 
+test('headless frame rejects malformed Rust commands at the shared validator before runtime startup', async () => {
+  const cases = [
+    ['unknown-kind', '{"schema":"blr-scene-commands-v1","objects":[{"kind":"monkey","name":"A"}]}', 'invalid primitive command'],
+    ['color-channel', '{"schema":"blr-scene-commands-v1","objects":[{"kind":"cube","name":"A","color":[1,1,1.5,1]}]}', 'invalid RGBA color'],
+    ['duplicate-key', '{"schema":"blr-scene-commands-v1","objects":[{"kind":"cube","name":"A","na\\u006de":"B"}]}',
+      'scene commands contain a duplicate JSON object field'],
+    ['not-json', '{"schema":', 'scene commands are not valid JSON'],
+  ];
+  for (const [label, commandText, message] of cases) {
+    const { window, status, messages, fetched, appended } = await startPythonRuntime(`bad-rust-${label}`, '', false, { language: 'rust', commandText });
+    const deadline = Date.now() + 1000;
+    while (!messages.some(item => item.type === 'error') && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 5));
+    assert.deepEqual(messages.filter(item => item.type === 'error').map(item => item.message), [message], label);
+    assert.equal(status.textContent, `Blender runtime failed: ${message}`, label);
+    assert.deepEqual(fetched, [], `${label}: no runtime asset was requested`);
+    assert.deepEqual(appended, [], `${label}: no runtime loader was started`);
+    assert.equal(window.Module, undefined, label);
+  }
+});
+
 function pythonIdentity() {
   return {
     module: '_blr_browser_probe', origin: 'built-in', has_file: false, function_module: '_blr_browser_probe',
-    blender_version: [5, 2, 0], python_version: '3.13.0', blender_build_hash: 'fbe6228777e7', inventory_unchanged: true,
+    blender_version: [5, 2, 2], python_version: '3.13.0', blender_build_hash: 'd13f752e3b9c', inventory_unchanged: true,
   };
 }
 
@@ -121,13 +155,13 @@ test('headless Python success accepts a null token and forwards the result', asy
 
 test('headless Python success rejects non-null, absent, or malformed lease results', async () => {
   const cases = [
-    ['non-null token', { lease_token: 'gui-only-token' }],
-    ['malformed token', { lease_token: 42 }],
-    ['absent token', { omit: 'lease_token' }],
-    ['missing objects', { missing: ['Unowned'] }],
+    ['non-null token', { lease_token: 'gui-only-token' }, 'successful headless Python result must not carry a GUI lease'],
+    ['malformed token', { lease_token: 42 }, 'Python result envelope is malformed'],
+    ['absent token', { omit: 'lease_token' }, 'Python result envelope is malformed'],
+    ['missing objects', { missing: ['Unowned'] }, 'successful headless Python result must not carry a GUI lease'],
   ];
-  for (const [label, change] of cases) {
-    const { window, messages } = await startPythonRuntime(`bad-${label.replaceAll(' ', '-')}`);
+  for (const [label, change, expectedError] of cases) {
+    const { window, status, messages } = await startPythonRuntime(`bad-${label.replaceAll(' ', '-')}`);
     window.Module.onRuntimeInitialized();
     const record = {
       schema: 'blr-python-scene-v1', ok: true, scene: { schema: 'blr-scene-v1', objects: [] },
@@ -138,14 +172,14 @@ test('headless Python success rejects non-null, absent, or malformed lease resul
     else Object.assign(record, change);
     window.Module.print(`BLR_BROWSER_PYTHON_RESULT ${JSON.stringify(record)}`);
     window.Module.onExit(0);
-    assert.ok(messages.some(message => message.type === 'error'), `${label}: ${JSON.stringify(messages)}`);
+    assert.deepEqual(messages.filter(message => message.type === 'error').map(message => message.message), [expectedError], label);
+    assert.equal(status.textContent, `Blender runtime failed: ${expectedError}`, label);
     assert.equal(messages.some(message => message.type === 'result'), false, label);
   }
 });
 
 test('headless runtime reports streamed bytes and indeterminate unpack/initialize work', async () => {
-  const source = (await readFile(new URL('../site/runtime-frame.js', import.meta.url), 'utf8'))
-    .replace("import { sceneProtocolLimits, validateSceneCommands } from './protocol/validate.js';", 'const sceneProtocolLimits = { objects: 64, vertices: 100000, triangles: 200000 }; const validateSceneCommands = value => value;');
+  const source = await runtimeFrameSource();
   const loader = new TextEncoder().encode('loader');
   const wasm = new TextEncoder().encode('verified wasm payload');
   const compressed = gzipSync(wasm);
@@ -209,7 +243,11 @@ test('headless runtime reports streamed bytes and indeterminate unpack/initializ
     console,
   };
   vm.runInNewContext(source, context, { filename: 'runtime-frame.js' });
-  await new Promise(resolve => setTimeout(resolve, 30));
+  // Startup fetches, inflates and hashes before appending the loader; wait for that, bounded.
+  const scriptDeadline = Date.now() + 5000;
+  while (!appendedScript && !messages.some(message => message.type === 'error') && Date.now() < scriptDeadline) {
+    await new Promise(resolve => setTimeout(resolve, 5));
+  }
   assert.deepEqual(messages.filter(message => message.type === 'error'), []);
   assert.ok(appendedScript, JSON.stringify(messages));
   const manifestProgress = progress.find(item => item.asset === 'runtime/manifest.json' && item.state === 'update');
@@ -232,8 +270,7 @@ test('headless runtime reports streamed bytes and indeterminate unpack/initializ
 });
 
 test('headless Python failure reports bounded Unicode traceback and truthful status', async () => {
-  const source = (await readFile(new URL('../site/runtime-frame.js', import.meta.url), 'utf8'))
-    .replace("import { sceneProtocolLimits, validateSceneCommands } from './protocol/validate.js';", 'const sceneProtocolLimits = { objects: 64, vertices: 100000, triangles: 200000 }; const validateSceneCommands = value => value;');
+  const source = await runtimeFrameSource();
   const loader = new TextEncoder().encode('loader');
   const wasm = new TextEncoder().encode('verified wasm payload');
   const compressed = gzipSync(wasm);
@@ -282,7 +319,8 @@ test('headless Python failure reports bounded Unicode traceback and truthful sta
     requestAnimationFrame() {}, console,
   };
   vm.runInNewContext(source, context, { filename: 'runtime-frame.js' });
-  await new Promise(resolve => setTimeout(resolve, 30));
+  const moduleDeadline = Date.now() + 5000;
+  while (!window.Module && Date.now() < moduleDeadline) await new Promise(resolve => setTimeout(resolve, 5));
   assert.ok(window.Module, JSON.stringify(messages));
   window.Module.onRuntimeInitialized();
   const traceback = '界'.repeat(400);
@@ -291,7 +329,7 @@ test('headless Python failure reports bounded Unicode traceback and truthful sta
     stdout: '', stderr: '', traceback,
     identity: {
       module: '_blr_browser_probe', origin: 'built-in', has_file: false, function_module: '_blr_browser_probe',
-      blender_version: [5, 2, 0], python_version: '3.13.0', blender_build_hash: 'fbe6228777e7', inventory_unchanged: true,
+      blender_version: [5, 2, 2], python_version: '3.13.0', blender_build_hash: 'd13f752e3b9c', inventory_unchanged: true,
     },
   })}`);
   window.Module.onExit(0);

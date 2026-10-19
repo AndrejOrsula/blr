@@ -48,5 +48,12 @@
     "cone.segments": [3, 128],
     "torus.major_segments": [3, 64],
     "torus.minor_segments": [3, 64]
-  }
+  },
+  "bounds": {
+    "dimension": { "exclusiveMinimum": 0, "maximum": 1000 },
+    "cone.radius2": { "minimum": 0, "maximum": 1000 },
+    "scale": { "nonzero": true },
+    "color": { "minimum": 0, "maximum": 1 }
+  },
+  "constraints": ["torus.minor_radius < torus.major_radius"]
 }

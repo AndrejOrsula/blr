@@ -26,7 +26,6 @@ use std::{
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 
 const EXPECTED_MANIFEST_VERSION: u64 = 1;
-const EXPECTED_BLENDER: &str = "5.2.0";
 const EXPECTED_GENERATOR_REPOSITORY: &str = "https://github.com/AndrejOrsula/pyo3_bindgen";
 const EXPECTED_PYO3_VERSION: &str = "0.29.2";
 const EXPECTED_IR_SCHEMA_VERSION: u64 = 1;
@@ -34,6 +33,12 @@ const EXPECTED_SCHEMA_PATH: &str = "schema/rna_5_2.json";
 const EXPECTED_PROVIDER_PATH: &str = "tools/build_schema_ir.py";
 const EXPECTED_OUTPUT_PATH: &str = "generated/blr.rs";
 const EXPECTED_EMIT_FLAGS: &[&str] = &["--no-inherent-forwarders"];
+
+/// `blr_sys::BLENDER_VERSION` in the `major.minor.patch` form recorded by provenance.
+fn expected_blender() -> String {
+    let (major, minor, patch) = blr_sys::BLENDER_VERSION;
+    format!("{major}.{minor}.{patch}")
+}
 
 static TEMP_DIRECTORY_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -626,9 +631,10 @@ for key in ["classes", "enums", "module_anchors", "operators_dropped"]:
         "generated/provenance.json declares manifest_version {manifest_version}, but this tooling only understands version {EXPECTED_MANIFEST_VERSION}"
     );
     let blender = field("blender");
+    let expected_blender = expected_blender();
     assert_eq!(
-        blender, EXPECTED_BLENDER,
-        "generated/provenance.json declares Blender {blender}, but this crate is pinned to {EXPECTED_BLENDER}"
+        blender, expected_blender,
+        "generated/provenance.json declares Blender {blender}, but this crate is pinned to {expected_blender}"
     );
     let generator_repository = field("generator.repository");
     assert_eq!(

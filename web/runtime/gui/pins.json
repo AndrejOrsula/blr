@@ -3,8 +3,6 @@
   "qualification": "draft pending final source freeze and browser GUI proof",
   "blender": {
     "repository": "https://projects.blender.org/blender/blender.git",
-    "revision": "fbe6228777e7d9afefcd61a413844e790ae75db7",
-    "version": "5.2.0",
     "headless_patch_manifest": "../pins.json",
     "gui_source_patch": "generated external input; do not freeze until GPU and runtime owners finish"
   },
@@ -20,7 +18,6 @@
       "script_sha512": "de8f5702b7c270bbcc7fbc8a3bc194071fd39ebcbe1bc1221107c70eb193de7b2756f3505e5039bc3addc145afa0c96df6359c7cd6efe916809e3ffcebbe8356"
     }
   },
-  "cpython": {"version": "3.13.13", "archive_sha256": "2ab91ff401783ccca64f75d10c882e957bdfd60e2bf5a72f8421793729b78a71"},
   "bridge": {"require_current_build_receipt": true},
   "shader_pipeline": {
     "shaderc": "caa54d9779d5605aca4e1a0c0c962a3d8f4aeb31",

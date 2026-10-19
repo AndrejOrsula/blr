@@ -112,10 +112,14 @@ mkdir -p "$cpy_sysroot/lib" "$external_sysroot/lib" "$cpy_cache"
 : > "$cpy_cache/.blr-runtime-cache-v1"
 ln -s "$external_sysroot" "$cpy_cache/sysroot-alias"
 missing_gcc="$tmp/missing-fixture-gcc"
+# Only the host compiler pin is faked; other pin reads use the real interpreter.
 cat > "$bin/python3" <<'SH'
 #!/usr/bin/env bash
 set -euo pipefail
-printf '%s\n' "${BLR_FIXTURE_MISSING_GCC:?}"
+case "$*" in
+  *'["host_tools"]'*) printf '%s\n' "${BLR_FIXTURE_MISSING_GCC:?}" ;;
+  *) exec /usr/bin/python3 "$@" ;;
+esac
 SH
 cat > "$bin/realpath" <<'SH'
 #!/usr/bin/env bash

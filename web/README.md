@@ -26,7 +26,11 @@ describes the maintained source and repeatable workflows.
   helper and native bridge also consume those fixtures. All must agree on valid inputs, defaults,
   bounds and errors. Duplicate JSON object keys, including escaped duplicate spellings, are
   rejected. Browser checks improve feedback; the native bridge remains authoritative before
-  Blender mutation.
+  Blender mutation. `protocol/spec.json` is the single source of the command limits and field
+  lists: `node web/build/protocol-limits.mjs --write` rewrites the marked generated regions in
+  the browser validator and page modules, `blr_demo.rs`, the bridge, the guest example check and
+  the GUI driver, and `--check` reports a stale or malformed region without writing. A changed
+  `blr_demo.rs` region also changes the authoring-library inputs, so rebuild that library.
 - [`build/`](build/) verifies pins, acquires hash-checked compiler inputs and assembles an
   artifact from explicit roots. [`runtime/`](runtime/) owns the pinned headless Blender, CPython,
   Emscripten and bridge recipes; [`runtime/gui/README.md`](runtime/gui/README.md) documents the
@@ -119,8 +123,9 @@ workflow. Each of the four examples has both languages, with separate per-exampl
 executes real `bpy` code on Blender's owner thread in a fresh `playground.py` namespace. Source is
 limited to 256 KiB; stdout, stderr and traceback are each capped at 64 KiB of UTF-8 by the bridge.
 The page's diagnostics panel separately keeps only the newest 48 Ki (49,152) characters of its
-combined history, counted as JavaScript UTF-16 code units rather than bytes. The result uses the
-`blr-python-scene-v1` envelope. Headless Python runs discard their isolated frame after snapshotting.
+combined history, counted as JavaScript UTF-16 code units rather than bytes. Headless runs return
+the `blr-python-scene-v1` envelope; editor runs return `blr-python-scene-v2`, which adds the retired
+lease's `relinquished` count. Headless Python runs discard their isolated frame after snapshotting.
 Python is trusted code with access to the current Blender process, not a sandbox; source and output
 limits do not constrain arbitrary Blender, filesystem or process side effects.
 
@@ -133,17 +138,19 @@ valid editor draft can round-trip.
 
 For the editor, successful Rust or Python runs stage and validate a new scene before retiring the
 old generated-object lease. Replacement removes only exact identities owned by that lease and keeps
-separately created Blender objects. Clear generated objects remains an optional explicit removal
-action. Compile, syntax, validation and bounded creation failures preserve the previous lease.
-Cleanup uncertainty poisons the bridge and is fatal. A Python lease tracks exact newly created
-Blender IDs (up to 4,096 per call), including objects and their data; capture includes only new mesh
-objects, and a newly created non-mesh object makes capture fail and triggers cleanup. Python can
-also mutate pre-existing objects or other Blender state, and those arbitrary changes are not rolled
-back; failure cleanup covers only IDs created by the attempt. Once dispatched on Blender's owner
-thread, Python cannot be hard-aborted. Stop therefore requires closing the editor runtime;
-confirmation discards unsaved editor changes; declining keeps the run busy. In the headless
-workflow, abort disposes the isolated runtime frame. Loading another Blender document invalidates
-the old lease.
+separately created Blender objects. Leased data still used by other Blender data, such as a mesh
+shared by an Alt-D duplicate, is preserved and relinquished; replacement and Clear generated objects
+report that count as `relinquished`, and the editor keeps working. Clear generated objects remains
+an optional explicit removal action. Compile, syntax, validation and bounded creation failures
+preserve the previous lease. Cleanup uncertainty poisons the bridge and is fatal. A Python lease
+tracks exact newly created Blender IDs (up to 4,096 per call), including objects and their data;
+capture includes only new mesh objects, and a newly created non-mesh object makes capture fail and
+triggers cleanup. Python can also mutate pre-existing objects or other Blender state, and those
+arbitrary changes are not rolled back; failure cleanup covers only IDs created by the attempt. Once
+dispatched on Blender's owner thread, Python cannot be hard-aborted. Stop therefore requires closing
+the editor runtime; confirmation discards unsaved editor changes; declining keeps the run busy. In
+the headless workflow, abort disposes the isolated runtime frame. Loading another Blender document
+invalidates the old lease.
 
 Snapshotting includes only mesh objects owned by the active generated lease, using their current geometry, names and linear object colors. Separately created Blender objects remain in the editor and are excluded from GLB export. The frontend cancels the browser's wheel default over the canvas without stopping event propagation; ordinary page scrolling remains available outside it. Whether Blender consistently consumes those events is part of browser qualification. The UI uses a Workbench viewport with gray Solid shading; tint metadata becomes materials in the browser GLB preview. These workflows do not establish EEVEE, Cycles, F12 rendering, general `.blend` round trips or the full native API. Browser workflows remain experimental.
 
@@ -195,7 +202,8 @@ npm ci --prefix web/build --ignore-scripts --no-audit --no-fund
 RUSTUP_TOOLCHAIN=1.92.0 node web/check.mjs
 ```
 
-This checks maintained JavaScript syntax, the source lock, guest examples and protocol fixtures,
+This checks maintained JavaScript syntax, generated protocol limits, the source lock, guest
+examples and protocol fixtures,
 the private authoring-library receipt, offline runtime recipe fixtures, web tests,
 bridge format/check/test/strict Clippy, and
 dependency-deny gates. The exact-pinned parsers in `build/package-lock.json` are build tools and

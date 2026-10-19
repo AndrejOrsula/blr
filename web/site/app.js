@@ -1,4 +1,6 @@
-const MAX_COMMAND_BYTES = 256 * 1024;
+// BEGIN GENERATED: protocol limits from web/protocol/spec.json (web/build/protocol-limits.mjs)
+const MAX_COMMAND_BYTES = 262_144;
+// END GENERATED: protocol limits
 const MAX_SOURCE_BYTES = 256 * 1024;
 const MAX_DRAFT_FILE_BYTES = 6 * MAX_SOURCE_BYTES + 2048;
 const MAX_GUTTER_LINES = 5000;
@@ -1059,6 +1061,12 @@ async function snapshotBlenderScene() {
   }
 }
 
+// Datablocks such as a mesh shared with an Alt-D duplicate stay in Blender when their lease ends.
+function relinquishedNote(count) {
+  if (!Number.isSafeInteger(count) || count <= 0) return "";
+  return ` Kept ${count} generated datablock${count === 1 ? "" : "s"} still used by other Blender data.`;
+}
+
 async function clearGeneratedObjects() {
   if (!blenderGui?.ready || !guiLeaseToken || blenderGui.busy || activeRun) return;
   const owner = blenderGui;
@@ -1080,8 +1088,9 @@ async function clearGeneratedObjects() {
       hasRunResult = false;
     }
     previewBadge.textContent = guiSnapshotPresent ? "GLB snapshot · stale after reset" : "Generated objects cleared";
-    runtimeNote.textContent = `Cleared ${result.removed ?? 0} generated object${result.removed === 1 ? "" : "s"}. User-created Blender objects remain.`;
-    appendDiagnostic(`[Blender UI] Cleared generated objects · removed ${result.removed ?? 0} · missing ${result.missing ?? 0}.`);
+    const relinquished = result.relinquished ?? 0;
+    runtimeNote.textContent = `Cleared ${result.removed ?? 0} generated object${result.removed === 1 ? "" : "s"}.${relinquishedNote(relinquished)} User-created Blender objects remain.`;
+    appendDiagnostic(`[Blender UI] Cleared generated objects · removed ${result.removed ?? 0} · missing ${result.missing ?? 0} · relinquished ${relinquished}.`);
     updateGuiActions();
   } catch (error) {
     if (generation !== guiSnapshotGeneration || owner !== blenderGui || guiDocumentInvalidated || guiFatal) return;
@@ -1446,6 +1455,7 @@ async function runCurrentSource() {
       setPhase("Complete · editable Blender scene", "ready");
       runtimeNote.textContent = `${run.language === "python" ? "Python" : "Generated"} scene is live in Blender 5.2 and remains editable. ${summary.objects} objects, ${summary.vertices} vertices, ${summary.triangles} triangles. Snapshot explicitly to update GLB.`;
       appendDiagnostic(`[Blender UI] ${run.language === "python" ? "Python" : "Generated"} scene ready · ${summary.objects} objects · ${summary.vertices} vertices · ${summary.triangles} triangles · Blender ${summarizeIdentity(result.identity)}.`);
+      if (result.relinquished > 0) appendDiagnostic(`[Blender UI] Replaced scene:${relinquishedNote(result.relinquished)}`);
       updateGuiActions();
       updateEditorLanguageLabels();
       return;

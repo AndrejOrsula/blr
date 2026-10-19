@@ -166,6 +166,14 @@
       }
     },
     {
+      "id": "invalid-null-other-kind-parameter",
+      "bridgeAccept": false,
+      "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[{\"kind\":\"cube\",\"name\":\"A\",\"radius\":null}]}",
+      "helper": {
+        "constructible": false
+      }
+    },
+    {
       "id": "invalid-unknown-object-field",
       "bridgeAccept": false,
       "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[{\"kind\":\"cube\",\"name\":\"A\",\"radius\":1}]}",
@@ -253,6 +261,256 @@
         "token": " ",
         "count": 262144
       },
+      "helper": {
+        "constructible": false
+      }
+    },
+    {
+      "id": "valid-transform-boundaries",
+      "bridgeAccept": true,
+      "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[{\"kind\":\"cube\",\"name\":\"Edge\",\"location\":[1000,-1000,1000],\"rotation\":[-1000,1000,0],\"scale\":[1000,-1000,1000]}]}",
+      "helper": {
+        "constructible": true,
+        "expression": "Object::cube(\"Edge\", 1.0).at([1000.0, -1000.0, 1000.0]).rotated([-1000.0, 1000.0, 0.0]).scaled([1000.0, -1000.0, 1000.0])",
+        "addAccept": true
+      }
+    },
+    {
+      "id": "invalid-location-above-transform-limit",
+      "bridgeAccept": false,
+      "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[{\"kind\":\"cube\",\"name\":\"Far\",\"location\":[1000.5,0,0]}]}",
+      "helper": {
+        "constructible": true,
+        "expression": "Object::cube(\"Far\", 1.0).at([1000.5, 0.0, 0.0])",
+        "addAccept": false
+      }
+    },
+    {
+      "id": "invalid-rotation-below-transform-limit",
+      "bridgeAccept": false,
+      "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[{\"kind\":\"cube\",\"name\":\"Spun\",\"rotation\":[0,-1000.5,0]}]}",
+      "helper": {
+        "constructible": true,
+        "expression": "Object::cube(\"Spun\", 1.0).rotated([0.0, -1000.5, 0.0])",
+        "addAccept": false
+      }
+    },
+    {
+      "id": "invalid-scale-above-transform-limit",
+      "bridgeAccept": false,
+      "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[{\"kind\":\"cube\",\"name\":\"Huge\",\"scale\":[1,1,1000.5]}]}",
+      "helper": {
+        "constructible": true,
+        "expression": "Object::cube(\"Huge\", 1.0).scaled([1.0, 1.0, 1000.5])",
+        "addAccept": false
+      }
+    },
+    {
+      "id": "invalid-zero-scale-component",
+      "bridgeAccept": false,
+      "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[{\"kind\":\"cube\",\"name\":\"Flat\",\"scale\":[1,0,1]}]}",
+      "helper": {
+        "constructible": true,
+        "expression": "Object::cube(\"Flat\", 1.0).scaled([1.0, 0.0, 1.0])",
+        "addAccept": false
+      }
+    },
+    {
+      "id": "invalid-negative-zero-scale-component",
+      "bridgeAccept": false,
+      "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[{\"kind\":\"cube\",\"name\":\"Flat\",\"scale\":[1,-0,1]}]}",
+      "helper": {
+        "constructible": true,
+        "expression": "Object::cube(\"Flat\", 1.0).scaled([1.0, -0.0, 1.0])",
+        "addAccept": false
+      }
+    },
+    {
+      "id": "invalid-short-location",
+      "bridgeAccept": false,
+      "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[{\"kind\":\"cube\",\"name\":\"Short\",\"location\":[0,0]}]}",
+      "helper": {
+        "constructible": false
+      }
+    },
+    {
+      "id": "valid-color-boundaries",
+      "bridgeAccept": true,
+      "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[{\"kind\":\"cube\",\"name\":\"Tint\",\"color\":[0,1,0,1]}]}",
+      "helper": {
+        "constructible": true,
+        "expression": "Object::cube(\"Tint\", 1.0).colored([0.0, 1.0, 0.0, 1.0])",
+        "addAccept": true
+      }
+    },
+    {
+      "id": "invalid-color-above-one",
+      "bridgeAccept": false,
+      "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[{\"kind\":\"cube\",\"name\":\"Bright\",\"color\":[1,1,1.5,1]}]}",
+      "helper": {
+        "constructible": true,
+        "expression": "Object::cube(\"Bright\", 1.0).colored([1.0, 1.0, 1.5, 1.0])",
+        "addAccept": false
+      }
+    },
+    {
+      "id": "invalid-negative-color",
+      "bridgeAccept": false,
+      "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[{\"kind\":\"cube\",\"name\":\"Dark\",\"color\":[-0.5,0,0,1]}]}",
+      "helper": {
+        "constructible": true,
+        "expression": "Object::cube(\"Dark\", 1.0).colored([-0.5, 0.0, 0.0, 1.0])",
+        "addAccept": false
+      }
+    },
+    {
+      "id": "invalid-color-length",
+      "bridgeAccept": false,
+      "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[{\"kind\":\"cube\",\"name\":\"Rgb\",\"color\":[1,1,1]}]}",
+      "helper": {
+        "constructible": false
+      }
+    },
+    {
+      "id": "valid-dimension-upper-boundaries",
+      "bridgeAccept": true,
+      "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[{\"kind\":\"cylinder\",\"name\":\"Cylinder\",\"radius\":1000,\"depth\":1000}]}",
+      "helper": {
+        "constructible": true,
+        "expression": "Object::cylinder(\"Cylinder\", 1000.0, 1000.0)",
+        "addAccept": true
+      }
+    },
+    {
+      "id": "valid-cone-radius2-upper-boundary",
+      "bridgeAccept": true,
+      "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[{\"kind\":\"cone\",\"name\":\"Cone\",\"radius2\":1000}]}",
+      "helper": {
+        "constructible": true,
+        "expression": "Object::cone(\"Cone\", 1.0, 2.0).bottom_radius(1000.0)",
+        "addAccept": true
+      }
+    },
+    {
+      "id": "invalid-dimension-above-limit",
+      "bridgeAccept": false,
+      "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[{\"kind\":\"uv_sphere\",\"name\":\"Sphere\",\"radius\":1000.5}]}",
+      "helper": {
+        "constructible": true,
+        "expression": "Object::sphere(\"Sphere\", 1000.5)",
+        "addAccept": false
+      }
+    },
+    {
+      "id": "invalid-negative-dimension",
+      "bridgeAccept": false,
+      "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[{\"kind\":\"cone\",\"name\":\"Cone\",\"depth\":-1}]}",
+      "helper": {
+        "constructible": true,
+        "expression": "Object::cone(\"Cone\", 1.0, -1.0)",
+        "addAccept": false
+      }
+    },
+    {
+      "id": "invalid-radius2-above-limit",
+      "bridgeAccept": false,
+      "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[{\"kind\":\"cone\",\"name\":\"Cone\",\"radius2\":1000.5}]}",
+      "helper": {
+        "constructible": true,
+        "expression": "Object::cone(\"Cone\", 1.0, 2.0).bottom_radius(1000.5)",
+        "addAccept": false
+      }
+    },
+    {
+      "id": "invalid-negative-radius2",
+      "bridgeAccept": false,
+      "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[{\"kind\":\"cone\",\"name\":\"Cone\",\"radius2\":-0.5}]}",
+      "helper": {
+        "constructible": true,
+        "expression": "Object::cone(\"Cone\", 1.0, 2.0).bottom_radius(-0.5)",
+        "addAccept": false
+      }
+    },
+    {
+      "id": "invalid-cone-radius2-feature",
+      "bridgeAccept": false,
+      "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[{\"kind\":\"cone\",\"name\":\"Cone\",\"radius2\":0.00005}]}",
+      "helper": {
+        "constructible": true,
+        "expression": "Object::cone(\"Cone\", 1.0, 2.0).bottom_radius(0.00005)",
+        "addAccept": false
+      }
+    },
+    {
+      "id": "invalid-cylinder-count-above-limit",
+      "bridgeAccept": false,
+      "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[{\"kind\":\"cylinder\",\"name\":\"Cylinder\",\"segments\":129}]}",
+      "helper": {
+        "constructible": true,
+        "expression": "Object::cylinder(\"Cylinder\", 1.0, 2.0).segments(129)",
+        "addAccept": false
+      }
+    },
+    {
+      "id": "invalid-torus-count-above-limit",
+      "bridgeAccept": false,
+      "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[{\"kind\":\"torus\",\"name\":\"Torus\",\"minor_segments\":65}]}",
+      "helper": {
+        "constructible": true,
+        "expression": "Object::torus(\"Torus\", 1.0, 0.25).minor_segments(65)",
+        "addAccept": false
+      }
+    },
+    {
+      "id": "valid-torus-minor-below-major",
+      "bridgeAccept": true,
+      "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[{\"kind\":\"torus\",\"name\":\"Torus\",\"major_radius\":1,\"minor_radius\":0.999}]}",
+      "helper": {
+        "constructible": true,
+        "expression": "Object::torus(\"Torus\", 1.0, 0.999)",
+        "addAccept": true
+      }
+    },
+    {
+      "id": "invalid-torus-equal-radii",
+      "bridgeAccept": false,
+      "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[{\"kind\":\"torus\",\"name\":\"Torus\",\"major_radius\":0.5,\"minor_radius\":0.5}]}",
+      "helper": {
+        "constructible": true,
+        "expression": "Object::torus(\"Torus\", 0.5, 0.5)",
+        "addAccept": false
+      }
+    },
+    {
+      "id": "invalid-torus-minor-above-major",
+      "bridgeAccept": false,
+      "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[{\"kind\":\"torus\",\"name\":\"Torus\",\"minor_radius\":2}]}",
+      "helper": {
+        "constructible": true,
+        "expression": "Object::torus(\"Torus\", 1.0, 2.0)",
+        "addAccept": false
+      }
+    },
+    {
+      "id": "invalid-unknown-kind",
+      "bridgeAccept": false,
+      "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[{\"kind\":\"monkey\",\"name\":\"Suzanne\"}]}",
+      "helper": {
+        "constructible": false
+      }
+    },
+    {
+      "id": "invalid-kind-wrong-case",
+      "bridgeAccept": false,
+      "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[{\"kind\":\"Cube\",\"name\":\"Cube\"}]}",
+      "helper": {
+        "constructible": false
+      }
+    },
+    {
+      "id": "invalid-missing-kind",
+      "bridgeAccept": false,
+      "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[{\"name\":\"Anonymous\"}]}",
       "helper": {
         "constructible": false
       }

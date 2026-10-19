@@ -1,5 +1,6 @@
+// BEGIN GENERATED: protocol limits from web/protocol/spec.json (web/build/protocol-limits.mjs)
 const LIMITS = Object.freeze({
-  commandBytes: 256 * 1024,
+  commandBytes: 262_144,
   objects: 64,
   vertices: 100_000,
   triangles: 200_000,
@@ -17,6 +18,7 @@ const KIND_FIELDS = Object.freeze({
   cone: new Set(['radius1', 'radius2', 'depth', 'segments']),
   torus: new Set(['major_radius', 'minor_radius', 'major_segments', 'minor_segments']),
 });
+// END GENERATED: protocol limits
 const UTF8 = new TextEncoder();
 
 function utf8ByteLength(value, limit = Infinity) {

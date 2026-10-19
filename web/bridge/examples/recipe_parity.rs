@@ -112,9 +112,9 @@ fn main() -> BlResult<()> {
             .extract::<(u32, u32, u32)>()?;
         Ok([value.0, value.1, value.2])
     })?;
-    if version != [5, 2, 0] {
+    if version != [5, 2, 2] {
         return Err(BlError::DependencyError(format!(
-            "native parity requires Blender 5.2.0; found {version:?}"
+            "native parity requires Blender 5.2.2; found {version:?}"
         )));
     }
 

@@ -13,7 +13,7 @@
 # `crates/blr/tests/tooling_contract.rs::docker_toolchain_recipes_stay_in_sync`
 # enforces the shared base/compiler/package subset.
 # hadolint ignore=DL3029
-FROM --platform=linux/amd64 ubuntu:24.04@sha256:33ceb71981b602c1a7443a53469e4dba065f7503eab3078a2d7a57a2ab987517
+FROM --platform=linux/amd64 ubuntu:24.04@sha256:68ee22004a9109b44973313b02ff7b1de250f1de0f5ecb628d73f579aaff33ac
 ENV DEBIAN_FRONTEND=noninteractive
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 # The pinned Ubuntu base has no CA bundle. Bootstrap only the pinned CA package from Ubuntu's
@@ -33,9 +33,9 @@ RUN set -eux; \
     && update-ca-certificates \
     && rm -f /etc/apt/sources.list.d/blr-ubuntu-ca-bootstrap.list \
     && printf '%s\n' \
-      'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/20260810T000000Z noble main restricted universe multiverse' \
-      'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/20260810T000000Z noble-updates main restricted universe multiverse' \
-      'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/20260810T000000Z noble-security main restricted universe multiverse' \
+      'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/20261019T000000Z noble main restricted universe multiverse' \
+      'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/20261019T000000Z noble-updates main restricted universe multiverse' \
+      'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/20261019T000000Z noble-security main restricted universe multiverse' \
       > /etc/apt/sources.list.d/blr-ubuntu-snapshot.list \
     && apt-get update -o Acquire::AllowInsecureRepositories=false \
       -o Acquire::AllowDowngradeToInsecureRepositories=false \
@@ -44,7 +44,7 @@ RUN set -eux; \
       build-essential=12.10ubuntu1 cmake=3.28.3-1build7 ninja-build=1.11.1-2 \
       make=4.3-4.1build2 git=1:2.43.0-1ubuntu7.3 git-lfs=3.4.1-1ubuntu0.4 \
       python3=3.12.3-0ubuntu2.1 ca-certificates=20260601~24.04.1 \
-      libx11-dev=2:1.8.7-1build1 libxxf86vm-dev=1:1.1.4-1build4 \
+      libx11-dev=2:1.8.7-1ubuntu0.1 libxxf86vm-dev=1:1.1.4-1build4 \
       libxcursor-dev=1:1.2.1-1build1 libxi-dev=2:1.8.1-1build1 \
       libxrandr-dev=2:1.5.2-2build1 libxinerama-dev=2:1.1.4-3build1 \
       libxkbcommon-dev=1.6.0-1build1 libwayland-dev=1.22.0-2.1build1 \

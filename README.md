@@ -69,7 +69,7 @@ For local development, use the checkout instead:
 blr = { path = "../blr/crates/blr" }
 ```
 
-The runtime must provide Blender 5.2.0's importable `bpy` module and its matching Python
+The runtime must provide Blender 5.2.2's importable `bpy` module and its matching Python
 interpreter; adding the Rust dependency does not install Blender. The [Docker setup](#docker) builds
 and configures that environment from pinned sources. See the [example](#example) for session
 initialization and creating a scene.
@@ -101,7 +101,7 @@ document handlers and claims the process-lifetime owner; run each diagnostic in 
 
 `PYO3_PYTHON` selects the interpreter **at build time**. Changing it when launching an already built
 executable does not relink that executable. A missing `bpy` or unsupported Blender version appears
-as a session error; use the matching Blender 5.2.0 Python environment and rebuild. Python's embedded
+as a session error; use the matching Blender 5.2.2 Python environment and rebuild. Python's embedded
 `sys.executable` can be empty or name the Rust executable; use the reported version, prefixes and
 library configuration together to identify the runtime. `sysconfig` describes that interpreter's
 build and may retain relocated paths; it is not a list of libraries actually loaded by the OS.
@@ -123,7 +123,7 @@ probe alone does not prove Rust embedding, rendering or the live test suite.
 
 ### Browser execution feasibility
 
-The native Blender 5.2.0 matrix remains the supported environment. Browser workflows are
+The native Blender 5.2.2 matrix remains the supported environment. Browser workflows are
 experimental.
 
 The demo opens directly into the code editor and scene preview. Four runnable examples are
@@ -652,8 +652,8 @@ Native analytical projection checks complement render observations.
 
 `SceneExt::render_observation` adds selective owned color, depth, world-normal and object-index
 buffers for a current-scene Cycles CPU observation. It renders the requested passes together at
-the current frame. The native 5.2.0 path uses one temporary File Output node per pass: a single
-node with several items lost auxiliary channels in the qualified runtime. Direct Render Result
+the current frame. The native path uses one temporary File Output node per pass: a single node
+with several items lost auxiliary channels when qualified on Blender 5.2.0. Direct Render Result
 and Blender's multilayer image reader returned empty buffers, so the hand layer uses the `exr`
 reader (1.74.2, default parallel feature disabled) for the generated EXRs. `tempfile` supplies the
 private owned output directory. This dependency is for complete pass decoding, not a new public
@@ -758,10 +758,10 @@ object wrappers and raw Python access retain their documented liveness limits.
 
 ### Runtime
 
-`blr` calls into a live `bpy` at runtime, so a Blender 5.2 Python environment must be importable. The repository's validated environment builds `bpy` from Blender tag `v5.2.0` against Blender's bundled CPython. The [`Dockerfile`](Dockerfile) performs that multi-stage build (reusing the [`crates/blr_sys/tools/Dockerfile.blr`](crates/blr_sys/tools/Dockerfile.blr) gcc-14 toolchain), then runs the suite against it; see the [Docker](#docker) workflow below for the reproducible setup.
+`blr` calls into a live `bpy` at runtime, so a Blender 5.2 Python environment must be importable. The repository's validated environment builds `bpy` from Blender tag `v5.2.2` against Blender's bundled CPython. The [`Dockerfile`](Dockerfile) performs that multi-stage build (reusing the [`crates/blr_sys/tools/Dockerfile.blr`](crates/blr_sys/tools/Dockerfile.blr) gcc-14 toolchain), then runs the suite against it; see the [Docker](#docker) workflow below for the reproducible setup.
 
 `blr` owns the process-lifetime runtime through an explicit, owner-thread-bound `BlenderSession`.
-The session validates CPython >=3.10 and exactly Blender 5.2.0. This is an activation guard, not
+The session validates CPython >=3.10 and exactly Blender 5.2.2. This is an activation guard, not
 qualification of every accepted Python version; the source and wheel recipes define the tested
 environments. The session never finalizes or resets Python in-process. Start a separate process
 when a fresh Blender runtime is required.
@@ -785,7 +785,7 @@ Blender 5.2 can crash before returning, independently of blr. The
 [pure-bpy reproduction](scripts/quarantine/nested_document_load_crash.py) records this unsupported
 raw boundary; callback tracking cannot prevent Blender's native crash.
 
-Fluid Domain evaluation is also quarantined on the pinned Blender 5.2.0 runtime. The
+Fluid Domain evaluation is also quarantined on the pinned Blender 5.2.2 runtime. The
 [pure-bpy reproduction](scripts/quarantine/mantaflow_fluid_crash.py) reports a missing Mantaflow
 `LevelsetGrid.setConst` callback and exits 139 during normal shutdown. The `physics_fluid` live
 test stays quarantined until that reproduction exits normally and the restored test and full live
@@ -903,8 +903,8 @@ fn main() -> BlResult<()> {
 
 ## Docker
 
-An optional [wheel recipe](.docker/Dockerfile.wheel) uses the official Blender 5.2.0 wheel with
-shared CPython 3.13.15 on Linux/amd64 (Debian 12). The Python image, Debian snapshot, Rust
+An optional [wheel recipe](.docker/Dockerfile.wheel) uses the official Blender 5.2.2 wheel with
+shared CPython 3.13.16 on Linux/amd64 (Debian 12). The Python image, Debian snapshot, Rust
 toolchain and [wheel dependency hashes](scripts/bpy_wheel_requirements.txt) are pinned. It builds
 the examples and runs the same host and isolated native gates as the source recipe:
 
@@ -976,11 +976,11 @@ archives are evidence for review, not a completeness certificate. Blender's sour
 includes the build/install scripts and required non-system components; online distribution
 requires equivalent access to corresponding source. Review that closure for each image, including
 the source recipe's precompiled library bundle and the wheel's independently identified build.
-([Blender license and dependency notices](https://raw.githubusercontent.com/blender/blender/v5.2.0/release/license/license.md))
+([Blender license and dependency notices](https://raw.githubusercontent.com/blender/blender/v5.2.2/release/license/license.md))
 Retain exact Python, Rust/Cargo, wheel and OS package notices, with missing material listed in the
 manifest. An upstream URL or a package-name inventory alone is not a supplied source archive.
 
-For the proposed registry `ghcr.io/andrejorsula/blr`, proposed immutable release tags are `v0.2.0-blender5.2.0-source` and `v0.2.0-blender5.2.0-wheel`. After an approved upload, consumer instructions must name the verified registry manifest digest, for example `ghcr.io/andrejorsula/blr@sha256:REGISTRY_MANIFEST_DIGEST`, and use the existing run wrapper. A local image ID or archive hash cannot replace that registry digest. No public pull command is usable until the registry reference exists and passes unauthenticated R10 verification. Once approved and published, set `IMAGE_NAME` to the verified digest-qualified reference and run `env IMAGE_NAME="${BLR_PUBLISHED_IMAGE:?}" BLR_CONTAINER_INTERACTIVE=false .docker/run.bash cargo run --offline --locked -p blr --example doctor`.
+For the proposed registry `ghcr.io/andrejorsula/blr`, proposed immutable release tags are `v0.2.0-blender5.2.2-source` and `v0.2.0-blender5.2.2-wheel`. After an approved upload, consumer instructions must name the verified registry manifest digest, for example `ghcr.io/andrejorsula/blr@sha256:REGISTRY_MANIFEST_DIGEST`, and use the existing run wrapper. A local image ID or archive hash cannot replace that registry digest. No public pull command is usable until the registry reference exists and passes unauthenticated R10 verification. Once approved and published, set `IMAGE_NAME` to the verified digest-qualified reference and run `env IMAGE_NAME="${BLR_PUBLISHED_IMAGE:?}" BLR_CONTAINER_INTERACTIVE=false .docker/run.bash cargo run --offline --locked -p blr --example doctor`.
 
 ### Running and testing containers
 

@@ -101,7 +101,7 @@ if [[ -n "$em_cache" ]]; then
 fi
 [[ -f "$source_dir/CMakeLists.txt" && -f "$source_dir/.git/HEAD" ]] || { echo 'source-dir must be the pinned git checkout' >&2; exit 2; }
 [[ -f "$emsdk/emsdk_env.sh" ]] || { echo 'emsdk path is invalid' >&2; exit 2; }
-[[ -f "$sysroot/lib/libpython3.13.a" && -f "$sysroot/lib/libexpat.a" ]] || { echo 'sysroot is missing CPython 3.13.13 or Expat' >&2; exit 2; }
+[[ -f "$sysroot/lib/libpython3.13.a" && -f "$sysroot/lib/libexpat.a" ]] || { echo 'sysroot is missing the pinned CPython or Expat archive' >&2; exit 2; }
 [[ -f "$python_native" && -x "$python_native" ]] || { echo 'python-native is not executable' >&2; exit 2; }
 [[ -f "$rust_staticlib" && -d "$runtime_assets" && -f "$(dirname "$runtime_assets")/MANIFEST.json" && -x "$host_shader_tool" ]] || { echo 'a required runtime link input is missing' >&2; exit 2; }
 
@@ -126,11 +126,14 @@ verification_receipt="$cache_root/$verification_name"
   --host-shader-tool "$host_shader_tool" \
   --host-shader-receipt "$host_shader_tool.receipt.json" \
   --receipt "$verification_receipt"
-"$python_native" - <<'PY'
+"$python_native" - "$SCRIPT_DIR/pins.json" <<'PY'
+import json
 import sys
 import sysconfig
 
-assert sys.version_info[:3] == (3, 13, 13), sys.version
+with open(sys.argv[1], encoding="utf-8") as stream:
+    expected = json.load(stream)["cpython"]["version"]
+assert sys.version.split()[0] == expected, (sys.version, expected)
 assert sysconfig.get_config_var("Py_ENABLE_SHARED") in (0, None)
 print(f"CPYTHON_NATIVE_OK {sys.version.split()[0]}")
 PY

@@ -625,9 +625,9 @@ async function runCurrentSource(label, expectedState = 'Complete', timeout = 300
     assert.equal(resultEvent.identity?.origin, 'built-in');
     assert.equal(resultEvent.identity?.function_module, '_blr_browser_probe');
     assert.equal(resultEvent.identity?.has_file, false);
-    assert.deepEqual(resultEvent.identity?.blender_version, [5, 2, 0]);
+    assert.deepEqual(resultEvent.identity?.blender_version, [5, 2, 2]);
     assert.match(resultEvent.identity?.python_version || '', /^3\.13\./);
-    assert.equal(resultEvent.identity?.blender_build_hash, 'fbe6228777e7');
+    assert.equal(resultEvent.identity?.blender_build_hash, 'd13f752e3b9c');
     assert.equal(resultEvent.identity?.inventory_unchanged, true);
     assert.equal(await page.locator('iframe[src*="runtime-frame.html"]').count(), 0, 'runtime iframe must be cleaned after success');
   }
@@ -949,7 +949,7 @@ try {
       document.querySelector(`#stat-${name}`)?.textContent.trim()])));
     assert.equal(Number(stats.objects), expectedObjectCounts[id], `${id} ${language}: Blender object count must match the maintained example`);
     assert.ok(Number(stats.vertices) > 0 && Number(stats.triangles) > 0, `${id} ${language}: Blender must return geometry`);
-    assert.match(stats.version, /^5\.2\.0\b/, 'scene identity must report Blender 5.2.0');
+    assert.match(stats.version, /^5\.2\.2\b/, 'scene identity must report Blender 5.2.2');
     assert.equal(event.scene.objects.length, expectedObjectCounts[id], `${id} ${language}: result event must preserve expected object inventory`);
     const roundNumber = value => Number(value.toFixed(5));
     const objects = event.scene.objects.map(object => {

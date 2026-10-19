@@ -41,8 +41,8 @@ class FakeBpy(types.ModuleType):
     def __init__(self):
         super().__init__("bpy")
         self.app = types.SimpleNamespace(
-            version=(5, 2, 0),
-            build_hash=b"fbe6228777e7",
+            version=(5, 2, 2),
+            build_hash=b"d13f752e3b9c",
             timers=FakeTimers(),
             handlers=types.SimpleNamespace(
                 load_pre=[],
@@ -61,6 +61,8 @@ class FakeProbe:
     def __init__(self):
         self.calls = []
         self.reset_error = None
+        self.reset_result = None
+        self.reset_relinquished = 0
         self.create_result = None
         self.python_result = None
         self.lease_active = False
@@ -80,10 +82,11 @@ class FakeProbe:
             return self.create_result
         return json.dumps(
             {
-                "schema": "blr-gui-scene-v1",
+                "schema": "blr-gui-scene-v2",
                 "lease_token": "lease-1",
                 "scene": {"schema": "blr-scene-v1", "objects": []},
                 "missing": [],
+                "relinquished": 0,
             },
             separators=(",", ":"),
         )
@@ -110,7 +113,7 @@ class FakeProbe:
         self.lease_active = True
         return json.dumps(
             {
-                "schema": "blr-python-scene-v1",
+                "schema": "blr-python-scene-v2",
                 "ok": True,
                 "scene": {"schema": "blr-scene-v1", "objects": []},
                 "lease_token": "lease-python",
@@ -118,6 +121,7 @@ class FakeProbe:
                 "stdout": "hello",
                 "stderr": "",
                 "traceback": None,
+                "relinquished": 0,
             },
             separators=(",", ":"),
         )
@@ -127,12 +131,15 @@ class FakeProbe:
         if self.reset_error is not None:
             raise self.reset_error
         self.lease_active = False
+        if self.reset_result is not None:
+            return self.reset_result
         return json.dumps(
             {
-                "schema": "blr-gui-reset-v1",
+                "schema": "blr-gui-reset-v2",
                 "lease_token": token,
                 "removed": 1,
                 "missing": 0,
+                "relinquished": self.reset_relinquished,
             }
         )
 
@@ -228,6 +235,40 @@ class GuiDriverTests(unittest.TestCase):
         with self.assertRaisesRegex(self.driver.DriverError, "byte limit"):
             self.driver._validate_commands(too_large)
 
+    def test_object_bounds_follow_the_protocol_spec(self):
+        spec = json.loads((ROOT / "protocol" / "spec.json").read_text(encoding="utf-8"))
+        limit = spec["limits"]["objects"]
+        self.assertEqual(self.driver.MAX_OBJECTS, limit)
+        self.assertEqual(self.driver.MAX_COMMAND_BYTES, spec["limits"]["commandBytes"])
+
+        def commands(count):
+            objects = [
+                {"kind": "cube", "name": f"cube-{index}"} for index in range(count)
+            ]
+            return json.dumps({"schema": "blr-scene-commands-v1", "objects": objects})
+
+        self.assertEqual(
+            self.driver._validate_commands(commands(limit)), commands(limit)
+        )
+        with self.assertRaisesRegex(self.driver.DriverError, "object count"):
+            self.driver._validate_commands(commands(limit + 1))
+
+        def reset(removed):
+            return json.dumps(
+                {
+                    "schema": "blr-gui-reset-v2",
+                    "lease_token": "gui-1",
+                    "removed": removed,
+                    "missing": 0,
+                    "relinquished": 0,
+                }
+            )
+
+        record, token = self.driver._validate_result("reset", "gui-1", reset(limit))
+        self.assertEqual((record["removed"], token), (limit, None))
+        with self.assertRaisesRegex(self.driver.DriverError, "removed count"):
+            self.driver._validate_result("reset", "gui-1", reset(limit + 1))
+
     def test_python_request_source_is_bounded_and_python_operation_shape_is_exact(self):
         self.assertEqual(
             self.driver._validate_request({"id": 1, "operation": "run_python"}, 1),
@@ -270,7 +311,7 @@ class GuiDriverTests(unittest.TestCase):
         )
         response = json.loads((self.driver.RESULTS / "1.json").read_text())
         self.assertTrue(response["ok"])
-        self.assertEqual(response["result"]["schema"], "blr-python-scene-v1")
+        self.assertEqual(response["result"]["schema"], "blr-python-scene-v2")
         self.assertEqual(response["result"]["stdout"], "hello")
         self.assertEqual(self.driver._lease_token, "lease-python")
         self.assertFalse((self.driver.COMMANDS / "1.json").exists())
@@ -279,7 +320,7 @@ class GuiDriverTests(unittest.TestCase):
         self.driver._lease_token = "lease-old"
         self.driver._probe.python_result = json.dumps(
             {
-                "schema": "blr-python-scene-v1",
+                "schema": "blr-python-scene-v2",
                 "ok": False,
                 "scene": None,
                 "lease_token": "lease-old",
@@ -287,6 +328,7 @@ class GuiDriverTests(unittest.TestCase):
                 "stdout": "before error",
                 "stderr": "",
                 "traceback": "Traceback (most recent call last):\nValueError: bad",
+                "relinquished": 0,
             },
             separators=(",", ":"),
         )
@@ -324,7 +366,7 @@ class GuiDriverTests(unittest.TestCase):
         self.driver._lease_token = "lease-old"
         self.driver._probe.python_result = json.dumps(
             {
-                "schema": "blr-python-scene-v1",
+                "schema": "blr-python-scene-v2",
                 "ok": False,
                 "scene": None,
                 "lease_token": "lease-old",
@@ -332,6 +374,7 @@ class GuiDriverTests(unittest.TestCase):
                 "stdout": "界" * (self.driver.MAX_DIAGNOSTIC_BYTES // 3 + 1),
                 "stderr": "",
                 "traceback": "failed",
+                "relinquished": 0,
             },
             ensure_ascii=False,
             separators=(",", ":"),
@@ -358,9 +401,10 @@ class GuiDriverTests(unittest.TestCase):
                 "stdout": "",
                 "stderr": "",
                 "traceback": None,
+                "relinquished": 0,
             },
             {
-                "schema": "blr-python-scene-v1",
+                "schema": "blr-python-scene-v2",
                 "ok": True,
                 "scene": {"schema": "blr-scene-v1", "objects": []},
                 "lease_token": None,
@@ -368,6 +412,28 @@ class GuiDriverTests(unittest.TestCase):
                 "stdout": "",
                 "stderr": "",
                 "traceback": None,
+                "relinquished": 0,
+            },
+            {
+                "schema": "blr-python-scene-v1",
+                "ok": True,
+                "scene": {"schema": "blr-scene-v1", "objects": []},
+                "lease_token": "lease-new",
+                "missing": [],
+                "stdout": "",
+                "stderr": "",
+                "traceback": None,
+            },
+            {
+                "schema": "blr-python-scene-v2",
+                "ok": True,
+                "scene": {"schema": "blr-scene-v1", "objects": []},
+                "lease_token": "lease-new",
+                "missing": [],
+                "stdout": "",
+                "stderr": "",
+                "traceback": None,
+                "relinquished": True,
             },
         ]
         for result in invalid_results:
@@ -552,6 +618,119 @@ class GuiDriverTests(unittest.TestCase):
         self.assertTrue(response["fatal"])
         self.assertFalse(self.driver._running)
         self.assertFalse(self.driver._probe.lease_active)
+
+    def test_reset_reports_relinquished_shared_data_and_keeps_dispatching(self):
+        self.driver._lease_token = "lease-1"
+        self.driver._probe.reset_relinquished = 2
+        self.request({"id": 1, "operation": "reset", "lease_token": "lease-1"})
+        self.assertEqual(self.driver._timer(), self.driver.POLL_SECONDS)
+        response = json.loads((self.driver.RESULTS / "1.json").read_text())
+        self.assertTrue(response["ok"])
+        self.assertFalse(response["fatal"])
+        self.assertEqual(response["result"]["schema"], "blr-gui-reset-v2")
+        self.assertEqual(response["result"]["relinquished"], 2)
+        self.assertTrue(self.driver._running)
+        self.assertIsNone(self.driver._lease_token)
+
+    def test_replacements_report_the_retired_lease_relinquished_count(self):
+        self.driver._lease_token = "lease-old"
+        self.driver._probe.create_result = json.dumps(
+            {
+                "schema": "blr-gui-scene-v2",
+                "lease_token": "lease-1",
+                "scene": {"schema": "blr-scene-v1", "objects": []},
+                "missing": [],
+                "relinquished": 3,
+            },
+            separators=(",", ":"),
+        )
+        self.request({"id": 1, "operation": "create"})
+        (self.driver.COMMANDS / "1.json").write_text(
+            '{"schema":"blr-scene-commands-v1","objects":[]}'
+        )
+        self.assertEqual(self.driver._timer(), self.driver.POLL_SECONDS)
+        response = json.loads((self.driver.RESULTS / "1.json").read_text())
+        self.assertTrue(response["ok"])
+        self.assertEqual(response["result"]["relinquished"], 3)
+        self.assertEqual(self.driver._lease_token, "lease-1")
+
+        self.driver._probe.python_result = json.dumps(
+            {
+                "schema": "blr-python-scene-v2",
+                "ok": True,
+                "scene": {"schema": "blr-scene-v1", "objects": []},
+                "lease_token": "lease-python",
+                "missing": [],
+                "stdout": "",
+                "stderr": "",
+                "traceback": None,
+                "relinquished": 4,
+            },
+            separators=(",", ":"),
+        )
+        self.request(
+            {"id": 2, "operation": "run_python"}, self.driver.REQUESTS / "2.json"
+        )
+        (self.driver.COMMANDS / "2.json").write_text("pass", encoding="utf-8")
+        self.assertEqual(self.driver._timer(), self.driver.POLL_SECONDS)
+        response = json.loads((self.driver.RESULTS / "2.json").read_text())
+        self.assertTrue(response["ok"])
+        self.assertEqual(response["result"]["relinquished"], 4)
+        self.assertEqual(self.driver._lease_token, "lease-python")
+
+    def test_reset_and_create_without_a_valid_relinquished_count_are_fatal(self):
+        base_reset = {
+            "schema": "blr-gui-reset-v2",
+            "lease_token": "lease-1",
+            "removed": 1,
+            "missing": 0,
+        }
+        base_create = {
+            "schema": "blr-gui-scene-v2",
+            "lease_token": "lease-2",
+            "scene": {"schema": "blr-scene-v1", "objects": []},
+            "missing": [],
+        }
+        invalid = [
+            ("reset", {**base_reset, "schema": "blr-gui-reset-v1"}),
+            ("reset", base_reset),
+            ("reset", {**base_reset, "relinquished": -1}),
+            ("reset", {**base_reset, "relinquished": True}),
+            ("reset", {**base_reset, "relinquished": 4097}),
+            ("create", {**base_create, "schema": "blr-gui-scene-v1"}),
+            ("create", {**base_create, "relinquished": 1.5}),
+        ]
+        for operation, result in invalid:
+            with self.subTest(operation=operation, result=result):
+                self.driver._lease_token = "lease-1"
+                self.driver._running = True
+                self.driver._next_request_id = 1
+                raw = json.dumps(result, separators=(",", ":"))
+                if operation == "reset":
+                    self.driver._probe.reset_result = raw
+                    self.request(
+                        {"id": 1, "operation": "reset", "lease_token": "lease-1"}
+                    )
+                else:
+                    self.driver._probe.create_result = raw
+                    self.request({"id": 1, "operation": "create"})
+                    (self.driver.COMMANDS / "1.json").write_text(
+                        '{"schema":"blr-scene-commands-v1","objects":[]}'
+                    )
+                self.assertIsNone(self.driver._timer())
+                response = json.loads((self.driver.RESULTS / "1.json").read_text())
+                self.assertFalse(response["ok"])
+                self.assertTrue(response["fatal"])
+                self.assertFalse(self.driver._running)
+
+    def test_snapshot_keeps_the_v1_envelope_without_relinquished(self):
+        self.driver._lease_token = "lease-1"
+        self.request({"id": 1, "operation": "snapshot", "lease_token": "lease-1"})
+        self.assertEqual(self.driver._timer(), self.driver.POLL_SECONDS)
+        response = json.loads((self.driver.RESULTS / "1.json").read_text())
+        self.assertTrue(response["ok"])
+        self.assertEqual(response["result"]["schema"], "blr-gui-scene-v1")
+        self.assertNotIn("relinquished", response["result"])
 
     def test_invalid_successful_create_response_is_fatal(self):
         command_text = '{"schema":"blr-scene-commands-v1","objects":[]}'

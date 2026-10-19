@@ -435,7 +435,7 @@ test('runtime asset proof binds one iframe request to verified same-run Blender 
     progress('fetch', 'blender.wasm.gz', 'complete', 33039789), progress('verify', 'blender.wasm.gz', 'complete', null),
     progress('unpack', 'blender.wasm', 'complete', 100000000), progress('verify', 'blender.wasm', 'complete', null),
     { runId: runtimeRunId, type: 'exit', status: 0, __acceptanceSourceUrl: frame },
-    { runId: runtimeRunId, type: 'result', scene: { schema: 'blr-scene-v1', objects: [{ name: 'cube' }] }, identity: { module: '_blr_browser_probe', origin: 'built-in', has_file: false, blender_version: [5, 2, 0], blender_build_hash: 'fbe6228777e7', inventory_unchanged: true }, __acceptanceSourceUrl: frame },
+    { runId: runtimeRunId, type: 'result', scene: { schema: 'blr-scene-v1', objects: [{ name: 'cube' }] }, identity: { module: '_blr_browser_probe', origin: 'built-in', has_file: false, blender_version: [5, 2, 2], blender_build_hash: 'd13f752e3b9c', inventory_unchanged: true }, __acceptanceSourceUrl: frame },
   ] };
   const evidence = { requests, fetchEvents, readerEvents, phases: [phase], expectedRuntimeAssets: assets };
   const proof = buildCompletedRuntimeAssetProof(record, evidence);

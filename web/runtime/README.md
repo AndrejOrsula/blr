@@ -1,6 +1,6 @@
 # Exact-pin Blender WebAssembly runtime build
 
-This directory contains the source-build recipe for the headless Blender WebAssembly runtime used by `web/bridge`. It targets Blender 5.2.0 at `fbe6228777e7d9afefcd61a413844e790ae75db7`, Emscripten 6.0.1, CPython 3.13.13, and Rust `nightly-2026-07-26`. The reviewed Blender patch and source/toolchain identities live in `pins.json`; the dependency archive hashes and staged runtime asset lock are checked before configure.
+This directory contains the source-build recipe for the headless Blender WebAssembly runtime used by `web/bridge`. It targets Blender 5.2.2 at `d13f752e3b9c4f8c261cda552b1021f8bcc0382c`, Emscripten 6.0.1, CPython 3.13.16, and Rust `nightly-2026-07-26`. The reviewed Blender patch and source/toolchain identities live in `pins.json`, the only place that names the Blender revision, the patch file and the CPython version: the headless and GUI scripts read them from it. The dependency archive hashes and staged runtime asset lock are checked before configure.
 
 ## GUI request transport
 

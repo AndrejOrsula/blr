@@ -49,6 +49,7 @@ async function main() {
   const syntaxFiles = (await Promise.all(syntaxRoots.map((root) => filesUnder(root, ['.js', '.mjs'])))).flat();
   for (const filename of syntaxFiles) run(process.execPath, ['--check', filename]);
 
+  run(process.execPath, ['web/build/protocol-limits.mjs', '--check']);
   run(process.execPath, ['web/guest/tools/build_authoring_library.mjs', '--check']);
   run(process.execPath, ['web/build/verify-lock.mjs', '--lock', 'web/assets.lock.json',
     '--site-root', 'web/site', '--guest-root', 'web/guest',

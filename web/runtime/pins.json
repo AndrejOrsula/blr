@@ -2,12 +2,12 @@
   "schema": "blr-runtime-source-pins-v1",
   "blender": {
     "repository": "https://projects.blender.org/blender/blender.git",
-    "revision": "fbe6228777e7d9afefcd61a413844e790ae75db7",
-    "version": "5.2.0",
+    "revision": "d13f752e3b9c4f8c261cda552b1021f8bcc0382c",
+    "version": "5.2.2",
     "patch": {
-      "path": "patches/blender-5.2.0-emscripten-headless.patch",
-      "sha256": "abd0a84dabde148ebe13fe560c867c05faea84b3ac132fb56ca3ce43bb709f31",
-      "tracked_diff_sha256": "f27dbed48ba6abc73fe14491b8065e79323b463d6cae869bae343a1135b56ae5"
+      "path": "patches/blender-5.2.2-emscripten-headless.patch",
+      "sha256": "10329d513add03ff91164f628cbe22e5806033901e823bcd3a2f65a7e519f086",
+      "tracked_diff_sha256": "a339373eeed89b31fd998236fc5e5617efbad8c82bfae451660bdc7e57351091"
     }
   },
   "emscripten": {
@@ -50,26 +50,26 @@
     ]
   },
   "cpython": {
-    "version": "3.13.13",
-    "archive_url": "https://www.python.org/ftp/python/3.13.13/Python-3.13.13.tar.xz",
-    "archive_sha256": "2ab91ff401783ccca64f75d10c882e957bdfd60e2bf5a72f8421793729b78a71",
-    "source_date_epoch": 1775585941,
+    "version": "3.13.16",
+    "archive_url": "https://www.python.org/ftp/python/3.13.16/Python-3.13.16.tar.xz",
+    "archive_sha256": "f4b1bfb3c79b5bb11b8d228a12504163b4c0dab4d679828d8f5f26b6cb6ab35d",
+    "source_date_epoch": 1790794640,
     "wasm_target": "wasm32-unknown-emscripten",
     "pointer_width": 32,
     "static": true,
     "pthread_abi": true,
     "system_expat": true,
-    "sysroot_tree_sha256": "f0e945322f127528005f6072b98bf0ca76fbfd62a355296e6c2286dacd53cf79",
+    "sysroot_tree_sha256": "b5f605a4c0dad13758ed62fdc3502f49fa1044d672682a2424481a17f8a2f402",
     "verified_wasm_inputs": {
-      "libpython3.13.a": "40894253cf7be74ee6948f341038d3da9f8dcf480139a1c106a1b23339c93aa9",
+      "libpython3.13.a": "039666bd283359c2f759b4cdf5fe0acb50eab76ca760c91b6d7ceb6f87a026f1",
       "libexpat.a": "8c141d09ad48c66e94b83e820e3f9f1b2c427ea3aaa06ea3755d0fe1b03e136b",
-      "pyconfig.h": "a121a041c94186f4abbe6bb49c808eef030e1fe0152cf4fa6713d5dc8181140c"
+      "pyconfig.h": "420f02005f80d449e20f155b4d207120e3e9ec9f68dacec61a22ee4e6be8b91a"
     }
   },
   "runtime_assets": {
     "embed": "--embed-file root@/assets",
-    "manifest_sha256": "918c6e10a665e8797043258ce66441c4ea34a97646816f5717187a432951372f",
-    "lock_sha256": "c0c0475a78ef9d554c47b99cd0f8afeca2b4c54dd10a891f40a40c30b3f7b424"
+    "manifest_sha256": "fc332348f93978289879769838a1b3a8596c02fa16aa2dab1722fa13e3c2db17",
+    "lock_sha256": "f97f3f2f2417a7dc3b9caac7fe790b38cff1b51b5d598eaf9268b2fb541a0132"
   },
   "dependency_manifest_sha256": "20c72d6fe9c173d9b280e7c504d699c8d8ca50b3ba73e1937de253a670436511",
   "host_tools": {

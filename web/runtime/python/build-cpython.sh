@@ -70,14 +70,17 @@ if (( ! native_only )); then
 fi
 [[ -f "$emsdk/emsdk_env.sh" ]] || { echo 'emsdk path is invalid' >&2; exit 2; }
 
+pins="$SCRIPT_DIR/pins.json"
+cpython_version="$(python3 -c 'import json,re,sys; v=json.load(open(sys.argv[1]))["cpython"]["version"]; assert re.fullmatch(r"3[.]13[.][0-9]+", v), v; print(v)' "$pins")" || { echo 'pins.json cpython.version must be a 3.13 patch release' >&2; exit 1; }
+archive_url="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["cpython"]["archive_url"])' "$pins")"
+expected_sha="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["cpython"]["archive_sha256"])' "$pins")"
+[[ "$archive_url" = "https://www.python.org/ftp/python/$cpython_version/Python-$cpython_version.tar.xz" ]] || { echo 'pins.json cpython.archive_url does not name the pinned version' >&2; exit 1; }
 download_dir="$python_root/downloads"
-source_dir="$python_root/src/Python-3.13.13"
+source_dir="$python_root/src/Python-$cpython_version"
 native_build="$python_root/build/python-native"
 wasm_build="$python_root/build/python-wasm-system-expat"
 wasm_stage="$python_root/stage/python-wasm-system-expat"
-archive="$download_dir/Python-3.13.13.tar.xz"
-expected_sha=2ab91ff401783ccca64f75d10c882e957bdfd60e2bf5a72f8421793729b78a71
-pins="$SCRIPT_DIR/pins.json"
+archive="$download_dir/Python-$cpython_version.tar.xz"
 host_cc="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["host_tools"]["gcc"]["path"])' "$pins")"
 expected_cc_sha="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["host_tools"]["gcc"]["sha256"])' "$pins")"
 expected_cc_version="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["host_tools"]["gcc"]["version"])' "$pins")"
@@ -88,7 +91,7 @@ resolved_cc="$(realpath -e -- "$host_cc")"
 [[ "$(sha256sum "$resolved_cc" | cut -d ' ' -f1)" = "$expected_cc_sha" && "$("$resolved_cc" --version | head -n1)" = "$expected_cc_version" ]] || { echo 'pinned host gcc mismatch' >&2; exit 1; }
 mkdir -p "$download_dir" "$python_root/src" "$python_root/build"
 if [[ ! -f "$archive" ]]; then
-  curl --fail --location --retry 3 --output "$archive.part" https://www.python.org/ftp/python/3.13.13/Python-3.13.13.tar.xz
+  curl --fail --location --retry 3 --output "$archive.part" "$archive_url"
   mv -- "$archive.part" "$archive"
 fi
 printf '%s  %s\n' "$expected_sha" "$archive" | sha256sum --check -
@@ -156,15 +159,15 @@ else
 fi
 native_python="$native_build/python"
 [[ -x "$native_python" ]] || { echo 'CPython native build-python missing' >&2; exit 1; }
-[[ "$("$native_python" --version 2>&1)" = 'Python 3.13.13' ]] || { "$native_python" --version >&2; exit 1; }
+[[ "$("$native_python" --version 2>&1)" = "Python $cpython_version" ]] || { "$native_python" --version >&2; exit 1; }
 
-python3 - "$native_python" "$archive" "$(realpath -e -- "${BASH_SOURCE[0]}")" "$resolved_cc" "$expected_cc_version" "$cache_root/python-native-receipt$suffix.json" <<'PY'
+python3 - "$native_python" "$archive" "$(realpath -e -- "${BASH_SOURCE[0]}")" "$resolved_cc" "$expected_cc_version" "$cache_root/python-native-receipt$suffix.json" "$cpython_version" <<'PY'
 import hashlib
 import json
 import pathlib
 import sys
 
-binary, archive, script, compiler, compiler_version, receipt = sys.argv[1:]
+binary, archive, script, compiler, compiler_version, receipt, version = sys.argv[1:]
 binary, archive, script, compiler, receipt = map(pathlib.Path, (binary, archive, script, compiler, receipt))
 def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -173,7 +176,7 @@ if receipt.exists():
 payload = {
     "schema": "blr-native-python-v1",
     "python": {"size": binary.stat().st_size, "sha256": sha(binary)},
-    "python_version": "3.13.13",
+    "python_version": version,
     "inputs": {"cpython_archive_sha256": sha(archive), "build_script_sha256": sha(script)},
     "compiler": {"path": str(compiler), "version": compiler_version, "sha256": sha(compiler)},
 }
@@ -184,7 +187,7 @@ print(json.dumps(payload, sort_keys=True))
 PY
 
 if (( native_only )); then
-  printf 'CPYTHON_NATIVE_OK version=3.13.13 python=%s\n' "$native_python"
+  printf 'CPYTHON_NATIVE_OK version=%s python=%s\n' "$cpython_version" "$native_python"
   exit 0
 fi
 
@@ -311,4 +314,4 @@ if rg -q '^(xmlparse|xmltok|xmlrole|pymod_xml)' "$members"; then
   echo 'system-Expat CPython archive contains bundled Expat objects' >&2
   exit 1
 fi
-printf 'CPYTHON_WASM_OK version=3.13.13 archive=%s\n' "$sysroot/lib/libpython3.13.a"
+printf 'CPYTHON_WASM_OK version=%s archive=%s\n' "$cpython_version" "$sysroot/lib/libpython3.13.a"

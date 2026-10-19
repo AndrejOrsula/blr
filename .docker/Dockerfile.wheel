@@ -2,7 +2,7 @@
 # check=skip=FromPlatformFlagConstDisallowed
 # The lock contains only the qualified CPython 3.13 Linux/amd64 wheels.
 # hadolint ignore=DL3029
-FROM --platform=linux/amd64 python:3.13.15-slim-bookworm@sha256:2325bb286ec344af3e5898cc224b5844e2707ac6e26b1632516fd3edc84a5e26 AS runtime
+FROM --platform=linux/amd64 python:3.13.16-slim-bookworm@sha256:a1165e272e578941b84abc79e4ab38a0305cd12803a5c4247979ac7655f4d641 AS runtime
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
 # Keep Debian signature verification enabled. The fixed snapshot also fixes resolution of
@@ -10,14 +10,14 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 # Archived snapshot Release files remain signed but their validity windows expire, so bypass
 # only the freshness check for this update while retaining apt's signature verification.
 RUN sed -i \
-      's|http://deb.debian.org/debian-security|https://snapshot.debian.org/archive/debian-security/20260927T000000Z|; s|http://deb.debian.org/debian|https://snapshot.debian.org/archive/debian/20260927T000000Z|' \
+      's|http://deb.debian.org/debian-security|https://snapshot.debian.org/archive/debian-security/20261019T000000Z|; s|http://deb.debian.org/debian|https://snapshot.debian.org/archive/debian/20261019T000000Z|' \
       /etc/apt/sources.list.d/debian.sources \
     && apt-get update -o Acquire::Check-Valid-Until=false \
       -o Acquire::AllowInsecureRepositories=false \
       -o Acquire::AllowDowngradeToInsecureRepositories=false \
     && apt-get install --no-install-recommends -y \
       build-essential=12.9 ca-certificates=20250419~deb12u1 \
-      git=1:2.39.5-0+deb12u3 jq=1.6-2.1+deb12u2 \
+      git=1:2.39.5-0+deb12u3 jq=1.6-2.1+deb12u3 \
       libx11-6=2:1.8.4-2+deb12u2 libxxf86vm1=1:1.1.4-1+b2 \
       libxcursor1=1:1.2.1-1 libxi6=2:1.8-1+b1 \
       libxrandr2=2:1.5.2-2+b1 libxinerama1=2:1.1.4-3 \

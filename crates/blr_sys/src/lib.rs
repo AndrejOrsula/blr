@@ -15,6 +15,12 @@
 //! omitted and called dynamically by `blr`. The generated bindings live behind the `python`
 //! feature. Regenerate via the `generate` example — see `generated/README.md`.
 
+/// Blender release whose RNA schema generated these bindings, as `(major, minor, patch)`.
+///
+/// `blr` accepts exactly this `bpy` version at runtime, and the provenance contract checks it
+/// against `generated/provenance.json` and the pinned RNA schema.
+pub const BLENDER_VERSION: (u64, u64, u64) = (5, 2, 2);
+
 #[cfg(feature = "python")]
 // Generated collection wrappers name their eager `Vec` collector `iter`, and generated accessors
 // follow the schema rather than hand-written `#[must_use]` and `# Errors` documentation policy.
