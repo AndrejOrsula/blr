@@ -34,11 +34,11 @@
     },
     {
       "path": "web/guest/tools/build_authoring_library.mjs",
-      "size": 23167,
-      "sha256": "ecdc364438de1be0e6f049b05311760448996dc96062643281656194a321f18a"
+      "size": 24144,
+      "sha256": "8b562ac3cb8cfd901702b35c53441db039ead9f57ad3016a738c4ee27d957282"
     }
   ],
-  "sourceDigest": "cc4e56759856de99ff348ff2523fde14671446224fb970c0312dfabd98d3c21a",
+  "sourceDigest": "aa97b7dafd78727d8f74b125106afc23546f88dd20d82d53e10bfa76b6f16793",
   "compilerRawSha256": "bfa0423877e4f9821f728524aaa8c0eec252cf6aec7ce1fafaf281fc063a0f67",
   "args": [
     "rustc",

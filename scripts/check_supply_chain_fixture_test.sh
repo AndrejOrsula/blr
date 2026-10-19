@@ -1180,6 +1180,8 @@ accepted(
 on:
   push:
     branches: [main, dev]
+  schedule:
+    - cron: "41 4 * * 1"
   workflow_dispatch:
 permissions:
   contents: read
@@ -1192,7 +1194,29 @@ jobs:
     steps:
       - name: Enforce trusted drift ref
         run: |
-          if [[ "${GITHUB_EVENT_NAME}" != push && "${GITHUB_EVENT_NAME}" != workflow_dispatch ]]; then exit 1; fi
+          case "${GITHUB_EVENT_NAME}" in push|workflow_dispatch|schedule) ;; *) exit 1 ;; esac
+          case "${GITHUB_REF}" in refs/heads/main|refs/heads/dev) ;; *) exit 1 ;; esac
+""",
+)
+rejected(
+    "trusted branch secrets on a pull-request event",
+    """
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  TOKEN: ${{ secrets.TOKEN }}
+jobs:
+  drift:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Enforce trusted drift ref
+        run: |
+          case "${GITHUB_EVENT_NAME}" in push|workflow_dispatch|schedule) ;; *) exit 1 ;; esac
           case "${GITHUB_REF}" in refs/heads/main|refs/heads/dev) ;; *) exit 1 ;; esac
 """,
 )
@@ -1229,7 +1253,7 @@ jobs:
     steps:
       - name: Enforce trusted drift ref
         run: |
-          if [[ "${GITHUB_EVENT_NAME}" != push && "${GITHUB_EVENT_NAME}" != workflow_dispatch ]]; then exit 1; fi
+          case "${GITHUB_EVENT_NAME}" in push|workflow_dispatch|schedule) ;; *) exit 1 ;; esac
           case "${GITHUB_REF}" in refs/heads/main|refs/heads/dev) ;; *) exit 1 ;; esac
 """,
 )

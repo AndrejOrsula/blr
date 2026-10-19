@@ -166,6 +166,23 @@ other Rust build products and the adapter/shared implementation sources remain p
 compiled rlib contains Rust metadata and machine code, so source omission is not an obfuscation
 guarantee. The public example bodies necessarily remain editable/readable.
 
+`--check` does not compile. The guest-compiler gate runs the builder's real build and consumer
+probe into a fresh scratch directory with the same inputs, then requires the committed library and
+receipt to be byte-identical to that rebuild. It never writes `web/guest/`:
+
+```bash
+node web/build/verify-authoring-library.mjs --compiler-cache /absolute/compiler-cache --node-modules /absolute/node_modules --chrome-executable /usr/bin/google-chrome
+```
+
+A shared `domain`, adapter or legacy-module construct that the pinned compiler rejects fails with
+that compiler's diagnostic. A source, builder, receipt or library change without regeneration fails
+as drift. The private web workflow's `guest-compiler` job runs this gate on hosted `ubuntu-24.04`.
+It acquires the size- and SHA-256-pinned compiler inputs with `web/build/acquire.mjs`, installs
+Playwright from `scripts/asset_tools/package-lock.json` and uses the runner image's Google Chrome.
+It therefore needs network access to the pinned download URLs and that browser; where either is
+unavailable, run the command above on a host that has them. `web/check.mjs` keeps the receipt-only
+check so it stays offline and browser-free.
+
 Use Node 24.21.0, Rust 1.92.0, and the selected Python from the private
 [web workflow](../.github/workflows/web.yml). `PYO3_PYTHON` must name that Python for the bridge
 check. `RUSTUP_TOOLCHAIN` selects Rust 1.92.0 over the repository's `rust-toolchain.toml`. From
