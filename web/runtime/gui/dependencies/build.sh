@@ -53,9 +53,15 @@ NODE_VERSION="$("$NODE" --version)"
 CMAKE_VERSION="$(cmake --version | head -n 1 | awk '{print $3}')"
 [[ "$EMCC_VERSION" == *"6.0.1 (25e4e8d6550d392ba9e0c2936bce7cf41ee47cc0)"* ]] || { printf 'emcc version differs from exact pins: %s\n' "$EMCC_VERSION" >&2; exit 1; }
 [[ "$NODE_VERSION" = v22.16.0 && "$CMAKE_VERSION" = 3.22.1 ]] || { printf 'Node or CMake version differs from exact pins\n' >&2; exit 1; }
+# CMake's FindPython takes the first versioned interpreter name on PATH, so an unrelated older
+# interpreter can capture Dawn's generators; pass the system interpreter to every configure.
+PYTHON=/usr/bin/python3
+[[ -x "$PYTHON" ]] || { printf 'system Python is not executable: %s\n' "$PYTHON" >&2; exit 1; }
+PYTHON_VERSION="$("$PYTHON" -c 'import platform; print(platform.python_version())')"
 mkdir -m 700 -- "$ROOT/logs" "$ROOT/probes"
-printf 'sdk_cache=%s\nprivate_em_cache=%s\nem_config_cache=%s\nemcc=%s\nnode=%s\ncmake=%s\n' \
+printf 'sdk_cache=%s\nprivate_em_cache=%s\nem_config_cache=%s\nemcc=%s\nnode=%s\ncmake=%s\npython=%s %s\n' \
   "$SDK_CACHE" "$EM_CACHE" "$SELECTED_CACHE" "$EMCC_VERSION" "$NODE_VERSION" "$CMAKE_VERSION" \
+  "$PYTHON" "$PYTHON_VERSION" \
   > "$ROOT/logs/em-cache-selection.txt"
 cp -- "$HERE/shaderc_to_tint.cc" "$ROOT/probes/shaderc_to_tint.cc"
 
@@ -82,6 +88,7 @@ cmake -S "$DAWN" -B "$TINT_BUILD" -G "Unix Makefiles" \
   -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$ROOT/tint/wasm-sysroot" \
   -DCMAKE_TOOLCHAIN_FILE="$EMSDK/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake" \
   -DCMAKE_CROSSCOMPILING_EMULATOR="$NODE_EMULATOR" \
+  -DPython3_EXECUTABLE="$PYTHON" -DPython_EXECUTABLE="$PYTHON" \
   -DCMAKE_C_FLAGS="$WASM_C_FLAGS" -DCMAKE_CXX_FLAGS="$WASM_CXX_FLAGS" \
   -DBUILD_SHARED_LIBS=OFF -DDAWN_ENABLE_INSTALL=OFF \
   -DDAWN_BUILD_SAMPLES=OFF -DDAWN_BUILD_TESTS=OFF -DDAWN_BUILD_BENCHMARKS=OFF \
@@ -98,7 +105,7 @@ cmake -S "$DAWN" -B "$TINT_BUILD" -G "Unix Makefiles" \
   > "$ROOT/logs/tint-configure.log" 2>&1
 
 GRAMMAR="$SPVH/include/spirv/unified1"
-python3 "$SPVT/utils/ggt.py" \
+"$PYTHON" "$SPVT/utils/ggt.py" \
   --core-tables-body-output="$SPVT/source/core_tables_body.inc" \
   --core-tables-header-output="$SPVT/source/core_tables_header.inc" \
   --spirv-core-grammar="$GRAMMAR/spirv.core.grammar.json" \
@@ -129,6 +136,7 @@ emcmake cmake -S "$SHADERC_SOURCE" -B "$SHADERC_BUILD" -G "Unix Makefiles" \
   -DCMAKE_C_FLAGS="-O2 -pthread -msimd128" -DCMAKE_CXX_FLAGS="$SHADERC_FLAGS" \
   -DCMAKE_EXE_LINKER_FLAGS="-pthread -msimd128" \
   -DBLR_GUI_DAWN_SOURCE="$DAWN" -DBLR_GUI_TINT_BUILD="$TINT_BUILD" \
+  -DPython3_EXECUTABLE="$PYTHON" -DPython_EXECUTABLE="$PYTHON" \
   -DSHADERC_SKIP_TESTS=ON -DSHADERC_SKIP_EXAMPLES=ON -DSHADERC_SKIP_COPYRIGHT_CHECK=ON \
   -DSHADERC_SKIP_INSTALL=OFF -DENABLE_GLSLANG_BINARIES=OFF -DGLSLANG_TESTS=OFF \
   -DENABLE_PCH=OFF -DENABLE_HLSL=ON -DENABLE_OPT=ON -DENABLE_RTTI=OFF -DENABLE_EXCEPTIONS=OFF \

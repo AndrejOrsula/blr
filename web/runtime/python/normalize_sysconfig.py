@@ -36,19 +36,79 @@ def parse_mapping(raw: str) -> tuple[str, str]:
     return root, str(logical_path)
 
 
+def replace_roots(
+    text: str, mappings: list[tuple[str, str]], seen: dict[str, int]
+) -> str:
+    for root, logical in mappings:
+        text, count = re.subn(
+            re.escape(root) + ROOT_BOUNDARY,
+            lambda _match, prefix=logical: prefix,
+            text,
+        )
+        if count:
+            seen[root] += count
+    return text
+
+
+def write_preserving_mode(path: pathlib.Path, text: str) -> None:
+    mode = path.stat().st_mode & 0o777
+    temporary = path.with_name(path.name + ".normalized-tmp")
+    if temporary.exists():
+        fail(f"refusing to overwrite temporary output: {temporary}")
+    temporary.write_text(text, encoding="utf-8")
+    temporary.chmod(mode)
+    temporary.replace(path)
+
+
+def normalize_text_files(
+    paths: list[pathlib.Path], mappings: list[tuple[str, str]]
+) -> int:
+    """Normalize build-only text metadata, such as the installed Makefile and python-config."""
+    for path in paths:
+        seen = {root: 0 for root, _ in mappings}
+        original = path.read_text(encoding="utf-8")
+        normalized = replace_roots(original, mappings, seen)
+        if normalized == original:
+            fail(f"expected private paths in {path}, but no normalization occurred")
+        remaining = [
+            match.group("path") for match in PRIVATE_HOST_PATH.finditer(normalized)
+        ]
+        if remaining:
+            fail(
+                f"unmapped private host paths remain in {path}: " + ", ".join(remaining)
+            )
+        write_preserving_mode(path, normalized)
+    print(f"CPYTHON_TEXT_METADATA_NORMALIZED files={len(paths)} roots={len(mappings)}")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("module", type=pathlib.Path)
+    parser.add_argument("module", type=pathlib.Path, nargs="?")
     parser.add_argument(
         "--map", action="append", required=True, dest="maps", metavar="ROOT=PREFIX"
     )
     parser.add_argument("--expect-root", action="append", default=[], metavar="ROOT")
+    parser.add_argument(
+        "--text",
+        action="append",
+        default=[],
+        type=pathlib.Path,
+        metavar="FILE",
+        help="normalize a plain-text metadata file instead of the sysconfig module",
+    )
     args = parser.parse_args()
 
     mappings = [parse_mapping(raw) for raw in args.maps]
     if len({root for root, _ in mappings}) != len(mappings):
         fail("duplicate source roots")
     mappings.sort(key=lambda item: len(item[0]), reverse=True)
+    if args.text:
+        if args.module is not None or args.expect_root:
+            fail("--text cannot be combined with a sysconfig module or --expect-root")
+        return normalize_text_files(args.text, mappings)
+    if args.module is None:
+        fail("a sysconfig module or at least one --text file is required")
 
     source = args.module.read_text(encoding="utf-8")
     try:
@@ -78,15 +138,7 @@ def main() -> int:
         if not isinstance(value, str):
             output[key] = value
             continue
-        normalized = value
-        for root, logical in mappings:
-            normalized, count = re.subn(
-                re.escape(root) + ROOT_BOUNDARY,
-                lambda _match, prefix=logical: prefix,
-                normalized,
-            )
-            if count:
-                seen[root] += count
+        normalized = replace_roots(value, mappings, seen)
         if normalized != value:
             changed_values += 1
         output[key] = normalized
@@ -121,13 +173,7 @@ def main() -> int:
     if check_values != output:
         fail("generated normalized sysconfig failed value round-trip")
 
-    mode = args.module.stat().st_mode & 0o777
-    temporary = args.module.with_name(args.module.name + ".normalized-tmp")
-    if temporary.exists():
-        fail(f"refusing to overwrite temporary output: {temporary}")
-    temporary.write_text(generated, encoding="utf-8")
-    temporary.chmod(mode)
-    temporary.replace(args.module)
+    write_preserving_mode(args.module, generated)
     print(f"CPYTHON_SYSCONFIG_NORMALIZED values={changed_values} roots={len(mappings)}")
     return 0
 

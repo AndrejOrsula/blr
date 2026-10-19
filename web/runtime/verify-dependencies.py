@@ -15,6 +15,8 @@ from pathlib import Path, PurePosixPath
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parents[1]
+# CPython's configured prefix; the sysroot tree is pinned as if installed there.
+SYSROOT_LOGICAL_ROOT = "/assets"
 
 
 def fail(message: str) -> "NoReturn":
@@ -29,12 +31,60 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def tree_sha256(root: Path) -> str:
-    """Hash path, type, mode, size, contents or link text for every tree entry."""
+def relocated_sha256(path: Path, physical: bytes, logical: bytes) -> tuple[int, str]:
+    data = path.read_bytes().replace(physical, logical)
+    return len(data), hashlib.sha256(data).hexdigest()
+
+
+def require_bytecode_cache(cache: Path, root: Path) -> None:
+    """Fail unless a skipped `__pycache__` is a real directory holding only regular files."""
+    rel = cache.relative_to(root).as_posix()
+    if cache.is_symlink() or not cache.is_dir():
+        fail(
+            f"distribution tree has a symlinked or non-directory bytecode cache: {rel}"
+        )
+    for entry in sorted(cache.iterdir()):
+        info = entry.lstat()
+        if not stat.S_ISREG(info.st_mode):
+            fail(
+                "distribution bytecode cache holds a link, directory or special file: "
+                f"{entry.relative_to(root).as_posix()}"
+            )
+        if stat.S_IMODE(info.st_mode) & stat.S_IWOTH:
+            fail(
+                "distribution tree entry is world-writable: "
+                f"{entry.relative_to(root).as_posix()}"
+            )
+
+
+def tree_sha256(
+    root: Path, *, distribution: bool = False, logical_root: str | None = None
+) -> str:
+    """Hash path, type, mode, size, contents or link text for every tree entry.
+
+    `logical_root` hashes the tree as if it were installed there: every occurrence of the root's
+    physical path in file contents and link text counts as `logical_root`. Installed pkg-config
+    and CMake metadata name the sysroot's absolute path, so this keeps the pinned sysroot identity
+    independent of the private cache location.
+
+    `distribution=True` identifies an installed SDK rather than an owned build tree. `emcc` is a
+    Python program whose runs write `__pycache__` beside the SDK sources, and the install keeps
+    the archive modes only as far as the installing umask allows. Neither changes what the SDK
+    contains, so that mode skips `__pycache__` directories and records each mode as 755 or 644
+    from its owner-execute bit. A skipped cache must still be a real directory of regular files:
+    a symlinked `__pycache__` or a link, subdirectory or special file inside one could point the
+    interpreter at bytecode outside the tree, so it is rejected.
+    """
     root = root.resolve(strict=True)
+    physical = os.fsencode(root)
+    logical = os.fsencode(logical_root) if logical_root is not None else None
     rows: list[bytes] = []
     for current, dirs, files in os.walk(root, followlinks=False):
         base = Path(current)
+        if distribution:
+            for name in [name for name in dirs if name == "__pycache__"]:
+                require_bytecode_cache(base / name, root)
+            dirs[:] = [name for name in dirs if name != "__pycache__"]
         entries = sorted(
             [*(base / name for name in dirs), *(base / name for name in files)]
         )
@@ -43,19 +93,28 @@ def tree_sha256(root: Path) -> str:
             rel = path.relative_to(root).as_posix()
             info = path.lstat()
             mode = stat.S_IMODE(info.st_mode)
+            if distribution and not stat.S_ISLNK(info.st_mode):
+                if mode & stat.S_IWOTH:
+                    fail(f"distribution tree entry is world-writable: {rel}")
+                mode = 0o755 if mode & stat.S_IXUSR else 0o644
             if stat.S_ISLNK(info.st_mode):
                 target = os.readlink(path)
                 try:
                     path.resolve(strict=True).relative_to(root)
                 except (OSError, ValueError):
                     fail(f"tree contains an external or dangling symlink: {rel}")
+                if logical is not None:
+                    target = os.fsdecode(os.fsencode(target).replace(physical, logical))
                 rows.append(f"L\t{mode:o}\t{rel}\t{target}\n".encode())
             elif stat.S_ISDIR(info.st_mode):
                 rows.append(f"D\t{mode:o}\t{rel}\n".encode())
             elif stat.S_ISREG(info.st_mode):
-                rows.append(
-                    f"F\t{mode:o}\t{rel}\t{info.st_size}\t{sha256(path)}\n".encode()
+                size, digest = (
+                    (info.st_size, sha256(path))
+                    if logical is None
+                    else relocated_sha256(path, physical, logical)
                 )
+                rows.append(f"F\t{mode:o}\t{rel}\t{size}\t{digest}\n".encode())
             else:
                 fail(f"tree contains a special file: {rel}")
     return hashlib.sha256(b"".join(rows)).hexdigest()
@@ -410,7 +469,7 @@ def main() -> None:
         ("upstream", emsdk / "upstream"),
         ("node", emsdk / "node/22.16.0_64bit"),
     ):
-        actual = tree_sha256(root)
+        actual = tree_sha256(root, distribution=True)
         require_tree_pin(
             actual, em["distribution_tree_sha256"][key], f"Emscripten {key}"
         )
@@ -468,7 +527,11 @@ def main() -> None:
         )
         if sha256(path) != expected:
             fail(f"CPython {rel} SHA-256 mismatch")
-    require_tree_pin(tree_sha256(sysroot), py["sysroot_tree_sha256"], "Wasm sysroot")
+    require_tree_pin(
+        tree_sha256(sysroot, logical_root=SYSROOT_LOGICAL_ROOT),
+        py["sysroot_tree_sha256"],
+        "Wasm sysroot",
+    )
     if (
         "#define SIZEOF_VOID_P 4"
         not in (sysroot / "include/python3.13/pyconfig.h").read_text()

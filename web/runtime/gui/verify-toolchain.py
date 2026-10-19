@@ -392,7 +392,7 @@ def main():
         if em["llvm_commit"] not in version:
             fail(f"Emscripten {tool} commit differs from exact pins")
     for name, relative in (("upstream", "upstream"), ("node", "node/22.16.0_64bit")):
-        actual = HELPERS["tree_sha256"](emsdk / relative)
+        actual = HELPERS["tree_sha256"](emsdk / relative, distribution=True)
         if actual != em["distribution_tree_sha256"][name]:
             fail(f"Emscripten {name} tree differs from exact pins")
     rust = PINS["rust"]
@@ -423,7 +423,10 @@ def main():
         != f"Python {cpython['version']}"
     ):
         fail("native CPython version differs from exact pins")
-    if HELPERS["tree_sha256"](sysroot) != cpython["sysroot_tree_sha256"]:
+    if (
+        HELPERS["tree_sha256"](sysroot, logical_root=HELPERS["SYSROOT_LOGICAL_ROOT"])
+        != cpython["sysroot_tree_sha256"]
+    ):
         fail("wasm sysroot tree differs from exact pins")
     for name, expected in cpython["verified_wasm_inputs"].items():
         path = sysroot / (

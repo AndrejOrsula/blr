@@ -231,3 +231,38 @@ rg -Fq '/tmp/unmapped-private-root/lib' "$fixture_root/flags.out"
 rg -Fq -- '-I/tmp/unmapped-private-root/include -L/tmp/unmapped-private-root/lib' "$flags_module"
 
 echo 'CPYTHON_SYSCONFIG_NEGATIVES_OK unknown-structure=noop=prefix-sibling=unmapped-root=option-paths'
+
+# Build-only text metadata (the installed Makefile, config.c and python-config) uses the same maps.
+makefile="$fixture_root/Makefile"
+config_script="$fixture_root/python3.13-config"
+printf 'srcdir=\t\t%s\nCFLAGS=-ffile-prefix-map=%s=/build/cpython-src -I%s/include\n' \
+  "$source_root" "$source_root" "$sysroot" > "$makefile"
+printf '#!/bin/sh\necho "-I%s/include/python3.13"\n' "$sysroot" > "$config_script"
+chmod 755 "$config_script"
+python3 "$normalizer" --text "$makefile" --text "$config_script" \
+  --map "$cache_root=/build/cache" --map "$source_root=/build/cpython-src" \
+  --map "$sysroot=/assets" >"$fixture_root/text.out"
+rg -Fq 'CPYTHON_TEXT_METADATA_NORMALIZED files=2 roots=3' "$fixture_root/text.out"
+[[ "$(cat "$makefile")" = "$(printf 'srcdir=\t\t/build/cpython-src\nCFLAGS=-ffile-prefix-map=/build/cpython-src=/build/cpython-src -I/assets/include')" ]]
+[[ "$(cat "$config_script")" = "$(printf '#!/bin/sh\necho "-I/assets/include/python3.13"')" ]]
+[[ "$(stat -c %a "$config_script")" = 755 ]]
+if python3 "$normalizer" --text "$makefile" --map "$cache_root=/build/cache" \
+  >"$fixture_root/text-noop.out" 2>&1; then
+  echo 'text metadata without private paths was accepted' >&2
+  exit 1
+fi
+rg -Fq 'no normalization occurred' "$fixture_root/text-noop.out"
+printf 'a=%s/x\nb=/tmp/unmapped-private-root/y\n' "$sysroot" > "$makefile"
+if python3 "$normalizer" --text "$makefile" --map "$sysroot=/assets" \
+  >"$fixture_root/text-unmapped.out" 2>&1; then
+  echo 'text metadata with an unmapped private path was accepted' >&2
+  exit 1
+fi
+rg -Fq '/tmp/unmapped-private-root/y' "$fixture_root/text-unmapped.out"
+rg -Fq "$sysroot/x" "$makefile"
+if python3 "$normalizer" "$module" --text "$makefile" --map "$sysroot=/assets" \
+  >"$fixture_root/text-mixed.out" 2>&1; then
+  echo 'text mode combined with a sysconfig module was accepted' >&2
+  exit 1
+fi
+echo 'CPYTHON_TEXT_METADATA_FIXTURE_OK files=2 mode=preserved negatives=3'

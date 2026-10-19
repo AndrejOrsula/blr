@@ -195,6 +195,90 @@ with tempfile.TemporaryDirectory(prefix="blr-runtime-verifier-fixture-") as temp
         lambda: verifier.receipt_output_path("relative-receipt.json", cache),
         "must be absolute",
     )
+    # An installed SDK hashes the same whatever the installing umask was and whichever bytecode
+    # caches `emcc` has written, but content, executability and world-writable entries count.
+    sdk = base / "sdk"
+    (sdk / "tools").mkdir(parents=True)
+    (sdk / "tools/shared.py").write_text("x = 1\n", encoding="utf-8")
+    (sdk / "tools/clang").write_bytes(b"binary")
+    (sdk / "tools/clang").chmod(0o755)
+    (sdk / "tools").chmod(0o755)
+    (sdk / "tools/shared.py").chmod(0o644)
+    pristine = verifier.tree_sha256(sdk, distribution=True)
+    (sdk / "tools/__pycache__").mkdir()
+    (sdk / "tools/__pycache__/shared.cpython-310.pyc").write_bytes(b"bytecode")
+    (sdk / "tools/clang").chmod(0o700)
+    (sdk / "tools/shared.py").chmod(0o600)
+    (sdk / "tools").chmod(0o700)
+    assert verifier.tree_sha256(sdk, distribution=True) == pristine
+    assert verifier.tree_sha256(sdk) != pristine
+    (sdk / "tools/clang").chmod(0o600)
+    assert verifier.tree_sha256(sdk, distribution=True) != pristine
+    (sdk / "tools/clang").chmod(0o700)
+    (sdk / "tools/shared.py").write_text("x = 2\n", encoding="utf-8")
+    assert verifier.tree_sha256(sdk, distribution=True) != pristine
+    (sdk / "tools/shared.py").chmod(0o646)
+    rejected(lambda: verifier.tree_sha256(sdk, distribution=True), "world-writable")
+    (sdk / "tools/shared.py").chmod(0o644)
+    # The skipped bytecode cache must not redirect the interpreter outside the hashed tree.
+    outside = base / "planted-bytecode"
+    outside.mkdir()
+    (outside / "shared.cpython-310.pyc").write_bytes(b"planted")
+    cache_dir = sdk / "tools/__pycache__"
+    (cache_dir / "shared.cpython-310.pyc").unlink()
+    (cache_dir / "shared.cpython-310.pyc").symlink_to(
+        outside / "shared.cpython-310.pyc"
+    )
+    rejected(
+        lambda: verifier.tree_sha256(sdk, distribution=True),
+        "link, directory or special file",
+    )
+    (cache_dir / "shared.cpython-310.pyc").unlink()
+    (cache_dir / "nested").mkdir()
+    rejected(
+        lambda: verifier.tree_sha256(sdk, distribution=True),
+        "link, directory or special file",
+    )
+    (cache_dir / "nested").rmdir()
+    (cache_dir / "loose.pyc").write_bytes(b"bytecode")
+    (cache_dir / "loose.pyc").chmod(0o646)
+    rejected(lambda: verifier.tree_sha256(sdk, distribution=True), "world-writable")
+    (cache_dir / "loose.pyc").unlink()
+    cache_dir.rmdir()
+    cache_dir.symlink_to(outside)
+    rejected(
+        lambda: verifier.tree_sha256(sdk, distribution=True),
+        "symlinked or non-directory",
+    )
+    cache_dir.unlink()
+    assert verifier.tree_sha256(sdk, distribution=True) != pristine
+
+    # A sysroot whose installed metadata names its own absolute path hashes the same at any
+    # location when relocated to its logical root, and only then.
+    relocated = []
+    for name in ("first-sysroot", "second sysroot"):
+        tree = base / name
+        (tree / "lib/pkgconfig").mkdir(parents=True)
+        (tree / "lib/pkgconfig/zlib.pc").write_text(
+            f"prefix={tree}\n", encoding="utf-8"
+        )
+        (tree / "lib/zlib.pc").symlink_to(tree / "lib/pkgconfig/zlib.pc")
+        relocated.append(
+            (
+                verifier.tree_sha256(tree),
+                verifier.tree_sha256(tree, logical_root="/assets"),
+            )
+        )
+    assert relocated[0][0] != relocated[1][0]
+    assert relocated[0][1] == relocated[1][1]
+    (base / "second sysroot/lib/pkgconfig/zlib.pc").write_text(
+        "prefix=/assets/other\n", encoding="utf-8"
+    )
+    assert (
+        verifier.tree_sha256(base / "second sysroot", logical_root="/assets")
+        != relocated[0][1]
+    )
+
     checkout_alias = base / "checkout-alias"
     checkout_alias.symlink_to(verifier.REPO_ROOT, target_is_directory=True)
     rejected(
@@ -205,5 +289,5 @@ with tempfile.TemporaryDirectory(prefix="blr-runtime-verifier-fixture-") as temp
     )
 
 print(
-    "RUNTIME_VERIFIER_FAKE_FIXTURES_OK tampered_asset manifest extra_asset wrong_toolchain mixed_archive receipt path_caps"
+    "RUNTIME_VERIFIER_FAKE_FIXTURES_OK tampered_asset manifest extra_asset wrong_toolchain mixed_archive receipt path_caps sdk_tree relocated_tree"
 )

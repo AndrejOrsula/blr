@@ -97,52 +97,59 @@ ACTUAL_REVISION="$(git -C "$SOURCE_DIR" rev-parse HEAD)"
 git -C "$SOURCE_DIR" apply --check "$PATCH_FILE"
 git -C "$SOURCE_DIR" apply "$PATCH_FILE"
 
-# Blender's top-level CMake configure validates the startup blend. Keep this
-# required LFS payload in the explicit private cache rather than relying on a
-# machine-wide Git LFS store or downloading unrelated test assets.
+# Blender's top-level CMake configure validates the startup blend, and the runtime asset lock
+# selects the colour-management ICC profiles, which are also Git LFS objects. Keep exactly these
+# payloads in the explicit private cache rather than relying on a machine-wide Git LFS store or
+# downloading unrelated test assets.
+LFS_PATHS=(release/datafiles/startup.blend release/datafiles/colormanagement/)
 git -C "$SOURCE_DIR" config lfs.storage "$CACHE_ROOT/git-lfs"
-git -C "$SOURCE_DIR" lfs pull --include=release/datafiles/startup.blend --exclude=
-python3 - "$SOURCE_DIR" "$PIN" <<'PY'
+git -C "$SOURCE_DIR" lfs pull --include='release/datafiles/startup.blend,release/datafiles/colormanagement/**' --exclude=
+lfs_payloads="$(python3 - "$SOURCE_DIR" "$PIN" "${LFS_PATHS[@]}" <<'PY'
 import hashlib
-import pathlib
-import subprocess
-import sys
-
-source, revision = sys.argv[1:]
-pointer = subprocess.check_output(
-    ["git", "-C", source, "show", f"{revision}:release/datafiles/startup.blend"], text=True
-)
-fields = dict(line.split(" ", 1) for line in pointer.splitlines() if " " in line)
-expected = fields.get("oid", "").removeprefix("sha256:")
-expected_size = int(fields.get("size", "0"))
-payload = pathlib.Path(source, "release/datafiles/startup.blend").read_bytes()
-actual = hashlib.sha256(payload).hexdigest()
-if actual != expected or len(payload) != expected_size:
-    raise SystemExit("required startup.blend LFS payload does not match its pinned pointer")
-print(f"BLENDER_LFS_OK path=release/datafiles/startup.blend size={len(payload)} sha256={actual}")
-PY
-"$SCRIPT_DIR/verify-patched-source.sh" "$SOURCE_DIR"
-
-if [[ -n "$RECEIPT" ]]; then
-  mkdir -p "$(dirname "$RECEIPT")"
-  python3 - "$RECEIPT" "$SOURCE_DIR" "$ACTUAL_REVISION" "$ACTUAL_PATCH_SHA" <<'PY'
 import json
 import pathlib
 import subprocess
 import sys
 
-path, source, revision, patch_sha = sys.argv[1:]
+source, revision, *selection = sys.argv[1:]
+tracked = subprocess.check_output(
+    ["git", "-C", source, "ls-tree", "-r", "--name-only", revision, "--", *selection], text=True
+).splitlines()
+payloads = {}
+for path in tracked:
+    blob = subprocess.check_output(["git", "-C", source, "cat-file", "blob", f"{revision}:{path}"])
+    if not blob.startswith(b"version https://git-lfs.github.com/spec/v1\n"):
+        continue
+    fields = dict(line.split(" ", 1) for line in blob.decode("ascii").splitlines() if " " in line)
+    expected = fields.get("oid", "").removeprefix("sha256:")
+    expected_size = int(fields.get("size", "0"))
+    payload = pathlib.Path(source, path).read_bytes()
+    actual = hashlib.sha256(payload).hexdigest()
+    if actual != expected or len(payload) != expected_size:
+        raise SystemExit(f"required LFS payload does not match its pinned pointer: {path}")
+    payloads[path] = {"size": len(payload), "sha256": actual}
+    print(f"BLENDER_LFS_OK path={path} size={len(payload)} sha256={actual}", file=sys.stderr)
+if "release/datafiles/startup.blend" not in payloads:
+    raise SystemExit("required startup.blend LFS payload is missing")
+print(json.dumps(payloads, sort_keys=True))
+PY
+)"
+"$SCRIPT_DIR/verify-patched-source.sh" "$SOURCE_DIR"
+
+if [[ -n "$RECEIPT" ]]; then
+  mkdir -p "$(dirname "$RECEIPT")"
+  python3 - "$RECEIPT" "$SOURCE_DIR" "$ACTUAL_REVISION" "$ACTUAL_PATCH_SHA" "$lfs_payloads" <<'PY'
+import json
+import subprocess
+import sys
+
+path, source, revision, patch_sha, lfs_payloads = sys.argv[1:]
 status = subprocess.check_output(["git", "-C", source, "status", "--short"], text=True)
 payload = {
     "schema": "blr-runtime-source-receipt-v1",
     "blender_revision": revision,
     "patch_sha256": patch_sha,
-    "lfs_payloads": {
-        "release/datafiles/startup.blend": {
-            "size": pathlib.Path(source, "release/datafiles/startup.blend").stat().st_size,
-            "sha256": subprocess.check_output(["sha256sum", str(pathlib.Path(source, "release/datafiles/startup.blend"))], text=True).split()[0],
-        }
-    },
+    "lfs_payloads": json.loads(lfs_payloads),
     "source_status_short": status.splitlines(),
 }
 with open(path, "x", encoding="utf-8") as f:

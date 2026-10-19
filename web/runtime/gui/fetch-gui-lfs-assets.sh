@@ -113,7 +113,7 @@ try:
     with work_receipt.open("x", encoding="utf-8") as stream:
         json.dump(payload, stream, indent=2, sort_keys=True)
         stream.write("\n")
-    cache.rename(work_cache)
+    work_cache.rename(cache)
     cache_published = True
     work_log.rename(log)
     log_published = True

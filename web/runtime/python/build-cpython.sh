@@ -64,6 +64,9 @@ if (( ! native_only )); then
   blr_runtime_require_disjoint "$cache_root" cache-root "$em_cache" em-cache
   blr_runtime_require_disjoint "$emsdk" emsdk "$em_cache" em-cache
   [[ -f "$sysroot/lib/libexpat.a" ]] || { echo 'build pinned wasm Expat before CPython' >&2; exit 2; }
+  # The install is overlaid onto the dependency sysroot, so files an earlier CPython install left
+  # there would survive the overlay and change the pinned sysroot tree.
+  [[ ! -e "$sysroot/lib/python3.13" && ! -e "$sysroot/lib/libpython3.13.a" ]] || { echo 'sysroot already contains a CPython install; build CPython into a new dependency sysroot' >&2; exit 2; }
 fi
 [[ -f "$emsdk/emsdk_env.sh" ]] || { echo 'emsdk path is invalid' >&2; exit 2; }
 
@@ -78,6 +81,9 @@ pins="$SCRIPT_DIR/pins.json"
 host_cc="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["host_tools"]["gcc"]["path"])' "$pins")"
 expected_cc_sha="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["host_tools"]["gcc"]["sha256"])' "$pins")"
 expected_cc_version="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["host_tools"]["gcc"]["version"])' "$pins")"
+# Modules/getbuildinfo.c embeds __DATE__ and __TIME__ in libpython3.13.a. Clang derives both from
+# SOURCE_DATE_EPOCH, which is pinned to the newest member mtime of the pinned source archive.
+source_date_epoch="$(python3 -c 'import json,sys; v=json.load(open(sys.argv[1]))["cpython"]["source_date_epoch"]; assert type(v) is int and v > 0; print(v)' "$pins")" || { echo 'pins.json cpython.source_date_epoch must be a positive integer' >&2; exit 1; }
 resolved_cc="$(realpath -e -- "$host_cc")"
 [[ "$(sha256sum "$resolved_cc" | cut -d ' ' -f1)" = "$expected_cc_sha" && "$("$resolved_cc" --version | head -n1)" = "$expected_cc_version" ]] || { echo 'pinned host gcc mismatch' >&2; exit 1; }
 mkdir -p "$download_dir" "$python_root/src" "$python_root/build"
@@ -184,17 +190,18 @@ fi
 
 blr_activate_emsdk "$emsdk" "$em_cache" >/dev/null
 export CONFIG_SITE="$source_dir/Tools/wasm/config.site-wasm32-emscripten"
-# More specific roots precede their parents so nested source/build paths receive
-# stable names even when the cache itself is private.
+# Clang applies the last matching map, so parents precede the roots nested inside
+# them: source and build paths then receive stable names that do not include the
+# private cache location or the build id.
 path_remap_flags="$(blr_cpython_path_remap_flags \
-  "$source_dir" /build/cpython-src \
-  "$wasm_build" /build/cpython-wasm \
-  "$native_build" /build/cpython-native \
-  "$sysroot" /assets \
-  "$em_cache" /toolchain/em-cache \
-  "$emsdk" /toolchain/emsdk \
+  "$cache_root" /build/cache \
   "$python_root" /build/cpython \
-  "$cache_root" /build/cache)"
+  "$sysroot" /assets \
+  "$native_build" /build/cpython-native \
+  "$wasm_build" /build/cpython-wasm \
+  "$source_dir" /build/cpython-src \
+  "$emsdk" /toolchain/emsdk \
+  "$em_cache" /toolchain/em-cache)"
 export CFLAGS="-fexceptions -DPY_CALL_TRAMPOLINE $path_remap_flags"
 export LIBEXPAT_CFLAGS="-I$sysroot/include"
 export LIBEXPAT_LDFLAGS="-L$sysroot/lib -lexpat"
@@ -214,7 +221,7 @@ else
   tail -n 100 "$python_root/wasm-configure.log" >&2
   exit "$rc"
 fi
-if (cd "$wasm_build" && emmake make -j"$jobs" PYTHON_GETPATH_VPATH=/build/cpython-src > "$python_root/wasm-build.log" 2>&1); then
+if (cd "$wasm_build" && SOURCE_DATE_EPOCH="$source_date_epoch" emmake make -j"$jobs" PYTHON_GETPATH_VPATH=/build/cpython-src > "$python_root/wasm-build.log" 2>&1); then
   :
 else
   rc=$?
@@ -258,6 +265,24 @@ normalization_args+=(
   --expect-root "$emsdk"
 )
 python3 "$normalizer" "${sysconfig_files[0]}" "${normalization_args[@]}"
+# Build-only metadata keeps the configured physical paths; it is normalized like _sysconfigdata.
+normalization_text=(
+  --text "$stage_assets/bin/python3.13-config"
+  --text "$stage_assets/lib/python3.13/config-3.13-wasm32-emscripten/Makefile"
+  --text "$stage_assets/lib/python3.13/config-3.13-wasm32-emscripten/config.c"
+)
+python3 "$normalizer" "${normalization_text[@]}" "${normalization_maps[@]/#/--map=}"
+# Bytecode caches embed marshal and source-time details, and python3.13.js embeds the size of a
+# stdlib zip that is not installed; neither is a runtime input, and both vary between builds.
+find "$stage_assets" -depth -type d -name __pycache__ -exec rm -r -- {} +
+rm -f -- "$stage_assets/bin/python3.13.js" "$stage_assets/bin/python3.js"
+scan_status=0
+leaked="$(grep -rlF -e "$cache_root" -e "$emsdk" -e "$em_cache" -- "$stage_assets")" || scan_status=$?
+case "$scan_status" in
+  0) printf 'CPython install retains private build paths:\n%s\n' "$leaked" >&2; exit 1 ;;
+  1) ;;
+  *) echo 'private build path scan of the CPython install failed' >&2; exit 1 ;;
+esac
 
 # CPython's logical prefix remains /assets; DESTDIR is only the owned staging
 # root. Overlay the staged assets so the sysroot retains its include/lib layout.

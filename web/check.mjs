@@ -63,11 +63,13 @@ async function main() {
   run('bash', ['web/runtime/tracked-diff-hash-fixture-test.sh']);
   run(selectedPython, ['web/runtime/verify-blender-preset-cache-fixture-test.py']);
   run(selectedPython, ['web/runtime/verify-dependencies-fixture-test.py']);
+  run(selectedPython, ['web/runtime/stage-runtime-assets-fixture-test.py']);
   run(selectedPython, ['web/runtime/gui/source-content-inventory-fixture-test.py']);
   run(selectedPython, ['web/runtime/gui/source-freeze-fixture-test.py']);
   run(selectedPython, ['web/runtime/gui/verify-gui-assets-fixture-test.py']);
   run(selectedPython, ['web/runtime/gui/verify-toolchain-cache-fixture-test.py']);
   run(selectedPython, ['web/runtime/gui/verify-toolchain-profile-fixture-test.py']);
+  run(selectedPython, ['web/runtime/gui/write-bridge-attestation-fixture-test.py']);
   run(selectedPython, ['web/runtime/gui/dependencies/archive-export-fixture-test.py']);
   run(selectedPython, ['web/runtime/gui/dependencies/path-remap-fixture-test.py', '--guard-only']);
   run('bash', ['web/runtime/check-path-guards.sh']);
