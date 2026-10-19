@@ -15,7 +15,8 @@
 //! * `BLR_SYS_EMBED_NOPIE=1` — link `blr`'s test executables non-PIE with
 //!   `--export-dynamic` (the static `libpython.a` carries absolute `R_X86_64_32`
 //!   relocations, and the embedded interpreter's C extensions resolve Python C-API
-//!   symbols from the host executable).
+//!   symbols from the host executable). Linux targets only: any other target OS fails
+//!   the build instead of receiving these Linux link flags.
 use std::{
     env, fs,
     path::{Path, PathBuf},
@@ -41,6 +42,9 @@ fn main() {
     if !embed_nopie_enabled() {
         return;
     }
+    // Checked before any directive is printed, so a non-Linux target receives none of them.
+    let embed_nopie_links =
+        embed_nopie_link_directives(&target_os()).unwrap_or_else(|error| panic!("{error}"));
 
     if let Some(lib_dir) = env::var_os("BLR_SYS_PYLIB_DIR") {
         println!(
@@ -49,19 +53,8 @@ fn main() {
         );
     }
 
-    // The `All` form (NOT `-tests`) so BOTH this crate's library unit-test harness
-    // (`cargo test --lib`, which the Docker `--all-targets` step builds) AND its
-    // integration tests link non-PIE — `-tests` alone would leave the lib harness PIE,
-    // and it would fail against the non-PIC static `libpython3.13.a`. Safe because `blr`
-    // has no cdylib, so this touches only `blr`'s own executables (including examples)
-    // and never propagates to dependents.
-    println!("cargo:rustc-link-arg=-no-pie");
-    println!("cargo:rustc-link-arg=-Wl,--export-dynamic");
-    // Transitive system deps of a statically-linked CPython (python's sysconfig
-    // LIBS/SYSLIBS, absent from a hand-written PYO3_CONFIG_FILE). Folded into glibc
-    // except -lm on modern Linux; listing all is harmless + order-robust.
-    for lib in ["pthread", "dl", "util", "m"] {
-        println!("cargo:rustc-link-lib=dylib={lib}");
+    for directive in embed_nopie_links {
+        println!("{directive}");
     }
 }
 
@@ -147,6 +140,41 @@ fn workspace_root_readme(manifest_dir: &Path) -> Option<PathBuf> {
     readme.is_file().then_some(readme)
 }
 
+/// Cargo directives that `BLR_SYS_EMBED_NOPIE=1` emits for `target_os`.
+///
+/// `-no-pie`, `--export-dynamic` and the system libraries below are GNU/Linux link conventions for
+/// an embedded static `CPython`. Every other target fails loudly instead of receiving them; the
+/// Emscripten bridge build (`web/runtime/build-bridge-staticlib.sh`) unsets the knob.
+fn embed_nopie_link_directives(target_os: &str) -> Result<Vec<String>, String> {
+    if target_os != "linux" {
+        return Err(format!(
+            "BLR_SYS_EMBED_NOPIE=1 is supported only for Linux targets, but this build targets \
+             CARGO_CFG_TARGET_OS={target_os:?}; unset BLR_SYS_EMBED_NOPIE or set it to `0`"
+        ));
+    }
+    // The `All` form (NOT `-tests`) so BOTH this crate's library unit-test harness
+    // (`cargo test --lib`, which the Docker `--all-targets` step builds) AND its
+    // integration tests link non-PIE — `-tests` alone would leave the lib harness PIE,
+    // and it would fail against the non-PIC static `libpython3.13.a`. Safe because `blr`
+    // has no cdylib, so this touches only `blr`'s own executables (including examples)
+    // and never propagates to dependents.
+    let mut directives = vec![
+        "cargo:rustc-link-arg=-no-pie".to_owned(),
+        "cargo:rustc-link-arg=-Wl,--export-dynamic".to_owned(),
+    ];
+    // Transitive system deps of a statically-linked CPython (python's sysconfig
+    // LIBS/SYSLIBS, absent from a hand-written PYO3_CONFIG_FILE). Folded into glibc
+    // except -lm on modern Linux; listing all is harmless + order-robust.
+    directives.extend(
+        ["pthread", "dl", "util", "m"].map(|lib| format!("cargo:rustc-link-lib=dylib={lib}")),
+    );
+    Ok(directives)
+}
+
+fn target_os() -> String {
+    env::var("CARGO_CFG_TARGET_OS").expect("CARGO_CFG_TARGET_OS should be set by Cargo")
+}
+
 fn embed_nopie_enabled() -> bool {
     match env::var("BLR_SYS_EMBED_NOPIE") {
         Ok(value) => parse_embed_nopie(Some(&value)).unwrap_or_else(|error| panic!("{}", error)),
@@ -169,7 +197,7 @@ fn parse_embed_nopie(value: Option<&str>) -> Result<bool, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_embed_nopie, workspace_root_readme};
+    use super::{embed_nopie_link_directives, parse_embed_nopie, workspace_root_readme};
     use std::{
         fs,
         path::PathBuf,
@@ -230,5 +258,38 @@ mod tests {
         assert_eq!(parse_embed_nopie(Some("0")), Ok(false));
         assert_eq!(parse_embed_nopie(Some("1")), Ok(true));
         assert!(parse_embed_nopie(Some("true")).is_err());
+    }
+
+    #[test]
+    fn embed_nopie_link_directives_are_linux_only() {
+        assert_eq!(
+            embed_nopie_link_directives("linux"),
+            Ok([
+                "cargo:rustc-link-arg=-no-pie",
+                "cargo:rustc-link-arg=-Wl,--export-dynamic",
+                "cargo:rustc-link-lib=dylib=pthread",
+                "cargo:rustc-link-lib=dylib=dl",
+                "cargo:rustc-link-lib=dylib=util",
+                "cargo:rustc-link-lib=dylib=m",
+            ]
+            .map(str::to_owned)
+            .to_vec())
+        );
+        for target_os in [
+            "emscripten",
+            "unknown",
+            "wasi",
+            "macos",
+            "windows",
+            "android",
+        ] {
+            let error = embed_nopie_link_directives(target_os)
+                .expect_err("a non-Linux target must reject the Linux link flags");
+            assert!(
+                error.contains("BLR_SYS_EMBED_NOPIE=1 is supported only for Linux targets")
+                    && error.contains(&format!("CARGO_CFG_TARGET_OS={target_os:?}")),
+                "{target_os}: {error}"
+            );
+        }
     }
 }

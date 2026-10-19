@@ -6,7 +6,8 @@ import path from 'node:path';
 import { generatedPins } from './cache-pins.mjs';
 import { transformApplicationGraph } from './app-graph.mjs';
 import {
-  MAX_ARTIFACT_FILE, assertRealDirectory, digestFile, listRegularFiles, parseArgs, publishDirectoryNoReplace, readJson, requireNewOutput, safeRelative, verifyFile, verifyGzipExpansion,
+  MAX_ARTIFACT_FILE, assertRealDirectory, createOwnedStage, digestFile, listRegularFiles, parseArgs, publishOwnedStage, readJson,
+  readPinnedFile, recoverStaleStages, requireNewOutput, safeRelative, verifyFile, verifyGzipExpansion,
   readPinnedAuthoringLibrary, validateAuthoringLibraryEntry, validatePublicArtifactPath,
   validatePublicSourcePath, verifyWasmRlib,
 } from './lib.mjs';
@@ -237,7 +238,8 @@ async function main() {
   }
   if (guiEnabled) validateGuiPins(lock.inputs.guiRuntime);
   const output = path.resolve(args.out);
-  await requireNewOutput(output);
+  // An empty output left by an interrupted publication is accepted here and released below.
+  await requireNewOutput(output, { allowInterruptedClaim: true });
   await assertRealDirectory(path.dirname(output), 'output parent');
   const base = {
     site: await assertRealDirectory(args['site-root']), guest: await assertRealDirectory(args['guest-root']),
@@ -258,8 +260,13 @@ async function main() {
   if (guiEnabled && path.resolve(args['gui-build-receipt']) === path.resolve(args['gui-runtime-input'])) {
     throw new Error('GUI build receipt path aliases runtime input directory');
   }
-  const stage = path.join(path.dirname(output), `.${path.basename(output)}.assemble-${process.pid}-${Math.random().toString(16).slice(2)}`);
-  await mkdir(stage, { recursive: false });
+  const recovery = await recoverStaleStages(output);
+  for (const root of recovery.removed) process.stderr.write(`removed stale staging directory: ${root}\n`);
+  if (recovery.releasedClaim) process.stderr.write(`released interrupted output claim: ${output}\n`);
+  for (const { root, reason } of recovery.retained) process.stderr.write(`retained staging directory (${reason}): ${root}\n`);
+  await requireNewOutput(output);
+  const ownedStage = await createOwnedStage(output);
+  const stage = ownedStage.artifact;
   let published = false;
   try {
     const expectedSite = [
@@ -309,11 +316,9 @@ async function main() {
       await mkdir(path.dirname(destination), { recursive: true });
       const authoringLibrary = validateAuthoringLibraryEntry(entry);
       let bytes;
+      // Write exactly the bytes that were hashed; the source is never reopened after verification.
       if (authoringLibrary) bytes = (await readPinnedAuthoringLibrary(source, pin, `${entry.source}/${sourceRelative}`)).bytes;
-      else {
-        await verifyFile(source, pin, `${entry.source}/${sourceRelative}`);
-        bytes = await readFile(source);
-      }
+      else bytes = (await readPinnedFile(source, pin, `${entry.source}/${sourceRelative}`)).bytes;
       if (authoringLibrary) verifyWasmRlib(bytes, target);
       const handle = await open(destination, 'wx', 0o644);
       try { await handle.writeFile(bytes); } finally { await handle.close(); }
@@ -416,11 +421,16 @@ async function main() {
     const manifestPath = path.join(stage, 'artifact-manifest.json');
     await writeFile(manifestPath, `${JSON.stringify(artifactManifest, null, 2)}\n`, { flag: 'wx', mode: 0o644 });
     await auditArtifact(stage, lock);
-    await publishDirectoryNoReplace(stage, output);
+    try {
+      await publishOwnedStage(ownedStage, output);
+    } catch (error) {
+      published = error.published === true;
+      throw error;
+    }
     published = true;
     process.stdout.write(`${JSON.stringify({ schema: 'blr-web-assembly-v1', output, fileCount: artifactFiles.length + 1, byteCount: artifactFiles.reduce((sum, file) => sum + file.size, 0), manifest: 'artifact-manifest.json', applicationGraph: { algorithm: applicationGraph.algorithm, revision: applicationGraph.revision, sourceDigest: applicationGraph.sourceDigest, nodes: applicationGraph.nodes, edges: applicationGraph.edges } }, null, 2)}\n`);
   } finally {
-    if (!published) await rm(stage, { recursive: true, force: true });
+    if (!published) await rm(ownedStage.root, { recursive: true, force: true });
   }
 }
 

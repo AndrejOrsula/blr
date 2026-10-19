@@ -286,17 +286,23 @@ def evaluate(root: Path) -> tuple[int, list[str]]:
     return status, policy.errors
 
 
-def runner_policy_errors(runs_on: str) -> list[str]:
+def workflow_runner_policy_errors(text: str, workflow_name: str) -> list[str]:
     with tempfile.TemporaryDirectory(prefix="blr-runner-policy-") as temporary:
         root = Path(temporary)
-        path = root / ".github" / "workflows" / "rust.yml"
+        path = root / ".github" / "workflows" / workflow_name
         path.parent.mkdir(parents=True)
-        path.write_text(f"name: fixture\njobs:\n  cargo:\n    runs-on: {runs_on}\n", encoding="utf-8")
+        path.write_text(text, encoding="utf-8")
         policy = parser.Policy(root)
         workflow, _ = policy.load(path)
-        assert workflow is not None
+        assert workflow is not None, policy.errors
         policy.workflow_runner_policy(path, workflow)
         return policy.errors
+
+
+def runner_policy_errors(runs_on: str, workflow_name: str = "rust.yml") -> list[str]:
+    return workflow_runner_policy_errors(
+        f"name: fixture\njobs:\n  cargo:\n    runs-on: {runs_on}\n", workflow_name
+    )
 
 
 def release_runner_policy_errors(
@@ -351,6 +357,147 @@ assert any(
     "unapproved persistent runner" in error
     for error in release_runner_policy_errors("ubuntu-24.04", "renamed.yml")
 ), "a renamed workflow inherited the release runner exception"
+assert any(
+    "must use the exact trusted-hosted runner expression" in error
+    for error in runner_policy_errors("ubuntu-24.04")
+), "a recognised workflow lost its exact private-runner selector policy"
+
+# A workflow outside the named runner policies may select only an approved hosted-runner literal.
+# Collect every case before failing so one run reports the whole policy surface.
+UNRECOGNISED_WORKFLOW = "new-bypass.yaml"
+EXPRESSION_RUNNER = "selects its runner with an expression"
+LISTED_RUNNER = "not a label list or runner group"
+UNAPPROVED_RUNNER = "is not an approved hosted-runner literal"
+PERSISTENT_RUNNER = "introduces an unapproved persistent runner"
+COLLIDING_RUNNER = "uses the colliding ubuntu-latest runner label"
+MISSING_RUNNER = "must declare runs-on"
+unrecognised_runner_failures: list[str] = []
+for approved_runner in ("ubuntu-24.04", "'ubuntu-24.04'", '"ubuntu-24.04"'):
+    errors = runner_policy_errors(approved_runner, UNRECOGNISED_WORKFLOW)
+    if errors:
+        unrecognised_runner_failures.append(
+            f"approved hosted literal {approved_runner} was rejected: {errors}"
+        )
+unrecognised_runner_cases = [
+    (
+        "repository-variable JSON expression",
+        "name: fixture\njobs:\n  check:\n    runs-on: ${{ fromJSON(vars.RUNNER) }}\n",
+        EXPRESSION_RUNNER,
+    ),
+    (
+        "repository-variable expression",
+        "name: fixture\njobs:\n  check:\n    runs-on: ${{ vars.RUNNER }}\n",
+        EXPRESSION_RUNNER,
+    ),
+    (
+        "dispatch-input expression",
+        "name: fixture\njobs:\n  check:\n    runs-on: ${{ inputs.runner }}\n",
+        EXPRESSION_RUNNER,
+    ),
+    (
+        "matrix expression",
+        "name: fixture\njobs:\n  check:\n"
+        "    strategy:\n      matrix:\n        os: [ubuntu-24.04]\n"
+        "    runs-on: ${{ matrix.os }}\n",
+        EXPRESSION_RUNNER,
+    ),
+    (
+        "expression yielding the approved label",
+        "name: fixture\njobs:\n  check:\n    runs-on: ${{ 'ubuntu-24.04' }}\n",
+        EXPRESSION_RUNNER,
+    ),
+    (
+        "expression assembling a persistent label",
+        "name: fixture\njobs:\n  check:\n"
+        "    runs-on: \"${{ format('{0}-{1}', 'self', 'hosted') }}\"\n",
+        EXPRESSION_RUNNER,
+    ),
+    (
+        "merge key hiding a runner expression",
+        "name: fixture\nx-runner: &runner\n  runs-on: ${{ fromJSON(vars.RUNNER) }}\n"
+        "jobs:\n  check:\n    <<: *runner\n    steps: []\n",
+        EXPRESSION_RUNNER,
+    ),
+    (
+        "alias hiding a runner expression",
+        "name: fixture\nx-runner: &runner ${{ vars.RUNNER }}\n"
+        "jobs:\n  check:\n    runs-on: *runner\n",
+        EXPRESSION_RUNNER,
+    ),
+    (
+        "single-label list",
+        "name: fixture\njobs:\n  check:\n    runs-on: [ubuntu-24.04]\n",
+        LISTED_RUNNER,
+    ),
+    (
+        "runner group",
+        "name: fixture\njobs:\n  check:\n    runs-on: {group: private-runners}\n",
+        LISTED_RUNNER,
+    ),
+    (
+        "runner group with the approved label",
+        "name: fixture\njobs:\n  check:\n"
+        "    runs-on:\n      group: private-runners\n      labels: ubuntu-24.04\n",
+        LISTED_RUNNER,
+    ),
+    (
+        "label list with a case-folded persistent label",
+        "name: fixture\njobs:\n  check:\n    runs-on: [ubuntu-24.04, Self-Hosted]\n",
+        PERSISTENT_RUNNER,
+    ),
+    (
+        "upper-case persistent label",
+        "name: fixture\njobs:\n  check:\n    runs-on: SELF-HOSTED\n",
+        PERSISTENT_RUNNER,
+    ),
+    (
+        "trusted private selector outside its workflow",
+        f"name: fixture\njobs:\n  check:\n    runs-on: {parser.HOSTED_FALLBACK_RUNNER}\n",
+        PERSISTENT_RUNNER,
+    ),
+    (
+        "case-folded colliding label",
+        "name: fixture\njobs:\n  check:\n    runs-on: Ubuntu-Latest\n",
+        COLLIDING_RUNNER,
+    ),
+    (
+        "custom runner label",
+        "name: fixture\njobs:\n  check:\n    runs-on: gpu-runner\n",
+        UNAPPROVED_RUNNER,
+    ),
+    (
+        "approved label with different spelling",
+        "name: fixture\njobs:\n  check:\n    runs-on: Ubuntu-24.04\n",
+        UNAPPROVED_RUNNER,
+    ),
+    (
+        "empty runner",
+        "name: fixture\njobs:\n  check:\n    runs-on: ''\n",
+        UNAPPROVED_RUNNER,
+    ),
+    (
+        "missing runner",
+        "name: fixture\njobs:\n  check:\n    steps: []\n",
+        MISSING_RUNNER,
+    ),
+    (
+        "approved first job hiding an expression in the second",
+        "name: fixture\njobs:\n  first:\n    runs-on: ubuntu-24.04\n"
+        "  second:\n    runs-on: ${{ vars.RUNNER }}\n",
+        EXPRESSION_RUNNER,
+    ),
+]
+for label, workflow_text, expected in unrecognised_runner_cases:
+    errors = workflow_runner_policy_errors(workflow_text, UNRECOGNISED_WORKFLOW)
+    if not any(expected in error for error in errors):
+        unrecognised_runner_failures.append(
+            f"{label}: expected {expected!r}, got {errors}"
+        )
+if unrecognised_runner_failures:
+    raise AssertionError(
+        "unrecognised workflow runner policy:\n"
+        + "\n".join(unrecognised_runner_failures)
+    )
 
 
 def accepted(
@@ -397,6 +544,13 @@ def rejected(
         status, errors = evaluate(root)
         if status == 0:
             raise AssertionError(f"{label}: adversarial fixture accepted")
+        # Most adversarial workflows omit runs-on to stay focused on another
+        # rule. A rejection caused only by that omission would leave the rule
+        # under test unexercised, so require at least one other violation.
+        if all(MISSING_RUNNER in error for error in errors):
+            raise AssertionError(
+                f"{label}: rejected only for a missing runs-on: {errors}"
+            )
 
 
 def rejected_missing_file(label: str, relative: str) -> None:
@@ -464,11 +618,21 @@ jobs:
     steps: []
 """,
 )
+rejected(
+    "new workflow selects its runner from a repository variable",
+    """\
+jobs:
+  check:
+    runs-on: ${{ fromJSON(vars.RUNNER) }}
+    steps: []
+""",
+)
 accepted(
     "global Cargo lock flag",
     """\
 jobs:
   check:
+    runs-on: ubuntu-24.04
     steps:
       - run: cargo --locked test --workspace
 """,
@@ -478,6 +642,7 @@ accepted(
     """\
 jobs:
   check:
+    runs-on: ubuntu-24.04
     steps:
       - run: echo 'cargo test'
 """,
@@ -550,6 +715,7 @@ accepted(
     """\
 jobs:
   check:
+    runs-on: ubuntu-24.04
     steps:
       - run: alias c=cargo; c test --locked
 """,
@@ -565,6 +731,7 @@ accepted(
     """\
 jobs:
   check:
+    runs-on: ubuntu-24.04
     steps:
       - run: echo \"$(cargo test --locked)\"
 """,
@@ -1497,6 +1664,7 @@ accepted(
     """
 jobs:
   check:
+    runs-on: ubuntu-24.04
     steps:
       - run: cargo doc --locked -p blr_sys --features python --no-deps --verbose
 """,

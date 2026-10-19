@@ -1,8 +1,11 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { createGunzip } from 'node:zlib';
 import { constants as fsConstants } from 'node:fs';
-import { link, lstat, mkdir, open, readFile, readdir, realpath, rename, rm, rmdir, unlink } from 'node:fs/promises';
+import {
+  link, lstat, mkdir, open, readFile, readdir, readlink, realpath, rename, rm, rmdir, stat, unlink, writeFile,
+} from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 
 export const MAX_ARTIFACT_FILE = 100 * 1024 * 1024;
@@ -293,6 +296,43 @@ export async function digestFile(file) {
   return { size, sha256: hash.digest('hex') };
 }
 
+// Reads a pinned regular file through one descriptor and returns the exact bytes it hashed, so a
+// replacement of the path after verification cannot change what the caller writes.
+export async function readPinnedFile(file, pin, label = file) {
+  if (!pin || !Number.isSafeInteger(pin.size) || pin.size < 0 || !/^[a-f0-9]{64}$/.test(pin.sha256 ?? '')) {
+    throw new Error(`invalid pin: ${label}`);
+  }
+  let handle;
+  try {
+    // O_NONBLOCK keeps a substituted FIFO from blocking open(); it does not affect regular files.
+    handle = await open(file, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0));
+  } catch (error) {
+    if (error.code === 'ELOOP') throw new Error(`not a regular file: ${label}`);
+    throw error;
+  }
+  try {
+    const info = await handle.stat();
+    if (!info.isFile()) throw new Error(`not a regular file: ${label}`);
+    if (info.size !== pin.size) throw new Error(`pin mismatch: ${label}; expected ${pin.size}/${pin.sha256}, got ${info.size} bytes`);
+    const bytes = Buffer.alloc(pin.size);
+    let size = 0;
+    while (size < pin.size) {
+      const { bytesRead } = await handle.read(bytes, size, pin.size - size, null);
+      if (bytesRead === 0) break;
+      size += bytesRead;
+    }
+    const longer = size === pin.size && (await handle.read(Buffer.alloc(1), 0, 1, null)).bytesRead !== 0;
+    const sha256 = createHash('sha256').update(bytes.subarray(0, size)).digest('hex');
+    if (longer || size !== pin.size || sha256 !== pin.sha256) {
+      const actual = longer ? `more than ${pin.size} bytes` : `${size}/${sha256}`;
+      throw new Error(`pin mismatch: ${label}; expected ${pin.size}/${pin.sha256}, got ${actual}`);
+    }
+    return { bytes, size, sha256 };
+  } finally {
+    await handle.close();
+  }
+}
+
 export async function verifyFile(file, pin, label = file) {
   const info = await lstat(file);
   if (!info.isFile() || info.isSymbolicLink()) throw new Error(`not a regular file: ${label}`);
@@ -393,10 +433,9 @@ export async function listRegularFiles(root, { ignorePythonCaches = false } = {}
 
 export async function copyPinned(sourceRoot, relative, destinationRoot, pin, label = relative) {
   const source = await assertNoSymlinkPath(sourceRoot, relative);
-  await verifyFile(source, pin, label);
+  const { bytes } = await readPinnedFile(source, pin, label);
   const target = path.join(destinationRoot, ...safeRelative(relative).split('/'));
   await mkdir(path.dirname(target), { recursive: true });
-  const bytes = await readFile(source);
   const handle = await open(target, 'wx', 0o644);
   try { await handle.writeFile(bytes); } finally { await handle.close(); }
 }
@@ -446,52 +485,201 @@ export async function atomicDownload(url, destination, pin, fetchImpl = fetch, t
   }
 }
 
-export async function publishDirectoryNoReplace(stage, output) {
-  const createdDirectories = [];
-  const createdFiles = [];
-  await mkdir(output);
-  createdDirectories.push(output);
-  async function transfer(from, to) {
-    const entries = await readdir(from, { withFileTypes: true });
-    entries.sort((a, b) => {
-      if (a.name === 'artifact-manifest.json') return 1;
-      if (b.name === 'artifact-manifest.json') return -1;
-      return a.name.localeCompare(b.name, 'en');
-    });
-    for (const entry of entries) {
-      const source = path.join(from, entry.name);
-      const target = path.join(to, entry.name);
-      if (entry.isDirectory()) {
-        await mkdir(target);
-        createdDirectories.push(target);
-        await transfer(source, target);
-      } else if (entry.isFile()) {
-        await link(source, target);
-        createdFiles.push(target);
-      } else {
-        throw new Error(`staged output contains non-regular entry: ${path.relative(stage, source)}`);
-      }
+// Builder outputs are published from an owned staging directory beside the output:
+//
+//   .<output>.assemble-<pid>-<random>/owner.json  owner record (schema, output, pid, liveness scope)
+//   .<output>.assemble-<pid>-<random>/artifact/   the complete staged tree
+//   .<output>.assemble-<pid>-<random>/claim       written just before the output claim
+//
+// Publication claims the output with mkdir(2), which fails with EEXIST for any existing entry,
+// then renames the staged tree over that empty claim. rename(2) of a directory replaces only an
+// empty directory, so the only state other than "absent" or "complete" an interruption can leave
+// at the output path is the empty claim. recoverStaleStages() removes staging directories whose
+// owner process is provably gone and releases an empty output claim that such a stage recorded.
+// A PID is only meaningful within one host, boot, user and PID namespace, so a stage is stale only
+// when its record matches the current process in all four and kill(pid, 0) reports ESRCH; any
+// unreadable or differing scope field retains the stage.
+const STAGE_SCHEMA = 'blr-web-stage-v1';
+const STAGE_OWNER = 'owner.json';
+const STAGE_ARTIFACT = 'artifact';
+const STAGE_CLAIM = 'claim';
+
+function stageNamePattern(output) {
+  const base = path.basename(output).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  // Older builders used a shorter random suffix; those stages have no owner record and are retained.
+  return new RegExp(`^\\.${base}\\.assemble-([1-9][0-9]*)-[0-9a-f]+$`);
+}
+
+const LIVENESS_SCOPE = ['hostname', 'bootId', 'uid', 'pidNamespace'];
+
+async function livenessScope() {
+  let bootId = null;
+  let pidNamespace = null;
+  try { bootId = (await readFile('/proc/sys/kernel/random/boot_id', 'utf8')).trim() || null; } catch { /* unknown */ }
+  try { pidNamespace = await readlink('/proc/self/ns/pid'); } catch { /* unknown */ }
+  return {
+    hostname: os.hostname() || null, bootId, uid: typeof process.getuid === 'function' ? process.getuid() : null, pidNamespace,
+  };
+}
+
+// Returns 'gone', 'running' or 'unknown'; EPERM means the process exists under another user.
+function ownerProcessState(pid) {
+  try {
+    process.kill(pid, 0);
+    return 'running';
+  } catch (error) {
+    if (error.code === 'ESRCH') return 'gone';
+    return error.code === 'EPERM' ? 'running' : 'unknown';
+  }
+}
+
+async function assertStagedTree(stage) {
+  async function visit(directory) {
+    for (const entry of await readdir(directory, { withFileTypes: true })) {
+      const absolute = path.join(directory, entry.name);
+      if (entry.isDirectory()) await visit(absolute);
+      else if (!entry.isFile()) throw new Error(`staged output contains non-regular entry: ${path.relative(stage, absolute)}`);
     }
   }
+  await visit(stage);
+}
+
+// Publishes a complete staged directory at a new output path without replacing any existing
+// entry. The stage must be a real directory on the output's filesystem.
+export async function publishDirectoryNoReplace(stage, output) {
+  const [stageInfo, parentInfo] = await Promise.all([lstat(stage), stat(path.dirname(output))]);
+  if (!stageInfo.isDirectory() || stageInfo.isSymbolicLink()) throw new Error(`staged output is not a real directory: ${stage}`);
+  if (stageInfo.dev !== parentInfo.dev) throw new Error(`staged output is not on the output filesystem: ${stage}`);
+  await assertStagedTree(stage);
+  await mkdir(output);
+  let claim;
   try {
-    await transfer(stage, output);
-    await rm(stage, { recursive: true });
+    claim = await lstat(output);
+    await rename(stage, output);
   } catch (error) {
-    for (const file of createdFiles.reverse()) {
-      try { await unlink(file); } catch (cleanupError) { if (cleanupError.code !== 'ENOENT') error.cleanupError = cleanupError; }
-    }
-    for (const directory of createdDirectories.reverse()) {
-      try { await rmdir(directory); } catch (cleanupError) { if (cleanupError.code !== 'ENOENT' && cleanupError.code !== 'ENOTEMPTY') error.cleanupError = cleanupError; }
+    // Release only the still-empty claim made above; rmdir(2) cannot remove content.
+    try {
+      const current = await lstat(output);
+      if (claim && current.dev === claim.dev && current.ino === claim.ino) await rmdir(output);
+    } catch (cleanupError) {
+      if (!['ENOENT', 'ENOTEMPTY', 'EEXIST'].includes(cleanupError.code)) error.cleanupError = cleanupError;
     }
     throw error;
   }
 }
 
-export async function requireNewOutput(output) {
+export async function createOwnedStage(output) {
+  const root = path.join(path.dirname(output), `.${path.basename(output)}.assemble-${process.pid}-${randomBytes(8).toString('hex')}`);
+  await mkdir(root);
+  try {
+    const owner = { schema: STAGE_SCHEMA, output: path.basename(output), pid: process.pid, ...await livenessScope() };
+    await writeFile(path.join(root, STAGE_OWNER), `${JSON.stringify(owner)}\n`, { flag: 'wx', mode: 0o644 });
+    const artifact = path.join(root, STAGE_ARTIFACT);
+    await mkdir(artifact);
+    return { root, artifact };
+  } catch (error) {
+    await rm(root, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+export async function publishOwnedStage(stage, output) {
+  const claim = path.join(stage.root, STAGE_CLAIM);
+  await writeFile(claim, '', { flag: 'wx', mode: 0o644 });
+  try {
+    await publishDirectoryNoReplace(stage.artifact, output);
+  } catch (error) {
+    // Without a claim of ours at the output, the record must not attribute that path to us.
+    try { await unlink(claim); } catch (cleanupError) { error.cleanupError ??= cleanupError; }
+    throw error;
+  }
+  try {
+    await rm(stage.root, { recursive: true });
+  } catch (error) {
+    throw Object.assign(new Error(`published ${output}, but could not remove staging directory ${stage.root}: ${error.message}`, { cause: error }), { published: true });
+  }
+}
+
+async function classifyStage(root, pid, output, identity) {
+  const info = await lstat(root);
+  if (!info.isDirectory() || info.isSymbolicLink()) return { stale: false, reason: 'not a real directory' };
+  if (identity.uid !== null && info.uid !== identity.uid) return { stale: false, reason: 'owned by another user' };
+  const entries = await readdir(root);
+  const claim = entries.includes(STAGE_CLAIM);
+  let owner;
+  try { owner = JSON.parse(await readFile(path.join(root, STAGE_OWNER), 'utf8')); } catch { owner = undefined; }
+  if (!owner || owner.schema !== STAGE_SCHEMA || owner.output !== path.basename(output) || owner.pid !== pid) {
+    return { stale: false, claim, reason: 'missing or mismatched owner record' };
+  }
+  for (const field of LIVENESS_SCOPE) {
+    const recorded = owner[field];
+    if (recorded === undefined || recorded === null || identity[field] === null) {
+      return { stale: false, claim, reason: `owner liveness unknown: ${field} unavailable` };
+    }
+    if (recorded !== identity[field]) return { stale: false, claim, reason: `owner ${field} ${JSON.stringify(recorded)} differs` };
+  }
+  if (pid === process.pid) return { stale: false, claim, reason: `owner process ${pid} is running` };
+  const state = ownerProcessState(pid);
+  if (state !== 'gone') return { stale: false, claim, reason: `owner process ${pid} is ${state}` };
+  return { stale: true, claim };
+}
+
+// Read-only scan of the output parent for staging directories of this output.
+async function inspectStages(output) {
+  const pattern = stageNamePattern(output);
+  const identity = await livenessScope();
+  const stale = [];
+  const retained = [];
+  for (const name of (await readdir(path.dirname(output))).sort()) {
+    const match = pattern.exec(name);
+    if (!match) continue;
+    const root = path.join(path.dirname(output), name);
+    let verdict;
+    try { verdict = await classifyStage(root, Number(match[1]), output, identity); } catch (error) {
+      if (error.code === 'ENOENT') continue; // removed concurrently, for example by another recovery
+      throw error;
+    }
+    (verdict.stale ? stale : retained).push({ root, ...verdict });
+  }
+  return { stale, retained };
+}
+
+async function isEmptyRealDirectory(file) {
+  let info;
+  try { info = await lstat(file); } catch (error) { if (error.code === 'ENOENT') return false; throw error; }
+  return info.isDirectory() && !info.isSymbolicLink() && (await readdir(file)).length === 0;
+}
+
+// Removes staging directories of this output whose owner process is gone and releases an empty
+// output directory that one of them claimed. Stages of running, foreign or unverifiable owners
+// are retained and returned for reporting.
+export async function recoverStaleStages(output) {
+  const { stale, retained } = await inspectStages(output);
+  let releasedClaim = false;
+  if (stale.some((stage) => stage.claim) && !retained.some((stage) => stage.claim) && await isEmptyRealDirectory(output)) {
+    try {
+      await rmdir(output);
+      releasedClaim = true;
+    } catch (error) {
+      if (error.code !== 'ENOTEMPTY' && error.code !== 'EEXIST') throw error;
+    }
+  }
+  for (const stage of stale) await rm(stage.root, { recursive: true, force: true });
+  return { removed: stale.map((stage) => stage.root), releasedClaim, retained: retained.map(({ root, reason }) => ({ root, reason })) };
+}
+
+// Refuses any existing output. With allowInterruptedClaim, an empty directory is accepted only when
+// a stale staging directory of this output recorded the claim; recoverStaleStages() releases it.
+export async function requireNewOutput(output, { allowInterruptedClaim = false } = {}) {
   try {
     await lstat(output);
-    throw new Error(`refusing to overwrite existing output: ${output}`);
   } catch (error) {
-    if (error.code !== 'ENOENT') throw error;
+    if (error.code === 'ENOENT') return;
+    throw error;
   }
+  if (allowInterruptedClaim && await isEmptyRealDirectory(output)) {
+    const { stale, retained } = await inspectStages(output);
+    if (stale.some((stage) => stage.claim) && !retained.some((stage) => stage.claim)) return;
+  }
+  throw new Error(`refusing to overwrite existing output: ${output}`);
 }

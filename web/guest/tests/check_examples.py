@@ -33,6 +33,22 @@ def reject_constant(value):
     raise AssertionError(f"non-JSON numeric constant: {value}")
 
 
+def finite_number(value):
+    """Accept only a finite JSON number; `bool` is an `int` subclass, so reject it explicitly."""
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+    )
+
+
+def count_in(value, low, high):
+    """Accept only an integer segment or ring count in `low..=high`; never `bool` or `3.5`."""
+    return (
+        isinstance(value, int) and not isinstance(value, bool) and low <= value <= high
+    )
+
+
 def parse_record(output, label):
     records = [
         line[len(PREFIX) :] for line in output.splitlines() if line.startswith(PREFIX)
@@ -88,11 +104,8 @@ def validate_command(command, label):
         assert len(obj["color"]) == 4
         numbers = obj["location"] + obj["rotation"] + obj["scale"] + obj["color"]
         assert all(
-            isinstance(value, (int, float))
-            and value == value
-            and abs(value) != float("inf")
-            for value in numbers
-        )
+            finite_number(value) for value in numbers
+        ), f"{label}: transform and color values must be finite numbers"
         assert all(
             abs(value) <= 1000
             for value in obj["location"] + obj["rotation"] + obj["scale"]
@@ -107,9 +120,13 @@ def validate_command(command, label):
             "radius2",
         }:
             if field in obj:
-                assert 0 < obj[field] <= 1000, f"{label}: {field} bound"
+                assert (
+                    finite_number(obj[field]) and 0 < obj[field] <= 1000
+                ), f"{label}: {field} bound"
         if "radius2" in obj:
-            assert 0 <= obj["radius2"] <= 1000, f"{label}: radius2 bound"
+            assert (
+                finite_number(obj["radius2"]) and 0 <= obj["radius2"] <= 1000
+            ), f"{label}: radius2 bound"
         kind = obj["kind"]
         if kind == "cube":
             primitive_radius = obj.get("size", 1.0) * math.sqrt(3) / 2
@@ -121,13 +138,13 @@ def validate_command(command, label):
             triangles += 2
         elif kind == "uv_sphere":
             s, r = obj.get("segments", 16), obj.get("ring_count", 8)
-            assert 3 <= s <= 64 and 3 <= r <= 64
+            assert count_in(s, 3, 64) and count_in(r, 3, 64), f"{label}: segment counts"
             primitive_radius = obj.get("radius", 1.0)
             vertices += s * r + 2
             triangles += 2 * s * r
         elif kind in ("cylinder", "cone"):
             s = obj.get("segments", 32)
-            assert 3 <= s <= 128
+            assert count_in(s, 3, 128), f"{label}: segment count"
             if kind == "cylinder":
                 primitive_radius = math.hypot(
                     obj.get("radius", 1.0), obj.get("depth", 2.0) / 2
@@ -149,7 +166,9 @@ def validate_command(command, label):
                 triangles += 2 * s - 2
         elif kind == "torus":
             major, minor = obj.get("major_segments", 32), obj.get("minor_segments", 12)
-            assert 3 <= major <= 64 and 3 <= minor <= 64
+            assert count_in(major, 3, 64) and count_in(
+                minor, 3, 64
+            ), f"{label}: segment counts"
             assert obj.get("minor_radius", 0.25) < obj.get("major_radius", 1.0)
             primitive_radius = obj.get("major_radius", 1.0) + obj.get(
                 "minor_radius", 0.25

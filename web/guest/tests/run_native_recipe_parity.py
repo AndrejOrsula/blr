@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -51,6 +52,19 @@ def source_inputs() -> list[Path]:
             if path.is_file() and path.suffix in {".rs", ".py"}
         )
     return sorted(set(paths))
+
+
+def finite_number(value: Any) -> bool:
+    """Accept only a finite number: `json.loads` admits NaN/Infinity and `bool` is an `int`."""
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+    )
+
+
+def integer(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
 
 
 def sha256(path: Path) -> str:
@@ -154,6 +168,14 @@ def validate_evidence(
                 raise RuntimeError(
                     f"{example_id}: object {index} lacks transform capture"
                 )
+            if not all(
+                finite_number(value)
+                for field in ("color", "location", "rotation", "scale")
+                for value in capture[field]
+            ):
+                raise RuntimeError(
+                    f"{example_id}: object {index} has non-finite color or transform values"
+                )
             positions = capture.get("positions", [])
             triangles = capture.get("triangles", [])
             if not positions or not triangles:
@@ -166,6 +188,16 @@ def validate_evidence(
                 raise RuntimeError(
                     f"{example_id}: object {index} has malformed geometry arrays"
                 )
+            if not all(
+                finite_number(value) for point in positions for value in point
+            ) or not all(
+                integer(value) and 0 <= value < len(positions)
+                for triangle in triangles
+                for value in triangle
+            ):
+                raise RuntimeError(
+                    f"{example_id}: object {index} has non-finite positions or invalid triangle indices"
+                )
     parity = evidence.get("parity", {})
     for metric, tolerance in (
         ("max_position_delta", POSITION_TOLERANCE),
@@ -173,9 +205,17 @@ def validate_evidence(
         ("max_color_delta", COLOR_TOLERANCE),
     ):
         value = parity.get(metric)
-        if not isinstance(value, (int, float)) or value > tolerance:
+        # Reject NaN before comparing: `NaN > tolerance` is false, so it would pass as in-bounds.
+        if not finite_number(value) or value < 0:
+            raise RuntimeError(
+                f"{example_id}: {metric} {value!r} is not a finite non-negative delta"
+            )
+        if value > tolerance:
             raise RuntimeError(f"{example_id}: {metric} {value!r} exceeds {tolerance}")
-    if parity.get("vertices", 0) <= 0 or parity.get("triangles", 0) <= 0:
+    if not all(
+        integer(parity.get(count)) and parity[count] > 0
+        for count in ("vertices", "triangles")
+    ):
         raise RuntimeError(f"{example_id}: parity did not compare actual geometry")
     return {
         "example_id": example_id,

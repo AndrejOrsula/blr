@@ -5,15 +5,19 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
+import { isDeepStrictEqual } from 'node:util';
 import { gzipSync } from 'node:zlib';
+import { pathToFileURL } from 'node:url';
 import {
-  MAX_AUTHORING_LIBRARY, atomicDownload, publishDirectoryNoReplace, readPinnedAuthoringLibrary,
-  validatePublicArtifactPath, validatePublicSourcePath, verifyWasmRlib,
+  MAX_AUTHORING_LIBRARY, atomicDownload, createOwnedStage, publishDirectoryNoReplace, readPinnedAuthoringLibrary,
+  readPinnedFile, recoverStaleStages, requireNewOutput, validatePublicArtifactPath, validatePublicSourcePath, verifyWasmRlib,
 } from '../build/lib.mjs';
 
 const buildRoot = path.resolve(import.meta.dirname, '../build');
 const assemble = path.join(buildRoot, 'assemble.mjs');
 const verifyLock = path.join(buildRoot, 'verify-lock.mjs');
+const faultInjection = path.resolve(import.meta.dirname, 'assembly-fault-injection.mjs');
+const buildLib = pathToFileURL(path.join(buildRoot, 'lib.mjs')).href;
 const showcase = path.resolve(import.meta.dirname, '../site/showcase/index.html');
 const showcaseCss = path.resolve(import.meta.dirname, '../site/site.css');
 const sha = (data) => createHash('sha256').update(data).digest('hex');
@@ -797,4 +801,231 @@ test('final publication refuses a concurrently created output without touching i
   await assert.rejects(publishDirectoryNoReplace(stage, output), { code: 'EEXIST' });
   assert.equal(await readFile(path.join(output, 'user.txt'), 'utf8'), 'keep');
   assert.equal(await readFile(path.join(stage, 'artifact.txt'), 'utf8'), 'ours');
+});
+
+function runWithFaults(f, faults) {
+  return spawnSync(process.execPath, ['--import', faultInjection, assemble, ...f.args], {
+    encoding: 'utf8', env: { ...process.env, ...faults },
+  });
+}
+
+async function treeOrNull(root) {
+  try { return await snapshotTree(root); } catch (error) { if (error.code === 'ENOENT') return null; throw error; }
+}
+
+test('assembly publishes the bytes it hashed even when the source is replaced after verification', async (t) => {
+  const f = await fixture();
+  t.after(() => rm(f.root, { recursive: true, force: true }));
+  const source = path.join(f.paths.notices, 'NOTICE.txt');
+  const pinned = await readFile(source);
+  const unpinned = Buffer.from('Unpinned replacement notice\n');
+  const replacement = path.join(f.root, 'NOTICE.replacement');
+  await writeFile(replacement, unpinned);
+  const faultLog = path.join(f.root, 'fault.log');
+
+  const result = runWithFaults(f, {
+    BLR_FAULT_LOG: faultLog, BLR_FAULT_REPLACE_PATH: source, BLR_FAULT_REPLACEMENT_PATH: replacement,
+  });
+  const events = await readFile(faultLog, 'utf8');
+  assert.ok(events.includes(`replaced ${source} after `), `source was not replaced during assembly:\n${events}`);
+  assert.deepEqual(await readFile(source), unpinned);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(await readFile(path.join(f.output, 'notices/NOTICE.txt')), pinned, 'artifact contains unpinned replacement bytes');
+  const manifest = JSON.parse(await readFile(path.join(f.output, 'artifact-manifest.json'), 'utf8'));
+  const record = manifest.files.find((entry) => entry.path === 'notices/NOTICE.txt');
+  assert.deepEqual({ size: record.size, sha256: record.sha256 }, { size: pinned.length, sha256: sha(pinned) });
+});
+
+test('assembly killed before any publication step leaves no partial output and the next run recovers', async (t) => {
+  const f = await fixture();
+  t.after(() => rm(f.root, { recursive: true, force: true }));
+  const reference = path.join(f.root, 'reference');
+  const referenceRun = spawnSync(process.execPath, [assemble, ...f.args.slice(0, -1), reference], { encoding: 'utf8' });
+  assert.equal(referenceRun.status, 0, referenceRun.stderr);
+  const expected = await snapshotTree(reference);
+  const stagePrefix = `.${path.basename(f.output)}.`;
+  const leftovers = async () => (await readdir(f.root)).filter((name) => name.startsWith(stagePrefix)).sort();
+  const violations = [];
+  const observed = new Set();
+  let completedAt;
+  for (let killAt = 1; killAt <= 100; killAt += 1) {
+    const faultLog = path.join(f.root, `fault-${killAt}.log`);
+    // Arm once the staged artifact is complete, then kill before the killAt-th filesystem mutation.
+    const faulted = runWithFaults(f, {
+      BLR_FAULT_LOG: faultLog, BLR_FAULT_ARM_SUFFIX: `${path.sep}artifact-manifest.json`, BLR_FAULT_KILL_AT: String(killAt),
+    });
+    const events = await readFile(faultLog, 'utf8');
+    assert.match(events, /^armed after writeFile .*artifact-manifest\.json$/m, events);
+    if (faulted.signal === null) {
+      assert.equal(faulted.status, 0, faulted.stderr);
+      assert.doesNotMatch(events, /^killed before/m);
+      assert.deepEqual(await snapshotTree(f.output), expected);
+      assert.deepEqual(await leftovers(), []);
+      completedAt = killAt;
+      break;
+    }
+    assert.equal(faulted.signal, 'SIGKILL', faulted.stderr);
+    assert.match(events, new RegExp(`^killed before mutation ${killAt}$`, 'm'));
+    const step = `kill before ${events.match(/^mutation \d+ .*$/gm).at(-1)}`;
+    const interrupted = await treeOrNull(f.output);
+    const complete = interrupted !== null && isDeepStrictEqual(interrupted, expected);
+    if (interrupted !== null && interrupted.length !== 0 && !complete) {
+      violations.push(`${step}: visible partial output with ${interrupted.length} of ${expected.length} entries`);
+    }
+    const state = interrupted === null ? 'absent' : interrupted.length === 0 ? 'empty claim' : complete ? 'complete' : 'partial';
+    observed.add(state);
+    t.diagnostic(`${step.replaceAll(f.root, '<root>')}: ${state}`);
+    let retry = f.run();
+    if (interrupted?.length === 0 && retry.status === 0 && !retry.stderr.includes(`released interrupted output claim: ${f.output}`)) {
+      violations.push(`${step}: next run did not report releasing the interrupted claim`);
+    }
+    if (complete) {
+      if (retry.status === 0 || !/refusing to overwrite existing output/.test(retry.stderr)) {
+        violations.push(`${step}: a complete published output was not refused`);
+      }
+      await rm(f.output, { recursive: true });
+      retry = f.run();
+    }
+    if (retry.status !== 0) violations.push(`${step}: next run failed: ${retry.stderr.trim()}`);
+    else if (!isDeepStrictEqual(await snapshotTree(f.output), expected)) violations.push(`${step}: next run published a different artifact`);
+    const remaining = await leftovers();
+    if (remaining.length !== 0) violations.push(`${step}: stale staging entries remain after the next run: ${remaining.join(',')}`);
+    await rm(f.output, { recursive: true, force: true });
+    for (const name of remaining) await rm(path.join(f.root, name), { recursive: true, force: true });
+  }
+  assert.deepEqual(violations, []);
+  assert.ok(completedAt > 3, `publication was interrupted at only ${completedAt === undefined ? 'unbounded' : completedAt - 1} steps`);
+  // The interruptions cover every state publication passes through, including its empty claim.
+  assert.deepEqual([...observed].sort(), ['absent', 'complete', 'empty claim']);
+});
+
+test('pinned reads return exactly the hashed bytes and reject drift, growth and symlinks', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'blr-pinned-read-fixture-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const file = path.join(root, 'input.txt');
+  const bytes = Buffer.from('pinned input\n');
+  const pin = { size: bytes.length, sha256: sha(bytes) };
+  await writeFile(file, bytes);
+  const read = await readPinnedFile(file, pin, 'fixture/input.txt');
+  assert.deepEqual(read, { bytes, size: bytes.length, sha256: pin.sha256 });
+  await writeFile(file, Buffer.concat([bytes, Buffer.from('x')]));
+  await assert.rejects(readPinnedFile(file, pin, 'fixture/input.txt'), /pin mismatch: fixture\/input\.txt; .* got 14 bytes/);
+  await writeFile(file, bytes.subarray(1));
+  await assert.rejects(readPinnedFile(file, pin, 'fixture/input.txt'), /pin mismatch: fixture\/input\.txt; .* got 12 bytes/);
+  await writeFile(file, Buffer.from('pinned INPUT\n'));
+  await assert.rejects(readPinnedFile(file, pin, 'fixture/input.txt'), /pin mismatch: fixture\/input\.txt/);
+  const link = path.join(root, 'link.txt');
+  await writeFile(file, bytes);
+  await symlink(file, link);
+  await assert.rejects(readPinnedFile(link, pin, 'fixture/link.txt'), /not a regular file: fixture\/link\.txt/);
+  await assert.rejects(readPinnedFile(file, { size: -1, sha256: pin.sha256 }, 'fixture/input.txt'), /invalid pin/);
+});
+
+test('final publication never replaces a concurrently created empty directory and checks the stage first', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'blr-publish-fixture-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const stage = path.join(root, 'stage');
+  const output = path.join(root, 'out');
+  await mkdir(stage);
+  await writeFile(path.join(stage, 'artifact.txt'), 'ours');
+  await mkdir(output);
+  const claimed = await lstat(output);
+  // rename(2) would silently replace this empty directory; publication must refuse it.
+  await assert.rejects(publishDirectoryNoReplace(stage, output), { code: 'EEXIST' });
+  assert.equal((await lstat(output)).ino, claimed.ino);
+  assert.deepEqual(await readdir(output), []);
+  assert.equal(await readFile(path.join(stage, 'artifact.txt'), 'utf8'), 'ours');
+  await rm(output, { recursive: true });
+  await symlink(path.join(stage, 'artifact.txt'), path.join(stage, 'alias.txt'));
+  await assert.rejects(publishDirectoryNoReplace(stage, output), /staged output contains non-regular entry: alias\.txt/);
+  await assert.rejects(lstat(output), { code: 'ENOENT' });
+  await rm(path.join(stage, 'alias.txt'));
+  await publishDirectoryNoReplace(stage, output);
+  assert.equal(await readFile(path.join(output, 'artifact.txt'), 'utf8'), 'ours');
+  await assert.rejects(lstat(stage), { code: 'ENOENT' });
+});
+
+function killPublisher(output, killAt, faultLog) {
+  // A real owner: this child stages an artifact, publishes it, and is killed before mutation killAt.
+  const script = `
+    import { writeFile } from 'node:fs/promises';
+    import path from 'node:path';
+    import { createOwnedStage, publishOwnedStage } from ${JSON.stringify(buildLib)};
+    const output = process.argv[1];
+    const stage = await createOwnedStage(output);
+    await writeFile(path.join(stage.artifact, 'artifact-manifest.json'), '{}', { flag: 'wx' });
+    await publishOwnedStage(stage, output);
+  `;
+  const result = spawnSync(process.execPath, ['--import', faultInjection, '--input-type=module', '-e', script, output], {
+    encoding: 'utf8',
+    env: { ...process.env, BLR_FAULT_LOG: faultLog, BLR_FAULT_ARM_SUFFIX: `${path.sep}artifact-manifest.json`, BLR_FAULT_KILL_AT: String(killAt) },
+  });
+  assert.equal(result.signal, 'SIGKILL', result.stderr);
+}
+
+test('stale staging recovery removes only dead owned stages and releases only their empty claim', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'blr-recovery-fixture-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const output = path.join(root, 'out');
+  const stages = async (base = 'out') => (await readdir(root)).filter((name) => name.startsWith(`.${base}.assemble-`)).sort();
+  // Killed before rename: a stage holding its claim, and an empty output directory.
+  killPublisher(output, 3, path.join(root, 'claimed.log'));
+  const [claimed] = await stages();
+  assert.deepEqual(await readdir(output), []);
+  // Dead owners relabelled as another host, another PID namespace (for example a container sharing
+  // the hostname and output mount), or without a recorded namespace: liveness is unprovable here.
+  const relabelled = {};
+  for (const [label, edit] of Object.entries({
+    foreign: (owner) => ({ ...owner, hostname: `${owner.hostname}-other` }),
+    namespaced: (owner) => ({ ...owner, pidNamespace: 'pid:[1]' }),
+    unscoped: ({ pidNamespace, ...owner }) => owner,
+  })) {
+    const before = await stages();
+    killPublisher(output, 1, path.join(root, `${label}.log`));
+    const name = (await stages()).find((candidate) => !before.includes(candidate));
+    const ownerFile = path.join(root, name, 'owner.json');
+    const owner = JSON.parse(await readFile(ownerFile, 'utf8'));
+    assert.equal(owner.pidNamespace, await readlink('/proc/self/ns/pid'));
+    assert.equal(owner.uid, process.getuid());
+    await writeFile(ownerFile, JSON.stringify(edit(owner)));
+    relabelled[label] = path.join(root, name);
+  }
+  // A dead stage of a different output must not be touched by this output's recovery.
+  killPublisher(path.join(root, 'other'), 1, path.join(root, 'other.log'));
+  const [other] = await stages('other');
+  // A live owner's stage, an unrecorded (older builder) directory and a symlink that only match the name pattern.
+  const live = await createOwnedStage(output);
+  const unrecorded = path.join(root, '.out.assemble-1-0123abc');
+  await mkdir(unrecorded);
+  await writeFile(path.join(unrecorded, 'keep.txt'), 'keep');
+  const linked = path.join(root, '.out.assemble-2-0123456789abcdef');
+  await mkdir(path.join(root, 'target'));
+  await symlink(path.join(root, 'target'), linked);
+
+  await assert.rejects(requireNewOutput(output), /refusing to overwrite existing output/);
+  await requireNewOutput(output, { allowInterruptedClaim: true });
+  const recovered = await recoverStaleStages(output);
+  assert.deepEqual(recovered.removed, [path.join(root, claimed)]);
+  assert.equal(recovered.releasedClaim, true);
+  assert.deepEqual(recovered.retained.map(({ root: retainedRoot }) => retainedRoot).sort(), [
+    ...Object.values(relabelled), live.root, unrecorded, linked,
+  ].sort());
+  const reason = (stageRoot) => recovered.retained.find((entry) => entry.root === stageRoot).reason;
+  assert.match(reason(live.root), new RegExp(`owner process ${process.pid} is running`));
+  assert.match(reason(relabelled.foreign), /^owner hostname ".*-other" differs$/);
+  assert.equal(reason(relabelled.namespaced), 'owner pidNamespace "pid:[1]" differs');
+  assert.equal(reason(relabelled.unscoped), 'owner liveness unknown: pidNamespace unavailable');
+  await assert.rejects(lstat(output), { code: 'ENOENT' });
+  await assert.rejects(lstat(path.join(root, claimed)), { code: 'ENOENT' });
+  assert.equal(await readFile(path.join(unrecorded, 'keep.txt'), 'utf8'), 'keep');
+  assert.equal(await readlink(linked), path.join(root, 'target'));
+  for (const stageRoot of Object.values(relabelled)) await lstat(path.join(stageRoot, 'artifact', 'artifact-manifest.json'));
+  await lstat(path.join(root, other, 'artifact', 'artifact-manifest.json'));
+  await lstat(live.artifact);
+
+  // An empty output without a recorded claim is someone else's: refuse it and leave it in place.
+  await mkdir(output);
+  await assert.rejects(requireNewOutput(output, { allowInterruptedClaim: true }), /refusing to overwrite existing output/);
+  assert.equal((await recoverStaleStages(output)).releasedClaim, false);
+  assert.deepEqual(await readdir(output), []);
 });
