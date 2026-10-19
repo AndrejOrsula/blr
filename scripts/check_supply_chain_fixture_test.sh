@@ -29,10 +29,10 @@ spec.loader.exec_module(parser)
 CHECKOUT = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7"
 SETUP_PYTHON = "actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7"
 UPLOAD_ARTIFACT = "actions/upload-artifact@0123456789abcdef0123456789abcdef01234567 # v7"
-DOWNLOAD_ARTIFACT = "actions/download-artifact@fedcba9876543210fedcba9876543210fedcba98 # v4"
-CONFIGURE_PAGES = "actions/configure-pages@abcdef0123456789abcdef0123456789abcdef01 # v5"
-UPLOAD_PAGES = "actions/upload-pages-artifact@1234567890abcdef1234567890abcdef12345678 # v3"
-DEPLOY_PAGES = "actions/deploy-pages@234567890abcdef1234567890abcdef123456789 # v4"
+DOWNLOAD_ARTIFACT = "actions/download-artifact@fedcba9876543210fedcba9876543210fedcba98 # v8"
+CONFIGURE_PAGES = "actions/configure-pages@abcdef0123456789abcdef0123456789abcdef01 # v6"
+UPLOAD_PAGES = "actions/upload-pages-artifact@1234567890abcdef1234567890abcdef12345678 # v5"
+DEPLOY_PAGES = "actions/deploy-pages@234567890abcdef1234567890abcdef123456789 # v5"
 VALID_WORKFLOW = f"""\
 name: fixture
 env:
@@ -202,6 +202,7 @@ jobs:
       - uses: {UPLOAD_PAGES}
         with:
           path: target/site
+          include-hidden-files: true
       - uses: {DEPLOY_PAGES}
 """
 VALID_PRE_COMMIT = """\
@@ -1039,6 +1040,86 @@ jobs:
           case "${GITHUB_REF}" in refs/heads/main|refs/heads/dev) ;; *) exit 1 ;; esac
 """,
 )
+
+
+
+def rejected_for(label: str, workflow: str, needle: str) -> None:
+    assert workflow != VALID_PAGES_WORKFLOW, f"{label}: mutation did not apply"
+    with tempfile.TemporaryDirectory(prefix="blr-supply-chain-") as temporary:
+        root = Path(temporary)
+        write_fixture(root, workflow)
+        status, errors = evaluate(root)
+        if status == 0 or not any(needle in error for error in errors):
+            raise AssertionError(f"{label}: expected {needle!r}, got {errors!r}")
+
+
+PAGES_UPLOAD_WITH = "        with:\n          path: target/site\n          include-hidden-files: true\n"
+DOWNLOAD_WITH = f"      - uses: {DOWNLOAD_ARTIFACT}\n        with:\n"
+UPLOAD_WITH = "        with:\n          name: blr-pages-site\n          path: target/site\n  deploy:"
+for anchor in (PAGES_UPLOAD_WITH, DOWNLOAD_WITH, UPLOAD_WITH):
+    assert VALID_PAGES_WORKFLOW.count(anchor) == 1, anchor
+rejected_for(
+    "Pages upload drops hidden files",
+    VALID_PAGES_WORKFLOW.replace(PAGES_UPLOAD_WITH, "        with:\n          path: target/site\n"),
+    "include-hidden-files: true",
+)
+rejected_for(
+    "Pages upload disables hidden files",
+    VALID_PAGES_WORKFLOW.replace(
+        PAGES_UPLOAD_WITH,
+        "        with:\n          path: target/site\n          include-hidden-files: false\n",
+    ),
+    "include-hidden-files: true",
+)
+for value in ("warn", "ignore", "info", "${{ inputs.digest }}"):
+    rejected_for(
+        f"artifact download downgrades digest mismatch to {value}",
+        VALID_PAGES_WORKFLOW.replace(
+            DOWNLOAD_WITH, DOWNLOAD_WITH + f"          digest-mismatch: {value}\n"
+        ),
+        "input digest-mismatch must keep its fail-closed value",
+    )
+rejected_for(
+    "artifact download skips ZIP extraction",
+    VALID_PAGES_WORKFLOW.replace(DOWNLOAD_WITH, DOWNLOAD_WITH + "          skip-decompress: true\n"),
+    "input skip-decompress must keep its fail-closed value",
+)
+rejected_for(
+    "artifact upload bypasses the ZIP archive",
+    VALID_PAGES_WORKFLOW.replace(
+        UPLOAD_WITH,
+        "        with:\n          name: blr-pages-site\n          path: target/site\n          archive: false\n  deploy:",
+    ),
+    "input archive must keep its fail-closed value",
+)
+explicit_defaults = VALID_PAGES_WORKFLOW.replace(
+    DOWNLOAD_WITH,
+    DOWNLOAD_WITH + "          digest-mismatch: error\n          skip-decompress: false\n",
+).replace(
+    UPLOAD_WITH,
+    "        with:\n          name: blr-pages-site\n          path: target/site\n          archive: true\n  deploy:",
+)
+assert explicit_defaults.count("digest-mismatch: error") == 1
+assert explicit_defaults.count("archive: true") == 1
+accepted("explicit fail-closed artifact defaults", explicit_defaults)
+SETUP_NODE = "actions/setup-node@3456789abcdef0123456789abcdef0123456789a # v7"
+NODE_CACHE_OFF = "          package-manager-cache: false\n"
+node_workflow = VALID_WORKFLOW + (
+    f"      - uses: {SETUP_NODE}\n        with:\n          node-version: 24.21.0\n"
+    + NODE_CACHE_OFF
+)
+accepted("setup-node with the npm cache disabled", node_workflow)
+rejected_for(
+    "setup-node keeps automatic npm caching",
+    node_workflow.replace(NODE_CACHE_OFF, ""),
+    "actions/setup-node must set package-manager-cache: false",
+)
+for value in ("true", "${{ inputs.cache }}"):
+    rejected_for(
+        f"setup-node enables npm caching with {value}",
+        node_workflow.replace(NODE_CACHE_OFF, f"          package-manager-cache: {value}\n"),
+        "input package-manager-cache must keep its fail-closed value",
+    )
 
 rejected(
     "Pages workflow has an unsafe trigger",

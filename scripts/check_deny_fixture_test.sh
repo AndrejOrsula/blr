@@ -15,6 +15,9 @@ if [[ ${1:-} == --version ]]; then
   exit 0
 fi
 printf '%s\n' "$@" >"${BLR_CHECK_DENY_TEST_LOG:?}"
+if [[ -n ${BLR_CHECK_DENY_TEST_ENV_LOG:-} ]]; then
+  printf '%s\n' "${CARGO_HOME:-}" >"${BLR_CHECK_DENY_TEST_ENV_LOG}"
+fi
 case "${BLR_CHECK_DENY_TEST_OUTPUT:-pass}" in
   pass)
     echo 'advisories ok, bans ok, licenses ok, sources ok'
@@ -113,5 +116,75 @@ expect_invalid "missing manifest value" "--manifest-path requires a Cargo.toml p
 expect_invalid "non-manifest path" "--manifest-path must name Cargo.toml" --manifest-path scripts/check_deny.sh
 expect_invalid "manifest outside checkout" "must resolve to a file inside" --manifest-path "${tmp}/Cargo.toml"
 expect_invalid "unknown option" "unknown argument: --other" --other
+expect_invalid "missing cargo home value" "--cargo-home requires a directory" --cargo-home
+expect_invalid "duplicate cargo home" "duplicate --cargo-home" --cargo-home "${tmp}" --cargo-home "${tmp}"
+expect_invalid "cargo home with injected binary" "--cargo-home cannot be combined with BLR_CHECK_DENY_TEST_BIN" --cargo-home "${tmp}"
+
+# `--cargo-home` exercises the real resolution path, so these runs inject nothing and
+# restrict PATH to the system directories (a developer's own cargo-deny must not shadow).
+home_a="${tmp}/cargo-home-a"
+home_b="${tmp}/cargo-home-b"
+mkdir -p "${home_a}/bin" "${home_b}/bin"
+cp "${fake_deny}" "${home_a}/bin/cargo-deny"
+ln -s "${home_a}" "${tmp}/cargo-home-link"
+
+run_selected() {
+  local ambient="$1"
+  shift
+  local cargo_home_env=(-u CARGO_HOME)
+  [[ -z "${ambient}" ]] || cargo_home_env=(CARGO_HOME="${ambient}")
+  env -u CI -u BLR_CHECK_DENY_TEST_BIN -u BLR_CHECK_DENY_TEST_ONLY "${cargo_home_env[@]}" \
+    PATH=/usr/bin:/bin \
+    BLR_CHECK_DENY_TEST_LOG="${tmp}/deny-args.txt" \
+    BLR_CHECK_DENY_TEST_ENV_LOG="${tmp}/deny-env.txt" \
+    bash "${REPO_ROOT}/scripts/check_deny.sh" "$@"
+}
+
+expect_selected() {
+  local label="$1"
+  shift
+  rm -f "${tmp}/deny-args.txt" "${tmp}/deny-env.txt"
+  if ! "$@" >"${tmp}/selected.txt" 2>&1; then
+    echo "FAIL: ${label} did not pass" >&2
+    cat "${tmp}/selected.txt" >&2
+    exit 1
+  fi
+  if [[ "$(cat "${tmp}/deny-env.txt")" != "$(cd -- "${home_a}" && pwd -P)" ]]; then
+    echo "FAIL: ${label} did not export the selected Cargo home to cargo-deny" >&2
+    exit 1
+  fi
+}
+
+expect_selected "selected cargo home" run_selected "" --cargo-home "${home_a}"
+expect_selected "agreeing ambient CARGO_HOME" run_selected "${tmp}/cargo-home-link" --cargo-home "${home_a}"
+
+expect_rejected() {
+  local label="$1" expected="$2"
+  shift 2
+  rm -f "${tmp}/deny-args.txt"
+  if "$@" >"${tmp}/rejected.txt" 2>&1; then
+    echo "FAIL: ${label} unexpectedly passed" >&2
+    exit 1
+  fi
+  if ! rg -Fq -- "${expected}" "${tmp}/rejected.txt"; then
+    echo "FAIL: ${label} did not report '${expected}'" >&2
+    cat "${tmp}/rejected.txt" >&2
+    exit 1
+  fi
+  if [[ -e "${tmp}/deny-args.txt" ]]; then
+    echo "FAIL: ${label} reached cargo-deny" >&2
+    exit 1
+  fi
+}
+
+expect_rejected "disagreeing ambient CARGO_HOME" "disagrees with --cargo-home" \
+  run_selected "${home_b}" --cargo-home "${home_a}"
+expect_rejected "cargo home is not a directory" "--cargo-home is not a directory" \
+  run_selected "" --cargo-home "${tmp}/absent"
+expect_rejected "selected home without cargo-deny" "exact cargo-deny executable is missing" \
+  run_selected "" --cargo-home "${home_b}"
+ln -s "${home_a}/bin/cargo-deny" "${home_b}/bin/cargo-deny"
+expect_rejected "cargo-deny resolving outside the selected home" "resolves outside the approved cargo home bin directory" \
+  run_selected "" --cargo-home "${home_b}"
 
 echo "cargo-deny argument fixtures: PASS"

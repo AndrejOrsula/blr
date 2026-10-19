@@ -37,7 +37,9 @@ def read_lock(path: Path) -> list[dict[str, object]]:
             if checksum is not None and (
                 not isinstance(checksum, str) or CHECKSUM.fullmatch(checksum) is None
             ):
-                raise ValueError("package checksum is not 64 lowercase hexadecimal digits")
+                raise ValueError(
+                    "package checksum is not 64 lowercase hexadecimal digits"
+                )
         return packages
     except (OSError, KeyError, tomllib.TOMLDecodeError, ValueError) as error:
         raise ValueError(f"cannot inspect Cargo.lock {path}: {error}") from error
@@ -169,7 +171,9 @@ def main() -> int:
     except ValueError as error:
         print(f"consumer lock pin check: FAIL — {error}", file=sys.stderr)
         return 1
-    print("consumer lock pin check: PASS — resolved registry/git versions, sources, and checksums match the seed")
+    print(
+        "consumer lock pin check: PASS — resolved registry/git versions, sources, and checksums match the seed"
+    )
     return 0
 
 

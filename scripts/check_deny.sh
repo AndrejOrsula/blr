@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-#
 # Advisory gate oracle: run the repository-pinned cargo-deny with a verdict
 # that cannot render a parser/database failure as green.
 #
@@ -30,6 +29,12 @@
 #       Run the same strict gate against a standalone manifest, with the repository
 #       deny.toml selected explicitly. Relative manifest paths are rooted at the
 #       repository root and resolved paths must remain inside the checkout.
+#   scripts/check_deny.sh --cargo-home "${CARGO_HOME:?}" [other options]
+#       Resolve the pinned executable from an explicit Cargo home instead of the
+#       user's default `~/.cargo`. The argument is the reviewed seam for CI jobs that
+#       isolate Cargo and rustup state below the runner's temporary directory (a
+#       jobs). An ambient CARGO_HOME, when also set, must resolve to the same
+#       directory; the selected home is exported to cargo-deny's child processes.
 #   scripts/check_deny.sh --expect-parse-failure
 #       Negative self-test, three demonstrations (temp dirs only; the real deny.toml and
 #       the real advisory-db cache are never written):
@@ -101,6 +106,8 @@ MODE="positive"
 MANIFEST_INPUT=""
 MANIFEST_SEEN=0
 MODE_SEEN=0
+CARGO_HOME_INPUT=""
+CARGO_HOME_SEEN=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --expect-parse-failure)
@@ -125,12 +132,36 @@ while [[ $# -gt 0 ]]; do
       MANIFEST_SEEN=1
       shift 2
       ;;
+    --cargo-home)
+      if [[ ${CARGO_HOME_SEEN} -ne 0 ]]; then
+        echo "ERROR: duplicate --cargo-home" >&2
+        exit 2
+      fi
+      if [[ $# -lt 2 || -z "$2" || "$2" == --* ]]; then
+        echo "ERROR: --cargo-home requires a directory" >&2
+        exit 2
+      fi
+      CARGO_HOME_INPUT="$2"
+      CARGO_HOME_SEEN=1
+      shift 2
+      ;;
     *)
-      echo "ERROR: unknown argument: $1 (usage: $0 [--manifest-path Cargo.toml] [--expect-parse-failure])" >&2
+      echo "ERROR: unknown argument: $1 (usage: $0 [--manifest-path Cargo.toml] [--cargo-home DIR] [--expect-parse-failure])" >&2
       exit 2
       ;;
   esac
 done
+
+if [[ ${CARGO_HOME_SEEN} -eq 1 ]]; then
+  if [[ ${BLR_CHECK_DENY_TEST_BIN+x} ]]; then
+    echo "ERROR: --cargo-home cannot be combined with BLR_CHECK_DENY_TEST_BIN" >&2
+    exit 2
+  fi
+  if ! SELECTED_CARGO_HOME="$(cd -- "${CARGO_HOME_INPUT}" 2>/dev/null && pwd -P)"; then
+    echo "ERROR: --cargo-home is not a directory: ${CARGO_HOME_INPUT}" >&2
+    exit 2
+  fi
+fi
 
 MANIFEST_PATH=""
 if [[ ${MANIFEST_SEEN} -eq 1 ]]; then
@@ -160,9 +191,22 @@ fi
 # Resolve the tool by its exact installation location. A caller may use an
 # explicit, non-CI test seam, but a normal run cannot choose a binary by PATH or
 # by an unreviewed environment variable. CARGO_HOME is pinned to the user's
-# default Cargo installation root for the same reason: otherwise it is a second
-# ambient executable override.
-CARGO_HOME_DIR="${CARGO_HOME:-${HOME}/.cargo}"
+# default Cargo installation root, or to the explicit `--cargo-home` argument, for
+# the same reason: otherwise it is a second ambient executable override.
+if [[ ${CARGO_HOME_SEEN} -eq 1 ]]; then
+  CARGO_HOME_DIR="${SELECTED_CARGO_HOME}"
+  if [[ ${CARGO_HOME+x} ]]; then
+    if ! AMBIENT_CARGO_HOME="$(cd -- "${CARGO_HOME}" 2>/dev/null && pwd -P)" \
+      || [[ "${AMBIENT_CARGO_HOME}" != "${CARGO_HOME_DIR}" ]]; then
+      echo "ERROR: CARGO_HOME (${CARGO_HOME}) disagrees with --cargo-home (${CARGO_HOME_DIR})" >&2
+      summary "advisory: **FAIL** — ambient CARGO_HOME disagrees with --cargo-home"
+      exit 1
+    fi
+  fi
+  export CARGO_HOME="${CARGO_HOME_DIR}"
+else
+  CARGO_HOME_DIR="${CARGO_HOME:-${HOME}/.cargo}"
+fi
 if ! CARGO_HOME_DIR="$(cd -- "${CARGO_HOME_DIR}" 2>/dev/null && pwd -P)"; then
   echo "ERROR: cargo home is unavailable: ${CARGO_HOME:-${HOME}/.cargo}" >&2
   summary "advisory: **FAIL** — cargo home is unavailable"
@@ -175,7 +219,7 @@ fi
 # the value this script resolves to anyway, so this gate failed on every CI run
 # before cargo-deny was consulted at all. Compare the resolved paths instead, so
 # a redirect is still refused and a redundant restatement of the default is not.
-if [[ ${CARGO_HOME+x} && -z ${BLR_CHECK_DENY_TEST_BIN+x} ]]; then
+if [[ ${CARGO_HOME_SEEN} -eq 0 && ${CARGO_HOME+x} && -z ${BLR_CHECK_DENY_TEST_BIN+x} ]]; then
   DEFAULT_CARGO_HOME_DIR="${HOME}/.cargo"
   if DEFAULT_RESOLVED="$(cd -- "${DEFAULT_CARGO_HOME_DIR}" 2>/dev/null && pwd -P)"; then
     DEFAULT_CARGO_HOME_DIR="${DEFAULT_RESOLVED}"
@@ -289,7 +333,7 @@ EOF
   #    and load it offline. cargo-deny 0.20.2 downgrades this to a WARN + `advisories
   #    ok` + exit 0 — the oracle must catch it anyway. The real cache is never
   #    written.
-  cache="${CARGO_HOME:-${HOME}/.cargo}/advisory-dbs"
+  cache="${CARGO_HOME_DIR}/advisory-dbs"
   if [[ ! -d "${cache}" ]]; then
     echo "ERROR: no local advisory-db cache at ${cache}; run 'scripts/check_deny.sh' (positive mode) first" >&2
     exit 1
