@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Package the current exact-5.2 GUI delta as a private, explicitly draft patch."""
+
 import argparse
 import ctypes
 import errno

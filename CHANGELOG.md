@@ -29,7 +29,7 @@ change increments the minor version.
   value families (`OperatorValue`, `MeshAttributeData`) are `#[non_exhaustive]`: adding a variant
   is not breaking, and matches outside `blr` need a wildcard arm.
 
-## blr \[0.2.0\] - unreleased
+## blr [0.2.0] - unreleased
 
 ### Changed
 
@@ -755,7 +755,7 @@ worktree, not release benchmarks.
 - Narrowed Python exception suppression, checked geometry/index arithmetic, rejected invalid
   axis-angle inputs, and preserved primary plus cleanup/partial-mutation failures structurally.
 
-## blr_sys \[0.1.0\] - unreleased
+## blr_sys [0.1.0] - unreleased
 
 - The exact generator revision and output identity are recorded in the
   [provenance manifest](crates/blr_sys/generated/provenance.json). Recent generator updates

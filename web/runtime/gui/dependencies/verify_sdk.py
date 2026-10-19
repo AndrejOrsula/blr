@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Read-only validation of the exact maintained Emscripten SDK distribution."""
+
 import argparse
 import hashlib
 import json

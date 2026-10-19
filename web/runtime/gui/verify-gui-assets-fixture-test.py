@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise required GUI keyconfig asset verification."""
+
 import hashlib
 import json
 import subprocess

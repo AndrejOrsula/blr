@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Write a relocation-safe record for the exact private dependency source inputs."""
+
 import argparse
 import hashlib
 import json

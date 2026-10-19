@@ -297,8 +297,7 @@ def image_fixture() -> tuple[str, bytes]:
     return image_id, archive
 
 
-FAKE_DOCKER = textwrap.dedent(
-    """\
+FAKE_DOCKER = textwrap.dedent("""\
     #!/usr/bin/env python3
     import json, os, shutil, sys, time
     from pathlib import Path
@@ -371,8 +370,7 @@ FAKE_DOCKER = textwrap.dedent(
     else:
         print('unexpected fake docker argv: ' + json.dumps(args), file=sys.stderr)
         raise SystemExit(97)
-    """
-)
+    """)
 
 
 class ImageDistributionFixtures(unittest.TestCase):

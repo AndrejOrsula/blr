@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Apply each source transform to pristine files from the exact pinned commits."""
+
 import argparse
 import importlib.util
 import subprocess

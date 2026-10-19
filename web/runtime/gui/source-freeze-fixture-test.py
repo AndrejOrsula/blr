@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise the private GUI source-freeze receipt's positive and tamper cases."""
+
 import hashlib
 import json
 import subprocess
