@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise source inventory identity across umasks, executable bits, and content."""
+
 import json
 import os
 import stat

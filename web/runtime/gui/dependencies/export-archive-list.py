@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Print one verified semicolon-ordered absolute archive list for GUI configure."""
+
 import argparse
 import hashlib
 import json

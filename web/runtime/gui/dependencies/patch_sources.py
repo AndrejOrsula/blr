@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Apply reviewed Dawn/Tint and unified-shaderc edits with exact source anchors."""
+
 import argparse
 import ast
 import json
@@ -68,14 +69,10 @@ def transform_dawn_cmake(text):
 endif()
 
 # Force ENABLE_RTTI in spirv-tools and glslang."""
-    new = (
-        "if (EMSCRIPTEN)\n"
-        + adapter
-        + """    return()
+    new = "if (EMSCRIPTEN)\n" + adapter + """    return()
 endif()
 
 # Force ENABLE_RTTI in spirv-tools and glslang."""
-    )
     return one_replace(text, old, new, "Dawn Emscripten SPIRV-Tools block")
 
 

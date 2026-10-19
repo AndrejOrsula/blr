@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Stage exact Blender 5.2 GUI datafiles beside the verified headless assets."""
+
 from __future__ import annotations
 
 import argparse

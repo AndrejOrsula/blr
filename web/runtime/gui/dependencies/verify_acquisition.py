@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Fail closed if exact source pins, patch bytes, or patched source state drifted."""
+
 import argparse
 import hashlib
 import json

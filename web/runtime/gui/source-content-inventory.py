@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Create a deterministic inventory of every changed Blender source path."""
+
 import argparse
 import hashlib
 import json

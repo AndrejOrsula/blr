@@ -69,7 +69,7 @@ repos:
         args: ["-x", "--source-path=SCRIPTDIR:web/runtime"]
 
   - repo: https://github.com/psf/black
-    rev: e7fb048281a83733f0b162fc7fa85e48044ea9ec # 24.4.1
+    rev: 258e7dbf348bc23cb70b8cdf693481c04634ebcc # 26.10.1
     hooks:
       - id: black
 
@@ -97,13 +97,13 @@ repos:
         args: [--ignore, DL3008, --ignore, DL3059, --ignore, SC1091]
 
   - repo: https://github.com/pycqa/isort
-    rev: c655831799765e9593989ee12faba13b6ca391a5 # 5.13.2
+    rev: 9f905615631c545f5aea2516508109350d1d2f7d # 9.0.2
     hooks:
       - id: isort
         args: ["--profile", "black"]
 
-  - repo: https://github.com/executablebooks/mdformat
-    rev: 6c1288142f351100fb24babd44aedd20e1599e99 # 0.7.17
+  - repo: https://github.com/hukkin/mdformat
+    rev: 82912cdaea4fb830f751504486a7879c70526547 # 1.0.0
     hooks:
       - id: mdformat
         # Preserve exact pinned upstream notices and vendored documentation bytes.

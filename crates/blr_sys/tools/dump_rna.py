@@ -8,6 +8,7 @@ headless-capable from a bpy module. Emits JSON + scale counts to drive blr_sys c
 
 Run with the python that bpy was BUILT against (the bundled lib/.../python).
 """
+
 import argparse
 import json
 import os

@@ -30,6 +30,7 @@ inheritance hierarchy.
 Usage: build_schema_ir.py [--allow-absent-used-types] [--reserved-output]
                           [rna_5_2.json] [schema_ir.json]
 """
+
 import json
 import os
 import stat

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Verify staged Blender GUI assets, including the exact startup keyconfig set."""
+
 import argparse
 import hashlib
 import json

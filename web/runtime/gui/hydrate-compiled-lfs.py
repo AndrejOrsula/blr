@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Hydrate only verified LFS data consumed by Blender's source build tools."""
+
 from __future__ import annotations
 
 import argparse

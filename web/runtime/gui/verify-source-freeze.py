@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Fail closed unless a GUI source-freeze package binds its draft inputs exactly."""
+
 import argparse
 import hashlib
 import json
