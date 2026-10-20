@@ -11,17 +11,17 @@
   },
   "generator": {
     "repository": "https://github.com/AndrejOrsula/pyo3_bindgen",
-    "revision": "a0548d2c7458597b5197675a395a608afc10d18c"
+    "revision": "5add80655030e192abd3b7a228681b028f50e420"
   },
-  "pyo3_version": "0.29.2",
+  "pyo3_version": "0.29.3",
   "flags": ["--no-inherent-forwarders"],
   "ir": {
     "schema_version": 1
   },
   "output": {
     "path": "generated/blr.rs",
-    "sha256": "94e90a80652e9f7d9e095f91be29a244999ca766f0038b38d1462eab1a2fec01",
-    "bytes": 6500716,
+    "sha256": "15d316c00b1b87326605156fb212c1b08a3edb6c6260bfa074a9db5a1dfad6e6",
+    "bytes": 6569537,
     "counts": {
       "classes": 215,
       "enums": 427,
