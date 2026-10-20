@@ -40,6 +40,10 @@ change increments the minor version.
   Blender `v5.2.2` with library bundle `ecbd06cf` (bundled CPython 3.13.13), and the wheel image
   installs `bpy` 5.2.2 on CPython 3.13.16. Both images move to the current Ubuntu 24.04 and
   `python:3.13.16-slim-bookworm` base digests and to apt snapshots of 2026-10-19.
+- The locked and tested PyO3 release, re-exported as `blr::pyo3`, is 0.29.3 (was 0.29.2), for
+  the workspace, the browser bridge and the binding generator. The requirement stays `0.29`.
+  PyO3 0.29.3 keeps the supported Python range; its only removals are two FFI definitions that no
+  supported Python version has (`PyExc_RecursionErrorInst`, `Py_UseClassExceptionsFlag`).
 - Grid primitive creation (`new_mesh_primitive_grid`, `add_primitive_grid` and grid recipes)
   rejects a grid whose vertex count `(x_subdivisions + 1) * (y_subdivisions + 1)` exceeds the
   documented 10,000,000-vertex grid budget, with `BlError::ValueError` before any Blender state
@@ -813,9 +817,18 @@ worktree, not release benchmarks.
   `auto_keymap: bool` argument. Other 5.2.2 schema changes do not alter the emitted bindings: two
   operators gain arguments (`SEQUENCER_OT_change_path.use_sequence_detection`,
   `WM_OT_drop_blend_file.use_scripts`), and operators are called dynamically.
+- Regenerated with generator revision `5add806` on PyO3 0.29.3 (was `a0548d2` on 0.29.2) from
+  the unchanged 5.2.2 schema; the class, enum, variant and method sets are unchanged. Added
+  `PyCollection::get_item`, which converts the result of Python's `obj[key]` to `T`, and
+  `PyCollection::try_iter`, a lazy iterator that converts each item fallibly. **Breaking
+  (narrow):** `PyObjectBase::{try_downcast, downcast}` and the 34 generated methods that take an
+  `impl Trait` parameter gain `where Self: Sized`. This makes `PyObjectBase` and the generated
+  `*Methods` traits dyn-compatible, but a call through a `?Sized` type parameter no longer
+  compiles. Other emitted changes do not alter the API: elided `Python<'_>` and `from_py_any`
+  lifetimes, fully qualified primitive types, wider lint allowances on generated items and no
+  `#[automatically_derived]` on inherent impls or trait declarations.
 - The exact generator revision and output identity are recorded in the
-  [provenance manifest](crates/blr_sys/generated/provenance.json). Recent generator updates
-  preserve the committed binding bytes.
+  [provenance manifest](crates/blr_sys/generated/provenance.json).
 - Package metadata targets crates.io, `AndrejOrsula/blr`, and its GitHub Pages API documentation.
 - Durable schema and generated-output writes use same-directory atomic replacement and file plus
   directory synchronization. Reserved IR output retains its inode-checked protocol. Unsupported

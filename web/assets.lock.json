@@ -8,12 +8,12 @@
         "sha256": "a6396985bebe06f1e1b12cab401f8d0f91e6d531be0ca69a3b0451c33b861abd"
       },
       "blender.wasm": {
-        "size": 111478776,
-        "sha256": "e4453f262315beee16053cc51e313adb070569fadd23feb4cd28f2fbc07bf83c"
+        "size": 111479034,
+        "sha256": "0335a40c257c1232f16fd2ef8f87c026dcf27cc7a60354a9700f0774950e7a78"
       },
       "blender.wasm.gz": {
-        "size": 33121404,
-        "sha256": "b760180816a07d5dd04b2f909d590caaab7c43da03f3e59b572540a1f16fcb48"
+        "size": 33121343,
+        "sha256": "7c49f0afeab8af31c720e85779435f4f5eaa8fad5d3a15e7248b295dcba84213"
       },
       "compression": {
         "tool": "node",
@@ -22,36 +22,36 @@
         "level": 9,
         "mtime": 0,
         "command": "node zlib.gzipSync(level=9,mtime=0)",
-        "raw_sha256": "e4453f262315beee16053cc51e313adb070569fadd23feb4cd28f2fbc07bf83c",
-        "gzip_sha256": "b760180816a07d5dd04b2f909d590caaab7c43da03f3e59b572540a1f16fcb48"
+        "raw_sha256": "0335a40c257c1232f16fd2ef8f87c026dcf27cc7a60354a9700f0774950e7a78",
+        "gzip_sha256": "7c49f0afeab8af31c720e85779435f4f5eaa8fad5d3a15e7248b295dcba84213"
       }
     },
     "guiRuntime": {
       "blender.js": {
-        "sha256": "521d8d0f91a66ab8be77e7667dae33712e70d74a92f41f12342ebb14f85a3757",
+        "sha256": "e676109645a530efd3f015b056968fb7103921ed916b94328d1294ad5a6ee1d9",
         "size": 317487
       },
       "blender.wasm": {
-        "sha256": "f616b87083f908e97e4ba79cd187f1cb37a35c24c46be4549fb410d36a8e3966",
-        "size": 147352606
+        "sha256": "3da04e759de9594781d29cf3d9fcdb725bd9afb01e67b790a60d0641ee2995d1",
+        "size": 147352874
       },
       "blender.wasm.gz": {
-        "sha256": "5aa52f42fa9877f29992abd3cd88bc6a9d84f99e0fec2ee189ff028fb4c6e0cb",
-        "size": 60353325
+        "sha256": "01c8d5b9a6e0d1f3e516bd64045e8146887a6c9c019a4e849e5a601ba2e7fcd1",
+        "size": 60353715
       },
       "compression": {
         "command": "node zlib.gzipSync(level=9,mtime=0)",
-        "gzip_sha256": "5aa52f42fa9877f29992abd3cd88bc6a9d84f99e0fec2ee189ff028fb4c6e0cb",
+        "gzip_sha256": "01c8d5b9a6e0d1f3e516bd64045e8146887a6c9c019a4e849e5a601ba2e7fcd1",
         "level": 9,
         "mtime": 0,
         "node_version": "v22.16.0",
-        "raw_sha256": "f616b87083f908e97e4ba79cd187f1cb37a35c24c46be4549fb410d36a8e3966",
+        "raw_sha256": "3da04e759de9594781d29cf3d9fcdb725bd9afb01e67b790a60d0641ee2995d1",
         "tool": "node",
         "zlib_version": "1.3.0.1-motley-780819f"
       },
       "buildReceipt": {
         "size": 19713,
-        "sha256": "5edc14cc118fbe6c06ddd51904e468cf9e743a8b0872f960da74b8f82639bc6a"
+        "sha256": "0408e2d5ce312d8286a0ba65dc58ba8f5f2705f39dbf3ae2e0828dde135bcb4d"
       }
     },
     "demoKit": {
@@ -724,7 +724,7 @@
       "source": "notices:runtime-licenses/rust/index.html",
       "target": "runtime-licenses/rust/index.html",
       "size": 21551,
-      "sha256": "9cf9fb17fd9948fef45899917659d4fd42c0b0110701506b526463453e9f1b56"
+      "sha256": "91cf59cd223c070e4efb4bf41ea093b5191b7d74d73834101de0af9c9ef738bf"
     },
     {
       "source": "notices:runtime-licenses/rust/packages/adler2-2.0.1/LICENSE-0BSD",
@@ -1129,74 +1129,74 @@
       "sha256": "d64f878c89bd5f1e5ada7e4aad57690b122727cf5229b7b87ea1980c188da1d9"
     },
     {
-      "source": "notices:runtime-licenses/rust/packages/pyo3-0.29.2/LICENSE-APACHE",
-      "target": "runtime-licenses/rust/packages/pyo3-0.29.2/LICENSE-APACHE",
+      "source": "notices:runtime-licenses/rust/packages/pyo3-0.29.3/LICENSE-APACHE",
+      "target": "runtime-licenses/rust/packages/pyo3-0.29.3/LICENSE-APACHE",
       "size": 9807,
       "sha256": "32c76dbe0e73d79100d5ece77c158399f2e2541bc5c78548a4ba45c1cb53c5c9"
     },
     {
-      "source": "notices:runtime-licenses/rust/packages/pyo3-0.29.2/LICENSE-MIT",
-      "target": "runtime-licenses/rust/packages/pyo3-0.29.2/LICENSE-MIT",
+      "source": "notices:runtime-licenses/rust/packages/pyo3-0.29.3/LICENSE-MIT",
+      "target": "runtime-licenses/rust/packages/pyo3-0.29.3/LICENSE-MIT",
       "size": 1107,
       "sha256": "afcbe3b2e6b37172b5a9ca869ee4c0b8cdc09316e5d4384864154482c33e5af6"
     },
     {
-      "source": "notices:runtime-licenses/rust/packages/pyo3-0.29.2/pyo3-runtime/LICENSE-APACHE",
-      "target": "runtime-licenses/rust/packages/pyo3-0.29.2/pyo3-runtime/LICENSE-APACHE",
+      "source": "notices:runtime-licenses/rust/packages/pyo3-0.29.3/pyo3-runtime/LICENSE-APACHE",
+      "target": "runtime-licenses/rust/packages/pyo3-0.29.3/pyo3-runtime/LICENSE-APACHE",
       "size": 9807,
       "sha256": "32c76dbe0e73d79100d5ece77c158399f2e2541bc5c78548a4ba45c1cb53c5c9"
     },
     {
-      "source": "notices:runtime-licenses/rust/packages/pyo3-0.29.2/pyo3-runtime/LICENSE-MIT",
-      "target": "runtime-licenses/rust/packages/pyo3-0.29.2/pyo3-runtime/LICENSE-MIT",
+      "source": "notices:runtime-licenses/rust/packages/pyo3-0.29.3/pyo3-runtime/LICENSE-MIT",
+      "target": "runtime-licenses/rust/packages/pyo3-0.29.3/pyo3-runtime/LICENSE-MIT",
       "size": 1107,
       "sha256": "afcbe3b2e6b37172b5a9ca869ee4c0b8cdc09316e5d4384864154482c33e5af6"
     },
     {
-      "source": "notices:runtime-licenses/rust/packages/pyo3-build-config-0.29.2/LICENSE-APACHE",
-      "target": "runtime-licenses/rust/packages/pyo3-build-config-0.29.2/LICENSE-APACHE",
+      "source": "notices:runtime-licenses/rust/packages/pyo3-build-config-0.29.3/LICENSE-APACHE",
+      "target": "runtime-licenses/rust/packages/pyo3-build-config-0.29.3/LICENSE-APACHE",
       "size": 9807,
       "sha256": "32c76dbe0e73d79100d5ece77c158399f2e2541bc5c78548a4ba45c1cb53c5c9"
     },
     {
-      "source": "notices:runtime-licenses/rust/packages/pyo3-build-config-0.29.2/LICENSE-MIT",
-      "target": "runtime-licenses/rust/packages/pyo3-build-config-0.29.2/LICENSE-MIT",
+      "source": "notices:runtime-licenses/rust/packages/pyo3-build-config-0.29.3/LICENSE-MIT",
+      "target": "runtime-licenses/rust/packages/pyo3-build-config-0.29.3/LICENSE-MIT",
       "size": 1107,
       "sha256": "afcbe3b2e6b37172b5a9ca869ee4c0b8cdc09316e5d4384864154482c33e5af6"
     },
     {
-      "source": "notices:runtime-licenses/rust/packages/pyo3-ffi-0.29.2/LICENSE-APACHE",
-      "target": "runtime-licenses/rust/packages/pyo3-ffi-0.29.2/LICENSE-APACHE",
+      "source": "notices:runtime-licenses/rust/packages/pyo3-ffi-0.29.3/LICENSE-APACHE",
+      "target": "runtime-licenses/rust/packages/pyo3-ffi-0.29.3/LICENSE-APACHE",
       "size": 9807,
       "sha256": "32c76dbe0e73d79100d5ece77c158399f2e2541bc5c78548a4ba45c1cb53c5c9"
     },
     {
-      "source": "notices:runtime-licenses/rust/packages/pyo3-ffi-0.29.2/LICENSE-MIT",
-      "target": "runtime-licenses/rust/packages/pyo3-ffi-0.29.2/LICENSE-MIT",
+      "source": "notices:runtime-licenses/rust/packages/pyo3-ffi-0.29.3/LICENSE-MIT",
+      "target": "runtime-licenses/rust/packages/pyo3-ffi-0.29.3/LICENSE-MIT",
       "size": 1107,
       "sha256": "afcbe3b2e6b37172b5a9ca869ee4c0b8cdc09316e5d4384864154482c33e5af6"
     },
     {
-      "source": "notices:runtime-licenses/rust/packages/pyo3-macros-0.29.2/LICENSE-APACHE",
-      "target": "runtime-licenses/rust/packages/pyo3-macros-0.29.2/LICENSE-APACHE",
+      "source": "notices:runtime-licenses/rust/packages/pyo3-macros-0.29.3/LICENSE-APACHE",
+      "target": "runtime-licenses/rust/packages/pyo3-macros-0.29.3/LICENSE-APACHE",
       "size": 9807,
       "sha256": "32c76dbe0e73d79100d5ece77c158399f2e2541bc5c78548a4ba45c1cb53c5c9"
     },
     {
-      "source": "notices:runtime-licenses/rust/packages/pyo3-macros-0.29.2/LICENSE-MIT",
-      "target": "runtime-licenses/rust/packages/pyo3-macros-0.29.2/LICENSE-MIT",
+      "source": "notices:runtime-licenses/rust/packages/pyo3-macros-0.29.3/LICENSE-MIT",
+      "target": "runtime-licenses/rust/packages/pyo3-macros-0.29.3/LICENSE-MIT",
       "size": 1107,
       "sha256": "afcbe3b2e6b37172b5a9ca869ee4c0b8cdc09316e5d4384864154482c33e5af6"
     },
     {
-      "source": "notices:runtime-licenses/rust/packages/pyo3-macros-backend-0.29.2/LICENSE-APACHE",
-      "target": "runtime-licenses/rust/packages/pyo3-macros-backend-0.29.2/LICENSE-APACHE",
+      "source": "notices:runtime-licenses/rust/packages/pyo3-macros-backend-0.29.3/LICENSE-APACHE",
+      "target": "runtime-licenses/rust/packages/pyo3-macros-backend-0.29.3/LICENSE-APACHE",
       "size": 9807,
       "sha256": "32c76dbe0e73d79100d5ece77c158399f2e2541bc5c78548a4ba45c1cb53c5c9"
     },
     {
-      "source": "notices:runtime-licenses/rust/packages/pyo3-macros-backend-0.29.2/LICENSE-MIT",
-      "target": "runtime-licenses/rust/packages/pyo3-macros-backend-0.29.2/LICENSE-MIT",
+      "source": "notices:runtime-licenses/rust/packages/pyo3-macros-backend-0.29.3/LICENSE-MIT",
+      "target": "runtime-licenses/rust/packages/pyo3-macros-backend-0.29.3/LICENSE-MIT",
       "size": 1107,
       "sha256": "afcbe3b2e6b37172b5a9ca869ee4c0b8cdc09316e5d4384864154482c33e5af6"
     },
