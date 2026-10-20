@@ -46,12 +46,14 @@ def stage(
 
 
 def rejected(result: subprocess.CompletedProcess, expected: str, output: Path) -> None:
-    assert result.returncode != 0, result
-    assert expected in result.stderr, (expected, result.stderr)
-    assert not output.exists(), output
-    assert not list(
-        output.parent.glob(f".{output.name}.staging-*")
-    ), "staging left behind"
+    if result.returncode == 0:
+        raise AssertionError(result)
+    if expected not in result.stderr:
+        raise AssertionError((expected, result.stderr))
+    if output.exists():
+        raise AssertionError(output)
+    if list(output.parent.glob(f".{output.name}.staging-*")):
+        raise AssertionError("staging left behind")
 
 
 def main() -> None:
@@ -108,20 +110,25 @@ def main() -> None:
         output = base / "out" / "assets"
         output.parent.mkdir()
         result = stage(base, output, pins, lock)
-        assert result.returncode == 0, result
-        assert (
+        if result.returncode != 0:
+            raise AssertionError(result)
+        expected_success = (
             f"RUNTIME_ASSETS_OK files=4 manifest_sha256={digest(manifest)}"
-            in result.stdout
         )
-        assert (output / "MANIFEST.json").read_bytes() == manifest
+        if expected_success not in result.stdout:
+            raise AssertionError
+        if (output / "MANIFEST.json").read_bytes() != manifest:
+            raise AssertionError
         staged = sorted(
             path.relative_to(output / "root").as_posix()
             for path in (output / "root").rglob("*")
             if path.is_file()
         )
-        assert staged == [name for name, _, _ in rows], staged
+        if staged != [name for name, _, _ in rows]:
+            raise AssertionError(staged)
         for name, (relative, data) in sources.items():
-            assert (output / "root" / name).read_bytes() == data, name
+            if (output / "root" / name).read_bytes() != data:
+                raise AssertionError(name)
 
         rejected(stage(base, output, pins, lock), "absent absolute path", output / "x")
 
@@ -206,7 +213,8 @@ def main() -> None:
         )
 
         result = stage(base, again, pins, lock)
-        assert result.returncode == 0, result
+        if result.returncode != 0:
+            raise AssertionError(result)
     print("runtime asset stager fixture: PASS")
 
 

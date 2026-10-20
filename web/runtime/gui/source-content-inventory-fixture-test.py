@@ -16,6 +16,14 @@ for _variable in subprocess.run(
 ).stdout.split():
     os.environ.pop(_variable, None)
 
+# Fixture Git must not inherit caller or system configuration (hooks, signing, templates, etc.).
+os.environ["GIT_CONFIG_GLOBAL"] = os.devnull
+os.environ["GIT_CONFIG_NOSYSTEM"] = "1"
+os.environ["GIT_AUTHOR_NAME"] = "Inventory Fixture"
+os.environ["GIT_AUTHOR_EMAIL"] = "inventory@example.invalid"
+os.environ["GIT_COMMITTER_NAME"] = "Inventory Fixture"
+os.environ["GIT_COMMITTER_EMAIL"] = "inventory@example.invalid"
+
 SCRIPT = Path(__file__).with_name("source-content-inventory.py")
 
 

@@ -11,7 +11,8 @@ from pathlib import Path
 
 MODULE_PATH = Path(__file__).with_name("verify-dependencies.py")
 SPEC = importlib.util.spec_from_file_location("runtime_verifier", MODULE_PATH)
-assert SPEC and SPEC.loader
+if not (SPEC and SPEC.loader):
+    raise AssertionError("runtime verifier module spec or loader is missing")
 verifier = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(verifier)
 
@@ -20,7 +21,8 @@ def rejected(action, expected: str) -> None:
     try:
         action()
     except SystemExit as exc:
-        assert expected in str(exc), (expected, exc)
+        if expected not in str(exc):
+            raise AssertionError((expected, exc))
     else:
         raise AssertionError(f"expected rejection containing {expected!r}")
 
@@ -55,10 +57,12 @@ with tempfile.TemporaryDirectory(prefix="blr-runtime-verifier-fixture-") as temp
     os.environ["BLR_FIXTURE_EMCC_ENV"] = str(observed_environment)
     os.environ["EM_CONFIG"] = str(base / "wrong-config")
     verifier.require_emcc_version(fake_emcc, "6.0.1", selected_config)
-    assert json.loads(observed_environment.read_text(encoding="utf-8")) == {
+    if json.loads(observed_environment.read_text(encoding="utf-8")) != {
         "EM_CONFIG": str(selected_config)
-    }
-    assert os.environ["EM_CONFIG"] == str(base / "wrong-config")
+    }:
+        raise AssertionError("emcc did not receive the selected EM_CONFIG")
+    if os.environ["EM_CONFIG"] != str(base / "wrong-config"):
+        raise AssertionError("require_emcc_version changed the caller's EM_CONFIG")
     write_fake_emcc(fake_emcc, "emcc (wrong version)\n")
     rejected(
         lambda: verifier.require_emcc_version(fake_emcc, "6.0.1", selected_config),
@@ -107,7 +111,8 @@ with tempfile.TemporaryDirectory(prefix="blr-runtime-verifier-fixture-") as temp
     }
 
     _, count = verifier.verify_assets(assets, pins, lock)
-    assert count == 1
+    if count != 1:
+        raise AssertionError(f"expected one verified runtime asset, got {count}")
 
     original_manifest = manifest_path.read_bytes()
     manifest_path.write_text(
@@ -183,10 +188,10 @@ with tempfile.TemporaryDirectory(prefix="blr-runtime-verifier-fixture-") as temp
     )
     marker.unlink()
     marker.write_bytes(b"")
-    assert (
-        verifier.receipt_output_path(str(cache / "verification.json"), cache)
-        == cache / "verification.json"
-    )
+    if verifier.receipt_output_path(str(cache / "verification.json"), cache) != (
+        cache / "verification.json"
+    ):
+        raise AssertionError("receipt output path did not preserve the in-cache path")
     rejected(
         lambda: verifier.receipt_output_path(str(base / "outside.json"), cache),
         "inside the private cache root",
@@ -210,13 +215,19 @@ with tempfile.TemporaryDirectory(prefix="blr-runtime-verifier-fixture-") as temp
     (sdk / "tools/clang").chmod(0o700)
     (sdk / "tools/shared.py").chmod(0o600)
     (sdk / "tools").chmod(0o700)
-    assert verifier.tree_sha256(sdk, distribution=True) == pristine
-    assert verifier.tree_sha256(sdk) != pristine
+    if verifier.tree_sha256(sdk, distribution=True) != pristine:
+        raise AssertionError(
+            "distribution tree hash changed for ignored cache and modes"
+        )
+    if verifier.tree_sha256(sdk) == pristine:
+        raise AssertionError("regular tree hash ignored cache and mode differences")
     (sdk / "tools/clang").chmod(0o600)
-    assert verifier.tree_sha256(sdk, distribution=True) != pristine
+    if verifier.tree_sha256(sdk, distribution=True) == pristine:
+        raise AssertionError("distribution tree hash ignored an executable mode change")
     (sdk / "tools/clang").chmod(0o700)
     (sdk / "tools/shared.py").write_text("x = 2\n", encoding="utf-8")
-    assert verifier.tree_sha256(sdk, distribution=True) != pristine
+    if verifier.tree_sha256(sdk, distribution=True) == pristine:
+        raise AssertionError("distribution tree hash ignored a content change")
     (sdk / "tools/shared.py").chmod(0o646)
     rejected(lambda: verifier.tree_sha256(sdk, distribution=True), "world-writable")
     (sdk / "tools/shared.py").chmod(0o644)
@@ -251,7 +262,8 @@ with tempfile.TemporaryDirectory(prefix="blr-runtime-verifier-fixture-") as temp
         "symlinked or non-directory",
     )
     cache_dir.unlink()
-    assert verifier.tree_sha256(sdk, distribution=True) != pristine
+    if verifier.tree_sha256(sdk, distribution=True) == pristine:
+        raise AssertionError("distribution tree hash ignored a skipped cache entry")
 
     # A sysroot whose installed metadata names its own absolute path hashes the same at any
     # location when relocated to its logical root, and only then.
@@ -269,15 +281,22 @@ with tempfile.TemporaryDirectory(prefix="blr-runtime-verifier-fixture-") as temp
                 verifier.tree_sha256(tree, logical_root="/assets"),
             )
         )
-    assert relocated[0][0] != relocated[1][0]
-    assert relocated[0][1] == relocated[1][1]
+    if relocated[0][0] == relocated[1][0]:
+        raise AssertionError(
+            "absolute sysroot paths were not included in the regular hash"
+        )
+    if relocated[0][1] != relocated[1][1]:
+        raise AssertionError("logical-root sysroot hashes differ after relocation")
     (base / "second sysroot/lib/pkgconfig/zlib.pc").write_text(
         "prefix=/assets/other\n", encoding="utf-8"
     )
-    assert (
+    if (
         verifier.tree_sha256(base / "second sysroot", logical_root="/assets")
-        != relocated[0][1]
-    )
+        == relocated[0][1]
+    ):
+        raise AssertionError(
+            "logical-root sysroot hash ignored changed installed metadata"
+        )
 
     checkout_alias = base / "checkout-alias"
     checkout_alias.symlink_to(verifier.REPO_ROOT, target_is_directory=True)

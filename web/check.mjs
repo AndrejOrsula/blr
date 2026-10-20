@@ -10,10 +10,14 @@ const bridgeManifest = path.join(webRoot, 'bridge', 'Cargo.toml');
 const expectedNode = '24.21.0';
 const expectedRust = '1.92.0';
 const selectedPython = process.env.PYO3_PYTHON || 'python3';
+const childEnv = { ...process.env };
+delete childEnv.BASH_ENV;
+delete childEnv.ENV;
+delete childEnv.CDPATH;
 
 function run(command, args, cwd = repoRoot) {
   process.stdout.write(`\n+ ${command} ${args.join(' ')}\n`);
-  const result = spawnSync(command, args, { cwd, stdio: 'inherit', env: process.env });
+  const result = spawnSync(command, args, { cwd, stdio: 'inherit', env: childEnv });
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(`${command} exited ${result.status ?? 'without a status'}`);
 }

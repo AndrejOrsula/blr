@@ -5,7 +5,8 @@
 //! The live runners discover only top-level files, so this module adds no live inventory.
 //! It holds the repository-path, RNA-identity and `bpy.ops` restoration helpers that the test
 //! files previously each redeclared, the recording [`OperatorExecutor`] used by host facade
-//! tests, and the fixture-completion check used by the repository contract tests.
+//! tests, and the fixture-completion, fake-executable and clean-`bash` helpers used by the
+//! repository contract tests.
 #![allow(
     dead_code,
     reason = "each integration-test crate compiles this module and uses only the helpers it needs"
@@ -17,7 +18,11 @@ use blr::{
     pyo3::{intern, prelude::*},
     runtime::{OperatorExecutionError, OperatorExecutor, OperatorResult},
 };
-use std::{fs, path::PathBuf, process::Output};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::{Command, Output},
+};
 
 /// The repository root, two levels above this crate's manifest directory.
 pub fn repo_root() -> PathBuf {
@@ -32,6 +37,19 @@ pub fn read(relative: &str) -> String {
     let path = repo_root().join(relative);
     fs::read_to_string(&path)
         .unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()))
+}
+
+/// A `bash` command that inherits neither a startup file (`BASH_ENV`, `ENV`) nor `CDPATH`.
+///
+/// Either would let the runner's environment change what a repository fixture executes or which
+/// directory its `cd` reaches, so the fixture's verdict would depend on the runner.
+pub fn bash() -> Command {
+    let mut command = Command::new("bash");
+    command
+        .env_remove("BASH_ENV")
+        .env_remove("ENV")
+        .env_remove("CDPATH");
+    command
 }
 
 /// Asserts that a repository fixture both exited successfully and printed `marker` as one
@@ -51,6 +69,36 @@ pub fn assert_fixture_passed(output: &Output, fixture: &str, marker: &str) {
         stdout.lines().any(|line| line == marker),
         "{fixture} exited successfully without its completion marker {marker:?}:\n--- stdout ---\n{stdout}--- stderr ---\n{stderr}",
     );
+}
+
+/// Creates the executable `path` holding `contents` without this process ever opening it for
+/// writing.
+///
+/// Test threads spawn processes concurrently, and a child forked while this process holds a file
+/// open for writing keeps that descriptor until its own `exec`. The kernel refuses to execute a
+/// file that any process still has open for writing (`ETXTBSY`, "Text file busy"), so writing an
+/// executable in-process races every sibling spawn. The bytes go to a staging file instead, and a
+/// separate `install` process creates the executable from it: only that process, which has exited
+/// before this returns, ever writes the executable's inode.
+pub fn install_executable(path: &Path, contents: &str) {
+    let mut staging = path.as_os_str().to_owned();
+    staging.push(".staging");
+    let staging = PathBuf::from(staging);
+    fs::write(&staging, contents)
+        .unwrap_or_else(|error| panic!("failed to stage {}: {error}", staging.display()));
+    let status = Command::new("install")
+        .args(["-m", "0755"])
+        .arg(&staging)
+        .arg(path)
+        .status()
+        .unwrap_or_else(|error| panic!("failed to spawn install for {}: {error}", path.display()));
+    assert!(
+        status.success(),
+        "install failed to create {} ({status})",
+        path.display()
+    );
+    fs::remove_file(&staging)
+        .unwrap_or_else(|error| panic!("failed to remove {}: {error}", staging.display()));
 }
 
 /// Blender's `as_pointer()` identity for an RNA value.

@@ -15,6 +15,7 @@ import tarfile
 import tempfile
 import textwrap
 import threading
+import time
 import unittest
 from pathlib import Path
 from typing import Any
@@ -26,6 +27,21 @@ for _variable in subprocess.run(
     ["git", "rev-parse", "--local-env-vars"], check=True, capture_output=True, text=True
 ).stdout.split():
     os.environ.pop(_variable, None)
+
+
+def _fixture_git(*args: str) -> None:
+    """Run fixture-owned Git without the caller's global or system configuration.
+
+    A runner's signing, hook or init-template settings would otherwise decide whether the
+    throwaway repositories can be created at all.
+    """
+    environment = {
+        **os.environ,
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_NOSYSTEM": "1",
+    }
+    subprocess.run(["git", *args], check=True, env=environment)
+
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 image_distribution = importlib.import_module("image_distribution")
@@ -86,6 +102,35 @@ class ZeroReader:
         count = min(self.remaining, 1024 * 1024 if size < 0 else size)
         self.remaining -= count
         return bytes(count)
+
+
+def process_has_exited(pid: int, timeout: float = 5.0) -> bool:
+    """Wait until `pid` has exited, counting an unreaped zombie as exited.
+
+    A killed descendant whose parent also exited is reparented and reaped asynchronously, and a
+    runner whose reaper is slow or absent can keep it a zombie, which `kill(pid, 0)` still finds.
+    Without procfs the zombie state is unreadable, so only reaping counts as exit there.
+    """
+    procfs = Path("/proc/self/stat").is_file()
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        if procfs:
+            try:
+                stat = Path(f"/proc/{pid}/stat").read_text(
+                    encoding="ascii", errors="replace"
+                )
+            except FileNotFoundError:
+                return True
+            # The state field follows the parenthesised command name, which may contain ")".
+            if stat.rpartition(")")[2].split()[0] == "Z":
+                return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.05)
 
 
 def write_large_inventory(path: Path, kind: str, image_id: str) -> None:
@@ -430,27 +475,13 @@ class ImageDistributionFixtures(unittest.TestCase):
                 path.write_text(f"fixture input {relative}\n", encoding="utf-8")
 
     def init_git(self) -> None:
-        subprocess.run(["git", "init", "-q", str(self.source)], check=True)
-        subprocess.run(
-            ["git", "-C", str(self.source), "config", "user.name", "Fixture"],
-            check=True,
+        _fixture_git("init", "-q", str(self.source))
+        _fixture_git("-C", str(self.source), "config", "user.name", "Fixture")
+        _fixture_git(
+            "-C", str(self.source), "config", "user.email", "fixture@example.invalid"
         )
-        subprocess.run(
-            [
-                "git",
-                "-C",
-                str(self.source),
-                "config",
-                "user.email",
-                "fixture@example.invalid",
-            ],
-            check=True,
-        )
-        subprocess.run(["git", "-C", str(self.source), "add", "."], check=True)
-        subprocess.run(
-            ["git", "-C", str(self.source), "commit", "-qm", "fixture source"],
-            check=True,
-        )
+        _fixture_git("-C", str(self.source), "add", ".")
+        _fixture_git("-C", str(self.source), "commit", "-qm", "fixture source")
 
     def env(self) -> dict[str, str]:
         return {
@@ -558,8 +589,9 @@ class ImageDistributionFixtures(unittest.TestCase):
         child_pid = int(child_pid_file.read_text())
         self.assertIsNone(timeout_processes[0].poll())
         real_terminate(timeout_processes[0])
-        with self.assertRaises(ProcessLookupError):
-            os.kill(child_pid, 0)
+        self.assertTrue(
+            process_has_exited(child_pid), f"descendant {child_pid} survived cleanup"
+        )
 
         cancel_pid_file = self.base / "cancel-child.pid"
         cancel_output = self.base / "cancel-output"
@@ -1190,27 +1222,17 @@ class ImageDistributionFixtures(unittest.TestCase):
             target = ancestor_source / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(self.source / relative, target)
-        subprocess.run(["git", "init", "-q", str(ancestor_source)], check=True)
-        subprocess.run(
-            ["git", "-C", str(ancestor_source), "config", "user.name", "Fixture"],
-            check=True,
+        _fixture_git("init", "-q", str(ancestor_source))
+        _fixture_git("-C", str(ancestor_source), "config", "user.name", "Fixture")
+        _fixture_git(
+            "-C",
+            str(ancestor_source),
+            "config",
+            "user.email",
+            "fixture@example.invalid",
         )
-        subprocess.run(
-            [
-                "git",
-                "-C",
-                str(ancestor_source),
-                "config",
-                "user.email",
-                "fixture@example.invalid",
-            ],
-            check=True,
-        )
-        subprocess.run(["git", "-C", str(ancestor_source), "add", "."], check=True)
-        subprocess.run(
-            ["git", "-C", str(ancestor_source), "commit", "-qm", "fixture source"],
-            check=True,
-        )
+        _fixture_git("-C", str(ancestor_source), "add", ".")
+        _fixture_git("-C", str(ancestor_source), "commit", "-qm", "fixture source")
         (ancestor_materials / "notice").write_text("material\n", encoding="utf-8")
         result = self.cli(
             "prepare",

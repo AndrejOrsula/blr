@@ -6,7 +6,7 @@
 
 mod common;
 
-use common::{assert_fixture_passed, read, repo_root};
+use common::{assert_fixture_passed, bash, read, repo_root};
 use std::{fs, process::Command};
 
 #[cfg(unix)]
@@ -285,7 +285,7 @@ fn package_gate_fixture_contract_is_executable() {
             "package gate fixture missing coverage marker {needle:?}"
         );
     }
-    let output = Command::new("bash")
+    let output = bash()
         .arg(&fixture)
         .output()
         .expect("failed to spawn package gate fixture");
@@ -440,7 +440,7 @@ fn release_artifact_fixture_contract_is_executable() {
             "release artifact contract missing {required:?}"
         );
     }
-    let output = Command::new("bash")
+    let output = bash()
         .arg(&fixture)
         .output()
         .expect("failed to spawn release artifact fixture");

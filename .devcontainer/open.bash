@@ -41,9 +41,11 @@ fi
     die 'workspace folder must not contain repeated slashes'
 
 ## Open the Dev Container in VS Code
+# The remote authority is the repository path in lowercase hex. `od` is POSIX and in coreutils,
+# unlike `xxd`, which minimal images lack; `-v` keeps repeated lines instead of folding them.
 CODE_REMOTE_CMD=(
     code --remote
-    "dev-container+$(printf "%s" "${REPOSITORY_DIR}" | xxd -p | tr -d "[:space:]")"
+    "dev-container+$(printf "%s" "${REPOSITORY_DIR}" | od -An -v -tx1 | tr -d "[:space:]")"
     "${WORKSPACE_FOLDER}"
 )
 echo -e "\033[1;90m${CODE_REMOTE_CMD[*]}\033[0m"

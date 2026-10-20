@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+unset BASH_ENV ENV CDPATH MAKEFLAGS GNUMAKEFLAGS MAKEFILES MFLAGS MAKELEVEL
 
 python_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 runtime_dir="$(cd "$python_dir/.." && pwd)"
