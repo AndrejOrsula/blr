@@ -70,37 +70,46 @@ def labels_match(required: tuple[str, ...], available: tuple[str, ...]) -> bool:
     return all(label in available for label in required)
 
 
+def require(condition: bool, message: str) -> None:
+    if not condition:
+        raise AssertionError(message)
+
+
 def assert_workflow_expressions() -> None:
     runs_on_line = re.compile(r"(?m)^\s+runs-on:\s*(.*?)\s*$")
     for path, expected_jobs in WORKFLOWS:
         text = path.read_text(encoding="utf-8")
         expressions = runs_on_line.findall(text)
-        assert (
-            len(expressions) == expected_jobs
-        ), f"{path}: expected {expected_jobs} runs-on entries, found {len(expressions)}"
-        assert all(
-            expression == RUNS_ON_EXPRESSION for expression in expressions
-        ), f"{path}: every job must use the exact trusted-hosted runs-on expression"
-        assert (
-            "runs-on: [self-hosted" not in text
-        ), f"{path}: literal persistent runner bypass"
+        require(
+            len(expressions) == expected_jobs,
+            f"{path}: expected {expected_jobs} runs-on entries, found {len(expressions)}",
+        )
+        require(
+            all(expression == RUNS_ON_EXPRESSION for expression in expressions),
+            f"{path}: every job must use the exact trusted-hosted runs-on expression",
+        )
+        require(
+            "runs-on: [self-hosted" not in text,
+            f"{path}: literal persistent runner bypass",
+        )
 
     rust = (ROOT / ".github/workflows/rust.yml").read_text(encoding="utf-8")
     cache_step = re.search(
         r"(?ms)^\s+- uses: Swatinem/rust-cache@[^\n]+\n(?P<body>.*?)(?=^\s+- uses:|^\s+- name:|\Z)",
         rust,
     )
-    assert cache_step is not None, "rust.yml: expected the existing Rust cache step"
-    assert f"if: {TRUSTED_GUARD}" in cache_step.group(
-        "body"
-    ), "rust.yml: persistent cache must be inaccessible to untrusted workflows"
+    require(cache_step is not None, "rust.yml: expected the existing Rust cache step")
+    require(
+        f"if: {TRUSTED_GUARD}" in cache_step.group("body"),
+        "rust.yml: persistent cache must be inaccessible to untrusted workflows",
+    )
 
     pages = PAGES_WORKFLOW.read_text(encoding="utf-8")
     pages_runners = re.findall(r"(?m)^\s+runs-on:\s*(.*?)\s*$", pages)
-    assert pages_runners == [
-        "ubuntu-24.04",
-        "ubuntu-24.04",
-    ], "pages.yml: build and deploy must use hosted ubuntu-24.04"
+    require(
+        pages_runners == ["ubuntu-24.04", "ubuntu-24.04"],
+        "pages.yml: build and deploy must use hosted ubuntu-24.04",
+    )
 
 
 def assert_event_matrix() -> None:
@@ -172,23 +181,27 @@ def assert_event_matrix() -> None:
         ),
     )
     for name, event, persistent in cases:
-        assert (
-            selects_persistent_runner(event) is persistent
-        ), f"{name}: trust decision drift"
+        require(
+            selects_persistent_runner(event) is persistent,
+            f"{name}: trust decision drift",
+        )
         actual = expected_runner(event)
         expected = TRUSTED_RUNNERS if persistent else HOSTED_RUNNERS
-        assert actual == expected, f"{name}: expected {expected}, got {actual}"
+        require(actual == expected, f"{name}: expected {expected}, got {actual}")
         if not persistent:
-            assert not labels_match(
-                actual, OBSERVED_PERSISTENT_RUNNERS
-            ), f"{name}: hosted fallback matches the observed persistent runner"
+            require(
+                not labels_match(actual, OBSERVED_PERSISTENT_RUNNERS),
+                f"{name}: hosted fallback matches the observed persistent runner",
+            )
 
-    assert labels_match(
-        LEGACY_HOSTED_RUNNERS, OBSERVED_PERSISTENT_RUNNERS
-    ), "fixture must reproduce the observed ubuntu-latest label collision"
-    assert not labels_match(
-        HOSTED_RUNNERS, OBSERVED_PERSISTENT_RUNNERS
-    ), "ubuntu-24.04 fallback still matches the observed persistent runner"
+    require(
+        labels_match(LEGACY_HOSTED_RUNNERS, OBSERVED_PERSISTENT_RUNNERS),
+        "fixture must reproduce the observed ubuntu-latest label collision",
+    )
+    require(
+        not labels_match(HOSTED_RUNNERS, OBSERVED_PERSISTENT_RUNNERS),
+        "ubuntu-24.04 fallback still matches the observed persistent runner",
+    )
 
 
 def main() -> int:

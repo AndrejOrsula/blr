@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Adversarial fixtures for the release artifact contract.
 set -euo pipefail
+unset BASH_ENV ENV CDPATH
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ARTIFACT_SCRIPT="${SCRIPT_DIR}/release_artifact.sh"

@@ -359,8 +359,9 @@ run_installer_cleanup_case cleanup-command-failure fail 0 1
 run_installer_cleanup_case no-op-success noop 0 1
 run_installer_cleanup_case failed-primary-no-op noop 31 31
 
-## GUI cleanup failures use only fixture xauth, Docker, and rm commands. The private auth file
-## starts empty, and the xauth stub never writes authorization data.
+## GUI cleanup failures use only fixture xauth, Docker, rm, and sudo commands. The private auth
+## file starts empty, and the xauth stub never writes authorization data. run.bash prefixes Docker
+## with sudo when the caller is not in the docker group; the stub keeps that path on fixture Docker.
 GUI_FIXTURE_BIN="${WORKDIR}/gui-bin"
 GUI_FIXTURE_TMP="${WORKDIR}/gui-tmp"
 GUI_AUTH_PATH_FILE="${WORKDIR}/gui-auth-path"
@@ -413,7 +414,12 @@ if [[ "$requested" == "$GUI_FIXTURE_TMP"/blr-xauth.* ]]; then
 fi
 exec /bin/rm "$@"
 EOF
-chmod +x -- "${GUI_FIXTURE_BIN}/xauth" "${GUI_FIXTURE_BIN}/docker" "${GUI_FIXTURE_BIN}/rm"
+cat > "${GUI_FIXTURE_BIN}/sudo" <<'EOF'
+#!/usr/bin/env bash
+exec "$@"
+EOF
+chmod +x -- "${GUI_FIXTURE_BIN}/xauth" "${GUI_FIXTURE_BIN}/docker" "${GUI_FIXTURE_BIN}/rm" \
+    "${GUI_FIXTURE_BIN}/sudo"
 
 run_gui_cleanup_case() {
     local label="$1" rm_mode="$2" docker_status="$3" expected_status="$4"

@@ -7,7 +7,7 @@
 
 mod common;
 
-use common::{assert_fixture_passed, read, repo_root};
+use common::{assert_fixture_passed, bash, read, repo_root};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -306,7 +306,7 @@ fn driver_failure_and_output_guards_are_exercised_with_mock_tools() {
         );
         return;
     }
-    let output = std::process::Command::new("bash")
+    let output = bash()
         .arg(&fixture)
         .env_remove("CARGO")
         .output()

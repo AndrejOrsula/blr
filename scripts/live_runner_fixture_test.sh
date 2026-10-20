@@ -4,6 +4,7 @@
 # This never needs Blender: a fake cargo executable supplies compile, list, and
 # test outcomes to both runner entrypoints.
 set -euo pipefail
+unset BASH_ENV ENV CDPATH FAKE_AWK_MODE FAKE_AWK_STATUS
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ORIGINAL_PATH="${PATH}"

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Deterministic fixtures for the stdlib coverage JSON validator.
 set -euo pipefail
+unset BASH_ENV ENV CDPATH
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PYTHON_BIN="${PYO3_PYTHON:-python3}"
@@ -13,7 +14,9 @@ expect_status() {
   local metric="$2"
   local report="$3"
   local status
-  if "${PYTHON_BIN}" "${VALIDATOR}" "${metric}" "${report}" >"${FIXTURE_ROOT}/output" 2>&1; then
+  if env -u PYTHONPATH -u PYTHONSTARTUP -u PYTHONHOME \
+    "${PYTHON_BIN}" "${VALIDATOR}" "${metric}" "${report}" \
+    >"${FIXTURE_ROOT}/output" 2>&1; then
     status=0
   else
     status=$?

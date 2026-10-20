@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Focused argument/forwarding fixtures for the strict cargo-deny oracle.
 set -euo pipefail
+# The fake's output mode defaults to pass; an inherited mode would change the default cases.
+unset BASH_ENV ENV CDPATH BLR_CHECK_DENY_TEST_OUTPUT
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 tmp="$(mktemp -d)"

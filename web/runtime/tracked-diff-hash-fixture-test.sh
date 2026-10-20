@@ -3,6 +3,10 @@ set -euo pipefail
 # A commit hook in a linked worktree exports an absolute GIT_DIR and GIT_INDEX_FILE; the
 # fixture repositories below must never resolve to the caller's repository.
 while IFS= read -r variable; do unset "$variable"; done < <(git rev-parse --local-env-vars)
+# The fixture repository and the verifier's diff must not depend on caller signing, hook,
+# init-template or diff settings.
+export GIT_CONFIG_GLOBAL=/dev/null
+export GIT_CONFIG_NOSYSTEM=1
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 fixture="$(mktemp -d "${TMPDIR:-/tmp}/blr-tracked-diff-hash.XXXXXX")"

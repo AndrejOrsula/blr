@@ -9,6 +9,12 @@ set -euo pipefail
 while IFS= read -r variable; do unset "$variable"; done < <(git rev-parse --local-env-vars)
 export PYTHONDONTWRITEBYTECODE=1
 
+# Keep the synthetic repository independent of caller, system, and template Git configuration.
+fixture_git() {
+  env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
+    git -c user.email=fixture@example.invalid -c user.name=perf-fixture "$@"
+}
+
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 FIXTURE_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/blr-perf-baseline-fixture.XXXXXX")
 COMPETING_PID=''
@@ -36,11 +42,9 @@ mkdir -p -- "${SYNTHETIC_ROOT}/scripts" "${SYNTHETIC_ROOT}/crates/blr_sys/genera
 cp -- "${SCRIPT_DIR}/perf_baseline.sh" "${SYNTHETIC_ROOT}/scripts/perf_baseline.sh"
 cp -- "${SCRIPT_DIR}/perf_samples.py" "${SYNTHETIC_ROOT}/scripts/perf_samples.py"
 printf '%s\n' '// synthetic generated fixture' >"${SYNTHETIC_ROOT}/crates/blr_sys/generated/blr.rs"
-git -C "${SYNTHETIC_ROOT}" init -q
-git -C "${SYNTHETIC_ROOT}" config user.email fixture@example.invalid
-git -C "${SYNTHETIC_ROOT}" config user.name perf-fixture
-git -C "${SYNTHETIC_ROOT}" add crates scripts
-git -C "${SYNTHETIC_ROOT}" commit -qm fixture
+fixture_git -C "${SYNTHETIC_ROOT}" init -q
+fixture_git -C "${SYNTHETIC_ROOT}" add crates scripts
+fixture_git -C "${SYNTHETIC_ROOT}" commit -qm fixture
 
 DRIVER="${SYNTHETIC_ROOT}/scripts/perf_baseline.sh"
 REPO_ROOT="${SYNTHETIC_ROOT}"

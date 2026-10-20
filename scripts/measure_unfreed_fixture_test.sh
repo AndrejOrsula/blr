@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Parser and output-path regressions. No Blender, cargo build, or measurement runs.
 set -euo pipefail
+unset BASH_ENV ENV CDPATH
 
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 FIXTURE_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/blr-measure-unfreed-fixture.XXXXXX")
@@ -212,10 +213,10 @@ fi
 printf 'MEM-01 lock fixture Python: %s (%s)\n' "$LOCK_PYTHON" "$("$LOCK_PYTHON" --version 2>&1)"
 
 cp -- "$lock_root" "${FIXTURE_ROOT}/root.before"
-"$LOCK_PYTHON" "${SCRIPT_DIR}/measure_unfreed_lock.py" prepare "$lock_root" "$lock_manifest"
+FAKE_CARGO_MODE=ok "$LOCK_PYTHON" "${SCRIPT_DIR}/measure_unfreed_lock.py" prepare "$lock_root" "$lock_manifest"
 cmp -- "$lock_root" "${FIXTURE_ROOT}/root.before"
 [[ -s "${FIXTURE_ROOT}/cargo.log" ]]
-"$LOCK_PYTHON" "${SCRIPT_DIR}/measure_unfreed_lock.py" build "$lock_manifest"
+FAKE_CARGO_MODE=ok "$LOCK_PYTHON" "${SCRIPT_DIR}/measure_unfreed_lock.py" build "$lock_manifest"
 [[ "$(<"${FIXTURE_ROOT}/cargo.log")" == $'metadata mocked\nbuild mocked' ]]
 
 for failure_mode in drift duplicate; do

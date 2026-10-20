@@ -1779,7 +1779,15 @@ jobs:
 
 def checker_rejects_deny_path_shadow() -> None:
     with tempfile.TemporaryDirectory(prefix="blr-deny-shadow-") as temporary:
-        shadow = Path(temporary)
+        # The checker resolves its approved executable from HOME before it inspects PATH, so a
+        # private HOME holding one keeps the verdict independent of the runner's own Cargo home.
+        home = Path(temporary) / "home"
+        approved = home / ".cargo" / "bin" / "cargo-deny"
+        approved.parent.mkdir(parents=True)
+        approved.write_text("#!/usr/bin/env bash\nexit 97\n", encoding="utf-8")
+        approved.chmod(0o755)
+        shadow = Path(temporary) / "shadow"
+        shadow.mkdir()
         fake_deny = shadow / "cargo-deny"
         fake_deny.write_text(
             "#!/usr/bin/env bash\n"
@@ -1796,6 +1804,7 @@ def checker_rejects_deny_path_shadow() -> None:
         environment.pop("CARGO_HOME", None)
         environment.pop("BLR_CHECK_DENY_TEST_BIN", None)
         environment.pop("BLR_CHECK_DENY_TEST_ONLY", None)
+        environment["HOME"] = str(home)
         environment["PATH"] = f"{shadow}{os.pathsep}{environment['PATH']}"
         result = subprocess.run(
             ["bash", str(checker)],
@@ -1809,7 +1818,8 @@ def checker_rejects_deny_path_shadow() -> None:
                 "production deny checker accepted a PATH shadow executable:\n"
                 f"{result.stdout}\n{result.stderr}"
             )
-        if "PATH resolves cargo-deny to an unapproved executable" not in result.stderr:
+        expected = f"PATH resolves cargo-deny to an unapproved executable: {fake_deny.resolve()}"
+        if expected not in result.stderr:
             raise AssertionError(
                 "production deny checker did not reject the PATH shadow executable:\n"
                 f"{result.stdout}\n{result.stderr}"

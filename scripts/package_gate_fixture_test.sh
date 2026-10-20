@@ -7,10 +7,11 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ORIGINAL_PATH="${PATH}"
-LOCK_PYTHON="${PYO3_PYTHON:-}"
-if [[ -z "${LOCK_PYTHON}" ]] || ! "${LOCK_PYTHON}" -c \
+# The same interpreter choice as scripts/package_gate.sh.
+LOCK_PYTHON="${PYO3_PYTHON:-python3}"
+if ! "${LOCK_PYTHON}" -c \
   'import sys, tomllib; sys.exit(0 if sys.version_info >= (3, 11) else 1)' >/dev/null 2>&1; then
-  echo 'package gate fixture requires PYO3_PYTHON with Python 3.11+ and tomllib' >&2
+  echo 'package gate fixture requires PYO3_PYTHON (or python3) with Python 3.11+ and tomllib' >&2
   exit 1
 fi
 FIXTURE_ROOT="$(mktemp -d -t blr-package-gate-fixture.XXXXXX)"

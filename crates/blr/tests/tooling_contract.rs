@@ -10,11 +10,13 @@
 
 mod common;
 
-use common::{assert_fixture_passed, repo_root};
+#[cfg(unix)]
+use common::install_executable;
+use common::{assert_fixture_passed, bash, repo_root};
 use std::{path::Path, process::Command};
 
 #[cfg(unix)]
-use std::{ffi::OsString, fs, os::unix::fs::PermissionsExt};
+use std::{ffi::OsString, fs};
 
 #[cfg(unix)]
 use tempfile::tempdir;
@@ -49,7 +51,7 @@ fn live_test_deadline_process_contract() {
             "live-test deadline fixture lost coverage marker {needle:?}"
         );
     }
-    let output = Command::new("bash")
+    let output = bash()
         .arg(&fixture)
         .output()
         .expect("failed to spawn scripts/run_live_tests_timeout_fixture_test.sh");
@@ -153,7 +155,7 @@ fn wrapper_argument_paths_preserve_boundaries() {
     }
     let probe = root.join("scripts/check_wrapper_args.sh");
     assert!(probe.is_file(), "scripts/check_wrapper_args.sh is missing");
-    let output = Command::new("bash")
+    let output = bash()
         .arg(&probe)
         .output()
         .expect("failed to spawn bash for scripts/check_wrapper_args.sh");
@@ -200,7 +202,7 @@ fn local_container_security_contract() {
         probe.is_file(),
         "scripts/check_local_security.sh is missing"
     );
-    let output = Command::new("bash")
+    let output = bash()
         .arg(&probe)
         .output()
         .expect("failed to spawn scripts/check_local_security.sh");
@@ -224,17 +226,12 @@ fn local_container_security_requires_buildx_context_evidence() {
     let probe = root.join("scripts/check_local_security.sh");
     let fake_bin = tempdir().expect("fake Docker tempdir");
     let fake_docker = fake_bin.path().join("docker");
-    fs::write(&fake_docker, "#!/usr/bin/env bash\nexit 91\n").expect("fake Docker script");
-    let mut permissions = fs::metadata(&fake_docker)
-        .expect("fake Docker metadata")
-        .permissions();
-    permissions.set_mode(0o755);
-    fs::set_permissions(&fake_docker, permissions).expect("make fake Docker executable");
+    install_executable(&fake_docker, "#!/usr/bin/env bash\nexit 91\n");
 
     let mut path = OsString::from(fake_bin.path());
     path.push(":");
     path.push(std::env::var_os("PATH").unwrap_or_default());
-    let output = Command::new("bash")
+    let output = bash()
         .arg(&probe)
         .env("PATH", path)
         .output()
