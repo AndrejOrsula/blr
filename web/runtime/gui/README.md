@@ -93,6 +93,10 @@ The input sequence is:
    `build-gui.sh` repeats that check and verifies the generated creator link command has the exact C,
    C++, link, thread, stack, WebGPU, OffscreenCanvas, export, and legacy MEMFS settings. It also
    requires an allocated `--jobs` and rechecks configured source and input receipts/archive bytes.
+   `--reuse-build-dir` reconfigures an existing tree of the same source checkout in place. When
+   the requested sysroot differs from the root the cache records, `../reconfigure-sysroot-cache.py`
+   first removes the cache entries that name paths under the old root, as the headless
+   `--reconfigure` does.
 
 The GUI configure recipe passes the exact selected shader `-ffile-prefix-map` as
 `BLR_SHADER_PATH_REMAP_FLAG` in the CMake cache. The Blender creator build-info producer checks that

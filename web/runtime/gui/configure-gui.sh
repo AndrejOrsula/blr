@@ -170,6 +170,10 @@ done <<<"$all_archive_paths"
 python3 "$TOOLS_DIR/verify-archive-inputs.py" --shaderc-receipt "$shaderc_receipt" --tint-receipt "$tint_receipt" --dependencies-root "$dependencies_root" \
   --shaderc-libraries "$shaderc_libraries" --tint-libraries "$tint_libraries" \
   --abseil-libraries "$abseil_libraries" --spirv-libraries "$spirv_libraries"
+if ((reuse_build_dir)); then
+  python3 "$TOOLS_DIR/../reconfigure-sysroot-cache.py" \
+    --cache "$build_dir/CMakeCache.txt" --sysroot "$sysroot"
+fi
 
 configure_kind=configure
 if ((reuse_build_dir)); then configure_kind=reconfigure; fi

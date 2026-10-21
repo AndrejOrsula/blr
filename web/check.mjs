@@ -67,6 +67,7 @@ async function main() {
   run('bash', ['web/runtime/acquire-blender-source-receipt-fixture-test.sh']);
   run('bash', ['web/runtime/tracked-diff-hash-fixture-test.sh']);
   run(selectedPython, ['web/runtime/verify-blender-preset-cache-fixture-test.py']);
+  run(selectedPython, ['web/runtime/reconfigure-sysroot-cache-fixture-test.py']);
   run(selectedPython, ['web/runtime/verify-dependencies-fixture-test.py']);
   run(selectedPython, ['web/runtime/stage-runtime-assets-fixture-test.py']);
   run(selectedPython, ['web/runtime/gui/source-content-inventory-fixture-test.py']);

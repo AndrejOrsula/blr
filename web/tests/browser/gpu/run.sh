@@ -68,7 +68,9 @@ cleanup() {
   } >"$ev/cleanup.txt"
   cat "$ev/cleanup.txt"
   grep -qE '=yes$|^chrome_profile_procs=[1-9]' "$ev/cleanup.txt" && residue=1
-  if [ "$residue" = 1 ] && [ "$rc" = 0 ]; then echo "cleanup left residue" >&2; exit 1; fi
+  if [ "$residue" = 1 ] && [ "$rc" = 0 ]; then echo "cleanup left residue" >&2; rc=1; fi
+  # The driver's exit is recorded before cleanup; this line is the launcher's own, after it.
+  echo "launcher_exit=$rc" >>"$ev/acceptance-exit.txt"
   exit "$rc"
 }
 trap cleanup EXIT

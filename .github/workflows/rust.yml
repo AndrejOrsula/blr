@@ -423,6 +423,7 @@ jobs:
       - name: Summarize validated line coverage
         run: |
           set -euo pipefail
+          # shellcheck disable=SC2016 # the backticks are a literal Markdown code fence
           {
             printf '## Line coverage\n\n```text\n'
             cat coverage/line.txt
@@ -552,6 +553,7 @@ jobs:
       - name: Summarize validated branch coverage
         run: |
           set -euo pipefail
+          # shellcheck disable=SC2016 # the backticks are a literal Markdown code fence
           {
             printf '## Branch coverage\n\n```text\n'
             cat coverage/branch.txt

@@ -151,6 +151,10 @@ emcc --version | head -n 1
   echo 'expected Emscripten 6.0.1' >&2
   exit 1
 }
+if (( reconfigure )); then
+  python3 "$SCRIPT_DIR/reconfigure-sysroot-cache.py" \
+    --cache "$build_dir/CMakeCache.txt" --sysroot "$sysroot"
+fi
 mkdir -p "$(dirname "$build_dir")"
 log="$(dirname "$build_dir")/configure$configure_suffix.log"
 if cmake \
