@@ -1335,7 +1335,7 @@ accepted("explicit fail-closed artifact defaults", explicit_defaults)
 SETUP_NODE = "actions/setup-node@3456789abcdef0123456789abcdef0123456789a # v7"
 NODE_CACHE_OFF = "          package-manager-cache: false\n"
 node_workflow = VALID_WORKFLOW + (
-    f"      - uses: {SETUP_NODE}\n        with:\n          node-version: 24.21.0\n"
+    f"      - uses: {SETUP_NODE}\n        with:\n          node-version: 24.22.1\n"
     + NODE_CACHE_OFF
 )
 accepted("setup-node with the npm cache disabled", node_workflow)

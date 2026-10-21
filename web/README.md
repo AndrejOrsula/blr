@@ -222,7 +222,7 @@ network access to the pinned inputs and browser downloads; where unavailable, ru
 on a prepared host. `web/check.mjs` keeps the receipt-only check so it stays offline and
 browser-free.
 
-Use Node 24.21.0, Rust 1.92.0, and the selected Python from the private
+Use Node 24.22.1, Rust 1.92.0, and the selected Python from the private
 [web workflow](../.github/workflows/web.yml). `PYO3_PYTHON` must name that Python for the bridge
 check. `RUSTUP_TOOLCHAIN` selects Rust 1.92.0 over the repository's `rust-toolchain.toml`. From
 the repository root:

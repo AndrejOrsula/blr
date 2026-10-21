@@ -23,7 +23,7 @@ permissions:
   contents: read
 
 env:
-  NODE_VERSION: "24.21.0"
+  NODE_VERSION: "24.22.1"
   PYTHON_VERSION: "3.13.16"
   MSRV: "1.92.0"
   CARGO_DENY_VERSION: "0.20.2"

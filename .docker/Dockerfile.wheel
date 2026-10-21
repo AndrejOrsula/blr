@@ -10,13 +10,13 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 # Archived snapshot Release files remain signed but their validity windows expire, so bypass
 # only the freshness check for this update while retaining apt's signature verification.
 RUN sed -i \
-      's|http://deb.debian.org/debian-security|https://snapshot.debian.org/archive/debian-security/20261019T000000Z|; s|http://deb.debian.org/debian|https://snapshot.debian.org/archive/debian/20261019T000000Z|' \
+      's|http://deb.debian.org/debian-security|https://snapshot.debian.org/archive/debian-security/20261020T213255Z|; s|http://deb.debian.org/debian|https://snapshot.debian.org/archive/debian/20261020T213255Z|' \
       /etc/apt/sources.list.d/debian.sources \
     && apt-get update -o Acquire::Check-Valid-Until=false \
       -o Acquire::AllowInsecureRepositories=false \
       -o Acquire::AllowDowngradeToInsecureRepositories=false \
     && apt-get install --no-install-recommends -y \
-      build-essential=12.9 ca-certificates=20250419~deb12u1 \
+      build-essential=12.9 ca-certificates=20250419~deb12u2 \
       git=1:2.39.5-0+deb12u3 \
       libx11-6=2:1.8.4-2+deb12u2 libxxf86vm1=1:1.1.4-1+b2 \
       libxcursor1=1:1.2.1-1 libxi6=2:1.8-1+b1 \
@@ -25,6 +25,23 @@ RUN sed -i \
       libdecor-0-0=0.1.1-2 libdbus-1-3=1.14.10-1~deb12u1 \
       libgl1=1.6.0-1 libegl1=1.6.0-1 libsm6=2:1.2.3-1 libice6=2:1.0.10-1 \
     && rm -rf /var/lib/apt/lists/*
+# The trust store must not carry `emSign ECC Root CA - G3`, distrusted after eight eMudhra
+# intermediate keys were compromised (LP #2171507, GHSA-6q48-6c7w-9gw2). Every bundled
+# certificate is checked by its SHA-256 fingerprint and subject.
+RUN set -eu; \
+    certs="$(mktemp -d)"; \
+    csplit --quiet --elide-empty-files --prefix="${certs}/" --suffix-format='%03d.pem' \
+      /etc/ssl/certs/ca-certificates.crt '/^-----BEGIN CERTIFICATE-----$/' '{*}'; \
+    for cert in "${certs}"/*.pem; do \
+      fingerprint="$(openssl x509 -in "${cert}" -outform DER | sha256sum)"; \
+      subject="$(openssl x509 -in "${cert}" -noout -subject)"; \
+      printf '%s %s\n' "${fingerprint%% *}" "${subject}"; \
+    done > "${certs}/index"; \
+    test "$(wc -l < "${certs}/index")" -gt 0; \
+    test "$(wc -l < "${certs}/index")" -eq "$(grep -c -x -e '-----BEGIN CERTIFICATE-----' /etc/ssl/certs/ca-certificates.crt)"; \
+    test "$(grep -c -F -e 86a1ecba089c4a8d3bbe2734c612ba341d813e043cf9e8a862cd5c57a36bbe6b -e 'emSign ECC Root CA - G3' "${certs}/index")" -eq 0 \
+      || { echo 'CA bundle still trusts emSign ECC Root CA - G3' >&2; exit 1; }; \
+    rm -rf "${certs}"
 
 COPY scripts/bpy_wheel_requirements.txt /opt/bpy_wheel_requirements.txt
 RUN python -m venv /opt/blr-python \
