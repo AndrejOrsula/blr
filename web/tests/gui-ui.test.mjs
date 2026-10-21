@@ -1504,6 +1504,24 @@ test("document invalidation keeps Blender mode and restores create after ready r
   assert.match(document.querySelector("#preview-badge").textContent, /Blender editor · scene ready/);
 });
 
+test("document invalidation without a GLB snapshot withdraws the Blender scene-ready badge", async () => {
+  const { document, app } = await setup();
+  await app.startBlender();
+  const gui = globalThis.__lastGui;
+  await app.run();
+  assert.match(document.querySelector("#preview-badge").textContent, /Blender editor · scene ready/);
+  gui.invalidateDocument();
+  assert.doesNotMatch(document.querySelector("#preview-badge").textContent, /scene ready/);
+  assert.match(document.querySelector("#preview-badge").textContent, /document changed · no generated scene/i);
+  app.setPreviewMode("glb");
+  app.setPreviewMode("blender");
+  assert.match(document.querySelector("#preview-badge").textContent, /document changed · no generated scene/i);
+  gui.resumeDocument();
+  assert.match(document.querySelector("#preview-badge").textContent, /no generated scene/i);
+  await app.run();
+  assert.match(document.querySelector("#preview-badge").textContent, /Blender editor · scene ready/);
+});
+
 test("closing Blender requires the unsaved-edits warning confirmation", async () => {
   const { window, app } = await setup();
   await app.startBlender();
@@ -1524,6 +1542,8 @@ test("fatal transport keeps the editor owned and closable while preserving only 
   gui.poison();
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(document.querySelector("#blender-gui-host").hidden, false);
+  assert.doesNotMatch(document.querySelector("#preview-badge").textContent, /scene ready/);
+  assert.match(document.querySelector("#preview-badge").textContent, /state uncertain/i);
   assert.equal(document.querySelector("#close-blender").disabled, false);
   assert.equal(document.querySelector("#start-blender").disabled, true);
   assert.equal(document.querySelector("#snapshot-glb").disabled, true);

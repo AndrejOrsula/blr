@@ -675,7 +675,7 @@ function setPreviewMode(mode, explicit = false) {
     currentPreview = false;
     enablePreviewControls(false, Boolean(preview?.artifact()));
     viewportEmpty.hidden = guiFrameVisible;
-    if (guiFrameVisible) previewBadge.textContent = guiFatal ? "Blender scene state uncertain · editor retained" : "Blender editor ready · no generated scene";
+    if (guiFrameVisible) previewBadge.textContent = guiFatal ? "Blender scene state uncertain · editor retained" : guiDocumentInvalidated ? "Blender document changed · no generated scene" : "Blender editor ready · no generated scene";
     for (const cell of Object.values(stats)) cell.textContent = "—";
   }
   updateGuiActions();
@@ -706,6 +706,7 @@ function updateGuiState(state, { statusAllowed = true } = {}) {
       guiSummary = null;
       if (state.lastSnapshotStale || guiSnapshotPresent) guiSnapshotFresh = false;
       if (guiSnapshotPresent) previewBadge.textContent = "GLB snapshot · previous document";
+      else if (previewMode === "blender") previewBadge.textContent = "Blender document changed · no generated scene";
       if (statusAllowed) runtimeNote.textContent = "Blender document changed. Waiting for the editor bridge to resume; the previous document’s GLB snapshot remains stale.";
       appendDiagnostic("[Blender UI] Document changed; previous generated-scene lease cleared. Waiting for bridge recovery.");
     } else if ((state.state === "document-ready" || state.state === "ready") && state.ready === true && guiDocumentInvalidated && state.fatal !== true) {
@@ -728,6 +729,7 @@ function updateGuiState(state, { statusAllowed = true } = {}) {
       if (guiFatal) {
         guiScenePresent = false;
         guiSummary = null;
+        if (previewMode === "blender" && guiFrameVisible) previewBadge.textContent = "Blender scene state uncertain · editor retained";
       }
       if (guiSnapshotPresent || state.lastSnapshotStale) guiSnapshotFresh = false;
       if (state.lastSnapshot?.scene) void showLastValidatedSnapshot(state.lastSnapshot);

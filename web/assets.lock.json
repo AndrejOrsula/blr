@@ -189,8 +189,8 @@
     {
       "source": "site:app.js",
       "target": "app.js",
-      "size": 95776,
-      "sha256": "c041a022e2093cfa5d981f6529d7ed788252f9bbb376488d79d52efaf2361393"
+      "size": 96108,
+      "sha256": "55345c18f9a9d132563741545967dbcebbe5bb975ed6baab84352446d1c851d3"
     },
     {
       "source": "site:blender-runner.js",

@@ -4,7 +4,7 @@ This suite checks the assembled private web artifact's headless GLB workflow in 
 container. It uses the installed Playwright module as an explicit read-only input, runs the static
 server and browser in one isolated container, and writes reports, downloads, logs, cleanup proof,
 and screenshots to an external evidence directory. The capability probe and editor GUI require the
-separate browser acceptance path; the headless run does not qualify them.
+[physical-GPU GUI acceptance](gpu/README.md); the headless run does not qualify them.
 
 Build the site artifact with `web/build/assemble.mjs` first. Before Docker starts, the runner checks the exact artifact file inventory against `artifact-manifest.json`, rejecting unsafe or duplicate paths, symlinks, missing files, extra files, size mismatches, and SHA-256 mismatches. The manifest itself is excluded from its file list and its digest is passed to the container. The server checks every response body against that frozen inventory and records the expected and served digests; acceptance fails if any body differs or any request is incomplete. The artifact must contain the v2 `examples.json`, compiled `libblr.rlib`, compatibility helper and pinned compiler and Blender runtime files. The matching `web/guest` source root supplies exact manifest source and library bytes for comparison and is mounted read-only. The suite checks shared native `blr::domain` scene functions plus legacy full programs using `blr::Scene` or `mod blr_demo;`, with an explicit entrypoint for each.
 
