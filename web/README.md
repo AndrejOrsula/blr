@@ -30,7 +30,18 @@ describes the maintained source and repeatable workflows.
   lists: `node web/build/protocol-limits.mjs --write` rewrites the marked generated regions in
   the browser validator and page modules, `blr_demo.rs`, the bridge, the guest example check and
   the GUI driver, and `--check` reports a stale or malformed region without writing. A changed
-  `blr_demo.rs` region also changes the authoring-library inputs, so rebuild that library.
+  `blr_demo.rs` region also changes the authoring-library inputs, so rebuild that library. The
+  spec also declares the field rules every validator enforces. `rules.required` names the fields
+  an object must carry; `rules.null` rejects `null` for a common field and makes it select the
+  default for a kind parameter; `rules.types` gives each common field's shape and the `dimension`
+  type of every kind parameter `counts` does not name, or the `count` type of one it does;
+  `defaults`, `counts`, `bounds`, `constraints` and `rules.name` give the values and ranges. A
+  `vector3` is three finite numbers within ±`limits.transformAbs`, an `rgba` is four numbers
+  checked after float32 rounding, and a `count` is written as a plain integer without sign,
+  fraction or exponent. Unknown fields are rejected, including another kind's parameters set to
+  `null`. [`tests/protocol/spec-rules.test.mjs`](tests/protocol/spec-rules.test.mjs) and the
+  bridge's `spec_rules_match_bridge_acceptance_and_defaults` derive accept and reject probes from
+  those rules; the bridge test also compares the defaults it resolves with `defaults`.
 - [`build/`](build/) verifies pins, acquires hash-checked compiler inputs and assembles an
   artifact from explicit roots. [`runtime/`](runtime/) owns the pinned headless Blender, CPython,
   Emscripten and bridge recipes; [`runtime/gui/README.md`](runtime/gui/README.md) documents the
@@ -185,12 +196,16 @@ node web/build/verify-authoring-library.mjs --compiler-cache /absolute/compiler-
 
 A shared `domain`, adapter or legacy-module construct that the pinned compiler rejects fails with
 that compiler's diagnostic. A source, builder, receipt or library change without regeneration fails
-as drift. The private web workflow's `guest-compiler` job runs this gate on hosted `ubuntu-24.04`.
-It acquires the size- and SHA-256-pinned compiler inputs with `web/build/acquire.mjs`, installs
-Playwright from `scripts/asset_tools/package-lock.json` and uses the runner image's Google Chrome.
-It therefore needs network access to the pinned download URLs and that browser; where either is
-unavailable, run the command above on a host that has them. `web/check.mjs` keeps the receipt-only
-check so it stays offline and browser-free.
+as drift. The `source-checks` job isolates Cargo and rustup below `RUNNER_TEMP`. The
+`guest-compiler` job acquires the size- and SHA-256-pinned compiler inputs with
+`web/build/acquire.mjs` and installs Playwright from `scripts/asset_tools/package-lock.json`. It
+uses `/usr/bin/google-chrome` when executable; otherwise it installs the locked Playwright Chromium
+below `RUNNER_TEMP`, without sudo or system dependency installation, and omits
+`--chrome-executable`. It logs the selected browser and version. Compiler inputs, browser downloads,
+npm cache and build scratch stay below `RUNNER_TEMP`. The host needs Chromium's system libraries and
+network access to the pinned inputs and browser downloads; where unavailable, run the command above
+on a prepared host. `web/check.mjs` keeps the receipt-only check so it stays offline and
+browser-free.
 
 Use Node 24.21.0, Rust 1.92.0, and the selected Python from the private
 [web workflow](../.github/workflows/web.yml). `PYO3_PYTHON` must name that Python for the bridge

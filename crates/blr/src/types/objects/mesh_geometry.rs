@@ -44,7 +44,7 @@
 //!     .unwrap();
 //! ```
 use blr_sys::PyObjectBase;
-use blr_sys::bpy::types::{Mesh, Object, ObjectMethods};
+use blr_sys::bpy::types::{Mesh, MeshMethods, Object, ObjectMethods};
 use pyo3::intern;
 use pyo3::prelude::*;
 use std::{
@@ -840,16 +840,16 @@ fn read_triangle_indices(
 
 fn mesh_positions(mesh: &Mesh, access: SessionAccess<'_, '_>) -> Result<Vec<[f32; 3]>> {
     let py = access.raw_python();
-    let vertices = mesh.bind(py).getattr(intern!(py, "vertices"))?;
-    let n = vertices.len()?;
-    read_vec3(&vertices, py, "co", n, "mesh position")
+    let vertices = mesh.vertices(py)?;
+    let n = vertices.len(py)?;
+    read_vec3(vertices.bind(py), py, "co", n, "mesh position")
 }
 
 fn mesh_normals(mesh: &Mesh, access: SessionAccess<'_, '_>) -> Result<Vec<[f32; 3]>> {
     let py = access.raw_python();
-    let vertices = mesh.bind(py).getattr(intern!(py, "vertices"))?;
-    let n = vertices.len()?;
-    read_vec3(&vertices, py, "normal", n, "mesh normal")
+    let vertices = mesh.vertices(py)?;
+    let n = vertices.len(py)?;
+    read_vec3(vertices.bind(py), py, "normal", n, "mesh normal")
 }
 
 fn mesh_triangles(mesh: &Mesh, access: SessionAccess<'_, '_>) -> Result<Vec<[u32; 3]>> {
@@ -859,7 +859,7 @@ fn mesh_triangles(mesh: &Mesh, access: SessionAccess<'_, '_>) -> Result<Vec<[u32
     bound.call_method0(intern!(py, "calc_loop_triangles"))?;
     let tris = bound.getattr(intern!(py, "loop_triangles"))?;
     let n = tris.len()?;
-    let vertex_count = bound.getattr(intern!(py, "vertices"))?.len()?;
+    let vertex_count = mesh.vertices(py)?.len(py)?;
     read_triangle_indices(&tris, py, n, vertex_count)
 }
 
@@ -921,7 +921,7 @@ pub mod perf_probe {
     ) -> Result<Vec<Vec<u32>>> {
         let py = access.raw_python();
         let bound = mesh.bind(py);
-        let vertex_count = bound.getattr(intern!(py, "vertices"))?.len()?;
+        let vertex_count = mesh.vertices(py)?.len(py)?;
         read_polygon_indices_bulk(bound, py, vertex_count)
     }
 
@@ -1000,7 +1000,7 @@ pub mod perf_probe {
     ) -> Result<Vec<Vec<u32>>> {
         let py = access.raw_python();
         let bound = mesh.bind(py);
-        let vertex_count = bound.getattr(intern!(py, "vertices"))?.len()?;
+        let vertex_count = mesh.vertices(py)?.len(py)?;
         let polygons = bound.getattr(intern!(py, "polygons"))?;
         let loops = bound.getattr(intern!(py, "loops"))?;
         let polygon_count = polygons.len()?;
@@ -1062,7 +1062,8 @@ pub mod perf_probe {
         access: SessionAccess<'_, '_>,
     ) -> Result<Vec<[f32; 3]>> {
         let py = access.raw_python();
-        let vertices = mesh.bind(py).getattr(intern!(py, "vertices"))?;
+        let vertices_collection = mesh.vertices(py)?;
+        let vertices = vertices_collection.bind(py);
         let rows = vertices.len()?;
         let expected = rows.checked_mul(3).ok_or_else(|| {
             BlError::ValueError("mesh position value count overflows usize".to_owned())
@@ -1094,7 +1095,7 @@ fn mesh_polygon_indices(mesh: &Mesh, access: SessionAccess<'_, '_>) -> Result<Ve
     let py = access.raw_python();
     let bound = mesh.bind(py);
     let polygons = bound.getattr(intern!(py, "polygons"))?;
-    let vertex_count = bound.getattr(intern!(py, "vertices"))?.len()?;
+    let vertex_count = mesh.vertices(py)?.len(py)?;
     read_polygon_indices(&polygons, py, vertex_count)
 }
 
@@ -1259,7 +1260,8 @@ fn read_mesh_snapshot(
         attributes.push(value);
     }
 
-    let vertices = bound.getattr(intern!(py, "vertices"))?;
+    let vertices_collection = mesh.vertices(py)?;
+    let vertices = vertices_collection.bind(py);
     let edges_collection = bound.getattr(intern!(py, "edges"))?;
     let loops = bound.getattr(intern!(py, "loops"))?;
     let polygons = bound.getattr(intern!(py, "polygons"))?;
@@ -1272,7 +1274,7 @@ fn read_mesh_snapshot(
     checked_snapshot_count(loop_count, "loop")?;
     checked_snapshot_count(polygon_count, "polygon")?;
 
-    let positions = read_vec3(&vertices, py, "co", vertex_count, "mesh position")?;
+    let positions = read_vec3(vertices, py, "co", vertex_count, "mesh position")?;
     let edges = read_pairs(
         &edges_collection,
         py,

@@ -69,8 +69,8 @@ if python3 "$normalizer" "$module_without_em_cache_map" \
   echo 'selected EM_CACHE paths passed without an explicit normalization map' >&2
   exit 1
 fi
-rg -Fq 'unmapped private host paths remain' "$fixture_root/missing-em-cache-map.out"
-rg -Fq "$em_cache/sysroot/local/lib/pkgconfig" "$fixture_root/missing-em-cache-map.out"
+grep -Fq 'unmapped private host paths remain' "$fixture_root/missing-em-cache-map.out"
+grep -Fq "$em_cache/sysroot/local/lib/pkgconfig" "$fixture_root/missing-em-cache-map.out"
 cmp -- "$module" "$module_without_em_cache_map"
 printf '%s\n' 'CPYTHON_SYSCONFIG_EM_CACHE_NEGATIVE_OK selected-cache=must-map-both-pkgconfig-roots'
 
@@ -143,7 +143,7 @@ if python3 "$normalizer" "$bad_module" --map "$fixture_root=/build/fixture" >"$f
   echo 'unknown generated module structure was accepted' >&2
   exit 1
 fi
-rg -q 'expected one assignment to build_time_vars' "$fixture_root/unknown.out"
+grep -Eq 'expected one assignment to build_time_vars' "$fixture_root/unknown.out"
 
 # Fail closed when expected private paths were absent and no rewrite occurred.
 noop_module="$fixture_root/_sysconfigdata_noop.py"
@@ -152,9 +152,9 @@ if python3 "$normalizer" "$noop_module" --map "$fixture_root=/build/fixture" --e
   echo 'missing expected normalization was accepted' >&2
   exit 1
 fi
-rg -q 'expected private path values' "$fixture_root/noop.out"
-rg -q "'prefix': '/assets'" "$noop_module"
-rg -q "'count': 4" "$noop_module"
+grep -Eq 'expected private path values' "$fixture_root/noop.out"
+grep -Eq "'prefix': '/assets'" "$noop_module"
+grep -Eq "'count': 4" "$noop_module"
 
 # A configured path must end at a path boundary. A sibling prefix is not a
 # replacement, and its remaining private path must block packaging.
@@ -207,8 +207,8 @@ if python3 "$normalizer" "$unmapped_module" --map "$sibling_root=/build/known" \
   echo 'unexpected private host path was accepted' >&2
   exit 1
 fi
-rg -Fq "unexpected=/tmp/unmapped-private-root/file" "$fixture_root/unmapped.out"
-rg -Fq '/tmp/unmapped-private-root/file' "$unmapped_module"
+grep -Fq "unexpected=/tmp/unmapped-private-root/file" "$fixture_root/unmapped.out"
+grep -Fq '/tmp/unmapped-private-root/file' "$unmapped_module"
 
 flags_module="$fixture_root/_sysconfigdata_unmapped_flags.py"
 python3 - "$flags_module" "$sibling_root" <<'PY'
@@ -226,9 +226,9 @@ if python3 "$normalizer" "$flags_module" --map "$sibling_root=/build/known" \
   echo 'option-prefixed private host paths were accepted' >&2
   exit 1
 fi
-rg -Fq 'flags=/tmp/unmapped-private-root/include' "$fixture_root/flags.out"
-rg -Fq '/tmp/unmapped-private-root/lib' "$fixture_root/flags.out"
-rg -Fq -- '-I/tmp/unmapped-private-root/include -L/tmp/unmapped-private-root/lib' "$flags_module"
+grep -Fq 'flags=/tmp/unmapped-private-root/include' "$fixture_root/flags.out"
+grep -Fq '/tmp/unmapped-private-root/lib' "$fixture_root/flags.out"
+grep -Fq -- '-I/tmp/unmapped-private-root/include -L/tmp/unmapped-private-root/lib' "$flags_module"
 
 echo 'CPYTHON_SYSCONFIG_NEGATIVES_OK unknown-structure=noop=prefix-sibling=unmapped-root=option-paths'
 
@@ -242,7 +242,7 @@ chmod 755 "$config_script"
 python3 "$normalizer" --text "$makefile" --text "$config_script" \
   --map "$cache_root=/build/cache" --map "$source_root=/build/cpython-src" \
   --map "$sysroot=/assets" >"$fixture_root/text.out"
-rg -Fq 'CPYTHON_TEXT_METADATA_NORMALIZED files=2 roots=3' "$fixture_root/text.out"
+grep -Fq 'CPYTHON_TEXT_METADATA_NORMALIZED files=2 roots=3' "$fixture_root/text.out"
 [[ "$(cat "$makefile")" = "$(printf 'srcdir=\t\t/build/cpython-src\nCFLAGS=-ffile-prefix-map=/build/cpython-src=/build/cpython-src -I/assets/include')" ]]
 [[ "$(cat "$config_script")" = "$(printf '#!/bin/sh\necho "-I/assets/include/python3.13"')" ]]
 [[ "$(stat -c %a "$config_script")" = 755 ]]
@@ -251,15 +251,15 @@ if python3 "$normalizer" --text "$makefile" --map "$cache_root=/build/cache" \
   echo 'text metadata without private paths was accepted' >&2
   exit 1
 fi
-rg -Fq 'no normalization occurred' "$fixture_root/text-noop.out"
+grep -Fq 'no normalization occurred' "$fixture_root/text-noop.out"
 printf 'a=%s/x\nb=/tmp/unmapped-private-root/y\n' "$sysroot" > "$makefile"
 if python3 "$normalizer" --text "$makefile" --map "$sysroot=/assets" \
   >"$fixture_root/text-unmapped.out" 2>&1; then
   echo 'text metadata with an unmapped private path was accepted' >&2
   exit 1
 fi
-rg -Fq '/tmp/unmapped-private-root/y' "$fixture_root/text-unmapped.out"
-rg -Fq "$sysroot/x" "$makefile"
+grep -Fq '/tmp/unmapped-private-root/y' "$fixture_root/text-unmapped.out"
+grep -Fq "$sysroot/x" "$makefile"
 if python3 "$normalizer" "$module" --text "$makefile" --map "$sysroot=/assets" \
   >"$fixture_root/text-mixed.out" 2>&1; then
   echo 'text mode combined with a sysconfig module was accepted' >&2

@@ -567,8 +567,11 @@ if not isinstance(src, dict):
 exact_keys(src, SCHEMA_KEYS, "RNA schema")
 if not isinstance(src["types"], dict) or not isinstance(src["operators"], dict):
     raise TypeError("RNA schema types and operators must be objects")
-types = src["types"]
-ops = src["operators"]
+# JSON objects are unordered. Canonicalise both maps by key so every list derived from them
+# (classes, enums and the validation order) is independent of the dump's key order; arrays such
+# as properties, functions, bases and enum items keep their source order.
+types = dict(sorted(src["types"].items()))
+ops = dict(sorted(src["operators"].items()))
 for name, info in types.items():
     required_string(name, "type name")
     validate_type(name, info)

@@ -91,7 +91,11 @@ async function main() {
   run('cargo', ['test', '--locked', '--manifest-path', bridgeManifest, '--lib']);
   run('cargo', ['clippy', '--locked', '--manifest-path', bridgeManifest, '--lib', '--example', 'native', '--example', 'recipe_parity', '--', '-D', 'warnings']);
   run('bash', ['scripts/check_deny_fixture_test.sh']);
-  run('bash', ['scripts/check_deny.sh', '--manifest-path', 'web/bridge/Cargo.toml']);
+  // CI isolates Cargo below the runner's temporary directory; the advisory gate accepts
+  // that home only through its explicit --cargo-home seam.
+  const denyArgs = ['scripts/check_deny.sh', '--manifest-path', 'web/bridge/Cargo.toml'];
+  if (process.env.CARGO_HOME) denyArgs.push('--cargo-home', process.env.CARGO_HOME);
+  run('bash', denyArgs);
   process.stdout.write('\nweb source checks: PASS\n');
 }
 

@@ -53,6 +53,10 @@ jobs:
       - name: Build (without push)
         id: build
         uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7
+        env:
+          # Keep the build summary but do not upload the build record as an artifact:
+          # routine CI uploads none (the organisation's artifact storage is full).
+          DOCKER_BUILD_RECORD_UPLOAD: "false"
         with:
           context: .
           push: false

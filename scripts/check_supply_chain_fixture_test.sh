@@ -202,6 +202,19 @@ assert any(
     for error in runner_policy_errors("ubuntu-24.04")
 ), "a recognised workflow lost its exact private-runner selector policy"
 
+# Web jobs share the exact guarded route, including the hosted fallback.
+assert not runner_policy_errors(current_runner_selector, "web.yml")
+for unsafe_web_runner in (
+    "ubuntu-24.04",
+    "[self-hosted, Linux, X64, ubuntu-latest]",
+    "${{ github.repository == 'AndrejOrsula/blr' && fromJSON('[\"self-hosted\"]') }}",
+    legacy_colliding_selector,
+):
+    assert any(
+        "must use the exact trusted-hosted runner expression" in error
+        for error in runner_policy_errors(unsafe_web_runner, "web.yml")
+    ), f"web.yml accepted an unguarded runner: {unsafe_web_runner}"
+
 # A workflow outside the named runner policies may select only an approved hosted-runner literal.
 # Collect every case before failing so one run reports the whole policy surface.
 UNRECOGNISED_WORKFLOW = "new-bypass.yaml"

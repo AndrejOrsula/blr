@@ -44,7 +44,7 @@ for entrypoint in \
   "$SCRIPT_DIR/dependencies/scripts/dep_common.sh" \
   "$SCRIPT_DIR/python/build-cpython.sh" \
   "$SCRIPT_DIR/build-bridge-staticlib.sh"; do
-  if rg -q 'source .*emsdk_env\.sh' "$entrypoint"; then
+  if grep -Eq 'source .*emsdk_env\.sh' "$entrypoint"; then
     printf 'direct SDK activation bypasses the cache verifier: %s\n' "$entrypoint" >&2
     exit 1
   fi

@@ -231,6 +231,69 @@ with tempfile.TemporaryDirectory(prefix="blr-runtime-verifier-fixture-") as temp
     (sdk / "tools/shared.py").chmod(0o646)
     rejected(lambda: verifier.tree_sha256(sdk, distribution=True), "world-writable")
     (sdk / "tools/shared.py").chmod(0o644)
+    # The Rust toolchain pins exclude rustup's installation records: another install order,
+    # component set or umask hashes the same, while every consumed file and any non-file entry
+    # under a record's name still counts.
+    toolchain = base / "toolchain"
+    rustlib = toolchain / "lib/rustlib"
+    (rustlib / "src/rust/library").mkdir(parents=True)
+    (rustlib / "x86_64-unknown-linux-gnu/lib").mkdir(parents=True)
+    (toolchain / "lib/librustc_driver.so").write_bytes(b"driver")
+    (rustlib / "src/rust/library/Cargo.lock").write_text("lock\n", encoding="utf-8")
+    (rustlib / "x86_64-unknown-linux-gnu/lib/libstd.rlib").write_bytes(b"std")
+    (rustlib / "components").write_text("rustc\nrust-std\n", encoding="utf-8")
+    (rustlib / "multirust-config.toml").write_text("rustc\n", encoding="utf-8")
+    (rustlib / "manifest-rustc").write_text(
+        "file:lib/librustc_driver.so\n", encoding="utf-8"
+    )
+    pristine_toolchain = verifier.rust_toolchain_tree_sha256(toolchain)
+    (rustlib / "components").write_text("rust-std\nrustc\nclippy\n", encoding="utf-8")
+    (rustlib / "multirust-config.toml").write_text("clippy\nrustc\n", encoding="utf-8")
+    (rustlib / "manifest-clippy").write_text(
+        "file:bin/clippy-driver\n", encoding="utf-8"
+    )
+    (rustlib / "multirust-channel-manifest.toml").write_text("date\n", encoding="utf-8")
+    (rustlib / "rust-installer-version").write_text("3\n", encoding="utf-8")
+    (rustlib / "src/rust/library/Cargo.lock").chmod(0o664)
+    if verifier.rust_toolchain_tree_sha256(toolchain) != pristine_toolchain:
+        raise AssertionError("Rust toolchain pins changed for rustup records or umask")
+    for changed, restore in (
+        (rustlib / "src/rust/library/Cargo.lock", "lock\n"),
+        (rustlib / "x86_64-unknown-linux-gnu/lib/libstd.rlib", "std"),
+    ):
+        changed.write_text("edited\n", encoding="utf-8")
+        edited = verifier.rust_toolchain_tree_sha256(toolchain)
+        if edited[0] == pristine_toolchain[0] or edited[1] == pristine_toolchain[1]:
+            raise AssertionError(
+                f"Rust toolchain pins ignored a consumed file: {changed}"
+            )
+        changed.write_text(restore, encoding="utf-8")
+    (toolchain / "lib/librustc_driver.so").write_bytes(b"edited")
+    edited = verifier.rust_toolchain_tree_sha256(toolchain)
+    if edited[0] == pristine_toolchain[0] or edited[1] != pristine_toolchain[1]:
+        raise AssertionError("Rust compiler library pin ignored the compiler driver")
+    (toolchain / "lib/librustc_driver.so").write_bytes(b"driver")
+    (rustlib / "src/rust/manifest-planted").write_text("read\n", encoding="utf-8")
+    if verifier.rust_toolchain_tree_sha256(toolchain) == pristine_toolchain:
+        raise AssertionError("a nested manifest-* file was skipped as a rustup record")
+    (rustlib / "src/rust/manifest-planted").unlink()
+    (rustlib / "rust-installer-version").unlink()
+    (rustlib / "rust-installer-version").mkdir()
+    if verifier.rust_toolchain_tree_sha256(toolchain) == pristine_toolchain:
+        raise AssertionError("a directory named like a rustup record was skipped")
+    (rustlib / "rust-installer-version").rmdir()
+    if verifier.rust_toolchain_tree_sha256(toolchain) != pristine_toolchain:
+        raise AssertionError("Rust toolchain fixture did not restore its pristine pins")
+    # The GUI toolchain verifier checks the same pins, so it must reuse this hash.
+    gui_verifier = MODULE_PATH.with_name("gui").joinpath("verify-toolchain.py")
+    gui_text = gui_verifier.read_text(encoding="utf-8")
+    if (
+        'HELPERS["rust_toolchain_tree_sha256"](rust_root)' not in gui_text
+        or 'HELPERS["tree_sha256"](rust_root' in gui_text
+    ):
+        raise AssertionError(
+            f"{gui_verifier} must hash Rust trees with rust_toolchain_tree_sha256"
+        )
     # The skipped bytecode cache must not redirect the interpreter outside the hashed tree.
     outside = base / "planted-bytecode"
     outside.mkdir()
@@ -308,5 +371,5 @@ with tempfile.TemporaryDirectory(prefix="blr-runtime-verifier-fixture-") as temp
     )
 
 print(
-    "RUNTIME_VERIFIER_FAKE_FIXTURES_OK tampered_asset manifest extra_asset wrong_toolchain mixed_archive receipt path_caps sdk_tree relocated_tree"
+    "RUNTIME_VERIFIER_FAKE_FIXTURES_OK tampered_asset manifest extra_asset wrong_toolchain mixed_archive receipt path_caps sdk_tree rust_toolchain_tree relocated_tree"
 )

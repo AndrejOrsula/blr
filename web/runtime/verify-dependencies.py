@@ -11,6 +11,7 @@ import shutil
 import stat
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -57,8 +58,32 @@ def require_bytecode_cache(cache: Path, root: Path) -> None:
             )
 
 
+# rustup's installation records in `lib/rustlib`: the installed component list in install order
+# (`components`, `multirust-config.toml`), the downloaded channel manifest, the installer version
+# and one file list per component (`manifest-*`). No build reads them, and a fresh install of the
+# same components records them differently, so the Rust toolchain tree pins exclude them and,
+# like the other installed SDKs, hash modes independently of the installing umask.
+RUSTUP_RECORDS = frozenset(
+    {
+        "components",
+        "multirust-channel-manifest.toml",
+        "multirust-config.toml",
+        "rust-installer-version",
+    }
+)
+
+
+def is_rustup_record(rel: str) -> bool:
+    """Whether `rel`, relative to `lib/rustlib`, names one of rustup's installation records."""
+    return rel in RUSTUP_RECORDS or ("/" not in rel and rel.startswith("manifest-"))
+
+
 def tree_sha256(
-    root: Path, *, distribution: bool = False, logical_root: str | None = None
+    root: Path,
+    *,
+    distribution: bool = False,
+    logical_root: str | None = None,
+    skip_file: Callable[[str], bool] | None = None,
 ) -> str:
     """Hash path, type, mode, size, contents or link text for every tree entry.
 
@@ -74,6 +99,10 @@ def tree_sha256(
     from its owner-execute bit. A skipped cache must still be a real directory of regular files:
     a symlinked `__pycache__` or a link, subdirectory or special file inside one could point the
     interpreter at bytecode outside the tree, so it is rejected.
+
+    `skip_file` omits regular files whose root-relative POSIX path it accepts. An accepted path
+    that is a directory, link or special file is still hashed (or rejected), so a skip never hides
+    anything but a plain file.
     """
     root = root.resolve(strict=True)
     physical = os.fsencode(root)
@@ -109,6 +138,8 @@ def tree_sha256(
             elif stat.S_ISDIR(info.st_mode):
                 rows.append(f"D\t{mode:o}\t{rel}\n".encode())
             elif stat.S_ISREG(info.st_mode):
+                if skip_file is not None and skip_file(rel):
+                    continue
                 size, digest = (
                     (info.st_size, sha256(path))
                     if logical is None
@@ -118,6 +149,20 @@ def tree_sha256(
             else:
                 fail(f"tree contains a special file: {rel}")
     return hashlib.sha256(b"".join(rows)).hexdigest()
+
+
+def rust_toolchain_tree_sha256(rust: Path) -> tuple[str, str]:
+    """The `lib/` and `lib/rustlib/` tree pins of a Rust toolchain root (see RUSTUP_RECORDS)."""
+    lib = tree_sha256(
+        rust / "lib",
+        distribution=True,
+        skip_file=lambda rel: rel.startswith("rustlib/")
+        and is_rustup_record(rel.removeprefix("rustlib/")),
+    )
+    rustlib = tree_sha256(
+        rust / "lib/rustlib", distribution=True, skip_file=is_rustup_record
+    )
+    return lib, rustlib
 
 
 def require_tree_pin(actual: str, expected: str, label: str) -> None:
@@ -487,12 +532,10 @@ def main() -> None:
     for key, path in (("rustc", rustc), ("cargo", cargo)):
         if sha256(path) != rust_pin["tool_sha256"][key]:
             fail(f"Rust {key} SHA-256 mismatch")
+    actual_lib_tree, actual_rust_tree = rust_toolchain_tree_sha256(rust)
     require_tree_pin(
-        tree_sha256(rust / "lib"),
-        rust_pin["rust_lib_tree_sha256"],
-        "Rust compiler library",
+        actual_lib_tree, rust_pin["rust_lib_tree_sha256"], "Rust compiler library"
     )
-    actual_rust_tree = tree_sha256(rust / "lib/rustlib")
     require_tree_pin(actual_rust_tree, rust_pin["rustlib_tree_sha256"], "Rust rustlib")
 
     py = pins["cpython"]

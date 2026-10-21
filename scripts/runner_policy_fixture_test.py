@@ -18,6 +18,7 @@ WORKFLOWS = (
     (ROOT / ".github/workflows/rust.yml", 7),
     (ROOT / ".github/workflows/docker.yml", 1),
     (ROOT / ".github/workflows/pre-commit.yml", 1),
+    (ROOT / ".github/workflows/web.yml", 2),
 )
 TRUSTED_REPOSITORY = "AndrejOrsula/blr"
 TRUSTED_REFS = {"refs/heads/main", "refs/heads/dev"}

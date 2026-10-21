@@ -8,12 +8,12 @@
         "sha256": "a6396985bebe06f1e1b12cab401f8d0f91e6d531be0ca69a3b0451c33b861abd"
       },
       "blender.wasm": {
-        "size": 111479034,
-        "sha256": "0335a40c257c1232f16fd2ef8f87c026dcf27cc7a60354a9700f0774950e7a78"
+        "size": 111478996,
+        "sha256": "53686cf86d7a6737c6ce14349b1a4dc0c6d010964af3f81fd10067b9770d7cc8"
       },
       "blender.wasm.gz": {
-        "size": 33121343,
-        "sha256": "7c49f0afeab8af31c720e85779435f4f5eaa8fad5d3a15e7248b295dcba84213"
+        "size": 33121633,
+        "sha256": "a503c1d27cb11645df6a7ffca0c9de7bb587746f713b1300111f88f193a194d1"
       },
       "compression": {
         "tool": "node",
@@ -22,36 +22,36 @@
         "level": 9,
         "mtime": 0,
         "command": "node zlib.gzipSync(level=9,mtime=0)",
-        "raw_sha256": "0335a40c257c1232f16fd2ef8f87c026dcf27cc7a60354a9700f0774950e7a78",
-        "gzip_sha256": "7c49f0afeab8af31c720e85779435f4f5eaa8fad5d3a15e7248b295dcba84213"
+        "raw_sha256": "53686cf86d7a6737c6ce14349b1a4dc0c6d010964af3f81fd10067b9770d7cc8",
+        "gzip_sha256": "a503c1d27cb11645df6a7ffca0c9de7bb587746f713b1300111f88f193a194d1"
       }
     },
     "guiRuntime": {
       "blender.js": {
-        "sha256": "e676109645a530efd3f015b056968fb7103921ed916b94328d1294ad5a6ee1d9",
+        "sha256": "efabbeeaa3fd913066018ee7b695f02c6a5c042d9856c4ab9e802b8dac1412a7",
         "size": 317487
       },
       "blender.wasm": {
-        "sha256": "3da04e759de9594781d29cf3d9fcdb725bd9afb01e67b790a60d0641ee2995d1",
-        "size": 147352874
+        "sha256": "2d9e3a01357ba76fe1e7ae31c874749d4d7856472d9a6f1d945990c2207a2baa",
+        "size": 147352823
       },
       "blender.wasm.gz": {
-        "sha256": "01c8d5b9a6e0d1f3e516bd64045e8146887a6c9c019a4e849e5a601ba2e7fcd1",
-        "size": 60353715
+        "sha256": "7606a86698897e276f7c44c10bcb1255ead11261455a6b0c7cdc313828f1d21a",
+        "size": 60354230
       },
       "compression": {
         "command": "node zlib.gzipSync(level=9,mtime=0)",
-        "gzip_sha256": "01c8d5b9a6e0d1f3e516bd64045e8146887a6c9c019a4e849e5a601ba2e7fcd1",
+        "gzip_sha256": "7606a86698897e276f7c44c10bcb1255ead11261455a6b0c7cdc313828f1d21a",
         "level": 9,
         "mtime": 0,
         "node_version": "v22.16.0",
-        "raw_sha256": "3da04e759de9594781d29cf3d9fcdb725bd9afb01e67b790a60d0641ee2995d1",
+        "raw_sha256": "2d9e3a01357ba76fe1e7ae31c874749d4d7856472d9a6f1d945990c2207a2baa",
         "tool": "node",
         "zlib_version": "1.3.0.1-motley-780819f"
       },
       "buildReceipt": {
         "size": 19713,
-        "sha256": "0408e2d5ce312d8286a0ba65dc58ba8f5f2705f39dbf3ae2e0828dde135bcb4d"
+        "sha256": "5c753a2390c14723497de119d1652541784f126ff6bb48dd6109b33451c88480"
       }
     },
     "demoKit": {
@@ -591,8 +591,8 @@
     {
       "source": "site:protocol/validate.js",
       "target": "protocol/validate.js",
-      "size": 11850,
-      "sha256": "70a364b7787235bd3ffb8e7b69c15619b7a075bd265033d3d21cdcd1fa6c39b6"
+      "size": 11887,
+      "sha256": "6ee183ff6eed98db23c637c31b7e240453a53d5c99130fe1280c16d9a1053500"
     },
     {
       "source": "site:runtime-frame.html",

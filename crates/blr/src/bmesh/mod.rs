@@ -66,6 +66,22 @@ fn log_bmesh_cleanup_panic(payload: &(dyn Any + Send), bmesh_id: u64, generation
 /// unstamped [`BmGeom`] can never collide with a real bmesh identity.
 static NEXT_BMESH_ID: AtomicU64 = AtomicU64::new(1);
 
+/// Reserves the next identity from `ids`. Identities are never reused: on exhaustion the counter
+/// stays at `u64::MAX` and every later reservation fails instead of wrapping to an identity that a
+/// live [`BmGeom`] or [`BmVert`] may still carry.
+fn reserve_bmesh_id(ids: &AtomicU64) -> Result<u64> {
+    let mut current = ids.load(Ordering::Relaxed);
+    loop {
+        let next = current.checked_add(1).ok_or_else(|| {
+            BlError::ValueError("the process-wide BMesh identity space is exhausted".to_owned())
+        })?;
+        match ids.compare_exchange_weak(current, next, Ordering::Relaxed, Ordering::Relaxed) {
+            Ok(id) => return Ok(id),
+            Err(actual) => current = actual,
+        }
+    }
+}
+
 /// Imports `bmesh`, bootstrapping `bpy` first.
 ///
 /// In an embedded `bpy` build the auxiliary C modules (`bmesh`, `mathutils`, ...) are registered in
@@ -199,21 +215,23 @@ impl BMesh {
     ///
     /// # Errors
     ///
-    /// Returns [`BlError::ValueError`] when called off the session's owner thread. Python
-    /// exceptions from importing `bmesh` or calling `bmesh.new()` are propagated.
+    /// Returns [`BlError::ValueError`] when called off the session's owner thread or when the
+    /// process-wide bmesh identity space is exhausted. Python exceptions from importing `bmesh` or
+    /// calling `bmesh.new()` are propagated.
     pub fn new(access: SessionAccess<'_, '_>) -> Result<BMesh> {
         ensure_access_thread(access)?;
+        let id = reserve_bmesh_id(&NEXT_BMESH_ID)?;
         let py = access.raw_python();
         let obj = import_bmesh(py)?.call_method0(intern!(py, "new"))?.unbind();
-        Ok(Self::from_owned(access, obj))
+        Ok(Self::from_owned(access, obj, id))
     }
 
-    fn from_owned(access: SessionAccess<'_, '_>, obj: Py<PyAny>) -> Self {
+    fn from_owned(access: SessionAccess<'_, '_>, obj: Py<PyAny>, id: u64) -> Self {
         BMesh {
             owner_thread: access.owner_thread(),
             obj: Some(obj),
             verts: Vec::new(),
-            id: NEXT_BMESH_ID.fetch_add(1, Ordering::Relaxed),
+            id,
             generation: 0,
             generation_exhausted: false,
             _not_send_sync: PhantomData,
@@ -354,17 +372,19 @@ impl BMesh {
     ///
     /// # Errors
     ///
-    /// Returns [`BlError::ValueError`] when called off the session's owner thread. Python
-    /// exceptions from `bmesh.new()` or `bm.from_mesh(mesh)` are propagated; if population fails
-    /// and freeing the new bmesh also fails, both are returned as [`BlError::PrimaryAndCleanup`].
+    /// Returns [`BlError::ValueError`] when called off the session's owner thread or when the
+    /// process-wide bmesh identity space is exhausted. Python exceptions from `bmesh.new()` or
+    /// `bm.from_mesh(mesh)` are propagated; if population fails and freeing the new bmesh also
+    /// fails, both are returned as [`BlError::PrimaryAndCleanup`].
     pub fn from_mesh(access: SessionAccess<'_, '_>, mesh: &Mesh) -> Result<BMesh> {
         ensure_access_thread(access)?;
+        let id = reserve_bmesh_id(&NEXT_BMESH_ID)?;
         let py = access.raw_python();
         // Move the result of `bmesh.new()` into the owner before any fallible population call. If
         // `from_mesh` fails, the guard below can still free the allocator-owned object and preserve
         // both the population and cleanup diagnostics.
         let obj = import_bmesh(py)?.call_method0(intern!(py, "new"))?.unbind();
-        let mut bmesh = Self::from_owned(access, obj);
+        let mut bmesh = Self::from_owned(access, obj, id);
         let primary = (|| -> Result<()> {
             bmesh
                 .live_object(py)?
@@ -968,7 +988,8 @@ fn panic_payload_category(payload: &(dyn Any + Send)) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::{
-        BMesh, Mesh, log_bmesh_cleanup_failure, log_bmesh_cleanup_panic, log_bmesh_operator_failure,
+        BMesh, Mesh, log_bmesh_cleanup_failure, log_bmesh_cleanup_panic,
+        log_bmesh_operator_failure, reserve_bmesh_id,
     };
     use crate::{
         error::BlError, result::Result, runtime::BlenderSession,
@@ -979,7 +1000,25 @@ mod tests {
         exceptions::PyReferenceError,
         types::{PyAnyMethods, PyDict, PyDictMethods, PyList},
     };
-    use std::ffi::CString;
+    use std::{
+        ffi::CString,
+        sync::atomic::{AtomicU64, Ordering},
+    };
+
+    #[test]
+    fn bmesh_identities_fail_closed_instead_of_wrapping() {
+        let ids = AtomicU64::new(u64::MAX - 1);
+        assert_eq!(reserve_bmesh_id(&ids).unwrap(), u64::MAX - 1);
+        for _ in 0..2 {
+            let error = reserve_bmesh_id(&ids).unwrap_err();
+            assert!(
+                matches!(&error, BlError::ValueError(message)
+                    if message == "the process-wide BMesh identity space is exhausted"),
+                "{error:?}"
+            );
+            assert_eq!(ids.load(Ordering::Relaxed), u64::MAX);
+        }
+    }
 
     #[test]
     fn bmesh_failure_traces_keep_categories_and_omit_private_paths() {
