@@ -42,7 +42,7 @@ use std::{ffi::CString, fs::read_to_string, path::Path};
 ///     .unwrap();
 /// ```
 pub fn run_bpy_code(access: SessionAccess<'_, '_>, code: &str) -> Result<()> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     // Ensure that `bpy` module is in globals
     let globals = PyDict::new(py);
     globals.set_item("bpy", PyModule::import(py, "bpy")?)?;
@@ -51,9 +51,10 @@ pub fn run_bpy_code(access: SessionAccess<'_, '_>, code: &str) -> Result<()> {
     let code = CString::new(code).map_err(|err| {
         BlError::ValueError(format!("Python code contains an interior NUL byte: {err}"))
     })?;
-    py.run(code.as_c_str(), Some(&globals), None)?;
-
-    Ok(())
+    let result = py
+        .run(code.as_c_str(), Some(&globals), None)
+        .map_err(BlError::from);
+    crate::utils::pyx::finish_with_cleanup(result, access.ensure_live())
 }
 
 /// Run a Python script that uses the Python API of Blender (`bpy`).

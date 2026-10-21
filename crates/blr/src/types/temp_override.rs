@@ -439,6 +439,14 @@ fn ensure_epoch(expected: u64, actual: Result<u64>) -> Result<()> {
     }
 }
 
+/// A context override is tied to the current document generation, but does not require an
+/// attached `BlendProject`. Keep its historical epoch-only check while still rejecting terminal
+/// runtime invalidation before consulting document state.
+fn ensure_access_epoch(access: SessionAccess<'_, '_>, expected: u64) -> Result<()> {
+    access.ensure_live()?;
+    ensure_epoch(expected, crate::runtime::current_document_epoch())
+}
+
 fn panic_error(payload: &(dyn std::any::Any + Send)) -> BlError {
     let message = payload
         .downcast_ref::<String>()
@@ -466,6 +474,9 @@ fn call_exit(py: Python<'_>, manager: &Py<PyAny>) -> Result<()> {
 }
 
 fn call_exit_attached(manager: &Py<PyAny>) -> Option<Result<()>> {
+    if let Err(error) = crate::runtime::ensure_live_if_initialized() {
+        return Some(Err(error));
+    }
     match catch_unwind(AssertUnwindSafe(|| {
         Python::try_attach(|py| call_exit(py, manager))
     })) {
@@ -533,12 +544,14 @@ fn drain_deferred(access: SessionAccess<'_, '_>, poisoner: &ContextPoisoner) -> 
             });
         };
 
-        if let Err(error) = ensure_epoch(epoch, access.temp_override_epoch()) {
+        if let Err(error) = ensure_access_epoch(access, epoch) {
             poison_and_fail(poisoner);
             return Err(error);
         }
-        let result = call_exit(access.raw_python(), &manager);
-        let result = result.and_then(|()| ensure_epoch(epoch, access.temp_override_epoch()));
+        let result = access
+            .checked_python()
+            .and_then(|py| call_exit(py, &manager))
+            .and_then(|()| ensure_access_epoch(access, epoch));
         if let Err(error) = result {
             poison_and_fail(poisoner);
             return Err(error);
@@ -665,6 +678,7 @@ impl TempOverride {
         overrides: &Bound<'py, PyDict>,
         f: impl FnOnce(SessionAccess<'session, 'py>) -> Result<R>,
     ) -> Result<R> {
+        access.ensure_live()?;
         let mut guard = Self::new(access, overrides)?;
         let primary = f(access);
         let cleanup = guard.close(access);
@@ -686,7 +700,7 @@ impl TempOverride {
         access: SessionAccess<'_, 'py>,
         overrides: &Bound<'py, PyDict>,
     ) -> Result<Self> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let epoch = access.temp_override_epoch()?;
         let poisoner = access.temp_override_poisoner();
         let _enter_reservation = EnterReservation::acquire()?;
@@ -698,7 +712,9 @@ impl TempOverride {
         );
         let _entered = span.enter();
         tracing::debug!("entering temporary context override");
-        let inner = bpy::context::fn_temp_override(py)?.call((), Some(overrides))?;
+        let inner = bpy::context::fn_temp_override(py)
+            .and_then(|function| function.call((), Some(overrides)).map_err(BlError::from));
+        let inner = finish_with_cleanup(inner, access.ensure_live())?;
         let (token, status) = register_override(epoch, inner.unbind())?;
 
         let manager = match take_manager_for_enter(token) {
@@ -716,7 +732,8 @@ impl TempOverride {
                 .map_err(BlError::from)
         }))
         .map_err(|payload| panic_error(payload.as_ref()))
-        .and_then(|result| result);
+        .and_then(|result| result)
+        .and_then(|()| access.ensure_live());
 
         let mut manager = Some(manager);
         match put_manager(token, &mut manager) {
@@ -738,13 +755,12 @@ impl TempOverride {
 
         if let Err(primary) = enter_result {
             let mut cleanup_finished = false;
-            let cleanup = match ensure_epoch(epoch, access.temp_override_epoch()) {
+            let cleanup = match ensure_access_epoch(access, epoch) {
                 Ok(()) => match take_manager(token) {
                     Ok(manager) => {
                         cleanup_finished = true;
                         let cleanup = call_exit(py, &manager);
-                        let cleanup = cleanup
-                            .and_then(|()| ensure_epoch(epoch, access.temp_override_epoch()));
+                        let cleanup = cleanup.and_then(|()| ensure_access_epoch(access, epoch));
                         let finish = finish_exit(token, &status, cleanup.is_ok(), &poisoner);
                         match (cleanup, finish) {
                             (Ok(()), Err(error)) => Err(error),
@@ -761,7 +777,7 @@ impl TempOverride {
             return finish_with_cleanup(Err(primary), cleanup);
         }
 
-        if let Err(error) = ensure_epoch(epoch, access.temp_override_epoch()) {
+        if let Err(error) = ensure_access_epoch(access, epoch) {
             mark_failed(&status, &poisoner);
             return Err(error);
         }
@@ -797,8 +813,13 @@ impl TempOverride {
         let Some(token) = self.token else {
             return Ok(());
         };
+        if let Err(error) = access.ensure_live() {
+            self.token = None;
+            mark_failed(&self.status, &self.poisoner);
+            return Err(error);
+        }
 
-        if let Err(error) = ensure_epoch(self.epoch, access.temp_override_epoch()) {
+        if let Err(error) = ensure_access_epoch(access, self.epoch) {
             self.token = None;
             mark_failed(&self.status, &self.poisoner);
             return Err(error);
@@ -818,8 +839,10 @@ impl TempOverride {
             }
         };
         self.token = None;
-        let result = call_exit(access.raw_python(), &manager)
-            .and_then(|()| ensure_epoch(self.epoch, access.temp_override_epoch()));
+        let result = access
+            .checked_python()
+            .and_then(|py| call_exit(py, &manager))
+            .and_then(|()| ensure_access_epoch(access, self.epoch));
         let finish = finish_exit(token, &self.status, result.is_ok(), &self.poisoner);
         let result = match (result, finish) {
             (Ok(()), Err(error)) => Err(error),
@@ -827,6 +850,7 @@ impl TempOverride {
         };
         result?;
         drain_deferred(access, &self.poisoner)?;
+        access.ensure_live()?;
         tracing::debug!(
             resource = "temp_override",
             operation = "exit",

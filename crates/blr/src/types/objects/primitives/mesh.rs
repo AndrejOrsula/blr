@@ -886,8 +886,8 @@ impl ObjectPrimitivesExt for Object {
         scale: [f64; 3],
     ) -> Result<Object> {
         validate_circle(vertices, radius, fill_type, location, rotation, scale)?;
-        let py = access.raw_python();
         Self::force_object_mode(access)?;
+        let py = access.checked_python()?;
         let kwargs = kw!(py {
             "vertices": vertices, "radius": radius, "fill_type": fill_type.as_rna_value(),
             "calc_uvs": calc_uvs, "enter_editmode": false, "align": Alignment::World,
@@ -918,8 +918,8 @@ impl ObjectPrimitivesExt for Object {
             rotation,
             scale,
         )?;
-        let py = access.raw_python();
         Self::force_object_mode(access)?;
+        let py = access.checked_python()?;
         let kwargs = kw!(py {
             "vertices": vertices, "radius1": radius1, "radius2": radius2, "depth": depth,
             "end_fill_type": end_fill_type.as_rna_value(), "calc_uvs": calc_uvs, "enter_editmode": false,
@@ -937,8 +937,8 @@ impl ObjectPrimitivesExt for Object {
         scale: [f64; 3],
     ) -> Result<Object> {
         validate_size("primitive_cube_add", size, location, rotation, scale)?;
-        let py = access.raw_python();
         Self::force_object_mode(access)?;
+        let py = access.checked_python()?;
         let kwargs = kw!(py {
             "size": size, "calc_uvs": calc_uvs, "enter_editmode": false,
             "align": Alignment::World, "location": location, "rotation": rotation, "scale": scale,
@@ -966,8 +966,8 @@ impl ObjectPrimitivesExt for Object {
             rotation,
             scale,
         )?;
-        let py = access.raw_python();
         Self::force_object_mode(access)?;
+        let py = access.checked_python()?;
         let kwargs = kw!(py {
             "vertices": vertices, "radius": radius, "depth": depth, "end_fill_type": end_fill_type.as_rna_value(),
             "calc_uvs": calc_uvs, "enter_editmode": false, "align": Alignment::World,
@@ -994,8 +994,8 @@ impl ObjectPrimitivesExt for Object {
             rotation,
             scale,
         )?;
-        let py = access.raw_python();
         Self::force_object_mode(access)?;
+        let py = access.checked_python()?;
         let kwargs = kw!(py {
             "x_subdivisions": x_subdivisions, "y_subdivisions": y_subdivisions, "size": size,
             "calc_uvs": calc_uvs, "enter_editmode": false, "align": Alignment::World,
@@ -1014,8 +1014,8 @@ impl ObjectPrimitivesExt for Object {
         scale: [f64; 3],
     ) -> Result<Object> {
         validate_ico_sphere(subdivisions, radius, location, rotation, scale)?;
-        let py = access.raw_python();
         Self::force_object_mode(access)?;
+        let py = access.checked_python()?;
         let kwargs = kw!(py {
             "subdivisions": subdivisions, "radius": radius, "calc_uvs": calc_uvs,
             "enter_editmode": false, "align": Alignment::World,
@@ -1033,8 +1033,8 @@ impl ObjectPrimitivesExt for Object {
         scale: [f64; 3],
     ) -> Result<Object> {
         validate_size("primitive_monkey_add", size, location, rotation, scale)?;
-        let py = access.raw_python();
         Self::force_object_mode(access)?;
+        let py = access.checked_python()?;
         let kwargs = kw!(py {
             "size": size, "calc_uvs": calc_uvs, "enter_editmode": false,
             "align": Alignment::World, "location": location, "rotation": rotation, "scale": scale,
@@ -1051,8 +1051,8 @@ impl ObjectPrimitivesExt for Object {
         scale: [f64; 3],
     ) -> Result<Object> {
         validate_size("primitive_plane_add", size, location, rotation, scale)?;
-        let py = access.raw_python();
         Self::force_object_mode(access)?;
+        let py = access.checked_python()?;
         let kwargs = kw!(py {
             "size": size, "calc_uvs": calc_uvs, "enter_editmode": false,
             "align": Alignment::World, "location": location, "rotation": rotation, "scale": scale,
@@ -1072,8 +1072,8 @@ impl ObjectPrimitivesExt for Object {
         validate_torus(major_segments, minor_segments, radii, location, rotation)?;
         let (mode, major_radius, minor_radius, abso_major_rad, abso_minor_rad) =
             torus_radii_operator_args(radii);
-        let py = access.raw_python();
         Self::force_object_mode(access)?;
+        let py = access.checked_python()?;
         let kwargs = kw!(py {
             "align": Alignment::World, "location": location, "rotation": rotation,
             "major_segments": major_segments, "minor_segments": minor_segments, "mode": mode,
@@ -1095,8 +1095,8 @@ impl ObjectPrimitivesExt for Object {
         scale: [f64; 3],
     ) -> Result<Object> {
         validate_uv_sphere(segments, ring_count, radius, location, rotation, scale)?;
-        let py = access.raw_python();
         Self::force_object_mode(access)?;
+        let py = access.checked_python()?;
         let kwargs = kw!(py {
             "segments": segments, "ring_count": ring_count, "radius": radius, "calc_uvs": calc_uvs,
             "enter_editmode": false, "align": Alignment::World,
@@ -1115,7 +1115,8 @@ fn add_primitive_in_edit_mode<'py>(
     op: &str,
     kwargs: &Bound<'py, PyDict>,
 ) -> Result<()> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
+    let document_epoch = access.temp_override_epoch()?;
     // Resolve the parent object before entering edit mode so we can exit it unconditionally.
     let Some(parent) = mesh.find_parent_object(access)? else {
         let name = mesh.name(py)?;
@@ -1124,12 +1125,28 @@ fn add_primitive_in_edit_mode<'py>(
         )));
     };
     let entry = mesh.set_edit_mode(access);
+    if let Err(integrity) = access.ensure_document_epoch(document_epoch) {
+        return match entry {
+            Ok(()) => Err(partial_primitive_failure(integrity, 0)),
+            Err(primary) => {
+                finish_with_cleanup(Err(partial_primitive_failure(primary, 0)), Err(integrity))
+            }
+        };
+    }
     if let Err(error) = entry {
         return finish_primitive_edit_entry(Err(error), || {
             ObjectExt::set_mode(&parent, access, Object_mode::Object)
         });
     }
     let result: Result<()> = bpy::ops_call(py, "mesh", op, kwargs).map(|_| ());
+    if let Err(integrity) = access.ensure_document_epoch(document_epoch) {
+        return match result {
+            Ok(()) => Err(partial_primitive_failure(integrity, 1)),
+            Err(primary) => {
+                finish_with_cleanup(Err(partial_primitive_failure(primary, 1)), Err(integrity))
+            }
+        };
+    }
     // Always return to Object mode (commits bmesh edits). Once Edit mode has been entered, both
     // an operator error is uncertain with respect to geometry, so classify it as a partial
     // mutation before combining the primary and cleanup diagnostics.
@@ -1534,7 +1551,7 @@ impl MeshPrimitivesExt for Mesh {
         scale: [f64; 3],
     ) -> Result<()> {
         validate_circle(vertices, radius, fill_type, location, rotation, scale)?;
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let kwargs = kw!(py {
             "vertices": vertices, "radius": radius, "fill_type": fill_type.as_rna_value(),
             "calc_uvs": calc_uvs, "enter_editmode": false, "align": Alignment::World,
@@ -1566,7 +1583,7 @@ impl MeshPrimitivesExt for Mesh {
             rotation,
             scale,
         )?;
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let kwargs = kw!(py {
             "vertices": vertices, "radius1": radius1, "radius2": radius2, "depth": depth,
             "end_fill_type": end_fill_type.as_rna_value(), "calc_uvs": calc_uvs, "enter_editmode": false,
@@ -1585,7 +1602,7 @@ impl MeshPrimitivesExt for Mesh {
         scale: [f64; 3],
     ) -> Result<()> {
         validate_size("primitive_cube_add", size, location, rotation, scale)?;
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let kwargs = kw!(py {
             "size": size, "calc_uvs": calc_uvs, "enter_editmode": false,
             "align": Alignment::World, "location": location, "rotation": rotation, "scale": scale,
@@ -1614,7 +1631,7 @@ impl MeshPrimitivesExt for Mesh {
             rotation,
             scale,
         )?;
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let kwargs = kw!(py {
             "vertices": vertices, "radius": radius, "depth": depth, "end_fill_type": end_fill_type.as_rna_value(),
             "calc_uvs": calc_uvs, "enter_editmode": false, "align": Alignment::World,
@@ -1642,7 +1659,7 @@ impl MeshPrimitivesExt for Mesh {
             rotation,
             scale,
         )?;
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let kwargs = kw!(py {
             "x_subdivisions": x_subdivisions, "y_subdivisions": y_subdivisions, "size": size,
             "calc_uvs": calc_uvs, "enter_editmode": false, "align": Alignment::World,
@@ -1662,7 +1679,7 @@ impl MeshPrimitivesExt for Mesh {
         scale: [f64; 3],
     ) -> Result<()> {
         validate_ico_sphere(subdivisions, radius, location, rotation, scale)?;
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let kwargs = kw!(py {
             "subdivisions": subdivisions, "radius": radius, "calc_uvs": calc_uvs,
             "enter_editmode": false, "align": Alignment::World,
@@ -1681,7 +1698,7 @@ impl MeshPrimitivesExt for Mesh {
         scale: [f64; 3],
     ) -> Result<()> {
         validate_size("primitive_monkey_add", size, location, rotation, scale)?;
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let kwargs = kw!(py {
             "size": size, "calc_uvs": calc_uvs, "enter_editmode": false,
             "align": Alignment::World, "location": location, "rotation": rotation, "scale": scale,
@@ -1699,7 +1716,7 @@ impl MeshPrimitivesExt for Mesh {
         scale: [f64; 3],
     ) -> Result<()> {
         validate_size("primitive_plane_add", size, location, rotation, scale)?;
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let kwargs = kw!(py {
             "size": size, "calc_uvs": calc_uvs, "enter_editmode": false,
             "align": Alignment::World, "location": location, "rotation": rotation, "scale": scale,
@@ -1720,7 +1737,7 @@ impl MeshPrimitivesExt for Mesh {
         validate_torus(major_segments, minor_segments, radii, location, rotation)?;
         let (mode, major_radius, minor_radius, abso_major_rad, abso_minor_rad) =
             torus_radii_operator_args(radii);
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let kwargs = kw!(py {
             "align": Alignment::World, "location": location, "rotation": rotation,
             "major_segments": major_segments, "minor_segments": minor_segments, "mode": mode,
@@ -1743,7 +1760,7 @@ impl MeshPrimitivesExt for Mesh {
         scale: [f64; 3],
     ) -> Result<()> {
         validate_uv_sphere(segments, ring_count, radius, location, rotation, scale)?;
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let kwargs = kw!(py {
             "segments": segments, "ring_count": ring_count, "radius": radius, "calc_uvs": calc_uvs,
             "enter_editmode": false, "align": Alignment::World,

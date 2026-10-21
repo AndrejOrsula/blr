@@ -61,13 +61,14 @@ fn particle_active_index(
 
 fn restore_particle_active_index(
     systems: &blr_sys::PyCollection<ParticleSystem>,
-    py: pyo3::Python<'_>,
+    access: SessionAccess<'_, '_>,
     expected: i64,
 ) -> Result<()> {
+    let py = access.checked_python()?;
     systems
         .bind(py)
         .setattr(intern!(py, "active_index"), expected)?;
-    let actual = particle_active_index(systems, py)?;
+    let actual = particle_active_index(systems, access.checked_python()?)?;
     if actual != expected {
         return Err(BlError::ValueError(format!(
             "particle active_index restore did not stick: expected {expected}, got {actual}"
@@ -135,7 +136,7 @@ fn remove_particle_system_exact(
     access: SessionAccess<'_, '_>,
     expected: usize,
 ) -> Result<()> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let Some((_, system)) = particle_system_for_pointer(object, py, expected)? else {
         // The uncertain operator may already have removed this exact system. Never use its name or
         // an index from a changed collection to target a different owner.
@@ -275,47 +276,59 @@ fn apply_particle_settings(
     access: SessionAccess<'_, '_>,
     spec: &ParticleSpec,
 ) -> Result<()> {
-    let py = access.raw_python();
-    runner.non_restorable_step(|| settings.set_type(py, &spec.kind).map_err(Into::into))?;
-    runner.non_restorable_step(|| settings.set_count(py, spec.count).map_err(Into::into))?;
     runner.non_restorable_step(|| {
         settings
-            .set_frame_start(py, spec.frame_start)
+            .set_type(access.checked_python()?, &spec.kind)
             .map_err(Into::into)
     })?;
     runner.non_restorable_step(|| {
         settings
-            .set_frame_end(py, spec.frame_end)
-            .map_err(Into::into)
-    })?;
-    runner.non_restorable_step(|| settings.set_lifetime(py, spec.lifetime).map_err(Into::into))?;
-    runner.non_restorable_step(|| {
-        settings
-            .set_emit_from(py, &spec.emit_from)
+            .set_count(access.checked_python()?, spec.count)
             .map_err(Into::into)
     })?;
     runner.non_restorable_step(|| {
         settings
-            .set_physics_type(py, &spec.physics_type)
+            .set_frame_start(access.checked_python()?, spec.frame_start)
             .map_err(Into::into)
     })?;
     runner.non_restorable_step(|| {
         settings
-            .set_hair_length(py, spec.hair_length)
+            .set_frame_end(access.checked_python()?, spec.frame_end)
             .map_err(Into::into)
     })?;
     runner.non_restorable_step(|| {
         settings
-            .set_render_type(py, &spec.render_type)
+            .set_lifetime(access.checked_python()?, spec.lifetime)
+            .map_err(Into::into)
+    })?;
+    runner.non_restorable_step(|| {
+        settings
+            .set_emit_from(access.checked_python()?, &spec.emit_from)
+            .map_err(Into::into)
+    })?;
+    runner.non_restorable_step(|| {
+        settings
+            .set_physics_type(access.checked_python()?, &spec.physics_type)
+            .map_err(Into::into)
+    })?;
+    runner.non_restorable_step(|| {
+        settings
+            .set_hair_length(access.checked_python()?, spec.hair_length)
+            .map_err(Into::into)
+    })?;
+    runner.non_restorable_step(|| {
+        settings
+            .set_render_type(access.checked_python()?, &spec.render_type)
             .map_err(Into::into)
     })?;
     Ok(())
 }
 
 fn particle_operator(object: &Object, access: SessionAccess<'_, '_>, operator: &str) -> Result<()> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let overrides = single_object_override(py, object.bind(py).as_any())?;
     let mut guard = TempOverride::new(access, &overrides)?;
+    let py = access.checked_python()?;
     let primary = bpy::ops_call(py, "object", operator, &PyDict::new(py)).map(|_| ());
     crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
     finish_with_mutation_cleanup("particle operator", 1, primary, guard.close(access))
@@ -332,7 +345,7 @@ pub(crate) fn add_particle_system(
     spec: &ParticleSpec,
 ) -> Result<ParticleSystem> {
     spec.validate()?;
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     transaction::run("add particle system", |runner| {
         let systems = object.particle_systems(py)?;
         let before = particle_pointers(object, py)?;
@@ -341,11 +354,13 @@ pub(crate) fn add_particle_system(
         // resolved. Restore that caller-owned state if any later handoff/configuration step fails.
         let rollback_systems = systems.clone_ref(py);
         runner.register_rollback(move || {
-            restore_particle_active_index(&rollback_systems, py, previous_active_index)
+            restore_particle_active_index(&rollback_systems, access, previous_active_index)
         });
 
         let operator = particle_operator(object, access, "particle_system_add");
-        let after = particle_pointers(object, py);
+        let after = access
+            .checked_python()
+            .and_then(|py| particle_pointers(object, py));
         let after = match (operator, after) {
             (Err(source), Err(probe)) => {
                 return Err(partial(
@@ -364,7 +379,10 @@ pub(crate) fn add_particle_system(
                 }
                 if added.len() == 1 && removed.is_empty() {
                     let pointer = added[0];
-                    match particle_system_for_pointer(object, py, pointer) {
+                    match access
+                        .checked_python()
+                        .and_then(|py| particle_system_for_pointer(object, py, pointer))
+                    {
                         Ok(Some(_)) => {}
                         Ok(None) => {
                             return Err(partial(
@@ -416,7 +434,10 @@ pub(crate) fn add_particle_system(
             ));
         }
         let pointer = added[0];
-        let (_, system) = match particle_system_for_pointer(object, py, pointer) {
+        let (_, system) = match access
+            .checked_python()
+            .and_then(|py| particle_system_for_pointer(object, py, pointer))
+        {
             Ok(Some(system)) => system,
             Ok(None) => {
                 let source = partial(
@@ -442,8 +463,13 @@ pub(crate) fn add_particle_system(
             }
         };
         runner.register_rollback(move || remove_particle_system_exact(object, access, pointer));
-        runner.non_restorable_step(|| system.set_name(py, name).map_err(Into::into))?;
-        let settings = runner.non_restorable_step(|| Ok(system.settings(py)?))?;
+        runner.non_restorable_step(|| {
+            system
+                .set_name(access.checked_python()?, name)
+                .map_err(Into::into)
+        })?;
+        let settings =
+            runner.non_restorable_step(|| Ok(system.settings(access.checked_python()?)?))?;
         apply_particle_settings(runner, &settings, access, spec)?;
         Ok(system)
     })
@@ -454,7 +480,7 @@ pub(crate) fn particle_system(
     access: SessionAccess<'_, '_>,
     name: &str,
 ) -> Result<Option<ParticleSystem>> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     for system in object.particle_systems(py)?.iter(py)? {
         if system.name(py)? == name {
             return Ok(Some(system));
@@ -468,7 +494,7 @@ pub(crate) fn remove_particle_system(
     access: SessionAccess<'_, '_>,
     system: &ParticleSystem,
 ) -> Result<()> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     // Find the active-index position only after proving that both the exact system and its
     // settings are members of this object's particle-system collection. Names are local labels,
     // and an index found without the identity checks could target a same-named foreign system.
@@ -505,19 +531,19 @@ pub(crate) fn remove_particle_system(
     let overrides = single_object_override(py, bound.as_any())?;
     let mut guard = TempOverride::new(access, &overrides)?;
     let primary = transaction::run("remove particle system", |runner| {
+        let py = access.checked_python()?;
         let systems = object.particle_systems(py)?;
-        let previous_active_index = particle_active_index(&systems, py)?;
+        let previous_active_index = particle_active_index(&systems, access.checked_python()?)?;
         let rollback_systems = systems.clone_ref(py);
         // `active_index` is a caller-owned selector. Restore it whenever selecting/removing the
         // requested system fails; successful removal intentionally keeps Blender's resulting index.
         runner.register_rollback(move || {
-            restore_particle_active_index(&rollback_systems, py, previous_active_index)
+            restore_particle_active_index(&rollback_systems, access, previous_active_index)
         });
         runner.non_restorable_step(|| {
-            systems
-                .bind(py)
-                .setattr(intern!(py, "active_index"), index)?;
-            let actual = particle_active_index(&systems, py)?;
+            let py = access.checked_python()?;
+            systems.bind(py).setattr(intern!(py, "active_index"), index)?;
+            let actual = particle_active_index(&systems, access.checked_python()?)?;
             if actual != index {
                 return Err(BlError::ValueError(format!(
                     "particle active_index did not select the requested system: expected {index}, got {actual}"
@@ -526,10 +552,13 @@ pub(crate) fn remove_particle_system(
             Ok(())
         })?;
 
-        let operator =
-            bpy::ops_call(py, "object", "particle_system_remove", &PyDict::new(py)).map(|_| ());
+        let operator = access.checked_python().and_then(|py| {
+            bpy::ops_call(py, "object", "particle_system_remove", &PyDict::new(py)).map(|_| ())
+        });
         crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
-        let after = particle_pointers(object, py);
+        let after = access
+            .checked_python()
+            .and_then(|py| particle_pointers(object, py));
         runner.non_restorable_step(|| match (operator, after) {
             (Err(source), Err(probe)) => Err(with_secondary(source, probe)),
             // There is no inverse for a particle-system removal. Keep the attempted operation
@@ -538,7 +567,7 @@ pub(crate) fn remove_particle_system(
             (Ok(()), Err(probe)) => Err(probe),
             (Ok(()), Ok(after)) => {
                 if after == expected_after {
-                    validate_particle_active_index(&systems, py, &after)
+                    validate_particle_active_index(&systems, access.checked_python()?, &after)
                 } else {
                     Err(BlError::ValueError(format!(
                         "particle-system removal changed an unexpected RNA identity: expected {expected_after:?}, got {after:?}"

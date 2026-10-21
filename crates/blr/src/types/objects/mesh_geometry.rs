@@ -521,7 +521,7 @@ impl EvaluatedMesh {
         }
         self.ensure_owner(access)?;
         self.ensure_document_current()?;
-        self.clear_once(access.raw_python())
+        self.clear_once(access.checked_python()?)
     }
 
     /// Attempts the owner-side clear at most once.
@@ -683,6 +683,20 @@ impl Drop for EvaluatedMesh {
                 return;
             }
 
+            // A terminal runtime invalidation disables even best-effort Python cleanup. Check
+            // before consuming the handles or attaching the interpreter: clearing through a
+            // runtime that lost its persistent guards could target unrelated Blender state.
+            if let Err(error) = crate::runtime::ensure_live_if_initialized() {
+                self.abandon_cleanup();
+                tracing::warn!(
+                    resource = "evaluated_mesh",
+                    operation = "drop",
+                    cleanup_category = error.tracing_category(),
+                    "evaluated mesh dropped after runtime invalidation; Python cleanup skipped",
+                );
+                return;
+            }
+
             // A document load clears the reservation cache. Do not call through an old Python
             // wrapper after that point: Blender may have reused its RNA pointer for a new object,
             // and the old wrapper could otherwise clear the new object's temporary slot.
@@ -839,21 +853,21 @@ fn read_triangle_indices(
 }
 
 fn mesh_positions(mesh: &Mesh, access: SessionAccess<'_, '_>) -> Result<Vec<[f32; 3]>> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let vertices = mesh.vertices(py)?;
     let n = vertices.len(py)?;
     read_vec3(vertices.bind(py), py, "co", n, "mesh position")
 }
 
 fn mesh_normals(mesh: &Mesh, access: SessionAccess<'_, '_>) -> Result<Vec<[f32; 3]>> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let vertices = mesh.vertices(py)?;
     let n = vertices.len(py)?;
     read_vec3(vertices.bind(py), py, "normal", n, "mesh normal")
 }
 
 fn mesh_triangles(mesh: &Mesh, access: SessionAccess<'_, '_>) -> Result<Vec<[u32; 3]>> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let bound = mesh.bind(py);
     // Populate `loop_triangles` (a no-op if already current).
     bound.call_method0(intern!(py, "calc_loop_triangles"))?;
@@ -919,7 +933,7 @@ pub mod perf_probe {
         mesh: &Mesh,
         access: SessionAccess<'_, '_>,
     ) -> Result<Vec<Vec<u32>>> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let bound = mesh.bind(py);
         let vertex_count = mesh.vertices(py)?.len(py)?;
         read_polygon_indices_bulk(bound, py, vertex_count)
@@ -998,7 +1012,7 @@ pub mod perf_probe {
         mesh: &Mesh,
         access: SessionAccess<'_, '_>,
     ) -> Result<Vec<Vec<u32>>> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let bound = mesh.bind(py);
         let vertex_count = mesh.vertices(py)?.len(py)?;
         let polygons = bound.getattr(intern!(py, "polygons"))?;
@@ -1061,7 +1075,7 @@ pub mod perf_probe {
         mesh: &Mesh,
         access: SessionAccess<'_, '_>,
     ) -> Result<Vec<[f32; 3]>> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let vertices_collection = mesh.vertices(py)?;
         let vertices = vertices_collection.bind(py);
         let rows = vertices.len()?;
@@ -1092,7 +1106,7 @@ pub mod perf_probe {
 }
 
 fn mesh_polygon_indices(mesh: &Mesh, access: SessionAccess<'_, '_>) -> Result<Vec<Vec<u32>>> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let bound = mesh.bind(py);
     let polygons = bound.getattr(intern!(py, "polygons"))?;
     let vertex_count = mesh.vertices(py)?.len(py)?;
@@ -1239,7 +1253,7 @@ fn read_mesh_snapshot(
     options: &MeshSnapshotOptions,
 ) -> Result<MeshSnapshot> {
     options.validate()?;
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let bound = mesh.bind(py);
 
     if bound

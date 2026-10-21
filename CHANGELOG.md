@@ -594,6 +594,15 @@ worktree, not release benchmarks.
   and committed library or receipt bytes that differ from the rebuild fail the job. The builder
   now attaches the guest compiler's diagnostic when that compiler aborts after a compile error;
   its receipt records the new builder identity, and `libblr.rlib` is unchanged.
+- Two new jobs fail when an image's `ca-certificates`, `curl`, `openssl`, `libssl3t64` or `python3`
+  pin is older than the newest Ubuntu or Debian security snapshot, or when the Node pin is older
+  than the newest Node 24 security release.
+- Dependabot also watches the `blr_sys` tool image and the pre-commit hooks; the root lockfile takes
+  current patch releases, `deny.toml` allows `Unicode-3.0` for `unicode-ident` 1.0.27, and
+  `docker/build-push-action` v7.4.0, `Swatinem/rust-cache` v2.9.3 and a reviewed
+  `dtolnay/rust-toolchain` commit replace their pins. A contract compares the crates shared by the
+  root and bridge lockfiles and records the 21 current differences until the next runtime rebuild
+  refreshes the bridge lock.
 
 ### Added
 
@@ -756,6 +765,21 @@ worktree, not release benchmarks.
   every item collection and key issued for the new node, as `remove_node` does, so a handle kept
   from the failed call cannot address a node later created at the same address. The rollback
   refuses the removal, and reports a cleanup failure, when it cannot capture the node's identity.
+- A `SessionAccess` kept after the runtime was terminally invalidated, for example by a failed
+  temporary-override exit, no longer reaches Python through safe operations; they return
+  `BlError::DependencyError`. Operations that cross Python callbacks, user closures or cleanup check
+  liveness again before continuing: a geometry-nodes bake batch stops after the call that
+  invalidated the runtime and reports the completed calls as `BlError::PartialMutation`, socket
+  default writes, object creation, recipe configuration, context restoration and GLB import pair a
+  dispatch error with the liveness or document error, and GLB import no longer observes a document
+  that replaced the importing one. Once the runtime is no longer live, rollback skips its remaining
+  actions and reports them in a `BlError::DependencyError` instead of calling Python. `raw_python()`
+  remains the explicit raw tier.
+- The browser authoring library's receipt now records the compiler harness the build runs: the
+  compiler cache manifest, the asset lock, the pinned decoder, the Playwright version and every
+  module the served harness imports or starts as a worker. A changed harness input now fails
+  `build_authoring_library.mjs --check`, which previously accepted a library rebuilt by a different
+  harness.
 - The source-built image and the `blr_sys` toolchain image bootstrap their CA bundle from
   Ubuntu's frozen `noble` release pocket (`ca-certificates` 20240203). They previously pinned a
   version in the mutable update pockets, which Ubuntu replaced on 2026-10-21, so every image build

@@ -154,14 +154,15 @@ impl BlendProject {
         let result: Result<Self> = (|| {
             let mut transition = session.document_transition_guard();
             session.with_python_runtime(|access| {
-                let py = access.raw_python();
+                let py = access.checked_python()?;
                 preflight_load_operator(py, "wm", "read_factory_settings")
             })?;
             transition.begin()?;
             let operation = session.with_python_transition(|access| {
-                let py = access.raw_python();
+                let py = access.checked_python()?;
                 let kwargs = PyDict::new(py);
                 kwargs.set_item(intern!(py, "use_empty"), true)?;
+                access.ensure_live()?;
                 bpy::ops_call(py, "wm", "read_factory_settings", &kwargs)?;
                 Ok(())
             });
@@ -209,15 +210,16 @@ impl BlendProject {
 
             let mut transition = session.document_transition_guard();
             session.with_python_runtime(|access| {
-                let py = access.raw_python();
+                let py = access.checked_python()?;
                 bpy::filepath_arg(filepath)?;
                 preflight_load_operator(py, "wm", "open_mainfile")
             })?;
             transition.begin()?;
             let operation = session.with_python_transition(|access| {
-                let py = access.raw_python();
+                let py = access.checked_python()?;
                 let kwargs = PyDict::new(py);
                 kwargs.set_item(intern!(py, "filepath"), bpy::filepath_arg(filepath)?)?;
+                access.ensure_live()?;
                 bpy::ops_call(py, "wm", "open_mainfile", &kwargs)?;
                 Ok(())
             });
@@ -264,12 +266,13 @@ impl BlendProject {
             let filepath = Self::check_save_filepath(filepath)?;
 
             self.with_python(|access| {
-                let py = access.raw_python();
+                let py = access.checked_python()?;
                 let kwargs = PyDict::new(py);
                 kwargs.set_item(
                     intern!(py, "filepath"),
                     bpy::filepath_arg(filepath.as_path())?,
                 )?;
+                access.ensure_live()?;
                 bpy::ops_call(py, "wm", "save_mainfile", &kwargs)?;
                 Ok(())
             })?;

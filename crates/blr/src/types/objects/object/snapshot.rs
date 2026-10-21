@@ -17,20 +17,12 @@ fn document_epoch() -> Result<u64> {
     crate::runtime::current_document_epoch()
 }
 
-fn ensure_document_epoch(expected: u64) -> Result<()> {
-    let actual = document_epoch()?;
-    if actual == expected {
-        Ok(())
-    } else {
-        Err(BlError::StaleDocument {
-            expected_epoch: expected,
-            actual_epoch: Some(actual),
-        })
-    }
+fn ensure_document_epoch(access: SessionAccess<'_, '_>, expected: u64) -> Result<()> {
+    access.ensure_document_epoch(expected)
 }
 
 fn mesh_data(object: &Object, access: SessionAccess<'_, '_>) -> Result<Mesh> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     if object.r#type(py)? != Object_type::Mesh {
         return Err(BlError::ValueError(
             "original mesh snapshots require a mesh object".to_owned(),
@@ -84,7 +76,7 @@ fn evaluated_world_matrix(
     access: SessionAccess<'_, '_>,
     depsgraph: &Depsgraph,
 ) -> Result<[[f64; 4]; 4]> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let evaluated = object
         .evaluated_get(py, depsgraph)?
         .downcast::<Object>(py)?;
@@ -96,14 +88,14 @@ fn synchronized_original_world_matrix(
     access: SessionAccess<'_, '_>,
     expected_epoch: u64,
 ) -> Result<[[f64; 4]; 4]> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let context = py
         .import(intern!(py, "bpy"))?
         .getattr(intern!(py, "context"))?;
     let view_layer = context.getattr(intern!(py, "view_layer"))?;
     let update = view_layer.call_method0(intern!(py, "update")).map(|_| ());
     crate::types::objects::mesh_geometry::invalidate_after_dispatch(update)?;
-    ensure_document_epoch(expected_epoch)?;
+    ensure_document_epoch(access, expected_epoch)?;
 
     let depsgraph = crate::bpy::evaluated_depsgraph_get(py)?;
     let matrix = evaluated_world_matrix(object, access, &depsgraph)?;
@@ -117,13 +109,13 @@ fn updated_evaluated_world_matrix(
     depsgraph: &Depsgraph,
     expected_epoch: u64,
 ) -> Result<[[f64; 4]; 4]> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let update = depsgraph
         .bind(py)
         .call_method0(intern!(py, "update"))
         .map(|_| ());
     crate::types::objects::mesh_geometry::invalidate_after_dispatch(update)?;
-    ensure_document_epoch(expected_epoch)?;
+    ensure_document_epoch(access, expected_epoch)?;
 
     let matrix = evaluated_world_matrix(object, access, depsgraph)?;
     crate::types::objects::mesh_geometry::validate_world_transform(matrix)?;
@@ -157,7 +149,7 @@ pub(super) fn mesh_snapshot(
             } else {
                 None
             };
-            ensure_document_epoch(expected_epoch)?;
+            ensure_document_epoch(access, expected_epoch)?;
             // Reacquire after synchronization and the epoch check before reading mesh buffers.
             let mesh = mesh_data(object, access)?;
             let mut snapshot = mesh.snapshot(access, options)?;
@@ -178,13 +170,13 @@ pub(super) fn mesh_snapshot(
                     expected_epoch,
                 )?)
             } else {
-                let py = access.raw_python();
+                let py = access.checked_python()?;
                 let update = depsgraph
                     .bind(py)
                     .call_method0(intern!(py, "update"))
                     .map(|_| ());
                 crate::types::objects::mesh_geometry::invalidate_after_dispatch(update)?;
-                ensure_document_epoch(expected_epoch)?;
+                ensure_document_epoch(access, expected_epoch)?;
                 None
             };
 

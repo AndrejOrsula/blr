@@ -221,7 +221,7 @@ impl BMesh {
     pub fn new(access: SessionAccess<'_, '_>) -> Result<BMesh> {
         ensure_access_thread(access)?;
         let id = reserve_bmesh_id(&NEXT_BMESH_ID)?;
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let obj = import_bmesh(py)?.call_method0(intern!(py, "new"))?.unbind();
         Ok(Self::from_owned(access, obj, id))
     }
@@ -379,7 +379,7 @@ impl BMesh {
     pub fn from_mesh(access: SessionAccess<'_, '_>, mesh: &Mesh) -> Result<BMesh> {
         ensure_access_thread(access)?;
         let id = reserve_bmesh_id(&NEXT_BMESH_ID)?;
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         // Move the result of `bmesh.new()` into the owner before any fallible population call. If
         // `from_mesh` fails, the guard below can still free the allocator-owned object and preserve
         // both the population and cleanup diagnostics.
@@ -455,7 +455,11 @@ impl BMesh {
             let mut scope = BMeshScope::new(&mut self);
             catch_unwind(AssertUnwindSafe(|| operation(access, &mut scope)))
         };
-        let cleanup = self.close(access);
+        let cleanup = if self.obj.is_some() {
+            self.close(access)
+        } else {
+            Ok(())
+        };
 
         match callback {
             Ok(primary) => finish_with_cleanup(primary, cleanup),
@@ -470,18 +474,19 @@ impl BMesh {
 
     /// Frees the live bmesh object using an owner-checked session access.
     ///
-    /// The operation is idempotent: calling `close` after the first successful or failed free
-    /// returns `Ok(())`. The handle is marked closed before Python's `free()` call, so a cleanup
+    /// The handle is marked closed before Python's `free()` call, so a cleanup
     /// error cannot leave a resource which safe Rust might try to use again; cached vertex handles
-    /// are released as part of that same transition. While the handle is live, a wrong owner
-    /// thread, a session access for a different owner, or a Python free failure is returned as a
-    /// [`BlError`]. Repeated close calls return before validating the supplied access.
+    /// are released as part of that same transition. Repeated calls after close return `Ok(())`
+    /// without accessing Python, including after a failed `free()`. While the handle is live, an
+    /// access for a different owner or thread is rejected, and terminal runtime invalidation is
+    /// returned as [`BlError::DependencyError`].
     ///
     /// # Errors
     ///
     /// While the handle is live, returns [`BlError::ValueError`] if `access` belongs to a
-    /// different owner or thread. Python exceptions from `free()` are propagated, and a panic
-    /// during `free()` is returned as [`BlError::DependencyError`].
+    /// different owner or thread, and [`BlError::DependencyError`] after terminal runtime
+    /// invalidation. Python exceptions from `free()` are propagated, and a panic during `free()` is
+    /// returned as [`BlError::DependencyError`].
     pub fn close(&mut self, access: SessionAccess<'_, '_>) -> Result<()> {
         if self.obj.is_none() {
             self.verts.clear();
@@ -584,6 +589,7 @@ impl BmGeom {
     /// A subset containing only this set's vertices (chainable into an operator).
     #[must_use]
     pub fn verts(&self, access: SessionAccess<'_, '_>) -> BmGeom {
+        // Refcount-only clone; this does not inspect Blender state.
         let py = access.raw_python();
         BmGeom {
             verts: self.verts.iter().map(|h| h.clone_ref(py)).collect(),
@@ -598,6 +604,7 @@ impl BmGeom {
     /// A subset containing only this set's edges.
     #[must_use]
     pub fn edges(&self, access: SessionAccess<'_, '_>) -> BmGeom {
+        // Refcount-only clone; this does not inspect Blender state.
         let py = access.raw_python();
         BmGeom {
             verts: Vec::new(),
@@ -612,6 +619,7 @@ impl BmGeom {
     /// A subset containing only this set's faces.
     #[must_use]
     pub fn faces(&self, access: SessionAccess<'_, '_>) -> BmGeom {
+        // Refcount-only clone; this does not inspect Blender state.
         let py = access.raw_python();
         BmGeom {
             verts: Vec::new(),
@@ -897,7 +905,7 @@ impl BMesh {
                 "BMesh is already closed; its Blender object cannot be used".to_string(),
             ));
         }
-        Ok(access.raw_python())
+        access.checked_python()
     }
 
     /// Returns the live Python object. Callers must perform the public access check first.
@@ -912,34 +920,40 @@ impl BMesh {
 impl Drop for BMesh {
     fn drop(&mut self) {
         let _ = catch_unwind(AssertUnwindSafe(|| {
-            let current_thread = std::thread::current().id();
-            if current_thread != self.owner_thread {
-                if self.obj.is_some() {
-                    tracing::warn!(
-                        resource = "bmesh",
-                        operation = "free",
-                        bmesh_id = self.id,
-                        generation = self.generation,
-                        current_thread = ?current_thread,
-                        owner_thread = ?self.owner_thread,
-                        "bmesh cleanup skipped on the wrong thread",
-                    );
-                }
-                return;
-            }
-
-            if self.obj.is_none() {
-                return;
-            }
-
+            // Take ownership before any interpreter attach attempt. Once Drop starts cleanup is
+            // best-effort and must never make a second free attempt after an attach failure.
             let Some(obj) = self.obj.take() else {
                 return;
             };
 
+            let current_thread = std::thread::current().id();
+            if current_thread != self.owner_thread {
+                tracing::warn!(
+                    resource = "bmesh",
+                    operation = "free",
+                    bmesh_id = self.id,
+                    generation = self.generation,
+                    current_thread = ?current_thread,
+                    owner_thread = ?self.owner_thread,
+                    "bmesh cleanup skipped on the wrong thread",
+                );
+                return;
+            }
+
+            if let Err(error) = crate::runtime::ensure_live_if_initialized() {
+                tracing::warn!(
+                    resource = "bmesh",
+                    operation = "free",
+                    bmesh_id = self.id,
+                    generation = self.generation,
+                    category = error.tracing_category(),
+                    "bmesh cleanup skipped after runtime invalidation",
+                );
+                return;
+            }
+
             let result = catch_unwind(AssertUnwindSafe(|| {
                 Python::try_attach(|py| -> PyResult<()> {
-                    // Match `close`: release cached BMVert references while Python is attached
-                    // and before freeing the BMesh that owns their native elements.
                     self.verts.clear();
                     obj.bind(py).call_method0(intern!(py, "free"))?;
                     Ok(())
@@ -1153,7 +1167,7 @@ mod tests {
     fn drop_releases_real_bmesh_handle_without_gc() -> Result<()> {
         let session = BlenderSession::initialize()?;
         session.with_python(|access| -> Result<()> {
-            let py = access.raw_python();
+            let py = access.checked_python()?;
 
             // Keep a Python reference after Rust drops BMesh. This makes Blender's deterministic
             // use-after-free guard observable without depending on Python garbage collection.
@@ -1224,7 +1238,8 @@ mod tests {
                 py.import("gc")?.call_method0("collect")?;
                 assert_eq!(stat(&stats, "free")?, 3);
                 assert_eq!(stat(&stats, "vertex_dropped")?, 1);
-                closed.close(access)?;
+                assert!(closed.close(access).is_ok(), "close is idempotent");
+                assert_eq!(stat(&stats, "free")?, 3, "repeat close must not call free");
                 drop(closed);
                 assert_eq!(stat(&stats, "free")?, 3);
 
@@ -1235,7 +1250,11 @@ mod tests {
                 py.import("gc")?.call_method0("collect")?;
                 assert_eq!(stat(&stats, "free")?, 4);
                 assert_eq!(stat(&stats, "vertex_dropped")?, 2);
-                assert!(failed_close.close(access).is_ok());
+                assert!(
+                    failed_close.close(access).is_ok(),
+                    "failed close is idempotent"
+                );
+                assert_eq!(stat(&stats, "free")?, 4, "repeat close must not retry free");
                 drop(failed_close);
                 assert_eq!(stat(&stats, "free")?, 4);
                 Ok(())

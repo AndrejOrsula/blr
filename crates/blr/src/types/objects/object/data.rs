@@ -35,12 +35,13 @@ pub(super) fn add_constraint(
     access: SessionAccess<'_, '_>,
     constraint_type: Constraint_type,
 ) -> Result<Constraint> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let result = object
         .bind(py)
         .getattr(intern!(py, "constraints"))?
         .call_method1(intern!(py, "new"), (constraint_type.as_py_name(),));
     let constraint = crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+    access.ensure_live()?;
     Ok(constraint.extract()?)
 }
 
@@ -49,7 +50,7 @@ pub(super) fn remove_constraint(
     access: SessionAccess<'_, '_>,
     constraint: &Constraint,
 ) -> Result<()> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let constraints = object.bind(py).getattr(intern!(py, "constraints"))?;
     let requested = constraint.bind(py).as_any();
     ensure_collection_member(&constraints, requested, "constraint")?;
@@ -59,7 +60,7 @@ pub(super) fn remove_constraint(
 }
 
 pub(super) fn clear_constraints(object: &Object, access: SessionAccess<'_, '_>) -> Result<()> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let result = object
         .bind(py)
         .getattr(intern!(py, "constraints"))?
@@ -73,7 +74,7 @@ pub(super) fn add_vertex_group(
     access: SessionAccess<'_, '_>,
     name: &str,
 ) -> Result<VertexGroup> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let kwargs = PyDict::new(py);
     kwargs.set_item(intern!(py, "name"), name)?;
     let result = object
@@ -81,6 +82,7 @@ pub(super) fn add_vertex_group(
         .getattr(intern!(py, "vertex_groups"))?
         .call_method(intern!(py, "new"), (), Some(&kwargs));
     let group = crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+    access.ensure_live()?;
     Ok(group.extract()?)
 }
 
@@ -89,7 +91,7 @@ pub(super) fn vertex_group(
     access: SessionAccess<'_, '_>,
     name: &str,
 ) -> Result<Option<VertexGroup>> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     get_opt(
         &object.bind(py).getattr(intern!(py, "vertex_groups"))?,
         py,
@@ -102,7 +104,7 @@ pub(super) fn remove_vertex_group(
     access: SessionAccess<'_, '_>,
     group: &VertexGroup,
 ) -> Result<()> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let groups = object.bind(py).getattr(intern!(py, "vertex_groups"))?;
     let requested = group.bind(py).as_any();
     ensure_collection_member(&groups, requested, "vertex group")?;
@@ -112,7 +114,7 @@ pub(super) fn remove_vertex_group(
 }
 
 pub(super) fn clear_vertex_groups(object: &Object, access: SessionAccess<'_, '_>) -> Result<()> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let result = object
         .bind(py)
         .getattr(intern!(py, "vertex_groups"))?
@@ -125,7 +127,7 @@ pub(super) fn vertex_group_list(
     object: &Object,
     access: SessionAccess<'_, '_>,
 ) -> Result<Vec<VertexGroup>> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let groups = object.bind(py).getattr(intern!(py, "vertex_groups"))?;
     let mut out = Vec::new();
     for group in groups.try_iter()? {
@@ -140,7 +142,7 @@ pub(super) fn add_shape_key(
     name: &str,
     from_mix: bool,
 ) -> Result<ShapeKey> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let kwargs = PyDict::new(py);
     kwargs.set_item(intern!(py, "name"), name)?;
     kwargs.set_item(intern!(py, "from_mix"), from_mix)?;
@@ -148,6 +150,7 @@ pub(super) fn add_shape_key(
         .bind(py)
         .call_method(intern!(py, "shape_key_add"), (), Some(&kwargs));
     let key = crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+    access.ensure_live()?;
     Ok(key.extract()?)
 }
 
@@ -156,7 +159,7 @@ pub(super) fn shape_key(
     access: SessionAccess<'_, '_>,
     name: &str,
 ) -> Result<Option<ShapeKey>> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let shape_keys = object
         .bind(py)
         .getattr(intern!(py, "data"))?
@@ -172,7 +175,7 @@ pub(super) fn remove_shape_key(
     access: SessionAccess<'_, '_>,
     key: &ShapeKey,
 ) -> Result<()> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let shape_keys = object
         .bind(py)
         .getattr(intern!(py, "data"))?
@@ -185,19 +188,19 @@ pub(super) fn remove_shape_key(
     let key_blocks = shape_keys.getattr(intern!(py, "key_blocks"))?;
     let requested = key.bind(py).as_any();
     ensure_collection_member(&key_blocks, requested, "shape key")?;
-    let result = object.shape_key_remove(access.raw_python(), key);
+    let result = object.shape_key_remove(access.checked_python()?, key);
     crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
     Ok(())
 }
 
 pub(super) fn clear_shape_keys(object: &Object, access: SessionAccess<'_, '_>) -> Result<()> {
-    let result = object.shape_key_clear(access.raw_python());
+    let result = object.shape_key_clear(access.checked_python()?);
     crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
     Ok(())
 }
 
 pub(super) fn shape_keys(object: &Object, access: SessionAccess<'_, '_>) -> Result<Vec<ShapeKey>> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let shape_keys = object
         .bind(py)
         .getattr(intern!(py, "data"))?
@@ -217,7 +220,7 @@ pub(super) fn add_material(
     access: SessionAccess<'_, '_>,
     material: &Material,
 ) -> Result<()> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let result = object
         .bind(py)
         .getattr(intern!(py, "data"))?

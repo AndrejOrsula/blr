@@ -205,7 +205,7 @@ fn as_fluid_of_type(
     access: SessionAccess<'_, '_>,
     wanted: FluidModifier_fluid_type,
 ) -> Result<Option<FluidModifier>> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     for modifier in object.modifiers(py)?.iter(py)? {
         if matches!(modifier.r#type(py)?, Modifier_type::Fluid) {
             let fluid = modifier.as_fluid(access)?;
@@ -224,7 +224,7 @@ fn existing_fluid_modifier(
     object: &Object,
     access: SessionAccess<'_, '_>,
 ) -> Result<Option<(Modifier, FluidModifier)>> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     for modifier in object.modifiers(py)?.iter(py)? {
         if matches!(modifier.r#type(py)?, Modifier_type::Fluid) {
             let fluid = modifier.as_fluid(access)?;
@@ -260,7 +260,7 @@ enum FluidSnapshot {
 }
 
 fn snapshot_fluid(fluid: &FluidModifier, access: SessionAccess<'_, '_>) -> Result<FluidSnapshot> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let kind = fluid.fluid_type(py)?;
     match kind {
         FluidModifier_fluid_type::Domain => {
@@ -303,12 +303,15 @@ fn snapshot_fluid(fluid: &FluidModifier, access: SessionAccess<'_, '_>) -> Resul
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one inverse restores every fluid snapshot variant and continues cleanup writes"
+)]
 fn restore_fluid(
     fluid: &FluidModifier,
     access: SessionAccess<'_, '_>,
     snapshot: &FluidSnapshot,
 ) -> Result<()> {
-    let py = access.raw_python();
     match snapshot {
         FluidSnapshot::Domain {
             domain_type,
@@ -318,23 +321,37 @@ fn restore_fluid(
             cache_type,
             time_scale,
         } => {
-            fluid.set_fluid_type(py, &FluidModifier_fluid_type::Domain)?;
-            let settings = fluid.domain_settings(py)?.ok_or_else(|| {
-                BlError::ValueError("could not restore DOMAIN fluid settings".to_owned())
-            })?;
-            let mut result = settings
-                .set_domain_type(py, domain_type)
-                .map_err(Into::into);
+            fluid.set_fluid_type(access.checked_python()?, &FluidModifier_fluid_type::Domain)?;
+            let settings = fluid
+                .domain_settings(access.checked_python()?)?
+                .ok_or_else(|| {
+                    BlError::ValueError("could not restore DOMAIN fluid settings".to_owned())
+                })?;
+            let mut result = access.checked_python().and_then(|py| {
+                settings
+                    .set_domain_type(py, domain_type)
+                    .map_err(Into::into)
+            });
             for step in [
-                settings
-                    .set_resolution_max(py, *resolution_max)
-                    .map_err(Into::into),
-                settings
-                    .set_use_adaptive_domain(py, *use_adaptive_domain)
-                    .map_err(Into::into),
-                settings.set_use_noise(py, *use_noise).map_err(Into::into),
-                settings.set_cache_type(py, cache_type).map_err(Into::into),
-                settings.set_time_scale(py, *time_scale).map_err(Into::into),
+                access.checked_python().and_then(|py| {
+                    settings
+                        .set_resolution_max(py, *resolution_max)
+                        .map_err(Into::into)
+                }),
+                access.checked_python().and_then(|py| {
+                    settings
+                        .set_use_adaptive_domain(py, *use_adaptive_domain)
+                        .map_err(Into::into)
+                }),
+                access
+                    .checked_python()
+                    .and_then(|py| settings.set_use_noise(py, *use_noise).map_err(Into::into)),
+                access
+                    .checked_python()
+                    .and_then(|py| settings.set_cache_type(py, cache_type).map_err(Into::into)),
+                access
+                    .checked_python()
+                    .and_then(|py| settings.set_time_scale(py, *time_scale).map_err(Into::into)),
             ] {
                 result = finish_with_cleanup(result, step);
             }
@@ -347,20 +364,32 @@ fn restore_fluid(
             surface_distance,
             subframes,
         } => {
-            fluid.set_fluid_type(py, &FluidModifier_fluid_type::Flow)?;
-            let settings = fluid.flow_settings(py)?.ok_or_else(|| {
-                BlError::ValueError("could not restore FLOW fluid settings".to_owned())
-            })?;
-            let mut result = settings.set_flow_type(py, flow_type).map_err(Into::into);
+            fluid.set_fluid_type(access.checked_python()?, &FluidModifier_fluid_type::Flow)?;
+            let settings = fluid
+                .flow_settings(access.checked_python()?)?
+                .ok_or_else(|| {
+                    BlError::ValueError("could not restore FLOW fluid settings".to_owned())
+                })?;
+            let mut result = access
+                .checked_python()
+                .and_then(|py| settings.set_flow_type(py, flow_type).map_err(Into::into));
             for step in [
-                settings
-                    .set_flow_behavior(py, flow_behavior)
-                    .map_err(Into::into),
-                settings.set_use_inflow(py, *use_inflow).map_err(Into::into),
-                settings
-                    .set_surface_distance(py, *surface_distance)
-                    .map_err(Into::into),
-                settings.set_subframes(py, *subframes).map_err(Into::into),
+                access.checked_python().and_then(|py| {
+                    settings
+                        .set_flow_behavior(py, flow_behavior)
+                        .map_err(Into::into)
+                }),
+                access
+                    .checked_python()
+                    .and_then(|py| settings.set_use_inflow(py, *use_inflow).map_err(Into::into)),
+                access.checked_python().and_then(|py| {
+                    settings
+                        .set_surface_distance(py, *surface_distance)
+                        .map_err(Into::into)
+                }),
+                access
+                    .checked_python()
+                    .and_then(|py| settings.set_subframes(py, *subframes).map_err(Into::into)),
             ] {
                 result = finish_with_cleanup(result, step);
             }
@@ -372,30 +401,43 @@ fn restore_fluid(
             use_effector,
             use_plane_init,
         } => {
-            fluid.set_fluid_type(py, &FluidModifier_fluid_type::Effector)?;
-            let settings = fluid.effector_settings(py)?.ok_or_else(|| {
-                BlError::ValueError("could not restore EFFECTOR fluid settings".to_owned())
-            })?;
-            let mut result = settings
-                .set_effector_type(py, effector_type)
-                .map_err(Into::into);
+            fluid.set_fluid_type(
+                access.checked_python()?,
+                &FluidModifier_fluid_type::Effector,
+            )?;
+            let settings = fluid
+                .effector_settings(access.checked_python()?)?
+                .ok_or_else(|| {
+                    BlError::ValueError("could not restore EFFECTOR fluid settings".to_owned())
+                })?;
+            let mut result = access.checked_python().and_then(|py| {
+                settings
+                    .set_effector_type(py, effector_type)
+                    .map_err(Into::into)
+            });
             for step in [
-                settings
-                    .set_surface_distance(py, *surface_distance)
-                    .map_err(Into::into),
-                settings
-                    .set_use_effector(py, *use_effector)
-                    .map_err(Into::into),
-                settings
-                    .set_use_plane_init(py, *use_plane_init)
-                    .map_err(Into::into),
+                access.checked_python().and_then(|py| {
+                    settings
+                        .set_surface_distance(py, *surface_distance)
+                        .map_err(Into::into)
+                }),
+                access.checked_python().and_then(|py| {
+                    settings
+                        .set_use_effector(py, *use_effector)
+                        .map_err(Into::into)
+                }),
+                access.checked_python().and_then(|py| {
+                    settings
+                        .set_use_plane_init(py, *use_plane_init)
+                        .map_err(Into::into)
+                }),
             ] {
                 result = finish_with_cleanup(result, step);
             }
             result
         }
         FluidSnapshot::Other(kind) => {
-            fluid.set_fluid_type(py, kind)?;
+            fluid.set_fluid_type(access.checked_python()?, kind)?;
             Ok(())
         }
     }
@@ -408,49 +450,50 @@ fn configure_domain(
     spec: &FluidDomainSpec,
     select_type: bool,
 ) -> Result<FluidDomainSettings> {
-    let py = access.raw_python();
     if select_type {
         runner.non_restorable_step(|| {
             fluid
-                .set_fluid_type(py, &FluidModifier_fluid_type::Domain)
+                .set_fluid_type(access.checked_python()?, &FluidModifier_fluid_type::Domain)
                 .map_err(Into::into)
         })?;
     }
     let settings = runner.non_restorable_step(|| {
-        fluid.domain_settings(py)?.ok_or_else(|| {
-            BlError::ValueError(
-                "Fluid modifier has no domain settings after switching to DOMAIN".to_owned(),
-            )
-        })
+        fluid
+            .domain_settings(access.checked_python()?)?
+            .ok_or_else(|| {
+                BlError::ValueError(
+                    "Fluid modifier has no domain settings after switching to DOMAIN".to_owned(),
+                )
+            })
     })?;
     runner.non_restorable_step(|| {
         settings
-            .set_domain_type(py, &spec.domain_type)
+            .set_domain_type(access.checked_python()?, &spec.domain_type)
             .map_err(Into::into)
     })?;
     runner.non_restorable_step(|| {
         settings
-            .set_resolution_max(py, spec.resolution_max)
+            .set_resolution_max(access.checked_python()?, spec.resolution_max)
             .map_err(Into::into)
     })?;
     runner.non_restorable_step(|| {
         settings
-            .set_use_adaptive_domain(py, spec.use_adaptive_domain)
+            .set_use_adaptive_domain(access.checked_python()?, spec.use_adaptive_domain)
             .map_err(Into::into)
     })?;
     runner.non_restorable_step(|| {
         settings
-            .set_use_noise(py, spec.use_noise)
+            .set_use_noise(access.checked_python()?, spec.use_noise)
             .map_err(Into::into)
     })?;
     runner.non_restorable_step(|| {
         settings
-            .set_cache_type(py, &spec.cache_type)
+            .set_cache_type(access.checked_python()?, &spec.cache_type)
             .map_err(Into::into)
     })?;
     runner.non_restorable_step(|| {
         settings
-            .set_time_scale(py, spec.time_scale)
+            .set_time_scale(access.checked_python()?, spec.time_scale)
             .map_err(Into::into)
     })?;
     Ok(settings)
@@ -463,44 +506,45 @@ fn configure_flow(
     spec: &FluidFlowSpec,
     select_type: bool,
 ) -> Result<FluidFlowSettings> {
-    let py = access.raw_python();
     if select_type {
         runner.non_restorable_step(|| {
             fluid
-                .set_fluid_type(py, &FluidModifier_fluid_type::Flow)
+                .set_fluid_type(access.checked_python()?, &FluidModifier_fluid_type::Flow)
                 .map_err(Into::into)
         })?;
     }
     let settings = runner.non_restorable_step(|| {
-        fluid.flow_settings(py)?.ok_or_else(|| {
-            BlError::ValueError(
-                "Fluid modifier has no flow settings after switching to FLOW".to_owned(),
-            )
-        })
+        fluid
+            .flow_settings(access.checked_python()?)?
+            .ok_or_else(|| {
+                BlError::ValueError(
+                    "Fluid modifier has no flow settings after switching to FLOW".to_owned(),
+                )
+            })
     })?;
     runner.non_restorable_step(|| {
         settings
-            .set_flow_type(py, &spec.flow_type)
+            .set_flow_type(access.checked_python()?, &spec.flow_type)
             .map_err(Into::into)
     })?;
     runner.non_restorable_step(|| {
         settings
-            .set_flow_behavior(py, &spec.flow_behavior)
+            .set_flow_behavior(access.checked_python()?, &spec.flow_behavior)
             .map_err(Into::into)
     })?;
     runner.non_restorable_step(|| {
         settings
-            .set_use_inflow(py, spec.use_inflow)
+            .set_use_inflow(access.checked_python()?, spec.use_inflow)
             .map_err(Into::into)
     })?;
     runner.non_restorable_step(|| {
         settings
-            .set_surface_distance(py, spec.surface_distance)
+            .set_surface_distance(access.checked_python()?, spec.surface_distance)
             .map_err(Into::into)
     })?;
     runner.non_restorable_step(|| {
         settings
-            .set_subframes(py, spec.subframes)
+            .set_subframes(access.checked_python()?, spec.subframes)
             .map_err(Into::into)
     })?;
     Ok(settings)
@@ -513,39 +557,44 @@ fn configure_effector(
     spec: &FluidEffectorSpec,
     select_type: bool,
 ) -> Result<FluidEffectorSettings> {
-    let py = access.raw_python();
     if select_type {
         runner.non_restorable_step(|| {
             fluid
-                .set_fluid_type(py, &FluidModifier_fluid_type::Effector)
+                .set_fluid_type(
+                    access.checked_python()?,
+                    &FluidModifier_fluid_type::Effector,
+                )
                 .map_err(Into::into)
         })?;
     }
     let settings = runner.non_restorable_step(|| {
-        fluid.effector_settings(py)?.ok_or_else(|| {
-            BlError::ValueError(
-                "Fluid modifier has no effector settings after switching to EFFECTOR".to_owned(),
-            )
-        })
+        fluid
+            .effector_settings(access.checked_python()?)?
+            .ok_or_else(|| {
+                BlError::ValueError(
+                    "Fluid modifier has no effector settings after switching to EFFECTOR"
+                        .to_owned(),
+                )
+            })
     })?;
     runner.non_restorable_step(|| {
         settings
-            .set_effector_type(py, &spec.effector_type)
+            .set_effector_type(access.checked_python()?, &spec.effector_type)
             .map_err(Into::into)
     })?;
     runner.non_restorable_step(|| {
         settings
-            .set_surface_distance(py, spec.surface_distance)
+            .set_surface_distance(access.checked_python()?, spec.surface_distance)
             .map_err(Into::into)
     })?;
     runner.non_restorable_step(|| {
         settings
-            .set_use_effector(py, spec.use_effector)
+            .set_use_effector(access.checked_python()?, spec.use_effector)
             .map_err(Into::into)
     })?;
     runner.non_restorable_step(|| {
         settings
-            .set_use_plane_init(py, spec.use_plane_init)
+            .set_use_plane_init(access.checked_python()?, spec.use_plane_init)
             .map_err(Into::into)
     })?;
     Ok(settings)
@@ -556,7 +605,7 @@ pub(crate) fn enable_fluid_domain(
     access: SessionAccess<'_, '_>,
     spec: &FluidDomainSpec,
 ) -> Result<FluidDomainSettings> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     if let Some((_, fluid)) = existing_fluid_modifier(object, access)? {
         if matches!(fluid.fluid_type(py)?, FluidModifier_fluid_type::Domain) {
             let snapshot = snapshot_fluid(&fluid, access)?;
@@ -596,7 +645,7 @@ pub(crate) fn enable_fluid_flow(
     access: SessionAccess<'_, '_>,
     spec: &FluidFlowSpec,
 ) -> Result<FluidFlowSettings> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     if let Some((_, fluid)) = existing_fluid_modifier(object, access)? {
         if matches!(fluid.fluid_type(py)?, FluidModifier_fluid_type::Flow) {
             let snapshot = snapshot_fluid(&fluid, access)?;
@@ -634,7 +683,7 @@ pub(crate) fn enable_fluid_effector(
     access: SessionAccess<'_, '_>,
     spec: &FluidEffectorSpec,
 ) -> Result<FluidEffectorSettings> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     if let Some((_, fluid)) = existing_fluid_modifier(object, access)? {
         if matches!(fluid.fluid_type(py)?, FluidModifier_fluid_type::Effector) {
             let snapshot = snapshot_fluid(&fluid, access)?;
@@ -671,7 +720,7 @@ pub(crate) fn fluid_domain_settings(
     object: &Object,
     access: SessionAccess<'_, '_>,
 ) -> Result<Option<FluidDomainSettings>> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     // A DOMAIN-typed fluid modifier carries its settings; propagate the (theoretical) `None`
     // rather than erroring — absence is already this accessor's "not set up" outcome.
     match as_fluid_of_type(object, access, FluidModifier_fluid_type::Domain)? {
@@ -684,7 +733,7 @@ pub(crate) fn fluid_flow_settings(
     object: &Object,
     access: SessionAccess<'_, '_>,
 ) -> Result<Option<FluidFlowSettings>> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     match as_fluid_of_type(object, access, FluidModifier_fluid_type::Flow)? {
         Some(fluid) => Ok(fluid.flow_settings(py)?),
         None => Ok(None),
@@ -695,7 +744,7 @@ pub(crate) fn fluid_effector_settings(
     object: &Object,
     access: SessionAccess<'_, '_>,
 ) -> Result<Option<FluidEffectorSettings>> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     match as_fluid_of_type(object, access, FluidModifier_fluid_type::Effector)? {
         Some(fluid) => Ok(fluid.effector_settings(py)?),
         None => Ok(None),

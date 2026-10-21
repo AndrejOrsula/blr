@@ -6,6 +6,7 @@ use crate::{
     bpy,
     result::Result,
     runtime::SessionAccess,
+    utils::pyx::finish_with_cleanup,
     utils::{
         pyx::{rna_pointer, scene_master_collection},
         transaction,
@@ -33,6 +34,16 @@ fn datablock_identity(value: &Bound<'_, PyAny>) -> Result<DatablockIdentity> {
             .getattr(intern!(value.py(), "session_uid"))?
             .extract()?,
     })
+}
+
+fn checked_after_dispatch<T>(
+    access: SessionAccess<'_, '_>,
+    document_epoch: u64,
+    result: PyResult<T>,
+) -> Result<T> {
+    let primary = crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)
+        .map_err(crate::error::BlError::from);
+    finish_with_cleanup(primary, access.ensure_document_epoch(document_epoch))
 }
 
 fn find_datablock(
@@ -63,15 +74,21 @@ fn datablock_identities(collection: &Bound<'_, PyAny>) -> Result<Vec<DatablockId
 /// invalidates evaluated reservations before the absence readback; an unrelated or pointer-reused
 /// ID is never passed to Blender. Readback requires the complete collection identity sequence to
 /// equal its pre-removal sequence with exactly this ID removed.
-#[expect(
-    clippy::needless_pass_by_value,
-    reason = "at-most-once rollback closures hand over their owned handle, consuming it here"
-)]
 pub(crate) fn remove_owned_datablock(
     py: Python<'_>,
     collection: &Bound<'_, PyAny>,
-    owned: Py<PyAny>,
+    owned: &Py<PyAny>,
 ) -> Result<()> {
+    remove_owned_datablock_with_check(py, collection, owned, || Ok(()))
+}
+
+fn remove_owned_datablock_with_check(
+    py: Python<'_>,
+    collection: &Bound<'_, PyAny>,
+    owned: &Py<PyAny>,
+    check: impl Fn() -> Result<()>,
+) -> Result<()> {
+    check()?;
     let expected = datablock_identity(owned.bind(py))?;
     let before = datablock_identities(collection)?;
     let Some(index) = before.iter().position(|identity| *identity == expected) else {
@@ -86,6 +103,7 @@ pub(crate) fn remove_owned_datablock(
     kwargs.set_item(intern!(py, "do_unlink"), true)?;
     let result = collection.call_method(intern!(py, "remove"), (value.bind(py),), Some(&kwargs));
     crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+    check()?;
     let after = datablock_identities(collection)?;
     let mut expected_after = before;
     expected_after.remove(index);
@@ -95,6 +113,18 @@ pub(crate) fn remove_owned_datablock(
         )));
     }
     Ok(())
+}
+
+pub(crate) fn remove_owned_datablock_for_access(
+    access: SessionAccess<'_, '_>,
+    document_epoch: u64,
+    py: Python<'_>,
+    collection: &Bound<'_, PyAny>,
+    owned: &Py<PyAny>,
+) -> Result<()> {
+    remove_owned_datablock_with_check(py, collection, owned, || {
+        access.ensure_document_epoch(document_epoch)
+    })
 }
 
 /// Registers exact raw-ID cleanup before any identity proof or generated-wrapper extraction.
@@ -113,7 +143,33 @@ where
     let rollback_collection = collection.clone();
     let rollback_value = raw.clone().unbind();
     runner.register_rollback(move || {
-        remove_owned_datablock(py, &rollback_collection, rollback_value)
+        remove_owned_datablock(py, &rollback_collection, &rollback_value)
+    });
+    runner.non_restorable_step(|| datablock_identity(raw))?;
+    Ok(())
+}
+
+fn register_datablock_rollback_for_access<'a, 'py>(
+    runner: &mut transaction::RollbackRunner<'a>,
+    access: SessionAccess<'a, 'py>,
+    document_epoch: u64,
+    py: Python<'py>,
+    collection: &Bound<'py, PyAny>,
+    raw: &Bound<'py, PyAny>,
+) -> Result<()>
+where
+    'py: 'a,
+{
+    let rollback_collection = collection.clone();
+    let rollback_value = raw.clone().unbind();
+    runner.register_rollback(move || {
+        remove_owned_datablock_for_access(
+            access,
+            document_epoch,
+            py,
+            &rollback_collection,
+            &rollback_value,
+        )
     });
     runner.non_restorable_step(|| datablock_identity(raw))?;
     Ok(())
@@ -189,12 +245,14 @@ pub(crate) fn operator_created_object(
     operator: &'static str,
     kwargs: &Bound<'_, PyDict>,
 ) -> Result<Object> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
+    let document_epoch = access.temp_override_epoch()?;
     let preexisting_object_uids = snapshot_object_session_uids(py)?;
     run_irreversible_creation(
         "create object through Blender operator",
         || bpy::ops_call(py, module, operator, kwargs).map(|_| ()),
         || {
+            access.ensure_document_epoch(document_epoch)?;
             resolve_new_active_object(
                 &preexisting_object_uids,
                 || bpy::context_manifest::active_object(py),
@@ -210,7 +268,8 @@ pub(crate) fn collection_instance(
     location: [f64; 3],
 ) -> Result<Object> {
     validate_data_transform("collection instance", location, [0.0; 3])?;
-    let py = access.raw_python();
+    let py = access.checked_python()?;
+    let document_epoch = access.temp_override_epoch()?;
     let objects = py
         .import(intern!(py, "bpy"))?
         .getattr(intern!(py, "data"))?
@@ -223,39 +282,42 @@ pub(crate) fn collection_instance(
     })?;
     transaction::run("create collection instance", |runner| {
         let raw_object = runner.non_restorable_step(|| {
-            let result =
-                objects.call_method1(intern!(py, "new"), ("Collection Instance", py.None()));
-            let result = crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
-            Ok(result)
+            checked_after_dispatch(
+                access,
+                document_epoch,
+                objects.call_method1(intern!(py, "new"), ("Collection Instance", py.None())),
+            )
         })?;
         // Register the exact raw ID before any fallible identity proof or generated-wrapper
         // extraction. Those failures must still attempt cleanup of this constructor's object.
-        register_datablock_rollback(runner, py, &objects, &raw_object)?;
+        register_datablock_rollback_for_access(
+            runner,
+            access,
+            document_epoch,
+            py,
+            &objects,
+            &raw_object,
+        )?;
         let object: Object = runner.non_restorable_step(|| Ok(raw_object.extract()?))?;
         let bound = object.bind(py);
         runner.non_restorable_step(|| {
             let result = bound.setattr(intern!(py, "instance_type"), "COLLECTION");
-            crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
-            Ok(())
+            checked_after_dispatch(access, document_epoch, result)
         })?;
         runner.non_restorable_step(|| {
             let result = bound.setattr(intern!(py, "instance_collection"), collection.bind(py));
-            crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
-            Ok(())
+            checked_after_dispatch(access, document_epoch, result)
         })?;
         runner.non_restorable_step(|| {
             let result = bound.setattr(intern!(py, "location"), location);
-            crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
-            Ok(())
+            checked_after_dispatch(access, document_epoch, result)
         })?;
         runner.non_restorable_step(|| {
             let result = scene_objects.call_method1(intern!(py, "link"), (bound,));
-            crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
-            Ok(())
+            checked_after_dispatch(access, document_epoch, result)
         })?;
         runner.irreversible_step(|| {
-            let result = view_layer.update(py).map_err(Into::into);
-            crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)
+            checked_after_dispatch(access, document_epoch, view_layer.update(py))
         })?;
         Ok(object)
     })
@@ -267,7 +329,8 @@ pub(crate) fn armature_object(
     rotation: [f64; 3],
 ) -> Result<Object> {
     validate_data_transform("armature object", location, rotation)?;
-    let py = access.raw_python();
+    let py = access.checked_python()?;
+    let document_epoch = access.temp_override_epoch()?;
     let data = py
         .import(intern!(py, "bpy"))?
         .getattr(intern!(py, "data"))?;
@@ -281,43 +344,57 @@ pub(crate) fn armature_object(
     })?;
     transaction::run("create armature object", |runner| {
         let raw_armature = runner.non_restorable_step(|| {
-            let result = armatures.call_method1(intern!(py, "new"), ("Armature",));
-            let result = crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
-            Ok(result)
+            checked_after_dispatch(
+                access,
+                document_epoch,
+                armatures.call_method1(intern!(py, "new"), ("Armature",)),
+            )
         })?;
         // Keep the raw returned ID as the rollback witness before identity proof or extraction can
         // fail.
-        register_datablock_rollback(runner, py, &armatures, &raw_armature)?;
+        register_datablock_rollback_for_access(
+            runner,
+            access,
+            document_epoch,
+            py,
+            &armatures,
+            &raw_armature,
+        )?;
         let armature: Armature = runner.non_restorable_step(|| Ok(raw_armature.extract()?))?;
 
         let raw_object = runner.non_restorable_step(|| {
-            let result = objects.call_method1(intern!(py, "new"), ("Armature", armature.bind(py)));
-            let result = crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
-            Ok(result)
+            checked_after_dispatch(
+                access,
+                document_epoch,
+                objects.call_method1(intern!(py, "new"), ("Armature", armature.bind(py))),
+            )
         })?;
-        register_datablock_rollback(runner, py, &objects, &raw_object)?;
+        register_datablock_rollback_for_access(
+            runner,
+            access,
+            document_epoch,
+            py,
+            &objects,
+            &raw_object,
+        )?;
         let object: Object = runner.non_restorable_step(|| Ok(raw_object.extract()?))?;
         let bound = object.bind(py);
         runner.non_restorable_step(|| {
             let result = bound.setattr(intern!(py, "location"), location);
-            crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
-            Ok(())
+            checked_after_dispatch(access, document_epoch, result)
         })?;
         runner.non_restorable_step(|| {
             let result = bound.setattr(intern!(py, "rotation_euler"), rotation);
-            crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
-            Ok(())
+            checked_after_dispatch(access, document_epoch, result)
         })?;
         runner.non_restorable_step(|| {
             let result = scene_objects.call_method1(intern!(py, "link"), (bound,));
-            crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
-            Ok(())
+            checked_after_dispatch(access, document_epoch, result)
         })?;
         // A direct collection link leaves the active view layer's object collection stale until
         // explicitly synchronized. Context-scoped mode operations resolve receivers there.
         runner.irreversible_step(|| {
-            let result = view_layer.update(py).map_err(Into::into);
-            crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)
+            checked_after_dispatch(access, document_epoch, view_layer.update(py))
         })?;
         Ok(object)
     })
@@ -423,8 +500,8 @@ mod tests {
             for mode in ["ok", "noop", "collateral"] {
                 let collection = factory.call1((mode,))?;
                 let items = collection.getattr(intern!(py, "items"))?;
-                let owned = items.get_item(1)?;
-                let result = remove_owned_datablock(py, &collection, owned.unbind());
+                let owned = items.get_item(1)?.unbind();
+                let result = remove_owned_datablock(py, &collection, &owned);
                 match mode {
                     "ok" => {
                         result?;

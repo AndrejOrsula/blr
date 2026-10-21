@@ -140,7 +140,7 @@ fn remove_modifier_exact(
     access: SessionAccess<'_, '_>,
     expected: usize,
 ) -> Result<()> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let Some(modifier) = modifier_for_pointer(object, py, expected)? else {
         // An uncertain operator may already have removed the exact value. Never resolve a name or
         // remove a different modifier while trying to clean up that outcome.
@@ -185,7 +185,7 @@ pub(super) fn add_modifier(
     access: SessionAccess<'_, '_>,
     modifier_type: Modifier_type,
 ) -> Result<Modifier> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let before = modifier_pointers(object, py)?;
     let bound = object.bind(py);
     let overrides = single_object_override(py, bound.as_any())?;
@@ -197,6 +197,16 @@ pub(super) fn add_modifier(
         // A dispatched stack mutation can invalidate every evaluated temporary, even when the
         // operator reports an error before its exact post-state is observable.
         crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
+        if let Err(integrity) = access.ensure_live() {
+            return Err(partial(
+                "add modifier",
+                0,
+                match operator {
+                    Ok(()) => integrity,
+                    Err(source) => with_secondary(source, integrity),
+                },
+            ));
+        }
         let after = match modifier_pointers(object, py) {
             Ok(after) => after,
             Err(probe) => {
@@ -257,7 +267,7 @@ pub(super) fn add_geometry_nodes(
     access: SessionAccess<'_, '_>,
     tree: &GeometryNodeTree,
 ) -> Result<NodesModifier> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let modifier = add_modifier(object, access, Modifier_type::Nodes)?;
     let modifier_pointer = match rna_pointer(modifier.bind(py).as_any()) {
         Ok(pointer) => pointer,
@@ -314,7 +324,7 @@ pub(super) fn remove_modifier(
     access: SessionAccess<'_, '_>,
     modifier: &Modifier,
 ) -> Result<()> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let expected = rna_pointer(modifier.bind(py).as_any())?;
     let before = modifier_pointers(object, py)?;
     if !before.contains(&expected) {
@@ -333,7 +343,10 @@ pub(super) fn remove_modifier(
         kwargs.set_item(intern!(py, "modifier"), modifier.name(py)?)?;
         let operator = bpy::ops_call(py, "object", "modifier_remove", &kwargs).map(|_| ());
         crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
-        let after = modifier_pointers(object, py);
+        let after = match access.ensure_live() {
+            Ok(()) => modifier_pointers(object, py),
+            Err(integrity) => Err(integrity),
+        };
         match (operator, after) {
             (Err(source), Err(probe)) => {
                 Err(partial("remove modifier", 0, with_secondary(source, probe)))
@@ -366,7 +379,7 @@ pub(super) fn remove_modifier(
 }
 
 pub(super) fn clear_modifiers(object: &Object, access: SessionAccess<'_, '_>) -> Result<()> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let modifiers = object.modifiers(py)?.iter(py)?;
     clear_modifier_sequence(modifiers, |modifier| {
         remove_modifier(object, access, &modifier)
@@ -379,7 +392,7 @@ fn make_evaluated_mesh(
     depsgraph: &Depsgraph,
     preserve_all_data_layers: bool,
 ) -> Result<EvaluatedMesh> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let document_epoch = crate::runtime::current_document_epoch()?;
     let owner_session_uid = object.session_uid(py)?;
     let evaluated = object
@@ -451,7 +464,13 @@ pub(super) fn with_evaluated_mesh<R>(
 ) -> Result<R> {
     let mut evaluated = make_evaluated_mesh(object, access, depsgraph, preserve_all_data_layers)?;
     let callback = catch_unwind(AssertUnwindSafe(|| f(access, &evaluated)));
-    let cleanup = evaluated.close(access);
+    // A retained user callback may replace the document or invalidate safe access. Recheck
+    // before close so no Blender call follows a failed integrity check; drop abandons the
+    // temporary and poisons its reservation in that case.
+    let cleanup = match access.checked_python() {
+        Ok(_) => evaluated.close(access),
+        Err(integrity) => Err(integrity),
+    };
 
     match callback {
         Ok(primary) => finish_with_cleanup(primary, cleanup),

@@ -20,7 +20,7 @@ pub(super) fn insert_keyframe(
     data_path: &str,
     frame: Option<i32>,
 ) -> Result<bool> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let kwargs = PyDict::new(py);
     kwargs.set_item(intern!(py, "data_path"), data_path)?;
     if let Some(frame) = frame {
@@ -30,6 +30,7 @@ pub(super) fn insert_keyframe(
         .bind(py)
         .call_method(intern!(py, "keyframe_insert"), (), Some(&kwargs));
     let inserted = crate::types::objects::mesh_geometry::invalidate_after_dispatch(inserted)?;
+    access.ensure_live()?;
     Ok(inserted.extract()?)
 }
 
@@ -39,7 +40,7 @@ pub(super) fn delete_keyframe(
     data_path: &str,
     frame: Option<i32>,
 ) -> Result<bool> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let kwargs = PyDict::new(py);
     kwargs.set_item(intern!(py, "data_path"), data_path)?;
     if let Some(frame) = frame {
@@ -49,6 +50,7 @@ pub(super) fn delete_keyframe(
         .bind(py)
         .call_method(intern!(py, "keyframe_delete"), (), Some(&kwargs));
     let deleted = crate::types::objects::mesh_geometry::invalidate_after_dispatch(deleted)?;
+    access.ensure_live()?;
     Ok(deleted.extract()?)
 }
 
@@ -105,7 +107,7 @@ fn preflight_transform(
     object: &Object,
     access: SessionAccess<'_, '_>,
 ) -> Result<(Object_rotation_mode, &'static str)> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let object = object.bind(py);
     let rotation_mode = object
         .getattr(intern!(py, "rotation_mode"))?

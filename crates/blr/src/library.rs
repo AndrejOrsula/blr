@@ -708,6 +708,7 @@ fn load_ids<'py, T>(
     attr: &str,
     names: &[&str],
     link: bool,
+    ensure_live: impl Fn() -> Result<()>,
 ) -> Result<Vec<T>>
 where
     T: for<'a> FromPyObject<'a, 'py>,
@@ -746,6 +747,7 @@ where
 
         // `data_from, data_to = ctx.__enter__()`
         let entered = ctx.call_method0(intern!(py, "__enter__"))?;
+        ensure_live()?;
         // Assign the requested names (validating availability first) and hand back the `data_to`
         // handle, then ALWAYS `__exit__` (which is what actually commits the load, swapping the
         // assigned name-strings into loaded datablock instances, and closes the handle),
@@ -773,8 +775,12 @@ where
             &ctx,
             body,
             assignment_attempted.get(),
-            || rollback_library_delta(&data, &before, attr),
+            || {
+                ensure_live()?;
+                rollback_library_delta(&data, &before, attr)
+            },
         )?;
+        ensure_live()?;
         match data_to
             .getattr(attr)
             .and_then(|value| value.extract::<Vec<T>>())
@@ -782,7 +788,8 @@ where
             Ok(ids) => Ok(ids),
             Err(error) => {
                 let primary = BlError::from(error);
-                let rollback = rollback_library_delta(&data, &before, attr);
+                let rollback =
+                    ensure_live().and_then(|()| rollback_library_delta(&data, &before, attr));
                 Err(finish_library_post_exit_error(primary, rollback, 1))
             }
         }
@@ -813,8 +820,10 @@ impl BlendProject {
         N: AsRef<str>,
     {
         let names = requested_names(names);
-        self.session()
-            .with_python(|access| load_ids(access.raw_python(), filepath, attr, &names, link))
+        self.session().with_python(|access| {
+            let py = access.checked_python()?;
+            load_ids(py, filepath, attr, &names, link, || access.ensure_live())
+        })
     }
 
     /// Appends (copies local) the named objects from the `.blend` at `filepath`.
@@ -1255,7 +1264,10 @@ data = FakeData()\n",
             let before = snapshot_identity_sets(&data)?;
             let unwind = std::panic::catch_unwind(AssertUnwindSafe(|| {
                 let names = super::requested_names(&[PanickingName]);
-                let _ = super::load_ids::<Py<PyAny>>(py, file.path(), "objects", &names, false);
+                let _ =
+                    super::load_ids::<Py<PyAny>>(py, file.path(), "objects", &names, false, || {
+                        Ok(())
+                    });
             }));
 
             assert!(unwind.is_err(), "custom name conversion must panic");
@@ -1278,6 +1290,7 @@ data = FakeData()\n",
                 "objects",
                 &["Wanted"],
                 false,
+                || Ok(()),
             );
             assert!(matches!(
                 result,
@@ -1295,7 +1308,8 @@ data = FakeData()\n",
             let file = NamedTempFile::new()?;
             let requested = [ChangingName(Cell::new(0))];
             let names = super::requested_names(&requested);
-            let result = super::load_ids::<Py<PyAny>>(py, file.path(), "objects", &names, false)?;
+            let result =
+                super::load_ids::<Py<PyAny>>(py, file.path(), "objects", &names, false, || Ok(()))?;
 
             assert_eq!(result.len(), 1);
             assert_eq!(requested[0].0.get(), 1);
@@ -1395,7 +1409,8 @@ data = FakeData()\n",
         let (_fake, data, stats) = install_fake_bpy(py, fail_assignment, fail_exit, fail_remove)?;
         let file = NamedTempFile::new()?;
         let before = snapshot_identity_sets(&data)?;
-        let result = super::load_ids::<Py<PyAny>>(py, file.path(), "objects", &["Wanted"], false);
+        let result =
+            super::load_ids::<Py<PyAny>>(py, file.path(), "objects", &["Wanted"], false, || Ok(()));
         check(py, &data, &stats, &before, result)
     }
 

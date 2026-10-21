@@ -24,7 +24,7 @@ use pyo3::types::PyDict;
 use pyo3::{intern, prelude::*};
 
 use crate::types::nodes::bl_idname;
-use crate::utils::pyx::rna_pointer;
+use crate::utils::pyx::{finish_with_cleanup, rna_pointer};
 use crate::utils::transaction::{self, RollbackRunner};
 use crate::{error::BlError, result::Result, runtime::SessionAccess};
 
@@ -261,21 +261,29 @@ fn register_socket_rollback<'a>(
     returned_pointer
 }
 
+#[derive(Clone, Copy)]
+struct SocketSpec<'a> {
+    name: &'a str,
+    in_out: &'a str,
+    socket_type: &'a str,
+}
+
 fn create_socket<'a>(
     runner: &mut RollbackRunner<'a>,
+    integrity: impl Fn() -> Result<()>,
     interface: &NodeTreeInterface,
     py: Python<'a>,
-    name: &str,
-    in_out: &str,
-    socket_type: &str,
+    spec: SocketSpec<'_>,
     before: &[usize],
 ) -> Result<Bound<'a, PyAny>> {
     // Arm exact-identity cleanup before dispatch: new_socket may mutate the interface and then
     // fail, or any of the handle/membership readbacks below may fail before an added pointer is
     // known. Rollback discovers the delta from the pre-mutation snapshot and removes only it.
     let returned_pointer_witness = register_socket_rollback(runner, interface, py, before.to_vec());
-    let socket =
-        runner.irreversible_step(|| new_socket(interface, py, name, in_out, socket_type))?;
+    let socket = runner.irreversible_step(|| {
+        let primary = new_socket(interface, py, spec.name, spec.in_out, spec.socket_type);
+        finish_with_cleanup(primary, integrity())
+    })?;
     if socket.is_none() {
         return Err(BlError::ValueError(
             "interface.new_socket returned no socket".to_string(),
@@ -295,11 +303,22 @@ fn add_socket<S: NodeSocketMethods + PyTypeMarker>(
     name: &str,
     in_out: &str,
 ) -> Result<NodeTreeInterfaceSocket> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let socket_type = bl_idname::<S>();
     let before = interface_socket_pointers(interface.bind(py))?;
     transaction::run("add node interface socket", |runner| {
-        let socket = create_socket(runner, interface, py, name, in_out, socket_type, &before)?;
+        let socket = create_socket(
+            runner,
+            || access.ensure_live(),
+            interface,
+            py,
+            SocketSpec {
+                name,
+                in_out,
+                socket_type,
+            },
+            &before,
+        )?;
         runner.non_restorable_step(|| verify_socket_postcondition(&socket, in_out, socket_type))?;
         runner.non_restorable_step(|| {
             socket
@@ -387,7 +406,7 @@ impl NodeTreeInterfaceExt for NodeTreeInterface {
         &self,
         access: SessionAccess<'_, '_>,
     ) -> Result<(NodeTreeInterfaceSocket, NodeTreeInterfaceSocket)> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         if !self.items_tree(py)?.iter(py)?.is_empty() {
             return Err(BlError::ValueError(
                 "add_geometry_io requires an empty interface: the NODES modifier feeds object \
@@ -399,11 +418,14 @@ impl NodeTreeInterfaceExt for NodeTreeInterface {
         transaction::run("add geometry node interface I/O", |runner| {
             let input = create_socket(
                 runner,
+                || access.ensure_live(),
                 self,
                 py,
-                "Geometry",
-                "INPUT",
-                "NodeSocketGeometry",
+                SocketSpec {
+                    name: "Geometry",
+                    in_out: "INPUT",
+                    socket_type: "NodeSocketGeometry",
+                },
                 &before,
             )?;
             runner.non_restorable_step(|| {
@@ -419,11 +441,14 @@ impl NodeTreeInterfaceExt for NodeTreeInterface {
                 runner.non_restorable_step(|| interface_socket_pointers(self.bind(py)))?;
             let output = create_socket(
                 runner,
+                || access.ensure_live(),
                 self,
                 py,
-                "Geometry",
-                "OUTPUT",
-                "NodeSocketGeometry",
+                SocketSpec {
+                    name: "Geometry",
+                    in_out: "OUTPUT",
+                    socket_type: "NodeSocketGeometry",
+                },
                 &before_output,
             )?;
             runner.non_restorable_step(|| {
@@ -485,24 +510,26 @@ fn configure_attribute_plan<'a>(
 
 fn set_attribute_domain_checked(
     socket: &NodeTreeInterfaceSocket,
+    access: SessionAccess<'_, '_>,
     py: Python<'_>,
     expected: NodeTreeInterfaceSocket_attribute_domain,
 ) -> Result<()> {
     let result = socket.set_attribute_domain(py, &expected);
     crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
-    result?;
+    finish_with_cleanup(result.map_err(Into::into), access.ensure_live())?;
     let actual = socket.attribute_domain(py)?;
     validate_attribute_domain_readback(expected, actual)
 }
 
 fn set_default_attribute_name_checked(
     socket: &NodeTreeInterfaceSocket,
+    access: SessionAccess<'_, '_>,
     py: Python<'_>,
     expected: &str,
 ) -> Result<()> {
     let result = socket.set_default_attribute_name(py, expected);
     crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
-    result?;
+    finish_with_cleanup(result.map_err(Into::into), access.ensure_live())?;
     let actual = socket.default_attribute_name(py)?;
     validate_default_attribute_name_readback(expected, &actual)
 }
@@ -537,17 +564,19 @@ impl NodeTreeInterfaceSocketExt for NodeTreeInterfaceSocket {
         domain: &NodeTreeInterfaceSocket_attribute_domain,
         default_name: &str,
     ) -> Result<()> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let previous_domain = self.attribute_domain(py)?;
         let previous_default_name = self.default_attribute_name(py)?;
 
         transaction::run("configure node interface attribute", |runner| {
             configure_attribute_plan(
                 runner,
-                || set_attribute_domain_checked(self, py, *domain),
-                move || set_attribute_domain_checked(self, py, previous_domain),
-                || set_default_attribute_name_checked(self, py, default_name),
-                move || set_default_attribute_name_checked(self, py, &previous_default_name),
+                || set_attribute_domain_checked(self, access, py, *domain),
+                move || set_attribute_domain_checked(self, access, py, previous_domain),
+                || set_default_attribute_name_checked(self, access, py, default_name),
+                move || {
+                    set_default_attribute_name_checked(self, access, py, &previous_default_name)
+                },
             )
         })
     }
@@ -866,11 +895,14 @@ fake_interface = FakeInterface(fail_on_call, fail_remove)
                 let result = transaction::run("fake interface socket creation", |runner| {
                     let first = create_socket(
                         runner,
+                        || Ok(()),
                         &interface,
                         py,
-                        "Input",
-                        "INPUT",
-                        "NodeSocketFloat",
+                        SocketSpec {
+                            name: "Input",
+                            in_out: "INPUT",
+                            socket_type: "NodeSocketFloat",
+                        },
                         &before,
                     )?;
                     if fail_second_socket {
@@ -879,11 +911,14 @@ fake_interface = FakeInterface(fail_on_call, fail_remove)
                         assert!(before_second.contains(&first_pointer));
                         create_socket(
                             runner,
+                            || Ok(()),
                             &interface,
                             py,
-                            "Output",
-                            "OUTPUT",
-                            "NodeSocketFloat",
+                            SocketSpec {
+                                name: "Output",
+                                in_out: "OUTPUT",
+                                socket_type: "NodeSocketFloat",
+                            },
                             &before_second,
                         )?;
                     }
@@ -1012,11 +1047,14 @@ fake_interface = FakeInterface(fail_on_call, behavior, fail_remove)
                 let result = transaction::run("fake uncertain socket creation", |runner| {
                     create_socket(
                         runner,
+                        || Ok(()),
                         &interface,
                         py,
-                        "Input",
-                        "INPUT",
-                        "NodeSocketFloat",
+                        SocketSpec {
+                            name: "Input",
+                            in_out: "INPUT",
+                            socket_type: "NodeSocketFloat",
+                        },
                         &before,
                     )?;
                     Ok(())
@@ -1051,11 +1089,14 @@ fake_interface = FakeInterface(fail_on_call, behavior, fail_remove)
                 let result = transaction::run("fake ambiguous socket creation", |runner| {
                     create_socket(
                         runner,
+                        || Ok(()),
                         &interface,
                         py,
-                        "Input",
-                        "INPUT",
-                        "NodeSocketFloat",
+                        SocketSpec {
+                            name: "Input",
+                            in_out: "INPUT",
+                            socket_type: "NodeSocketFloat",
+                        },
                         &before,
                     )?;
                     Ok(())
@@ -1084,11 +1125,14 @@ fake_interface = FakeInterface(fail_on_call, behavior, fail_remove)
             let result = transaction::run("fake geometry socket creation", |runner| {
                 let input = create_socket(
                     runner,
+                    || Ok(()),
                     &interface,
                     py,
-                    "Input",
-                    "INPUT",
-                    "NodeSocketFloat",
+                    SocketSpec {
+                        name: "Input",
+                        in_out: "INPUT",
+                        socket_type: "NodeSocketFloat",
+                    },
                     &before,
                 )?;
                 let input_pointer = rna_pointer(input.as_any())?;
@@ -1096,11 +1140,14 @@ fake_interface = FakeInterface(fail_on_call, behavior, fail_remove)
                 assert!(before_output.contains(&input_pointer));
                 create_socket(
                     runner,
+                    || Ok(()),
                     &interface,
                     py,
-                    "Output",
-                    "OUTPUT",
-                    "NodeSocketFloat",
+                    SocketSpec {
+                        name: "Output",
+                        in_out: "OUTPUT",
+                        socket_type: "NodeSocketFloat",
+                    },
                     &before_output,
                 )?;
                 Ok(())

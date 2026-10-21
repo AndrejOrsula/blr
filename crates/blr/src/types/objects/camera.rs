@@ -6,7 +6,7 @@
 //! [`ObjectExt::camera_data`](super::object::ObjectExt::camera_data).
 use crate::result::Result;
 use crate::runtime::SessionAccess;
-use crate::utils::transaction::RollbackRunner;
+use crate::utils::{pyx::finish_with_cleanup, transaction::RollbackRunner};
 use crate::{error::BlError, runtime, types::Object, types::Scene};
 use blr_sys::PyObjectBase;
 use pyo3::{intern, prelude::*, types::PyDict};
@@ -42,7 +42,7 @@ pub trait CameraExt: Sized {
 
 impl CameraExt for Camera {
     fn set_clip(&self, access: SessionAccess<'_, '_>, start: f64, end: f64) -> Result<()> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let mut runner = RollbackRunner::new("Camera::set_clip");
         runner.non_restorable_step(|| {
             crate::types::objects::mesh_geometry::invalidate_after_dispatch(
@@ -60,7 +60,7 @@ impl CameraExt for Camera {
     }
 
     fn set_sensor(&self, access: SessionAccess<'_, '_>, width: f64, height: f64) -> Result<()> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let mut runner = RollbackRunner::new("Camera::set_sensor");
         runner.non_restorable_step(|| {
             crate::types::objects::mesh_geometry::invalidate_after_dispatch(
@@ -191,7 +191,7 @@ impl CameraCalibration {
         object: &Object,
         scene: &Scene,
     ) -> Result<Self> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let epoch = runtime::current_document_epoch()?;
         let (width, height, resolution, resolution_percentage, pixel_aspect, frame, subframe) = {
             let bpy = py.import(intern!(py, "bpy"))?;
@@ -302,13 +302,9 @@ impl CameraCalibration {
             view_layer.call_method0(intern!(py, "update"))
         };
         crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
-        update?;
-        if runtime::current_document_epoch()? != epoch {
-            return Err(BlError::StaleDocument {
-                expected_epoch: epoch,
-                actual_epoch: runtime::current_document_epoch().ok(),
-            });
-        }
+        let update = update.map_err(Into::into);
+        let integrity = access.ensure_document_epoch(epoch);
+        finish_with_cleanup(update, integrity)?;
 
         let context = py
             .import(intern!(py, "bpy"))?

@@ -256,7 +256,7 @@ pub trait MaterialExt: Sized {
 
 impl MaterialExt for Material {
     fn new(access: SessionAccess<'_, '_>, name: &str) -> Result<Material> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let materials = py
             .import(intern!(py, "bpy"))?
             .getattr(intern!(py, "data"))?
@@ -289,7 +289,7 @@ impl MaterialExt for Material {
     }
 
     fn shader_node_tree(&self, access: SessionAccess<'_, '_>) -> Result<ShaderNodeTree> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         Ok(self
             .node_tree(py)?
             .ok_or_else(|| {
@@ -302,7 +302,7 @@ impl MaterialExt for Material {
 
     fn set_base_color(&self, access: SessionAccess<'_, '_>, rgba: [f64; 4]) -> Result<()> {
         validate_shader_inputs(&rgba)?;
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let bsdf = self
             .shader_node_tree(access)?
             .find_node_of::<ShaderNodeBsdfPrincipled>(access)?;
@@ -338,7 +338,7 @@ impl MaterialExt for Material {
             metallic,
             roughness,
         ])?;
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let bsdf = self
             .shader_node_tree(access)?
             .find_node_of::<ShaderNodeBsdfPrincipled>(access)?;
@@ -388,7 +388,7 @@ impl MaterialExt for Material {
         access: SessionAccess<'_, '_>,
         image_path: &Path,
     ) -> Result<()> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let tree = self.shader_node_tree(access)?;
         let bsdf = tree.find_node_of::<ShaderNodeBsdfPrincipled>(access)?;
         let target: Node = bsdf.bind(py).extract()?;
@@ -400,7 +400,7 @@ impl MaterialExt for Material {
         access: SessionAccess<'_, '_>,
         image_path: &Path,
     ) -> Result<()> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let tree = self.shader_node_tree(access)?;
         let bsdf = tree.find_node_of::<ShaderNodeBsdfPrincipled>(access)?;
         let target: Node = bsdf.bind(py).extract()?;
@@ -408,7 +408,7 @@ impl MaterialExt for Material {
     }
 
     fn set_normal_map(&self, access: SessionAccess<'_, '_>, image_path: &Path) -> Result<()> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let tree = self.shader_node_tree(access)?;
         let bsdf = tree.find_node_of::<ShaderNodeBsdfPrincipled>(access)?;
         let target: Node = bsdf.bind(py).extract()?;

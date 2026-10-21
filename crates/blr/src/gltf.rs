@@ -245,12 +245,65 @@ pub(crate) fn check_document_after<R>(
                 observation_errors: Vec::new(),
             }),
             Err(mut failure) => {
-                failure.observation_errors.push(source);
+                let already_reported = matches!(
+                    (&failure.source, &source),
+                    (
+                        BlError::StaleDocument {
+                            expected_epoch: left_expected,
+                            actual_epoch: left_actual,
+                        },
+                        BlError::StaleDocument {
+                            expected_epoch: right_expected,
+                            actual_epoch: right_actual,
+                        }
+                    ) if left_expected == right_expected && left_actual == right_actual
+                ) || failure.observation_errors.iter().any(|observation| {
+                    matches!(
+                        (observation, &source),
+                        (
+                            BlError::StaleDocument {
+                                expected_epoch: left_expected,
+                                actual_epoch: left_actual,
+                            },
+                            BlError::StaleDocument {
+                                expected_epoch: right_expected,
+                                actual_epoch: right_actual,
+                            }
+                        ) if left_expected == right_expected && left_actual == right_actual
+                    )
+                });
+                if !already_reported {
+                    failure.observation_errors.push(source);
+                }
                 Err(failure)
             }
         };
     }
     result
+}
+
+fn import_epoch_failure(
+    dispatch: Result<()>,
+    epoch_check: Result<()>,
+    report: GlbImportReport,
+) -> std::result::Result<(Result<()>, GlbImportReport), GlbConversionError<GlbImportReport>> {
+    let Err(source) = epoch_check else {
+        return Ok((dispatch, report));
+    };
+    Err(match dispatch {
+        Ok(()) => GlbConversionError {
+            stage: GlbConversionStage::DocumentValidation,
+            source,
+            report: Some(Box::new(report)),
+            observation_errors: Vec::new(),
+        },
+        Err(dispatch_error) => GlbConversionError {
+            stage: GlbConversionStage::Operation,
+            source: dispatch_error,
+            report: Some(Box::new(report)),
+            observation_errors: vec![source],
+        },
+    })
 }
 
 fn options<E: BlendExport>(exporter: &E) -> Vec<(String, String)> {
@@ -397,10 +450,11 @@ pub(crate) fn export_glb_observed(
     filepath: impl AsRef<Path>,
 ) -> std::result::Result<GlbExportReport, GlbConversionError<GlbExportReport>> {
     export_glb_observed_with_dispatch(
-        access.raw_python(),
+        access.checked_python().map_err(preflight_error)?,
         exporter,
         filepath.as_ref(),
         |exporter, path| exporter.export(access, path),
+        || access.ensure_live(),
     )
 }
 
@@ -409,6 +463,7 @@ fn export_glb_observed_with_dispatch(
     exporter: &GltfExporter,
     filepath: &Path,
     dispatch: impl FnOnce(&GltfExporter, &Path) -> Result<PathBuf>,
+    ensure_live: impl FnOnce() -> Result<()>,
 ) -> std::result::Result<GlbExportReport, GlbConversionError<GlbExportReport>> {
     let path = validate_export(exporter, filepath)
         .map_err(|source| error(GlbConversionStage::Preflight, source))?;
@@ -427,7 +482,26 @@ fn export_glb_observed_with_dispatch(
         output_file: None,
         output_path_exists: None,
     };
-    if let Err(source) = dispatch(exporter, &path) {
+    let dispatch = dispatch(exporter, &path);
+    let liveness = ensure_live();
+    if let Err(liveness_error) = liveness {
+        let (stage, source) = match dispatch {
+            Err(source) => (GlbConversionStage::Operation, source),
+            Ok(_) => (
+                GlbConversionStage::Observation,
+                BlError::ValueError(format!(
+                    "GLB export completed but runtime continuation check failed: {liveness_error}"
+                )),
+            ),
+        };
+        return Err(GlbConversionError {
+            stage,
+            source,
+            report: Some(Box::new(report)),
+            observation_errors: vec![liveness_error],
+        });
+    }
+    if let Err(source) = dispatch {
         let mut observation_errors = Vec::new();
         match observe_selection(py) {
             Ok(selection) => report.final_selection = Some(selection),
@@ -556,12 +630,13 @@ pub(crate) fn import_glb_observed(
         .validate()
         .map_err(|source| error(GlbConversionStage::Preflight, source))?;
     let effective_options = import_options(importer);
-    let py = access.raw_python();
+    let py = access.checked_python().map_err(preflight_error)?;
+    let expected_epoch = access.temp_override_epoch().map_err(preflight_error)?;
     let scene_unit_scale_before =
         observe_scene_scale(py).map_err(|source| error(GlbConversionStage::Preflight, source))?;
     let before =
         observe_objects(py).map_err(|source| error(GlbConversionStage::Preflight, source))?;
-    let mut report = GlbImportReport {
+    let report = GlbImportReport {
         effective_options,
         path: path.clone(),
         scene_unit_scale_before,
@@ -571,7 +646,31 @@ pub(crate) fn import_glb_observed(
         final_selection: None,
     };
     let mut executor = BlenderOperatorExecutor::new(access);
-    if let Err(source) = importer.import_with(&mut executor, &path) {
+    let dispatch = importer.import_with(&mut executor, &path);
+    let liveness = access.ensure_live();
+    if let Err(liveness_error) = liveness {
+        let (stage, source) = match dispatch {
+            Err(source) => (GlbConversionStage::Operation, source),
+            Ok(()) => (
+                GlbConversionStage::Observation,
+                BlError::ValueError(format!(
+                    "GLB import completed but runtime continuation check failed: {liveness_error}"
+                )),
+            ),
+        };
+        return Err(GlbConversionError {
+            stage,
+            source,
+            report: Some(Box::new(report)),
+            observation_errors: vec![liveness_error],
+        });
+    }
+    let (dispatch, mut report) = import_epoch_failure(
+        dispatch,
+        access.ensure_document_epoch(expected_epoch),
+        report,
+    )?;
+    if let Err(source) = dispatch {
         let mut observation_errors = Vec::new();
         match observe_scene_scale(py) {
             Ok(scale) => report.scene_unit_scale_after = Some(scale),
@@ -780,6 +879,63 @@ mod tests {
         }
     }
 
+    fn empty_import_report() -> GlbImportReport {
+        GlbImportReport {
+            effective_options: Vec::new(),
+            path: PathBuf::new(),
+            scene_unit_scale_before: 1.0,
+            scene_unit_scale_after: None,
+            coordinate_policy: IMPORT_POLICY.into(),
+            created_objects: None,
+            final_selection: None,
+        }
+    }
+
+    #[test]
+    fn import_epoch_failure_matches_outer_document_reporting() {
+        let stale = || BlError::StaleDocument {
+            expected_epoch: 4,
+            actual_epoch: Some(5),
+        };
+        let successful_dispatch = import_epoch_failure(Ok(()), Err(stale()), empty_import_report())
+            .expect_err("successful import must report stale document");
+        assert_eq!(
+            successful_dispatch.stage,
+            GlbConversionStage::DocumentValidation
+        );
+        assert!(matches!(
+            successful_dispatch.source,
+            BlError::StaleDocument { .. }
+        ));
+        assert!(successful_dispatch.observation_errors.is_empty());
+        assert!(successful_dispatch.report.is_some());
+
+        let failed_dispatch = import_epoch_failure(
+            Err(BlError::ValueError("operator failed".into())),
+            Err(stale()),
+            empty_import_report(),
+        )
+        .expect_err("dispatch error remains primary when document changes");
+        assert_eq!(failed_dispatch.stage, GlbConversionStage::Operation);
+        assert!(matches!(
+            failed_dispatch.source,
+            BlError::ValueError(message) if message == "operator failed"
+        ));
+        assert!(matches!(
+            failed_dispatch.observation_errors.as_slice(),
+            [BlError::StaleDocument {
+                expected_epoch: 4,
+                actual_epoch: Some(5)
+            }]
+        ));
+        assert!(failed_dispatch.report.is_some());
+
+        let deduplicated =
+            check_document_after::<GlbImportReport>(Err(successful_dispatch), Err(stale()))
+                .expect_err("outer check also detects the stale project");
+        assert!(deduplicated.observation_errors.is_empty());
+    }
+
     #[test]
     fn import_identity_uses_rna_pointer_and_session_uid_across_python_wrappers() {
         let _python = crate::utils::test_tracing::python_test_lock();
@@ -844,18 +1000,27 @@ mod tests {
                 export_format: GltfFormat::Separate,
                 ..GltfExporter::default()
             };
-            let preflight = export_glb_observed_with_dispatch(py, &invalid, &path, |_, path| {
-                fs::write(path, MINIMAL_GLB).map_err(BlError::from)?;
-                Ok(path.to_path_buf())
-            })
+            let preflight = export_glb_observed_with_dispatch(
+                py,
+                &invalid,
+                &path,
+                |_, path| {
+                    fs::write(path, MINIMAL_GLB).map_err(BlError::from)?;
+                    Ok(path.to_path_buf())
+                },
+                || Ok(()),
+            )
             .expect_err("invalid options fail before dispatch");
             assert_eq!(preflight.stage, GlbConversionStage::Preflight);
 
-            let operation =
-                export_glb_observed_with_dispatch(py, &GltfExporter::default(), &path, |_, _| {
-                    Err(BlError::ValueError("operator error".into()))
-                })
-                .expect_err("operator execution path fails");
+            let operation = export_glb_observed_with_dispatch(
+                py,
+                &GltfExporter::default(),
+                &path,
+                |_, _| Err(BlError::ValueError("operator error".into())),
+                || Ok(()),
+            )
+            .expect_err("operator execution path fails");
             assert_eq!(operation.stage, GlbConversionStage::Operation);
 
             let observation = export_glb_observed_with_dispatch(
@@ -871,6 +1036,7 @@ mod tests {
                     )?;
                     Ok(path.to_path_buf())
                 },
+                || Ok(()),
             )
             .expect_err("post-dispatch observation fails");
             assert_eq!(observation.stage, GlbConversionStage::Observation);
@@ -898,6 +1064,40 @@ mod tests {
     }
 
     #[test]
+    fn export_skips_observation_after_runtime_invalidation() {
+        let _python = crate::utils::test_tracing::python_test_lock();
+        Python::initialize();
+        Python::attach(|py| {
+            let _bpy = BpyModuleGuard::install(py).expect("minimal bpy fixture");
+            let directory = tempfile::tempdir().expect("temporary directory");
+            let path = directory.path().join("asset.glb");
+            let failure = export_glb_observed_with_dispatch(
+                py,
+                &GltfExporter::default(),
+                &path,
+                |_, path| {
+                    fs::write(path, MINIMAL_GLB).map_err(BlError::from)?;
+                    Ok(path.to_path_buf())
+                },
+                || Err(BlError::DependencyError("runtime invalidated".into())),
+            )
+            .expect_err("invalidated continuation must stop observations");
+
+            assert_eq!(failure.stage, GlbConversionStage::Observation);
+            let report = failure.report.expect("partial report retained");
+            assert!(report.final_selection.is_none());
+            assert!(report.output_file.is_none());
+            assert_eq!(report.output_path_exists, None);
+            assert!(matches!(
+                failure.observation_errors.as_slice(),
+                [BlError::DependencyError(message)] if message == "runtime invalidated"
+            ));
+            Ok::<_, BlError>(())
+        })
+        .expect("export invalidation fixture");
+    }
+
+    #[test]
     fn dispatched_errors_and_failed_observations_keep_truthful_partial_reports() {
         let _python = crate::utils::test_tracing::python_test_lock();
         Python::initialize();
@@ -914,6 +1114,7 @@ mod tests {
                     fs::write(path, b"partial").map_err(BlError::from)?;
                     Err(BlError::ValueError("scripted dispatch failure".into()))
                 },
+                || Ok(()),
             )
             .expect_err("scripted operator failure");
             assert!(matches!(
@@ -941,6 +1142,7 @@ mod tests {
                     )?;
                     Ok(path.to_path_buf())
                 },
+                || Ok(()),
             )
             .expect_err("final selection observation failure");
             assert!(matches!(

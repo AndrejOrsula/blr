@@ -420,7 +420,7 @@ pub trait SceneExt: Sized {
     where
         Self: SceneMethods,
     {
-        bpy::context::scene(access.raw_python())
+        bpy::context::scene(access.checked_python()?)
     }
 
     /// Returns this scene's active render camera, preserving Blender's unset state as `None`.
@@ -433,7 +433,7 @@ pub trait SceneExt: Sized {
     where
         Self: SceneMethods,
     {
-        Ok(self.camera(access.raw_python())?)
+        Ok(self.camera(access.checked_python()?)?)
     }
 
     /// Assigns or clears this scene's active render camera.
@@ -467,7 +467,7 @@ pub trait SceneExt: Sized {
             ));
         }
 
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let previous = self.camera(py)?;
         let previous_pointer = previous
             .as_ref()
@@ -525,7 +525,7 @@ pub trait SceneExt: Sized {
     where
         Self: SceneMethods,
     {
-        Ok(self.world(access.raw_python())?)
+        Ok(self.world(access.checked_python()?)?)
     }
 
     /// Renders selected passes once and copies them into owned Rust buffers.
@@ -739,7 +739,7 @@ impl SceneExt for Scene {
     }
 
     fn render_still(&self, access: SessionAccess<'_, '_>) -> Result<()> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let overrides = PyDict::new(py);
         overrides.set_item(intern!(py, "scene"), self.bind(py))?;
         let mut guard = TempOverride::new(access, &overrides)?;
@@ -752,7 +752,7 @@ impl SceneExt for Scene {
     }
 
     fn render_animation(&self, access: SessionAccess<'_, '_>) -> Result<()> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let overrides = PyDict::new(py);
         overrides.set_item(intern!(py, "scene"), self.bind(py))?;
         let mut guard = TempOverride::new(access, &overrides)?;
@@ -765,7 +765,7 @@ impl SceneExt for Scene {
     }
 
     fn set_render_filepath(&self, access: SessionAccess<'_, '_>, filepath: &Path) -> Result<()> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let path = filepath.to_str().ok_or_else(|| {
             BlError::ValueError(format!(
                 "Render filepath is not valid UTF-8: {}",
@@ -783,7 +783,7 @@ impl SceneExt for Scene {
     }
 
     fn set_render_resolution(&self, access: SessionAccess<'_, '_>, x: u32, y: u32) -> Result<()> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let render = self.render(py)?;
         let previous_x = render.resolution_x(py)?;
         let previous_y = render.resolution_y(py)?;
@@ -859,7 +859,7 @@ impl SceneExt for Scene {
     }
 
     fn set_render_engine(&self, access: SessionAccess<'_, '_>, engine: &str) -> Result<()> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         self.render(py)?
             .bind(py)
             .setattr(intern!(py, "engine"), engine)?;
@@ -871,7 +871,7 @@ impl SceneExt for Scene {
         access: SessionAccess<'_, '_>,
         format: ImageFormatSettings_file_format,
     ) -> Result<()> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         self.render(py)?
             .image_settings(py)?
             .set_file_format(py, &format)?;
@@ -883,21 +883,24 @@ impl SceneExt for Scene {
         access: SessionAccess<'_, '_>,
         value: bool,
     ) -> Result<()> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         self.render(py)?.set_film_transparent(py, value)?;
         Ok(())
     }
 
     fn set_frame(&self, access: SessionAccess<'_, '_>, frame: i32) -> Result<()> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         // Bypass the generated `frame_set`: Blender 5.2 made `subframe` keyword-only, so the
         // generated 2-positional-arg call raises `TypeError`. Omitting it entirely lets Python
         // default it to `0.0` (the value this used to pass explicitly), so behavior is unchanged.
         let result = self
             .bind(py)
             .call_method1(intern!(py, "frame_set"), (i64::from(frame),));
-        crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
-        Ok(())
+        let result = crate::types::objects::mesh_geometry::invalidate_after_dispatch(result);
+        finish_with_cleanup(
+            result.map(|_| ()).map_err(BlError::from),
+            access.ensure_live(),
+        )
     }
 
     fn set_frame_range(&self, access: SessionAccess<'_, '_>, start: i32, end: i32) -> Result<()> {
@@ -906,7 +909,7 @@ impl SceneExt for Scene {
                 "frame range start {start} must not exceed end {end}"
             )));
         }
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let previous_start = self.frame_start(py)?;
         let previous_end = self.frame_end(py)?;
         let requested_start = i64::from(start);
@@ -981,7 +984,7 @@ impl SceneExt for Scene {
     }
 
     fn ensure_world(&self, access: SessionAccess<'_, '_>) -> Result<World> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         if let Some(existing) = self.try_world(access)? {
             return Ok(existing);
         }
@@ -1038,7 +1041,7 @@ impl SceneExt for Scene {
         access: SessionAccess<'_, '_>,
         tree: &CompositorNodeTree,
     ) -> Result<()> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let tree: &NodeTree = tree.as_ref();
         let previous = self.compositing_node_group(py)?;
         let previous_pointer = previous
@@ -1074,7 +1077,7 @@ impl SceneExt for Scene {
     }
 
     fn compositor(&self, access: SessionAccess<'_, '_>) -> Result<Option<CompositorNodeTree>> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let group = self
             .bind(py)
             .getattr(intern!(py, "compositing_node_group"))?;
@@ -1093,7 +1096,7 @@ impl SceneExt for Scene {
         if let Some(existing) = self.compositor(access)? {
             return Ok(existing);
         }
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let node_groups = py
             .import(intern!(py, "bpy"))?
             .getattr(intern!(py, "data"))?
@@ -1143,7 +1146,7 @@ impl SceneExt for Scene {
     }
 
     fn ensure_rigidbody_world(&self, access: SessionAccess<'_, '_>) -> Result<RigidBodyWorld> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let scene = self.bind(py);
         if rigidbody_world_pointer(self, py)?.is_none() {
             let overrides = PyDict::new(py);

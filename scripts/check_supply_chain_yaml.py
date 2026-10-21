@@ -106,8 +106,12 @@ ACTION_RE = re.compile(r"([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)@([0-9a-f]{40})\Z")
 # These refs were annotated Git tag objects, not commits.  Keep the peeled
 # commit identity here so a future update cannot silently restore the tag SHA.
 PEELED_ACTIONS = {
-    "Swatinem/rust-cache": "6323deb102c322ba6fcbdcafc7e3dddab59af2b6",
+    "Swatinem/rust-cache": "d1527c8f67ef9af357290475d4af4b0fab8f12e0",
     "codecov/codecov-action": "fb8b3582c8e4def4969c97caa2f19720cb33a72f",
+}
+REVIEWED_ACTIONS = {
+    "docker/build-push-action": "c3c9e263c25d99ce0380d002d59b67737d91b0dc",
+    "dtolnay/rust-toolchain": "683b588c487a69d01f6c6ddf40f036ff682cc2c8",
 }
 
 # Action inputs pinned to their fail-closed value: (value, required). download-artifact v8
@@ -179,6 +183,19 @@ HOSTED_FALLBACK_RUNNER = (
     "${{ github.repository == 'AndrejOrsula/blr' && "
     "github.event.repository.private == true && "
     "(github.event_name == 'push' || github.event_name == 'workflow_dispatch') && "
+    "(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && "
+    'fromJSON(\'["self-hosted","Linux","X64","ubuntu-latest"]\') '
+    "|| fromJSON('[\"ubuntu-24.04\"]') }}"
+)
+# The secretless advisory lane may run on the persistent pool for scheduled
+# default-branch audits as well as trusted pushes and manual dispatches.
+# This exception is confined to advisory.yml; all other workflows keep the
+# shared event/ref policy above.
+ADVISORY_RUNNER = (
+    "${{ github.repository == 'AndrejOrsula/blr' && "
+    "github.event.repository.private == true && "
+    "(github.event_name == 'push' || github.event_name == 'workflow_dispatch' "
+    "|| github.event_name == 'schedule') && "
     "(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && "
     'fromJSON(\'["self-hosted","Linux","X64","ubuntu-latest"]\') '
     "|| fromJSON('[\"ubuntu-24.04\"]') }}"
@@ -302,7 +319,7 @@ class Policy:
                 line,
                 f"{action}@{revision} needs a trailing release/version comment",
             )
-        expected = PEELED_ACTIONS.get(action)
+        expected = PEELED_ACTIONS.get(action) or REVIEWED_ACTIONS.get(action)
         if expected is not None and revision != expected:
             self.error(
                 path,
@@ -1554,7 +1571,12 @@ class Policy:
             runner = self.mapping_value(value, "runs-on")
             line = key.start_mark.line + 1
             if workflow_name in RUNNER_POLICY_WORKFLOWS:
-                if self.scalar(runner) != HOSTED_FALLBACK_RUNNER:
+                expected_runner = (
+                    ADVISORY_RUNNER
+                    if workflow_name == "advisory.yml"
+                    else HOSTED_FALLBACK_RUNNER
+                )
+                if self.scalar(runner) != expected_runner:
                     self.error(
                         path,
                         line,

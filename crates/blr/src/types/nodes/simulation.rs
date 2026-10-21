@@ -80,7 +80,7 @@ fn add_simulation_zone<T: NodeTreeMethods>(
     tree: &T,
     access: SessionAccess<'_, '_>,
 ) -> Result<(GeometryNodeSimulationInput, GeometryNodeSimulationOutput)> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     transaction::run("add simulation zone", |runner| {
         let input: GeometryNodeSimulationInput =
             runner.non_restorable_step(|| tree.add_node(access))?;
@@ -144,7 +144,7 @@ impl<T: GeometryNodeSimulationInputMethods> GeometryNodeSimulationInputExt for T
         &self,
         access: SessionAccess<'_, '_>,
     ) -> Result<GeometryNodeSimulationOutput> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         Ok(self
             .paired_output(py)?
             .ok_or_else(|| {
@@ -232,7 +232,7 @@ pub trait GeometryNodeSimulationOutputExt {
 
 impl<T: GeometryNodeSimulationOutputMethods> GeometryNodeSimulationOutputExt for T {
     fn state_items(&self, access: SessionAccess<'_, '_>) -> Result<NodeItemCollection> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         items_collection(
             self.__pyo3_obj().bind(py),
             "state_items",
@@ -246,8 +246,9 @@ impl<T: GeometryNodeSimulationOutputMethods> GeometryNodeSimulationOutputExt for
         socket_type: SocketItemType,
         name: &str,
     ) -> Result<NodeItemKey> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         items_new(
+            access,
             self.__pyo3_obj().bind(py),
             py,
             "state_items",
@@ -258,8 +259,9 @@ impl<T: GeometryNodeSimulationOutputMethods> GeometryNodeSimulationOutputExt for
     }
 
     fn remove_state_item(&self, access: SessionAccess<'_, '_>, item: &NodeItemKey) -> Result<()> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         items_remove(
+            access,
             self.__pyo3_obj().bind(py),
             py,
             "state_items",
@@ -269,8 +271,9 @@ impl<T: GeometryNodeSimulationOutputMethods> GeometryNodeSimulationOutputExt for
     }
 
     fn remove_state_item_at(&self, access: SessionAccess<'_, '_>, index: usize) -> Result<()> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         items_remove_at(
+            access,
             self.__pyo3_obj().bind(py),
             py,
             "state_items",
@@ -280,8 +283,9 @@ impl<T: GeometryNodeSimulationOutputMethods> GeometryNodeSimulationOutputExt for
     }
 
     fn clear_state_items(&self, access: SessionAccess<'_, '_>) -> Result<()> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         items_clear(
+            access,
             self.__pyo3_obj().bind(py),
             py,
             "state_items",
@@ -295,8 +299,9 @@ impl<T: GeometryNodeSimulationOutputMethods> GeometryNodeSimulationOutputExt for
         from_index: usize,
         to_index: usize,
     ) -> Result<()> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         items_move(
+            access,
             self.__pyo3_obj().bind(py),
             py,
             "state_items",

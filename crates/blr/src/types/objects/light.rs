@@ -59,7 +59,7 @@ pub trait LightExt: Sized {
 
 impl LightExt for Light {
     fn set_energy(&self, access: SessionAccess<'_, '_>, energy: f64) -> Result<()> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         // `energy` is defined on each light subtype's RNA (PointLight/SunLight/...), not the shared
         // `Light` base, so it is absent from the generated base trait. The wrapped data-block is a
         // concrete subtype at runtime, so set it dynamically.
@@ -68,18 +68,18 @@ impl LightExt for Light {
     }
 
     fn as_sun_light(&self, access: SessionAccess<'_, '_>) -> Result<SunLight> {
-        Ok(self.downcast::<SunLight>(access.raw_python())?)
+        Ok(self.downcast::<SunLight>(access.checked_python()?)?)
     }
 
     fn as_spot_light(&self, access: SessionAccess<'_, '_>) -> Result<SpotLight> {
-        Ok(self.downcast::<SpotLight>(access.raw_python())?)
+        Ok(self.downcast::<SpotLight>(access.checked_python()?)?)
     }
 
     fn as_area_light(&self, access: SessionAccess<'_, '_>) -> Result<AreaLight> {
-        Ok(self.downcast::<AreaLight>(access.raw_python())?)
+        Ok(self.downcast::<AreaLight>(access.checked_python()?)?)
     }
 
     fn as_point_light(&self, access: SessionAccess<'_, '_>) -> Result<PointLight> {
-        Ok(self.downcast::<PointLight>(access.raw_python())?)
+        Ok(self.downcast::<PointLight>(access.checked_python()?)?)
     }
 }

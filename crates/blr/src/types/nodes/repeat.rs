@@ -85,7 +85,7 @@ fn add_repeat_zone<T: NodeTreeMethods>(
     tree: &T,
     access: SessionAccess<'_, '_>,
 ) -> Result<(GeometryNodeRepeatInput, GeometryNodeRepeatOutput)> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     transaction::run("add repeat zone", |runner| {
         let input: GeometryNodeRepeatInput =
             runner.non_restorable_step(|| tree.add_node(access))?;
@@ -146,7 +146,7 @@ impl<T: GeometryNodeRepeatInputMethods> GeometryNodeRepeatInputExt for T {
         &self,
         access: SessionAccess<'_, '_>,
     ) -> Result<GeometryNodeRepeatOutput> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         Ok(self
             .paired_output(py)?
             .ok_or_else(|| {
@@ -243,7 +243,7 @@ pub trait GeometryNodeRepeatOutputExt {
 
 impl<T: GeometryNodeRepeatOutputMethods> GeometryNodeRepeatOutputExt for T {
     fn repeat_items(&self, access: SessionAccess<'_, '_>) -> Result<NodeItemCollection> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         items_collection(self.__pyo3_obj().bind(py), "repeat_items", ItemKind::Repeat)
     }
 
@@ -253,8 +253,9 @@ impl<T: GeometryNodeRepeatOutputMethods> GeometryNodeRepeatOutputExt for T {
         socket_type: SocketItemType,
         name: &str,
     ) -> Result<NodeItemKey> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         items_new(
+            access,
             self.__pyo3_obj().bind(py),
             py,
             "repeat_items",
@@ -265,8 +266,9 @@ impl<T: GeometryNodeRepeatOutputMethods> GeometryNodeRepeatOutputExt for T {
     }
 
     fn remove_repeat_item(&self, access: SessionAccess<'_, '_>, item: &NodeItemKey) -> Result<()> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         items_remove(
+            access,
             self.__pyo3_obj().bind(py),
             py,
             "repeat_items",
@@ -276,8 +278,9 @@ impl<T: GeometryNodeRepeatOutputMethods> GeometryNodeRepeatOutputExt for T {
     }
 
     fn remove_repeat_item_at(&self, access: SessionAccess<'_, '_>, index: usize) -> Result<()> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         items_remove_at(
+            access,
             self.__pyo3_obj().bind(py),
             py,
             "repeat_items",
@@ -287,8 +290,9 @@ impl<T: GeometryNodeRepeatOutputMethods> GeometryNodeRepeatOutputExt for T {
     }
 
     fn clear_repeat_items(&self, access: SessionAccess<'_, '_>) -> Result<()> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         items_clear(
+            access,
             self.__pyo3_obj().bind(py),
             py,
             "repeat_items",
@@ -302,8 +306,9 @@ impl<T: GeometryNodeRepeatOutputMethods> GeometryNodeRepeatOutputExt for T {
         from_index: usize,
         to_index: usize,
     ) -> Result<()> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         items_move(
+            access,
             self.__pyo3_obj().bind(py),
             py,
             "repeat_items",

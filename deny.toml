@@ -33,6 +33,7 @@ allow = [
     "Apache-2.0",                     # https://spdx.org/licenses/Apache-2.0.html
     "BSD-3-Clause",                   # https://spdx.org/licenses/BSD-3-Clause.html; exr and lebe
     "MIT",                            # https://spdx.org/licenses/MIT.html
+    "Unicode-3.0",                    # https://spdx.org/licenses/Unicode-3.0.html
     "Unicode-DFS-2016",               # https://spdx.org/licenses/Unicode-DFS-2016.html
 ]
 exceptions = []

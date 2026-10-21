@@ -35,7 +35,7 @@ pub(super) fn translate(
     translation: [f64; 3],
 ) -> Result<()> {
     require_finite(&translation, "Object::translate")?;
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let location = math::vec3_from(object.location(py)?) + math::vec3_from(translation);
     let location = checked_result(math::vec3_to(&location), "Object::translate")?;
     let result = object.set_location(py, &location);
@@ -49,7 +49,7 @@ pub(super) fn rotate_euler(
     rotation: [f64; 3],
 ) -> Result<()> {
     require_finite(&rotation, "Object::rotate_euler")?;
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let mode = object.rotation_mode(py)?;
     let mut current = current_rotation_xyz(object, py, mode)?;
     require_finite(&current, "Object::rotate_euler")?;
@@ -146,7 +146,7 @@ pub(super) fn rotate_quaternion(
     let components = rotation.quaternion();
     let components = [components.w, components.i, components.j, components.k];
     require_finite(&components, "Object::rotate_quaternion")?;
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let mode = object.rotation_mode(py)?;
     let current = math::quat_from_wxyz(current_rotation_quaternion(object, py, mode)?);
     let composed = math::quat_to_wxyz(&(current * rotation));
@@ -175,7 +175,7 @@ pub(super) fn rotate_quaternion(
 
 pub(super) fn resize(object: &Object, access: SessionAccess<'_, '_>, size: [f64; 3]) -> Result<()> {
     require_finite(&size, "Object::resize")?;
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let scale = math::vec3_from(object.scale(py)?).component_mul(&math::vec3_from(size));
     let scale = checked_result(math::vec3_to(&scale), "Object::resize")?;
     let result = object.set_scale(py, &scale);
@@ -189,7 +189,7 @@ pub(super) fn parent_to(
     parent: &Object,
     keep_transform: bool,
 ) -> Result<()> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let child = object.bind(py);
     let world_before = if keep_transform {
         Some(
@@ -219,7 +219,7 @@ pub(super) fn parent_to(
 }
 
 pub(super) fn clear_parent(object: &Object, access: SessionAccess<'_, '_>) -> Result<()> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let result = object.bind(py).setattr(intern!(py, "parent"), py.None());
     crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
     Ok(())

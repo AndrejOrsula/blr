@@ -52,6 +52,16 @@ fn socket_by_index(
 /// Converts a value before Python assignment dispatch, then invalidates evaluated-mesh
 /// reservations and preserves dispatch uncertainty when Blender rejects the assignment.
 fn set_socket_default_value<'py, V: IntoPyObject<'py>>(
+    access: SessionAccess<'_, 'py>,
+    py: Python<'py>,
+    socket: &NodeSocket,
+    value: V,
+) -> Result<()> {
+    let result = dispatch_socket_default_value(py, socket, value);
+    finish_socket_default_dispatch(result, access.ensure_live())
+}
+
+fn dispatch_socket_default_value<'py, V: IntoPyObject<'py>>(
     py: Python<'py>,
     socket: &NodeSocket,
     value: V,
@@ -66,6 +76,17 @@ fn set_socket_default_value<'py, V: IntoPyObject<'py>>(
     })
 }
 
+fn finish_socket_default_dispatch(dispatch: Result<()>, liveness: Result<()>) -> Result<()> {
+    match dispatch {
+        Ok(()) => liveness.map_err(|source| BlError::PartialMutation {
+            operation: "set node input default",
+            completed_steps: 1,
+            source: Box::new(source),
+        }),
+        Err(primary) => crate::utils::pyx::finish_with_cleanup(Err(primary), liveness),
+    }
+}
+
 /// Generic socket access for any node (blanket-implemented over the generated `NodeMethods`).
 pub trait NodeExt: NodeMethods {
     /// Returns the input socket named `name` (first match; nodes can have duplicate socket
@@ -76,7 +97,7 @@ pub trait NodeExt: NodeMethods {
     /// Returns [`BlError::ValueError`] listing the available input socket names when none is
     /// named `name`. Python exceptions from reading the node's `inputs` are propagated.
     fn input(&self, access: SessionAccess<'_, '_>, name: &str) -> Result<NodeSocket> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         socket_by_name(py, &self.inputs(py)?, name, "input")
     }
     /// Returns the input socket at positional `index`.
@@ -86,7 +107,7 @@ pub trait NodeExt: NodeMethods {
     /// Returns [`BlError::ValueError`] with the socket count when `index` is out of range.
     /// Python exceptions from reading the node's `inputs` are propagated.
     fn input_at(&self, access: SessionAccess<'_, '_>, index: usize) -> Result<NodeSocket> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         socket_by_index(py, &self.inputs(py)?, index, "input")
     }
     /// Returns the output socket named `name` (first match).
@@ -96,7 +117,7 @@ pub trait NodeExt: NodeMethods {
     /// Returns [`BlError::ValueError`] listing the available output socket names when none is
     /// named `name`. Python exceptions from reading the node's `outputs` are propagated.
     fn output(&self, access: SessionAccess<'_, '_>, name: &str) -> Result<NodeSocket> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         socket_by_name(py, &self.outputs(py)?, name, "output")
     }
     /// Returns the output socket at positional `index`.
@@ -106,7 +127,7 @@ pub trait NodeExt: NodeMethods {
     /// Returns [`BlError::ValueError`] with the socket count when `index` is out of range.
     /// Python exceptions from reading the node's `outputs` are propagated.
     fn output_at(&self, access: SessionAccess<'_, '_>, index: usize) -> Result<NodeSocket> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         socket_by_index(py, &self.outputs(py)?, index, "output")
     }
     /// Returns the input socket named `name` downcast to the concrete socket newtype `S`
@@ -130,7 +151,7 @@ pub trait NodeExt: NodeMethods {
         access: SessionAccess<'_, '_>,
         name: &str,
     ) -> Result<S> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         Ok(self.input(access, name)?.downcast::<S>(py)?)
     }
     /// Returns the input socket at positional `index` downcast to the concrete socket newtype
@@ -156,7 +177,7 @@ pub trait NodeExt: NodeMethods {
         access: SessionAccess<'_, '_>,
         index: usize,
     ) -> Result<S> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         Ok(self.input_at(access, index)?.downcast::<S>(py)?)
     }
     /// Sets the unlinked default (`socket.default_value`) of the input named `name`; pyo3
@@ -174,9 +195,9 @@ pub trait NodeExt: NodeMethods {
         name: &str,
         value: V,
     ) -> Result<()> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let socket = self.input(access, name)?;
-        set_socket_default_value(py, &socket, value)
+        set_socket_default_value(access, py, &socket, value)
     }
     /// Sets the unlinked default (`socket.default_value`) of the input at positional `index`;
     /// useful when a node has duplicate socket names. Rust-to-Python conversion happens before
@@ -193,9 +214,9 @@ pub trait NodeExt: NodeMethods {
         index: usize,
         value: V,
     ) -> Result<()> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let socket = self.input_at(access, index)?;
-        set_socket_default_value(py, &socket, value)
+        set_socket_default_value(access, py, &socket, value)
     }
 }
 
@@ -203,7 +224,7 @@ impl<T: NodeMethods> NodeExt for T {}
 
 #[cfg(test)]
 mod tests {
-    use super::set_socket_default_value;
+    use super::{dispatch_socket_default_value, finish_socket_default_dispatch};
     use crate::{
         error::BlError,
         types::{nodes::NodeSocket, objects::mesh_geometry::EvaluatedMeshReservation},
@@ -265,7 +286,8 @@ socket = FakeSocket()
 ",
             );
             let reservation = reserve_slot(usize::MAX - 2);
-            let result = set_socket_default_value(py, &socket, 17_i64);
+            let result = dispatch_socket_default_value(py, &socket, 17_i64);
+            let result = finish_socket_default_dispatch(result, Ok(()));
             assert!(matches!(
                 &result,
                 Err(BlError::PartialMutation {
@@ -318,7 +340,7 @@ socket = FakeSocket()
 ",
             );
             let reservation = reserve_slot(usize::MAX - 1);
-            let result = set_socket_default_value(py, &socket, FailingPyConversion);
+            let result = dispatch_socket_default_value(py, &socket, FailingPyConversion);
             assert!(matches!(result, Err(BlError::PyError(_))));
             assert_eq!(
                 socket
@@ -335,5 +357,69 @@ socket = FakeSocket()
             ));
             drop(reservation);
         });
+    }
+
+    #[test]
+    fn dispatched_success_with_dead_access_is_partial_mutation() {
+        let _python = crate::utils::test_tracing::python_test_lock();
+        Python::initialize();
+        Python::attach(|py| {
+            let socket = fake_socket(
+                py,
+                r"
+class FakeSocket:
+    def __init__(self):
+        self.value = 0
+    @property
+    def default_value(self):
+        return self.value
+    @default_value.setter
+    def default_value(self, value):
+        self.value = value
+socket = FakeSocket()
+",
+            );
+            let dispatch = dispatch_socket_default_value(py, &socket, 17_i64);
+            let result = finish_socket_default_dispatch(
+                dispatch,
+                Err(BlError::DependencyError("runtime invalidated".to_owned())),
+            );
+            assert!(matches!(
+                result,
+                Err(BlError::PartialMutation {
+                    operation: "set node input default",
+                    completed_steps: 1,
+                    source,
+                }) if matches!(source.as_ref(), BlError::DependencyError(message) if message == "runtime invalidated")
+            ));
+            assert_eq!(
+                socket
+                    .bind(py)
+                    .getattr("value")
+                    .expect("read fake socket value")
+                    .extract::<i64>()
+                    .expect("extract fake socket value"),
+                17
+            );
+        });
+    }
+
+    #[test]
+    fn dispatch_and_liveness_failures_preserve_both_errors() {
+        let result = finish_socket_default_dispatch(
+            Err(BlError::PartialMutation {
+                operation: "set node input default",
+                completed_steps: 0,
+                source: Box::new(BlError::ValueError("dispatch failed".to_owned())),
+            }),
+            Err(BlError::DependencyError("runtime invalidated".to_owned())),
+        );
+        assert!(matches!(
+            result,
+            Err(BlError::PrimaryAndCleanup { primary, cleanup })
+                if matches!(primary.as_ref(), BlError::PartialMutation { source, .. }
+                    if matches!(source.as_ref(), BlError::ValueError(message) if message == "dispatch failed"))
+                && matches!(cleanup.as_ref(), BlError::DependencyError(message) if message == "runtime invalidated")
+        ));
     }
 }

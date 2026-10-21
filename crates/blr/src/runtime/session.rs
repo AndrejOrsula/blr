@@ -170,6 +170,15 @@ impl ProcessRuntime {
         self.lifecycle().state
     }
 
+    /// Checks the process owner and active lifecycle without touching Python.
+    fn ensure_live(&self) -> BlResult<()> {
+        thread_safety::ensure_current_thread(self.owner_thread)?;
+        if self.state() != SessionState::Active {
+            return Err(invalidated_runtime());
+        }
+        Ok(())
+    }
+
     fn handler_identities(&self) -> Option<HandlerIdentities> {
         *lock(&self.handlers)
     }
@@ -815,18 +824,22 @@ impl SessionRuntime {
             let body = f(Self::access_unchecked(session, py));
             // Check lifecycle state before another Python call. A callback which invalidated the
             // runtime/document must make this body fail closed, even when the body returned Ok.
-            let integrity = self.validate_python_state(entry, true).and_then(|()| {
-                match verify_handlers(py, self.process.handler_identities()) {
-                    Err(error) => {
-                        // Handler mutation is a process-terminal raw escape. Document changes
-                        // remain a recoverable stale-document outcome and must not poison the
-                        // whole runtime.
-                        self.invalidate();
-                        Err(error)
+            let integrity = self
+                .process
+                .ensure_live()
+                .and_then(|()| self.validate_python_state(entry, true))
+                .and_then(|()| {
+                    match verify_handlers(py, self.process.handler_identities()) {
+                        Err(error) => {
+                            // Handler mutation is a process-terminal raw escape. Document changes
+                            // remain a recoverable stale-document outcome and must not poison the
+                            // whole runtime.
+                            self.invalidate();
+                            Err(error)
+                        }
+                        Ok(()) => self.validate_python_state(entry, true),
                     }
-                    Ok(()) => self.validate_python_state(entry, true),
-                }
-            });
+                });
             finish_with_cleanup(body, integrity)
         })
         .unwrap_or_else(|| {
@@ -838,7 +851,7 @@ impl SessionRuntime {
 
     fn verify_compatibility(&self, session: &BlenderSession) -> BlResult<()> {
         self.with_python(session, |access| {
-            verify_runtime_compatibility(access.raw_python())
+            verify_runtime_compatibility(access.checked_python()?)
         })
     }
 
@@ -920,7 +933,7 @@ impl SessionRuntime {
         self.with_python_entry(
             session,
             |access| {
-                access.raw_python().import("bpy")?.getattr("data")?;
+                access.checked_python()?.import("bpy")?.getattr("data")?;
                 Ok(())
             },
             PythonEntry::Stable(entry.document),
@@ -1581,6 +1594,59 @@ impl std::fmt::Debug for SessionAccess<'_, '_> {
 }
 
 impl<'py> SessionAccess<'_, 'py> {
+    /// Checks process liveness and owner-thread identity without touching Python.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] off the owner thread and
+    /// [`BlError::DependencyError`] after terminal runtime invalidation.
+    pub(crate) fn ensure_live(self) -> BlResult<()> {
+        self.session.runtime.process.ensure_live()
+    }
+
+    /// Checks liveness and returns the raw token for a safe operation boundary.
+    ///
+    /// `SessionAccess` is copyable and its raw Python token remains an explicit escape hatch;
+    /// callers that cross callbacks, user closures, or cleanup must check again before continuing.
+    /// This check does not validate document-bound handles or an epoch. Use
+    /// [`Self::ensure_document_epoch`] for an epoch-bound operation.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] off the owner thread and
+    /// [`BlError::DependencyError`] after terminal runtime invalidation.
+    pub(crate) fn checked_python(self) -> BlResult<Python<'py>> {
+        self.ensure_live()?;
+        Ok(self.py)
+    }
+
+    /// Checks liveness and that the current document is still the one at `expected_epoch`.
+    ///
+    /// Any ready document qualifies, including the session's startup document that no project has
+    /// attached; project handles add their own ownership check. A different epoch, or a document
+    /// in transition or invalidated, is stale.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BlError::ValueError`] off the owner thread,
+    /// [`BlError::DependencyError`] after terminal runtime invalidation, and
+    /// [`BlError::StaleDocument`] when the current document epoch differs.
+    pub(crate) fn ensure_document_epoch(self, expected_epoch: u64) -> BlResult<()> {
+        self.ensure_live()?;
+        match self.session.runtime.current_document_epoch() {
+            Ok(actual_epoch) if actual_epoch == expected_epoch => Ok(()),
+            Ok(actual_epoch) => Err(BlError::StaleDocument {
+                expected_epoch,
+                actual_epoch: Some(actual_epoch),
+            }),
+            Err(BlError::StaleDocument { actual_epoch, .. }) => Err(BlError::StaleDocument {
+                expected_epoch,
+                actual_epoch,
+            }),
+            Err(error) => Err(error),
+        }
+    }
+
     /// Returns the raw `PyO3` token for explicitly raw `bpy`, `blr_sys`, or `PyO3` operations.
     ///
     /// Raw calls are a liveness escape: if they replace the current document, callers must not
@@ -1619,6 +1685,17 @@ impl<'py> SessionAccess<'_, 'py> {
     pub(crate) fn temp_override_invalidation_probe(self) -> Arc<dyn Fn() -> bool + Send + Sync> {
         let process = Arc::clone(&self.session.runtime.process);
         Arc::new(move || process.state() == SessionState::Invalidated)
+    }
+}
+
+/// Checks process liveness when a process runtime has been initialized.
+///
+/// Runtime-independent cleanup paths may run before activation; those remain permitted. Once a
+/// process runtime exists, only its owner may continue using safe Blender operations.
+pub(crate) fn ensure_live_if_initialized() -> BlResult<()> {
+    match PROCESS_RUNTIME.get() {
+        Some(process) => process.ensure_live(),
+        None => Ok(()),
     }
 }
 
@@ -1908,6 +1985,168 @@ mod tests {
         );
         assert!(!closure_called.get());
         assert_eq!(clone.runtime.process.state(), SessionState::Invalidated);
+    }
+
+    #[test]
+    fn document_epoch_check_accepts_the_session_startup_document() {
+        const CHILD: &str = "BLR_SESSION_STARTUP_EPOCH_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            crate::utils::test_child::run_exact_child(
+                "runtime::session::tests::document_epoch_check_accepts_the_session_startup_document",
+                CHILD,
+                "1",
+            );
+            return;
+        }
+
+        Python::initialize();
+        Python::attach(|py| {
+            install_fake_bpy(py, (5, 2, 2));
+            // No project attaches the startup document, so its epoch is session-owned. Safe
+            // operations on it compare epochs only; project ownership is the project's own check.
+            let session = BlenderSession::from_attached(py)?;
+            let access = session.access(py)?;
+            let epoch = access.temp_override_epoch()?;
+            assert!(access.ensure_document_epoch(epoch).is_ok());
+            assert!(matches!(
+                access.ensure_document_epoch(epoch + 1),
+                Err(BlError::StaleDocument {
+                    expected_epoch,
+                    actual_epoch: Some(actual),
+                }) if expected_epoch == epoch + 1 && actual == epoch
+            ));
+            Ok::<(), BlError>(())
+        })
+        .expect("startup document epoch check");
+    }
+
+    #[test]
+    fn retained_access_rejects_use_after_terminal_invalidation() {
+        const CHILD: &str = "BLR_SESSION_RETAINED_ACCESS_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            crate::utils::test_child::run_exact_child(
+                "runtime::session::tests::retained_access_rejects_use_after_terminal_invalidation",
+                CHILD,
+                "1",
+            );
+            return;
+        }
+
+        Python::initialize();
+        Python::attach(|py| {
+            install_fake_bpy(py, (5, 2, 2));
+            py.run(
+                c"import bpy\nclass Context:\n    property_calls = 0\n    exit_calls = 0\n    @property\n    def temp_override(self):\n        self.property_calls += 1\n        context = self\n        class Manager:\n            def __enter__(self):\n                return None\n            def __exit__(self, *exc):\n                context.exit_calls += 1\n                raise RuntimeError('injected fake override exit failure')\n        return lambda *args, **kwargs: Manager()\nbpy.context = Context()\n",
+                None,
+                None,
+            )?;
+            let session = BlenderSession::from_attached(py)?;
+            let _project = crate::project::BlendProject::empty(&session)?;
+            let access = session.access(py)?;
+            let epoch = access.temp_override_epoch()?;
+            assert!(access.ensure_live().is_ok());
+            assert!(access.ensure_document_epoch(epoch).is_ok());
+            assert!(matches!(
+                access.ensure_document_epoch(epoch + 1),
+                Err(BlError::StaleDocument { .. })
+            ));
+
+            let overrides = PyDict::new(py);
+            let mut guard = crate::types::TempOverride::new(access, &overrides)?;
+            assert!(matches!(
+                guard.close(access),
+                Err(BlError::PyError(_))
+            ));
+
+            assert!(matches!(
+                access.ensure_live(),
+                Err(BlError::DependencyError(message)) if message.contains("invalidated")
+            ));
+            assert!(matches!(
+                access.checked_python(),
+                Err(BlError::DependencyError(message)) if message.contains("invalidated")
+            ));
+            assert!(matches!(
+                crate::types::TempOverride::new(access, &overrides),
+                Err(BlError::DependencyError(message)) if message.contains("invalidated")
+            ));
+            let request = crate::domain::OperatorRequest::new(
+                crate::domain::OperatorId::new("test", "operation"),
+                crate::domain::OperatorArguments::new(),
+            );
+            let mut executor = crate::runtime::BlenderOperatorExecutor::new(access);
+            assert!(matches!(
+                crate::runtime::OperatorExecutor::execute(&mut executor, &request),
+                Err(crate::runtime::OperatorExecutionError::Adapter(_))
+            ));
+            assert_eq!(
+                py.import("bpy")?
+                    .getattr("context")?
+                    .getattr("property_calls")?
+                    .extract::<usize>()?,
+                1,
+                "retained access must reject before a second Python property query"
+            );
+            assert_eq!(
+                py.import("bpy")?
+                    .getattr("context")?
+                    .getattr("exit_calls")?
+                    .extract::<usize>()?,
+                1,
+                "failed __exit__ must be attempted exactly once"
+            );
+            Ok::<(), BlError>(())
+        })
+        .expect("retained-access child must complete");
+    }
+
+    #[test]
+    fn retained_runtime_guard_rejects_terminal_invalidation() {
+        const CHILD: &str = "BLR_SESSION_RETAINED_RUNTIME_GUARD_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            crate::utils::test_child::run_exact_child(
+                "runtime::session::tests::retained_runtime_guard_rejects_terminal_invalidation",
+                CHILD,
+                "1",
+            );
+            return;
+        }
+
+        Python::initialize();
+        Python::attach(|py| {
+            install_fake_bpy(py, (5, 2, 2));
+            let session = BlenderSession::from_attached(py)?;
+            let sibling = session.clone();
+            let access = session.access(py)?;
+            let process = Arc::clone(&session.runtime.process);
+            let next_epoch = process.lifecycle().next_epoch;
+            assert!(access.ensure_live().is_ok());
+            assert!(Arc::ptr_eq(&process, &sibling.runtime.process));
+
+            let wrong_thread = Arc::clone(&process);
+            let error = thread::spawn(move || wrong_thread.ensure_live())
+                .join()
+                .expect("owner check must not panic")
+                .expect_err("the non-owner must be rejected");
+            assert!(matches!(
+                error,
+                BlError::ValueError(message)
+                    if message == "Cannot use the Python API of Blender from a thread other than its owner."
+            ));
+            assert_eq!(process.lifecycle().next_epoch, next_epoch);
+
+            process.invalidate();
+            process.invalidate();
+            assert_eq!(process.state(), SessionState::Invalidated);
+            assert_eq!(process.lifecycle().next_epoch, next_epoch);
+            assert!(Arc::ptr_eq(&process, &sibling.runtime.process));
+            assert!(matches!(
+                access.ensure_live(),
+                Err(BlError::DependencyError(message)) if message.contains("invalidated")
+            ));
+            Ok::<(), BlError>(())
+        })
+        .expect("retained-runtime-guard child must complete");
     }
 
     #[test]

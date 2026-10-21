@@ -90,7 +90,7 @@ pub trait ShapeKeyExt: Sized {
 
 impl ShapeKeyExt for ShapeKey {
     fn set_positions(&self, access: SessionAccess<'_, '_>, positions: &[[f32; 3]]) -> Result<()> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let data = self.bind(py).getattr(intern!(py, "data"))?;
         let n = data.len()?;
         if positions.len() != n {
@@ -112,7 +112,7 @@ impl ShapeKeyExt for ShapeKey {
     }
 
     fn positions(&self, access: SessionAccess<'_, '_>) -> Result<Vec<[f32; 3]>> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let data = self.bind(py).getattr(intern!(py, "data"))?;
         let n = data.len()?;
         let flat_len = n.checked_mul(3).ok_or_else(|| {

@@ -50,7 +50,7 @@
 //! Generated item wrappers remain available through the explicit [`blr_sys`] raw
 //! tier only. The hand-layer exports intentionally do not re-export their generated methods.
 
-use crate::utils::transaction;
+use crate::utils::{pyx::finish_with_cleanup, transaction};
 use crate::{
     error::BlError,
     result::Result,
@@ -1049,7 +1049,7 @@ impl NodeItemCollection {
     /// node no longer has this collection's RNA type. Python errors from reading the collection
     /// are propagated.
     pub fn len(&self, access: SessionAccess<'_, '_>) -> Result<usize> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         Ok(self.collection(py)?.len()?)
     }
 
@@ -1064,7 +1064,7 @@ impl NodeItemCollection {
     /// node no longer has this collection's RNA type. Python errors from reading the collection
     /// are propagated.
     pub fn get(&self, access: SessionAccess<'_, '_>, index: usize) -> Result<Option<NodeItemKey>> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         if index >= self.len(access)? {
             return Ok(None);
         }
@@ -1110,6 +1110,7 @@ where
 fn register_item_property_rollback<'a, Restore, VerifyRestore>(
     runner: &mut transaction::RollbackRunner<'a>,
     operation: &'static str,
+    integrity: impl Fn() -> Result<()> + Copy + 'a,
     restore: Restore,
     verify_restore: VerifyRestore,
 ) where
@@ -1117,7 +1118,8 @@ fn register_item_property_rollback<'a, Restore, VerifyRestore>(
     VerifyRestore: FnOnce() -> Result<bool> + 'a,
 {
     runner.register_rollback(move || {
-        dispatch_item_property(restore)?;
+        let primary = dispatch_item_property(restore);
+        finish_with_cleanup(primary, integrity())?;
         if verify_restore()? {
             Ok(())
         } else {
@@ -1136,6 +1138,7 @@ fn register_item_property_rollback<'a, Restore, VerifyRestore>(
 /// committed. Both the forward and restore dispatches invalidate evaluated-mesh reservations.
 fn set_item_property<'a, Set, IsOld, IsNew, Restore, VerifyRestore>(
     operation: &'static str,
+    integrity: impl Fn() -> Result<()> + Copy,
     set: Set,
     is_old: IsOld,
     is_new: IsNew,
@@ -1149,52 +1152,76 @@ where
     Restore: FnOnce() -> Result<()> + 'a,
     VerifyRestore: FnOnce() -> Result<bool> + 'a,
 {
-    transaction::run(operation, |runner| match dispatch_item_property(set) {
-        Ok(()) => {
-            register_item_property_rollback(runner, operation, restore, verify_restore);
-            let requested_value = match is_new() {
-                Ok(requested_value) => requested_value,
-                Err(source) => {
+    transaction::run(operation, |runner| {
+        let primary = dispatch_item_property(set);
+        if let Err(integrity) = integrity() {
+            return finish_with_cleanup(primary, Err(integrity));
+        }
+        match primary {
+            Ok(()) => {
+                register_item_property_rollback(
+                    runner,
+                    operation,
+                    integrity,
+                    restore,
+                    verify_restore,
+                );
+                let requested_value = match is_new() {
+                    Ok(requested_value) => requested_value,
+                    Err(source) => {
+                        return Err(BlError::PartialMutation {
+                            operation,
+                            completed_steps: 1,
+                            source: Box::new(source),
+                        });
+                    }
+                };
+                if !requested_value {
                     return Err(BlError::PartialMutation {
                         operation,
                         completed_steps: 1,
-                        source: Box::new(source),
+                        source: Box::new(BlError::ValueError(format!(
+                            "{operation} postcondition readback mismatch"
+                        ))),
                     });
                 }
-            };
-            if !requested_value {
-                return Err(BlError::PartialMutation {
-                    operation,
-                    completed_steps: 1,
-                    source: Box::new(BlError::ValueError(format!(
-                        "{operation} postcondition readback mismatch"
-                    ))),
-                });
+                Ok(())
             }
-            Ok(())
+            Err(source) => match is_old() {
+                Ok(true) => Err(source),
+                Ok(false) => {
+                    register_item_property_rollback(
+                        runner,
+                        operation,
+                        integrity,
+                        restore,
+                        verify_restore,
+                    );
+                    Err(BlError::PartialMutation {
+                        operation,
+                        completed_steps: 0,
+                        source: Box::new(source),
+                    })
+                }
+                Err(observation) => {
+                    register_item_property_rollback(
+                        runner,
+                        operation,
+                        integrity,
+                        restore,
+                        verify_restore,
+                    );
+                    Err(BlError::PartialMutation {
+                        operation,
+                        completed_steps: 0,
+                        source: Box::new(BlError::PrimaryAndCleanup {
+                            primary: Box::new(source),
+                            cleanup: Box::new(observation),
+                        }),
+                    })
+                }
+            },
         }
-        Err(source) => match is_old() {
-            Ok(true) => Err(source),
-            Ok(false) => {
-                register_item_property_rollback(runner, operation, restore, verify_restore);
-                Err(BlError::PartialMutation {
-                    operation,
-                    completed_steps: 0,
-                    source: Box::new(source),
-                })
-            }
-            Err(observation) => {
-                register_item_property_rollback(runner, operation, restore, verify_restore);
-                Err(BlError::PartialMutation {
-                    operation,
-                    completed_steps: 0,
-                    source: Box::new(BlError::PrimaryAndCleanup {
-                        primary: Box::new(source),
-                        cleanup: Box::new(observation),
-                    }),
-                })
-            }
-        },
     })
 }
 
@@ -1204,6 +1231,7 @@ where
 /// compares it with the previous or requested value; restore writes the previous value back.
 fn set_item_attribute<'py, T>(
     item: &Bound<'py, PyAny>,
+    integrity: impl Fn() -> Result<()> + Copy,
     attribute: &Bound<'py, pyo3::types::PyString>,
     operation: &'static str,
     requested: &T,
@@ -1225,6 +1253,7 @@ where
     };
     set_item_property(
         operation,
+        integrity,
         || {
             item.setattr(attribute, requested.clone())?;
             Ok(())
@@ -1335,7 +1364,7 @@ impl NodeItemKey {
     /// [`BlError::TypeError`] if the live node no longer matches the key's item family. Python
     /// errors from reading the item are propagated.
     pub fn name(&self, access: SessionAccess<'_, '_>) -> Result<String> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         Ok(self
             .item(py, ItemCapability::Name)?
             .getattr(intern!(py, "name"))?
@@ -1356,10 +1385,11 @@ impl NodeItemKey {
     /// [`BlError::PartialMutation`] after the previous value is restored, or as
     /// [`BlError::PrimaryAndCleanup`] if restoration fails.
     pub fn set_name(&self, access: SessionAccess<'_, '_>, name: &str) -> Result<()> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let item = self.item(py, ItemCapability::Name)?;
         set_item_attribute(
             &item,
+            || access.ensure_live(),
             intern!(py, "name"),
             "set node item name",
             &name.to_owned(),
@@ -1377,7 +1407,7 @@ impl NodeItemKey {
     /// socket-type token is also a [`BlError::ValueError`]. Python errors from reading the item are
     /// propagated.
     pub fn socket_type(&self, access: SessionAccess<'_, '_>) -> Result<SocketItemType> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let item = self.item(py, ItemCapability::SocketType)?;
         let token: String = item.getattr(intern!(py, "socket_type"))?.extract()?;
         SocketItemType::from_token(&token)
@@ -1402,10 +1432,11 @@ impl NodeItemKey {
         access: SessionAccess<'_, '_>,
         socket_type: SocketItemType,
     ) -> Result<()> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let item = self.item(py, ItemCapability::SocketType)?;
         set_item_attribute(
             &item,
+            || access.ensure_live(),
             intern!(py, "socket_type"),
             "set node item socket type",
             &socket_type.token().to_owned(),
@@ -1423,7 +1454,7 @@ impl NodeItemKey {
     /// structure-type token is also a [`BlError::ValueError`]. Python errors from reading the item
     /// are propagated.
     pub fn structure_type(&self, access: SessionAccess<'_, '_>) -> Result<StructureType> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let item = self.item(py, ItemCapability::StructureType)?;
         let token: String = item.getattr(intern!(py, "structure_type"))?.extract()?;
         StructureType::from_token(&token).ok_or_else(|| {
@@ -1449,10 +1480,11 @@ impl NodeItemKey {
         access: SessionAccess<'_, '_>,
         structure_type: StructureType,
     ) -> Result<()> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let item = self.item(py, ItemCapability::StructureType)?;
         set_item_attribute(
             &item,
+            || access.ensure_live(),
             intern!(py, "structure_type"),
             "set node item structure type",
             &structure_type.token().to_owned(),
@@ -1472,7 +1504,7 @@ impl NodeItemKey {
         &self,
         access: SessionAccess<'_, '_>,
     ) -> Result<blr_sys::bpy::types::SimulationStateItem_attribute_domain> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         Ok(self
             .item(py, ItemCapability::AttributeDomain)?
             .getattr(intern!(py, "attribute_domain"))?
@@ -1497,10 +1529,11 @@ impl NodeItemKey {
         access: SessionAccess<'_, '_>,
         domain: &blr_sys::bpy::types::SimulationStateItem_attribute_domain,
     ) -> Result<()> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let item = self.item(py, ItemCapability::AttributeDomain)?;
         set_item_attribute(
             &item,
+            || access.ensure_live(),
             intern!(py, "attribute_domain"),
             "set node item attribute domain",
             domain,
@@ -1517,7 +1550,7 @@ impl NodeItemKey {
     /// [`BlError::TypeError`] if the live node no longer matches the key's item family. Python
     /// errors from reading the item are propagated.
     pub fn identifier(&self, access: SessionAccess<'_, '_>) -> Result<i64> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         Ok(self
             .item(py, ItemCapability::Identifier)?
             .getattr(intern!(py, "identifier"))?
@@ -1658,6 +1691,7 @@ fn remove_created_item(
     collection: &Bound<'_, PyAny>,
     created: &Py<PyAny>,
     expected_before: &[ItemIdentity],
+    integrity: impl Fn() -> Result<()>,
 ) -> Result<()> {
     let py = collection.py();
     let created = created.bind(py);
@@ -1673,7 +1707,7 @@ fn remove_created_item(
     )?;
     let result = collection.call_method1(intern!(py, "remove"), (&target,));
     crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
-    result?;
+    finish_with_cleanup(result.map_err(Into::into), integrity())?;
 
     let after = collection_item_identities(collection)?;
     if after.contains(&returned_identity) {
@@ -1765,6 +1799,7 @@ fn validate_item_creation(
 /// Adds an item to a node's item collection (`node.<attr>.new(socket_type, name)`), duck-typed on
 /// the bound collection attribute.
 pub(crate) fn items_new(
+    access: SessionAccess<'_, '_>,
     node: &Bound<'_, PyAny>,
     py: Python<'_>,
     attr: &str,
@@ -1786,7 +1821,7 @@ pub(crate) fn items_new(
             // `new` is a graph mutation even when Blender reports an error after committing it.
             // Poison every outstanding evaluated-mesh reservation at this dispatch boundary.
             crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
-            Ok(result?)
+            finish_with_cleanup(result.map_err(Into::into), access.ensure_live())
         })?;
         if created.is_none() {
             return Err(BlError::ValueError(
@@ -1801,7 +1836,12 @@ pub(crate) fn items_new(
         let rollback_item = created.clone().unbind();
         let rollback_expected = before.clone();
         runner.register_rollback(move || {
-            remove_created_item(&rollback_collection, &rollback_item, &rollback_expected)
+            remove_created_item(
+                &rollback_collection,
+                &rollback_item,
+                &rollback_expected,
+                || access.ensure_live(),
+            )
         });
 
         let returned_pointer = runner.non_restorable_step(|| item_pointer(&created))?;
@@ -1846,6 +1886,7 @@ pub(crate) fn items_new(
 
 /// Removes an item from a node's item collection (`node.<attr>.remove(item)`).
 pub(crate) fn items_remove(
+    access: SessionAccess<'_, '_>,
     node: &Bound<'_, PyAny>,
     py: Python<'_>,
     attr: &str,
@@ -1882,7 +1923,7 @@ pub(crate) fn items_remove(
         runner.irreversible_step(|| {
             let result = collection.call_method1(intern!(py, "remove"), (current_item,));
             crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
-            Ok(result?)
+            finish_with_cleanup(result.map_err(Into::into), access.ensure_live())
         })?;
         let after = runner.non_restorable_step(|| collection_item_identities(&collection))?;
         runner.non_restorable_step(|| validate_item_collection(&expected, &after, "remove"))
@@ -1891,6 +1932,7 @@ pub(crate) fn items_remove(
 
 /// Clears a node's item collection (`node.<attr>.clear()`).
 pub(crate) fn items_clear(
+    access: SessionAccess<'_, '_>,
     node: &Bound<'_, PyAny>,
     py: Python<'_>,
     attr: &str,
@@ -1905,7 +1947,7 @@ pub(crate) fn items_clear(
         runner.irreversible_step(|| {
             let result = collection.call_method0(intern!(py, "clear"));
             crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
-            Ok(result?)
+            finish_with_cleanup(result.map_err(Into::into), access.ensure_live())
         })?;
         let after = runner.non_restorable_step(|| collection_item_identities(&collection))?;
         runner.non_restorable_step(|| validate_item_collection(&[], &after, "clear"))
@@ -1914,6 +1956,7 @@ pub(crate) fn items_clear(
 
 /// Reorders a node's item collection (`node.<attr>.move(from_index, to_index)`).
 pub(crate) fn items_move(
+    access: SessionAccess<'_, '_>,
     node: &Bound<'_, PyAny>,
     py: Python<'_>,
     attr: &str,
@@ -1952,7 +1995,7 @@ pub(crate) fn items_move(
         runner.irreversible_step(|| {
             let result = collection.call_method1(intern!(py, "move"), (from_index, to_index));
             crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
-            Ok(result?)
+            finish_with_cleanup(result.map_err(Into::into), access.ensure_live())
         })?;
         let after = runner.non_restorable_step(|| collection_item_identities(&collection))?;
         runner.non_restorable_step(|| validate_item_collection(&expected, &after, "move"))
@@ -1963,6 +2006,7 @@ pub(crate) fn items_move(
 /// `node.<attr>[index]` and passes it to `remove` — the safe idiom when no live handle for
 /// the item exists; see the module docs on handle validity).
 pub(crate) fn items_remove_at(
+    access: SessionAccess<'_, '_>,
     node: &Bound<'_, PyAny>,
     py: Python<'_>,
     attr: &str,
@@ -1982,7 +2026,7 @@ pub(crate) fn items_remove_at(
         runner.irreversible_step(|| {
             let result = collection.call_method1(intern!(py, "remove"), (item,));
             crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
-            Ok(result?)
+            finish_with_cleanup(result.map_err(Into::into), access.ensure_live())
         })?;
         let after = runner.non_restorable_step(|| collection_item_identities(&collection))?;
         runner.non_restorable_step(|| validate_item_collection(&expected, &after, "remove"))
@@ -2310,6 +2354,7 @@ tree.nodes = [node]
             item.setattr(intern!(py, "fail_name"), true)?;
 
             let result = items_new(
+                access,
                 &node,
                 py,
                 "bundle_items",
@@ -2468,6 +2513,7 @@ collection = FakeItems()
                             &rollback_collection,
                             &rollback_item,
                             &rollback_expected,
+                            || Ok(()),
                         )
                     });
 
@@ -2954,6 +3000,7 @@ collection = FakeItems()
             let verify_restore_state = std::rc::Rc::clone(&state);
             let result = set_item_property(
                 "fake node item property",
+                || Ok(()),
                 move || {
                     let mut state = set_state.borrow_mut();
                     if failure == PropertyFailure::BeforeWrite {

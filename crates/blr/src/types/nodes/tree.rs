@@ -15,7 +15,7 @@ use std::rc::Rc;
 use super::group::{reject_recursive_assignment, verify_group_assignment};
 use super::items::{invalidate_node_generations, node_identity_for_tree};
 use crate::types::nodes::{NodeExt, NodeGroupInstance, bl_idname};
-use crate::utils::transaction;
+use crate::utils::{pyx::finish_with_cleanup, transaction};
 use crate::{error::BlError, result::Result, runtime::SessionAccess};
 
 /// Standalone node-group creation in `bpy.data.node_groups` for the concrete tree newtypes.
@@ -139,7 +139,7 @@ macro_rules! impl_node_tree_new {
     ($($tree:ty),+ $(,)?) => {$(
         impl NodeTreeNewExt for $tree {
             fn new(access: SessionAccess<'_, '_>, name: &str) -> Result<Self> {
-                let py = access.raw_python();
+                let py = access.checked_python()?;
                 let node_groups = py
                     .import(intern!(py, "bpy"))?
                     .getattr(intern!(py, "data"))?
@@ -153,7 +153,8 @@ macro_rules! impl_node_tree_new {
                             (name, expected_identifier),
                         );
                         crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
-                        Ok(result?.unbind())
+                        let primary = result.map(|created| created.unbind()).map_err(Into::into);
+                        finish_with_cleanup(primary, access.ensure_live())
                     })?;
 
                     // Register the guarded inverse before any pointer, collection, RNA, or
@@ -200,7 +201,7 @@ pub trait NodeTreeExt: NodeTreeMethods {
     ///
     /// Propagates the Python exception if reading the tree's `interface` raises.
     fn group_interface(&self, access: SessionAccess<'_, '_>) -> Result<Option<NodeTreeInterface>> {
-        Ok(self.interface(access.raw_python())?)
+        Ok(self.interface(access.checked_python()?)?)
     }
 
     /// Adds a node of type `T` (`bl_idname` derived from `T::PY_CLASS`) and returns it typed.
@@ -224,13 +225,16 @@ pub trait NodeTreeExt: NodeTreeMethods {
     /// }
     /// ```
     fn add_node<T: NodeMethods + PyTypeMarker>(&self, access: SessionAccess<'_, '_>) -> Result<T> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let tree = self.__pyo3_obj().bind(py);
         let before = node_collection_pointers(tree)?;
         transaction::run("add node", |runner| {
             // Keep the raw return value before any generated-wrapper extraction. `nodes.new` can
             // have inserted a node even when converting that return value or downcasting it fails.
-            let raw = runner.irreversible_step(|| add_node_raw(tree, bl_idname::<T>()))?;
+            let raw = runner.irreversible_step(|| {
+                let primary = add_node_raw(tree, bl_idname::<T>());
+                finish_with_cleanup(primary, access.ensure_live())
+            })?;
             // Register the guarded inverse before any pointer, collection, RNA, or wrapper
             // readback can fail. The cleanup helper repeats the exact sole-addition proof.
             let rollback_node = raw.clone_ref(py);
@@ -267,13 +271,16 @@ pub trait NodeTreeExt: NodeTreeMethods {
     /// reported alongside the error. Item collections and keys issued for the created node are
     /// retired before its removal, as in [`remove_node`](Self::remove_node).
     fn add_node_by_name(&self, access: SessionAccess<'_, '_>, bl_idname: &str) -> Result<Node> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let tree = self.__pyo3_obj().bind(py);
         let before = node_collection_pointers(tree)?;
         transaction::run("add node", |runner| {
             // As in `add_node`, retain the exact raw object before extracting the generated Node
             // wrapper so an insertion followed by extraction failure cannot orphan a node.
-            let raw = runner.irreversible_step(|| add_node_raw(tree, bl_idname))?;
+            let raw = runner.irreversible_step(|| {
+                let primary = add_node_raw(tree, bl_idname);
+                finish_with_cleanup(primary, access.ensure_live())
+            })?;
             // Register the guarded inverse before any pointer, collection, RNA, or wrapper
             // readback can fail. The cleanup helper repeats the exact sole-addition proof.
             let rollback_node = raw.clone_ref(py);
@@ -313,7 +320,7 @@ pub trait NodeTreeExt: NodeTreeMethods {
     /// Once `nodes.remove` is dispatched, a Python error or any node-set change other than the
     /// removal is reported as [`BlError::PartialMutation`].
     fn remove_node(&self, access: SessionAccess<'_, '_>, node: &Node) -> Result<()> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let tree = self.__pyo3_obj().bind(py);
         let node = node.bind(py);
         let identity = node_identity_for_tree(tree, node)?;
@@ -327,7 +334,7 @@ pub trait NodeTreeExt: NodeTreeMethods {
             runner.irreversible_step(|| {
                 let result = nodes.call_method1(intern!(py, "remove"), (node,));
                 crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
-                Ok(result?)
+                finish_with_cleanup(result.map_err(Into::into), access.ensure_live())
             })?;
             runner.non_restorable_step(|| {
                 let after = node_collection_pointers(tree)?;
@@ -351,7 +358,7 @@ pub trait NodeTreeExt: NodeTreeMethods {
         to: &B,
         input: &str,
     ) -> Result<NodeLink> {
-        let _py = access.raw_python();
+        let _py = access.checked_python()?;
         self.link_sockets(
             access,
             &from.output(access, output)?,
@@ -378,7 +385,7 @@ pub trait NodeTreeExt: NodeTreeMethods {
         from: &NodeSocket,
         to: &NodeSocket,
     ) -> Result<NodeLink> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let tree = self.__pyo3_obj().bind(py);
         reject_virtual_socket(from.bind(py), "source")?;
         reject_virtual_socket(to.bind(py), "target")?;
@@ -447,7 +454,7 @@ pub trait NodeTreeExt: NodeTreeMethods {
                 // Link insertion can retag existing links before returning an error. Invalidate
                 // evaluated meshes at the dispatch boundary, including uncertain failures.
                 crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
-                Ok(result?)
+                finish_with_cleanup(result.map_err(Into::into), access.ensure_live())
             })?;
             let (returned_pointer, actual) =
                 runner.non_restorable_step(|| capture_returned_link(&link, &rollback_pointer))?;
@@ -501,7 +508,7 @@ pub trait NodeTreeExt: NodeTreeMethods {
     /// }
     /// ```
     fn try_find_node(&self, access: SessionAccess<'_, '_>, name: &str) -> Result<Option<Node>> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let nodes = self.nodes(py)?;
         Ok(nodes.get_by_key(py, name)?)
     }
@@ -518,7 +525,7 @@ pub trait NodeTreeExt: NodeTreeMethods {
         if let Some(node) = self.try_find_node(access, name)? {
             return Ok(node);
         }
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let nodes = self.nodes(py)?;
         let mut available = Vec::new();
         for node in nodes.iter(py)? {
@@ -571,7 +578,7 @@ pub trait NodeTreeExt: NodeTreeMethods {
         &self,
         access: SessionAccess<'_, '_>,
     ) -> Result<Option<T>> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         for node in self.nodes(py)?.iter(py)? {
             if let Some(found) = node.try_downcast::<T>(py)? {
                 return Ok(Some(found));
@@ -597,7 +604,7 @@ pub trait NodeTreeExt: NodeTreeMethods {
         if let Some(found) = self.try_find_node_of::<T>(access)? {
             return Ok(found);
         }
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let mut present = Vec::new();
         for node in self.nodes(py)?.iter(py)? {
             present.push(
@@ -672,7 +679,7 @@ pub trait NodeTreeExt: NodeTreeMethods {
         access: SessionAccess<'_, '_>,
         sub: &G::Tree,
     ) -> Result<G> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let parent_tree = self.__pyo3_obj().bind(py);
         let sub_tree = sub.as_ref().__pyo3_obj().bind(py);
         validate_group_tree_family::<G>(parent_tree, sub_tree)?;
