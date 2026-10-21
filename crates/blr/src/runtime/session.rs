@@ -806,6 +806,12 @@ impl SessionRuntime {
             // lifecycle before entering the caller body so a callback racing that inspection
             // cannot turn a stale entry into a safe one.
             self.validate_python_state(entry, false)?;
+            // An unwind out of `f` skips the post-body check and invalidates nothing here by
+            // design. Mutation plans contain their own unwinds and invalidate when one leaves
+            // Blender uncertain; override guards, evaluated-mesh reservations and document
+            // transitions close or poison through their drop guards; the next entry repeats the
+            // lifecycle and handler checks. Invalidating here would also make a caller panic
+            // caught between complete safe operations terminal for the whole process.
             let body = f(Self::access_unchecked(session, py));
             // Check lifecycle state before another Python call. A callback which invalidated the
             // runtime/document must make this body fail closed, even when the body returned Ok.
@@ -1510,6 +1516,29 @@ impl BlenderSession {
 
     pub(crate) fn attach_current_document(&self) -> BlResult<u64> {
         self.runtime.attach_current_document(self)
+    }
+
+    /// Terminally invalidates the process runtime after a contained unwind left a safe mutation
+    /// uncertain.
+    ///
+    /// Mutation plans hold no session handle, but every [`SessionAccess`] belongs to the one
+    /// process runtime, so this is the same terminal transition as an uncertain override cleanup:
+    /// the runtime is invalidated before any override manager is released.
+    pub(crate) fn invalidate_after_unwind() {
+        if let Some(process) = PROCESS_RUNTIME.get() {
+            process.invalidate();
+        }
+    }
+
+    /// Installs an active process runtime owned by the current thread and returns a probe for
+    /// its terminal state. The registry is process-wide and permanent, so only an isolated child
+    /// test process may call this.
+    #[cfg(test)]
+    pub(crate) fn install_process_runtime_for_test() -> impl Fn() -> bool {
+        let process = Arc::clone(PROCESS_RUNTIME.get_or_init(|| {
+            Arc::new(ProcessRuntime::active_for_test(std::thread::current().id()))
+        }));
+        move || process.state() == SessionState::Invalidated
     }
 }
 

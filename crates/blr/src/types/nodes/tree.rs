@@ -212,6 +212,8 @@ pub trait NodeTreeExt: NodeTreeMethods {
     /// dispatched, a Python error (including an unknown or wrong-family node type), a result that
     /// is not the sole new node, or a wrong RNA type is reported as [`BlError::PartialMutation`];
     /// the created node is removed again, and a failed removal is reported alongside the error.
+    /// As in [`remove_node`](Self::remove_node), item collections and keys issued for the created
+    /// node, for example by a Python callback during the call, are retired before its removal.
     ///
     /// ```compile_fail
     /// use blr::types::nodes::{NodeExt, NodeTreeExt};
@@ -262,7 +264,8 @@ pub trait NodeTreeExt: NodeTreeMethods {
     /// dispatched, a Python error (including an unknown `bl_idname`), a result that is not the sole
     /// new node, or an RNA identifier other than `bl_idname` is reported as
     /// [`BlError::PartialMutation`]; the created node is removed again, and a failed removal is
-    /// reported alongside the error.
+    /// reported alongside the error. Item collections and keys issued for the created node are
+    /// retired before its removal, as in [`remove_node`](Self::remove_node).
     fn add_node_by_name(&self, access: SessionAccess<'_, '_>, bl_idname: &str) -> Result<Node> {
         let py = access.raw_python();
         let tree = self.__pyo3_obj().bind(py);
@@ -618,7 +621,8 @@ pub trait NodeTreeExt: NodeTreeMethods {
     /// [`BlError::ValueError`] if `sub` is this tree or references it, before anything is created.
     /// Failures of the [`add_node`](Self::add_node) step, the sub-tree assignment or its
     /// verification are reported as [`BlError::PartialMutation`] after the new group node is
-    /// removed again; a failed removal is reported alongside the error.
+    /// removed again, with its item collections and keys retired first as in
+    /// [`remove_node`](Self::remove_node); a failed removal is reported alongside the error.
     ///
     /// ```compile_fail
     /// use blr::prelude::*;
@@ -729,6 +733,11 @@ fn add_node_raw(tree: &Bound<'_, PyAny>, bl_idname: &str) -> Result<Py<PyAny>> {
 
 /// Removes one exact raw node returned by [`add_node_raw`]. This deliberately avoids generated
 /// wrapper extraction: cleanup must still work when conversion of the newly-created node failed.
+///
+/// Like [`NodeTreeExt::remove_node`], it retires every item-collection generation issued for the
+/// node before Blender can free its storage. A Python callback during the failed operation
+/// may have captured such a collection, and Blender reuses the freed address for the next node of
+/// the same type in this tree. If the identity cannot be captured, the node is not removed.
 fn remove_node_raw(
     tree: &Bound<'_, PyAny>,
     node: &Py<PyAny>,
@@ -752,6 +761,10 @@ fn remove_node_raw(
             "node rollback target identity {pointer} was not the sole addition (expected {expected_before:?}, got {before:?})"
         )));
     }
+    // Retire only after the sole-addition proof, so a refused rollback never retires handles of a
+    // node it leaves in place. A failed Python removal remains conservatively retired.
+    let identity = node_identity_for_tree(tree, node.bind(py))?;
+    invalidate_node_generations(&identity)?;
     let nodes = tree.getattr(intern!(py, "nodes"))?;
     let result = nodes.call_method1(intern!(py, "remove"), (node.bind(py),));
     crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
@@ -2225,11 +2238,21 @@ fake_bpy = types.ModuleType('bpy')
 fake_types = types.ModuleType('bpy.types')
 fake_types.Node = type('Node', (), {})
 fake_bpy.types = fake_types
+# Rollback retires node-item generations, which needs an active document epoch.
+fake_bpy.app = SimpleNamespace(version=(5, 2, 2))
+fake_bpy.app.handlers = SimpleNamespace(load_pre=[], load_post=[], load_post_fail=[])
+def persistent(callback):
+    callback._bpy_persistent = None
+    return callback
+fake_bpy.app.handlers.persistent = persistent
+fake_bpy.data = SimpleNamespace()
+fake_bpy.ops = SimpleNamespace(wm=SimpleNamespace())
 sys.modules['bpy'] = fake_bpy
 sys.modules['bpy.types'] = fake_types
 
 class FakeNode:
-    def __init__(self, name, pointer):
+    def __init__(self, tree, name, pointer):
+        self.id_data = tree
         self.name = name
         self.pointer = pointer
         self.bl_rna = SimpleNamespace(identifier='FakeNode')
@@ -2237,8 +2260,9 @@ class FakeNode:
         return self.pointer
 
 class FakeNodes:
-    def __init__(self):
-        self.items = [FakeNode('existing', 1)]
+    def __init__(self, tree):
+        self.tree = tree
+        self.items = [FakeNode(tree, 'existing', 1)]
         self.events = []
         self.fail_remove = False
         self.remove_mode = 'normal'
@@ -2248,7 +2272,7 @@ class FakeNodes:
     def __len__(self):
         return len(self.items)
     def new(self, name):
-        node = FakeNode(name, self.next_pointer)
+        node = FakeNode(self.tree, name, self.next_pointer)
         self.next_pointer += 1
         self.items.append(node)
         return node
@@ -2265,13 +2289,15 @@ class FakeNodes:
 
 class FakeTree:
     def __init__(self):
-        self.nodes = FakeNodes()
+        self.session_uid = 7
+        self.nodes = FakeNodes(self)
 
 tree = FakeTree()
 ",
             )
             .expect("fake node source has no interior NUL");
             py.run(code.as_c_str(), Some(&globals), None)?;
+            let _session = crate::runtime::BlenderSession::from_attached(py)?;
             let tree = globals
                 .get_item("tree")?
                 .ok_or_else(|| BlError::ValueError("fake tree was not created".to_owned()))?;
@@ -2466,5 +2492,172 @@ tree = FakeTree()
             Ok(())
         })
         .expect("raw node extraction test must initialize Python");
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the fake bpy module, re-entrant capture and reuse assertions form one scenario"
+    )]
+    fn creation_rollback_retires_item_collections_captured_for_the_removed_node() {
+        use crate::types::nodes::items::{ItemKind, NodeItemCollection, items_collection};
+        use blr_sys::bpy::types::GeometryNodeTree;
+        use pyo3::types::{PyCFunction, PyDict, PyTuple};
+        use std::ffi::CString;
+        use std::sync::{Arc, Mutex, PoisonError};
+
+        const CHILD: &str = "BLR_NODE_ROLLBACK_RETIREMENT_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            crate::utils::test_child::run_exact_child(
+                "types::nodes::tree::tests::creation_rollback_retires_item_collections_captured_for_the_removed_node",
+                CHILD,
+                "1",
+            );
+            return;
+        }
+
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            let globals = PyDict::new(py);
+            let code = CString::new(
+                r"import sys, types
+from types import SimpleNamespace
+
+fake_bpy = types.ModuleType('bpy')
+fake_types = types.ModuleType('bpy.types')
+fake_types.Node = type('Node', (), {})
+fake_types.GeometryNodeTree = type('GeometryNodeTree', (), {})
+fake_bpy.types = fake_types
+fake_bpy.app = SimpleNamespace(version=(5, 2, 2))
+fake_bpy.app.handlers = SimpleNamespace(load_pre=[], load_post=[], load_post_fail=[])
+def persistent(callback):
+    callback._bpy_persistent = None
+    return callback
+fake_bpy.app.handlers.persistent = persistent
+fake_bpy.data = SimpleNamespace()
+fake_bpy.ops = SimpleNamespace(wm=SimpleNamespace())
+sys.modules['bpy'] = fake_bpy
+sys.modules['bpy.types'] = fake_types
+
+# Not a bpy.types.Node: generated extraction fails after insertion, so creation rolls back.
+class FakeBundleNode:
+    def __init__(self, tree, pointer):
+        self.id_data = tree
+        self.pointer = pointer
+        self.bl_rna = SimpleNamespace(identifier='NodeCombineBundle')
+        self.bundle_items = []
+    def as_pointer(self):
+        return self.pointer
+
+class FakeNodes:
+    def __init__(self, tree):
+        self.tree = tree
+        self.items = []
+        self.freed = []
+        self.created = []
+        self.next_pointer = 100
+        self.on_new = None
+    def __iter__(self):
+        return iter(list(self.items))
+    def __len__(self):
+        return len(self.items)
+    def new(self, bl_idname):
+        # Blender 5.2 reuses a freed node address for the next node of the same type in a tree.
+        if self.freed:
+            pointer = self.freed.pop()
+        else:
+            pointer = self.next_pointer
+            self.next_pointer += 1
+        node = FakeBundleNode(self.tree, pointer)
+        self.items.append(node)
+        self.created.append(pointer)
+        if self.on_new is not None:
+            self.on_new(node)
+        return node
+    def remove(self, node):
+        self.items.remove(node)
+        self.freed.append(node.pointer)
+
+class FakeTree(fake_types.GeometryNodeTree):
+    def __init__(self):
+        self.session_uid = 7
+        self.nodes = FakeNodes(self)
+
+tree = FakeTree()
+",
+            )
+            .expect("fake node source has no interior NUL");
+            py.run(code.as_c_str(), Some(&globals), None)?;
+            let session = crate::runtime::BlenderSession::from_attached(py)?;
+            let access = session.access(py)?;
+            let tree_object = globals
+                .get_item("tree")?
+                .ok_or_else(|| BlError::ValueError("fake tree was not created".into()))?;
+            let tree: GeometryNodeTree = tree_object.extract()?;
+            let nodes = tree_object.getattr(intern!(py, "nodes"))?;
+
+            // A Python callback inside `nodes.new` re-enters the safe facade and keeps a
+            // collection for the node that the failing operation is about to roll back.
+            let captured: Arc<Mutex<Option<Result<NodeItemCollection>>>> =
+                Arc::new(Mutex::new(None));
+            let capture = Arc::clone(&captured);
+            let on_new = PyCFunction::new_closure(
+                py,
+                None,
+                None,
+                move |args: &Bound<'_, PyTuple>,
+                      _kwargs: Option<&Bound<'_, PyDict>>|
+                      -> PyResult<()> {
+                    let node = args.get_item(0)?;
+                    let collection =
+                        items_collection(&node, "bundle_items", ItemKind::NodeCombineBundle);
+                    *capture.lock().unwrap_or_else(PoisonError::into_inner) = Some(collection);
+                    Ok(())
+                },
+            )?;
+            nodes.setattr(intern!(py, "on_new"), on_new)?;
+            let result = tree.add_node_by_name(access, "NodeCombineBundle");
+            nodes.setattr(intern!(py, "on_new"), py.None())?;
+
+            // Insertion plus the four identity and RNA proofs completed; extraction failed.
+            assert!(
+                matches!(
+                    &result,
+                    Err(BlError::PartialMutation {
+                        operation: "add node",
+                        completed_steps: 5,
+                        ..
+                    })
+                ),
+                "expected an exactly rolled-back partial creation, got {:?}",
+                result.as_ref().err()
+            );
+            assert_eq!(nodes.len()?, 0, "rollback must remove the created node");
+            let collection = captured
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take()
+                .expect("the creation callback must run")?;
+
+            let replacement = nodes.call_method1(intern!(py, "new"), ("NodeCombineBundle",))?;
+            let created: Vec<u64> = nodes.getattr(intern!(py, "created"))?.extract()?;
+            assert_eq!(created, [100, 100], "the replacement reuses the address");
+            assert_eq!(
+                replacement
+                    .call_method0(intern!(py, "as_pointer"))?
+                    .extract::<u64>()?,
+                100
+            );
+            let error = collection.len(access).expect_err(
+                "a collection captured for a rolled-back node must not address its replacement",
+            );
+            assert!(
+                matches!(&error, BlError::ValueError(message)
+                    if message.contains("removed through the safe facade")),
+                "expected a retired-node error, got {error:?}"
+            );
+            Ok(())
+        })
+        .expect("node rollback retirement child must complete");
     }
 }

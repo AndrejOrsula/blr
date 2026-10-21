@@ -38,9 +38,9 @@
 //! collateral additions or removals are reported as uncertain mutation.
 //! Different collections have independent generations.
 //!
-//! Removing a node through [`NodeTreeExt::remove_node`](super::NodeTreeExt::remove_node) retires
-//! every collection generation issued for it before Blender frees the node, even when the removal
-//! then fails. Blender 5.2 reuses a freed node's address for the next node of the same type in the
+//! Removing a node through [`NodeTreeExt::remove_node`](super::NodeTreeExt::remove_node), or the
+//! rollback of a failed node creation, retires every collection generation issued for it before
+//! Blender frees the node, even when the removal then fails. Blender 5.2 reuses a freed node's address for the next node of the same type in the
 //! same tree, and nodes carry no `session_uid`, so a retained [`NodeItemCollection`] or
 //! [`NodeItemKey`] of the removed node would otherwise re-acquire the replacement by pointer and
 //! witness. Retired collections and keys fail in Rust before Python access; a collection fetched
