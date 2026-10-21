@@ -150,6 +150,30 @@
       }
     },
     {
+      "id": "invalid-string-color-channel",
+      "bridgeAccept": false,
+      "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[{\"kind\":\"cube\",\"name\":\"A\",\"color\":[1,1,\"1\",1]}]}",
+      "helper": {
+        "constructible": false
+      }
+    },
+    {
+      "id": "invalid-boolean-color-channel",
+      "bridgeAccept": false,
+      "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[{\"kind\":\"cube\",\"name\":\"A\",\"color\":[1,1,true,1]}]}",
+      "helper": {
+        "constructible": false
+      }
+    },
+    {
+      "id": "invalid-null-color-channel",
+      "bridgeAccept": false,
+      "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[{\"kind\":\"cube\",\"name\":\"A\",\"color\":[1,1,null,1]}]}",
+      "helper": {
+        "constructible": false
+      }
+    },
+    {
       "id": "valid-null-optional-size",
       "bridgeAccept": true,
       "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[{\"kind\":\"cube\",\"name\":\"A\",\"size\":null}]}",

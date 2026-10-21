@@ -207,7 +207,8 @@ function validateSceneCommands(rawText) {
     const scale = vector('scale', [1, 1, 1], false);
     const color = own(object, 'color') ? object.color : [1, 1, 1, 1];
     if (!Array.isArray(color) || color.length !== 4
-      || !color.every(value => finite(Math.fround(value)) && Math.fround(value) >= 0 && Math.fround(value) <= 1)) {
+      || !color.every(value => typeof value === 'number' && finite(Math.fround(value))
+        && Math.fround(value) >= 0 && Math.fround(value) <= 1)) {
       throw new Error('invalid RGBA color');
     }
     const number = (field, fallback, zeroAllowed = false) => {

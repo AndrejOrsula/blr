@@ -732,6 +732,10 @@ worktree, not release benchmarks.
 
 ### Fixed
 
+- `BMesh::new` and `BMesh::from_mesh` now return `BlError::ValueError` once the process-wide
+  BMesh identity space is exhausted, before creating a Blender BMesh. The 64-bit counter
+  previously wrapped, so a later BMesh could reuse the identity a live `BmGeom` or `BmVert` from
+  another BMesh still carries, and its owner check would accept that handle.
 - `ViewLayerExt::new`, `new_copy` and `new_empty` now register removal of every layer the
   operator added before rejecting a delta of more than one layer. Previously every added layer
   stayed in the scene and only the active layer was restored, behind a paired count/order cleanup
@@ -827,6 +831,9 @@ worktree, not release benchmarks.
   compiles. Other emitted changes do not alter the API: elided `Python<'_>` and `from_py_any`
   lifetimes, fully qualified primitive types, wider lint allowances on generated items and no
   `#[automatically_derived]` on inherent impls or trait declarations.
+- The schema IR now orders classes, enums and validation by name instead of by the RNA dump's
+  JSON object key order, so an equivalent dump with reordered keys regenerates identical
+  bindings. The current bindings move items within `generated/blr.rs` without changing any item.
 - The exact generator revision and output identity are recorded in the
   [provenance manifest](crates/blr_sys/generated/provenance.json).
 - Package metadata targets crates.io, `AndrejOrsula/blr`, and its GitHub Pages API documentation.

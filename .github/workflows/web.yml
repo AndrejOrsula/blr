@@ -4,9 +4,9 @@ name: Private web source checks
 # authoring library from the shared `domain` sources with the exact pinned in-browser rustc
 # 1.83.0-dev (wasm32-wasip1, edition 2021) and its consumer probe, then requires the committed
 # library and receipt to match the rebuild byte-for-byte. It downloads the size/SHA-256-pinned
-# compiler inputs and drives the hosted runner's Google Chrome through the locked Playwright
-# package. Neither job builds or runs the Emscripten Blender runtime; that remains an explicit
-# manual acceptance gate.
+# compiler inputs and drives Google Chrome when present, otherwise Playwright's locked Chromium.
+# Neither job builds or runs the Emscripten Blender runtime; that remains an explicit manual
+# acceptance gate.
 
 on:
   push:
@@ -31,7 +31,7 @@ env:
 
 jobs:
   source-checks:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.repository == 'AndrejOrsula/blr' && github.event.repository.private == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && fromJSON('["self-hosted","Linux","X64","ubuntu-latest"]') || fromJSON('["ubuntu-24.04"]') }}
     permissions:
       contents: read
     steps:
@@ -48,12 +48,48 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
       - name: Select Cargo installation directory
         run: |
+          set -euo pipefail
+          rust_root="$(mktemp -d "${RUNNER_TEMP:?}/blr-rust.XXXXXX")"
+          export CARGO_HOME="${rust_root}/cargo"
+          export RUSTUP_HOME="${rust_root}/rustup"
+          mkdir -p "${CARGO_HOME}/bin" "${RUSTUP_HOME}"
+          ambient_rustup="$(type -P rustup || true)"
+          if [[ -n "${ambient_rustup}" && -x "${ambient_rustup}" ]]; then
+            ln -s "${ambient_rustup}" "${CARGO_HOME}/bin/rustup"
+            for proxy in cargo rustc rustdoc cargo-clippy clippy-driver rustfmt cargo-fmt; do
+              ln -s "${CARGO_HOME}/bin/rustup" "${CARGO_HOME}/bin/${proxy}"
+            done
+          fi
+          printf 'CARGO_HOME=%s\nRUSTUP_HOME=%s\n' "${CARGO_HOME}" "${RUSTUP_HOME}" >> "$GITHUB_ENV"
+          export PATH="${CARGO_HOME}/bin:${PATH}"
           echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
+          printf 'PATH=%s\n' "${PATH}" >> "$GITHUB_ENV"
           echo "RUSTUP_TOOLCHAIN=$MSRV" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # master, pinned 2026-09-03
         with:
           toolchain: ${{ env.MSRV }}
           components: rustfmt, clippy
+      - name: Verify Rustup proxies
+        run: |
+          set -euo pipefail
+          cargo_home="${CARGO_HOME:?}"
+          rustup_bin="${cargo_home}/bin"
+          for proxy in cargo rustc rustup; do
+            actual="$(type -P "${proxy}" || true)"
+            [[ "${actual}" == "${rustup_bin}/${proxy}" ]] || {
+              printf 'Rust proxy did not resolve through CARGO_HOME: %s -> %s\n' "${proxy}" "${actual}" >&2
+              exit 1
+            }
+          done
+          selected_toolchain="${RUSTUP_TOOLCHAIN:?}"
+          for tool in cargo rustc; do
+            inherited_version="$("${tool}" --version)"
+            selected_version="$(rustup run "${selected_toolchain}" "${tool}" --version)"
+            [[ "${inherited_version}" == "${selected_version}" ]] || {
+              printf 'inherited %s toolchain is wrong: %s != %s\n' "${tool}" "${inherited_version}" "${selected_version}" >&2
+              exit 1
+            }
+          done
       - name: Install pinned cargo-deny
         uses: taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283 # v2.87.29
         with:
@@ -73,12 +109,14 @@ jobs:
           cargo --version | grep -F "cargo ${MSRV} "
           python --version | grep -Fx "Python ${PYTHON_VERSION}"
       - name: Install pinned application build parsers
+        env:
+          npm_config_cache: ${{ runner.temp }}/blr-npm-cache
         run: npm ci --prefix web/build --ignore-scripts --no-audit --no-fund
       - name: Run maintained web source checks
         run: node web/check.mjs
 
   guest-compiler:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.repository == 'AndrejOrsula/blr' && github.event.repository.private == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && fromJSON('["self-hosted","Linux","X64","ubuntu-latest"]') || fromJSON('["ubuntu-24.04"]') }}
     timeout-minutes: 30
     permissions:
       contents: read
@@ -91,23 +129,36 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           check-latest: false
           package-manager-cache: false
-      - name: Verify selected Node and browser
+      - name: Verify selected Node
         run: |
           set -euo pipefail
           node --version | grep -Fx "v${NODE_VERSION}"
-          test -x /usr/bin/google-chrome
-          /usr/bin/google-chrome --version
       - name: Acquire pinned guest compiler inputs
         run: node web/build/acquire.mjs --lock web/assets.lock.json --cache-root "${RUNNER_TEMP}/blr-compiler-cache"
       - name: Install locked Playwright
+        env:
+          npm_config_cache: ${{ runner.temp }}/blr-npm-cache
         run: npm ci --prefix scripts/asset_tools --ignore-scripts --no-audit --no-fund
       - name: Rebuild authoring library with the pinned guest compiler
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/blr-playwright
+          TMPDIR: ${{ runner.temp }}
         run: |
           set -euo pipefail
+          browser_args=()
+          if [[ -x /usr/bin/google-chrome ]]; then
+            echo "Selected browser: /usr/bin/google-chrome"
+            /usr/bin/google-chrome --version
+            browser_args=(--chrome-executable /usr/bin/google-chrome)
+          else
+            echo "Selected browser: locked Playwright Chromium (${PLAYWRIGHT_BROWSERS_PATH})"
+            node scripts/asset_tools/node_modules/playwright/cli.js install chromium
+            node -e 'const { chromium } = require("./scripts/asset_tools/node_modules/playwright"); require("node:child_process").execFileSync(chromium.executablePath(), ["--version"], { stdio: "inherit" });'
+          fi
           node web/build/verify-authoring-library.mjs \
             --compiler-cache "${RUNNER_TEMP}/blr-compiler-cache" \
             --node-modules scripts/asset_tools/node_modules \
-            --chrome-executable /usr/bin/google-chrome
+            "${browser_args[@]}"
           status="$(git status --porcelain --untracked-files=all)"
           if [[ -n "${status}" ]]; then
             printf '%s\n' "${status}" >&2

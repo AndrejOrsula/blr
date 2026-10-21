@@ -37,8 +37,8 @@
     "rustc_version": "1.99.0-nightly (008fa22ce 2026-07-25)",
     "rustc_commit": "008fa22ce3f8d3c8dfaca2e6486043c2b21851eb",
     "cargo_version": "1.99.0-nightly (3efb1f477 2026-07-17)",
-    "rustlib_tree_sha256": "b7e86ee9f01bfd8045dbb46e6aa6ec8c9d6c6d95ebd61dcca0f6df9c898f0a56",
-    "rust_lib_tree_sha256": "f7f50d5e863782e61b68f5cc064aeb04b526f7004dbf018c365ebab60548d080",
+    "rustlib_tree_sha256": "054b2ca1e04d284c5ae2fc3ce07bf115d5d89d4bfa4909ba12a8dd549036db52",
+    "rust_lib_tree_sha256": "6ba3b6410ef6db63fa46230aaac98ddafe19cce8e494e33beaa7e8975dff32af",
     "tool_sha256": {
       "rustc": "5e46a6a8ff71779af2ecd9c5e134f8b333c040f93e2ccece7756afbb2d6e541d",
       "cargo": "097739aa8dfaa6fa9a9bafb3590587250d62f2d7f3a2141935bc7c7fb0809e5e"

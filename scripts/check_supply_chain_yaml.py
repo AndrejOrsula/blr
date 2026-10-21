@@ -171,6 +171,7 @@ RUNNER_POLICY_WORKFLOWS = {
     "drift.yml",
     "pre-commit.yml",
     "rust.yml",
+    "web.yml",
 }
 RELEASE_GUARD_JOBS = {"trusted-ref", "source-identity"}
 RELEASE_CANDIDATE_JOBS = {

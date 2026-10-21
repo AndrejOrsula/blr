@@ -404,10 +404,9 @@ def main():
         or sha(rust_root / "bin/cargo") != rust["tool_sha256"]["cargo"]
     ):
         fail("Rust compiler or Cargo bytes differ from exact pins")
-    if (
-        HELPERS["tree_sha256"](rust_root / "lib") != rust["rust_lib_tree_sha256"]
-        or HELPERS["tree_sha256"](rust_root / "lib/rustlib")
-        != rust["rustlib_tree_sha256"]
+    if HELPERS["rust_toolchain_tree_sha256"](rust_root) != (
+        rust["rust_lib_tree_sha256"],
+        rust["rustlib_tree_sha256"],
     ):
         fail("Rust library or rustlib tree differs from exact pins")
     if (

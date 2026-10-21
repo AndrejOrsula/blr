@@ -84,7 +84,7 @@ expect_oracle_failure() {
     echo "FAIL: standalone ${label} oracle fixture unexpectedly passed" >&2
     exit 1
   fi
-  if ! rg -Fq -- "${expected}" "${output}"; then
+  if ! grep -Fq -- "${expected}" "${output}"; then
     echo "FAIL: standalone ${label} oracle fixture did not report '${expected}'" >&2
     cat "${output}" >&2
     exit 1
@@ -103,7 +103,7 @@ expect_invalid() {
     echo "FAIL: ${label} unexpectedly passed" >&2
     exit 1
   fi
-  if ! rg -Fq -- "${expected}" "${output}"; then
+  if ! grep -Fq -- "${expected}" "${output}"; then
     echo "FAIL: ${label} did not report '${expected}'" >&2
     cat "${output}" >&2
     exit 1
@@ -168,7 +168,7 @@ expect_rejected() {
     echo "FAIL: ${label} unexpectedly passed" >&2
     exit 1
   fi
-  if ! rg -Fq -- "${expected}" "${tmp}/rejected.txt"; then
+  if ! grep -Fq -- "${expected}" "${tmp}/rejected.txt"; then
     echo "FAIL: ${label} did not report '${expected}'" >&2
     cat "${tmp}/rejected.txt" >&2
     exit 1

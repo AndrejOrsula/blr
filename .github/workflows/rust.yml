@@ -420,12 +420,19 @@ jobs:
           python scripts/validate_coverage_json.py line coverage/line.json
           grep -Fq 'SF:' coverage/line.lcov
           grep -Fq 'TOTAL' coverage/line.txt
-      - name: Upload line coverage artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: blr-coverage-line-${{ github.sha }}-${{ github.run_attempt }}
-          path: coverage/
-          if-no-files-found: error
+      - name: Summarize validated line coverage
+        run: |
+          set -euo pipefail
+          {
+            printf '## Line coverage\n\n```text\n'
+            cat coverage/line.txt
+            printf '\n```\n\n### Provenance\n\n```text\n'
+            for metadata in git-revision git-status cargo-pkgid rust-toolchain.version rustc.version cargo-llvm-cov.version; do
+              printf '\n%s:\n' "${metadata}"
+              cat "coverage/${metadata}"
+            done
+            printf '\n```\n'
+          } >> "$GITHUB_STEP_SUMMARY"
 
   coverage-branch:
     needs: rustfmt
@@ -542,12 +549,19 @@ jobs:
           test -s coverage/branch.txt
           python scripts/validate_coverage_json.py branch coverage/branch.json
           grep -Fq 'TOTAL' coverage/branch.txt
-      - name: Upload branch coverage artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: blr-coverage-branch-${{ github.sha }}-${{ github.run_attempt }}
-          path: coverage/
-          if-no-files-found: error
+      - name: Summarize validated branch coverage
+        run: |
+          set -euo pipefail
+          {
+            printf '## Branch coverage\n\n```text\n'
+            cat coverage/branch.txt
+            printf '\n```\n\n### Provenance\n\n```text\n'
+            for metadata in git-revision git-status cargo-pkgid rust-toolchain.version rustc.version cargo-llvm-cov.version; do
+              printf '\n%s:\n' "${metadata}"
+              cat "coverage/${metadata}"
+            done
+            printf '\n```\n'
+          } >> "$GITHUB_STEP_SUMMARY"
 
   # PRs intentionally cannot run the credential-bearing drift workflow. Keep the
   # old evidence shape explicit: this is a visible skip, never a green drift pass.

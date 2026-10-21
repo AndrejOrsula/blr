@@ -7,7 +7,7 @@
   },
   "provider": {
     "path": "tools/build_schema_ir.py",
-    "sha256": "3db6b4dd7c837391f922ed457fac52ebbb8a1b208377f6a9b61133735654780f"
+    "sha256": "8858f4f1c3221bfcf91ccee9e9a52a6eb2e9418832745f72cd4a0d67c89ef17b"
   },
   "generator": {
     "repository": "https://github.com/AndrejOrsula/pyo3_bindgen",
@@ -20,7 +20,7 @@
   },
   "output": {
     "path": "generated/blr.rs",
-    "sha256": "15d316c00b1b87326605156fb212c1b08a3edb6c6260bfa074a9db5a1dfad6e6",
+    "sha256": "4a6a3ab74ba337a21707a82c267e64a74969219007c5bd99f8e94e49ef463c77",
     "bytes": 6569537,
     "counts": {
       "classes": 215,

@@ -52,8 +52,27 @@
   "bounds": {
     "dimension": { "exclusiveMinimum": 0, "maximum": 1000 },
     "cone.radius2": { "minimum": 0, "maximum": 1000 },
+    "vector3": { "maximumAbs": "transformAbs" },
     "scale": { "nonzero": true },
-    "color": { "minimum": 0, "maximum": 1 }
+    "color": { "minimum": 0, "maximum": 1, "rounding": "float32" }
   },
-  "constraints": ["torus.minor_radius < torus.major_radius"]
+  "constraints": ["torus.minor_radius < torus.major_radius"],
+  "rules": {
+    "document": ["schema", "objects"],
+    "required": ["kind", "name"],
+    "unknownFields": "reject",
+    "duplicateKeys": "reject",
+    "types": {
+      "kind": "kind",
+      "name": "name",
+      "location": "vector3",
+      "rotation": "vector3",
+      "scale": "vector3",
+      "color": "rgba",
+      "dimension": "number",
+      "count": "integer"
+    },
+    "null": { "common": "reject", "parameters": "default" },
+    "name": { "nonEmpty": true, "forbidNul": true, "maximumUtf8Bytes": "nameUtf8Bytes", "unique": true }
+  }
 }

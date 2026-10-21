@@ -4263,4 +4263,525 @@ data = Data()
             "Value error: GUI envelope does not start with schema blr-python-scene-v1"
         );
     }
+
+    /// Mirrors `web/tests/protocol/spec-rules.test.mjs`: every rule `web/protocol/spec.json`
+    /// declares becomes accept and reject probes, and every declared default is the value the
+    /// bridge resolves for an omitted or `null` field.
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one derivation covers every rule the spec declares"
+    )]
+    fn spec_rules_match_bridge_acceptance_and_defaults() {
+        use serde_json::{Map, Value, json};
+        use std::collections::HashSet;
+
+        fn number(value: &Value) -> f64 {
+            value.as_f64().expect("spec value is a number")
+        }
+        fn names(value: &Value) -> Vec<String> {
+            value
+                .as_array()
+                .expect("spec name list")
+                .iter()
+                .map(|name| name.as_str().expect("spec name").to_owned())
+                .collect()
+        }
+        fn with(field: &str, value: Value) -> Value {
+            Value::Object(Map::from_iter([(field.to_owned(), value)]))
+        }
+        fn resolved_parameters(primitive: &MeshPrimitive) -> Vec<(&'static str, f64)> {
+            let mut resolved = match *primitive {
+                MeshPrimitive::Cube { size, .. } | MeshPrimitive::Plane { size, .. } => {
+                    vec![("size", size)]
+                }
+                MeshPrimitive::UvSphere {
+                    segments,
+                    ring_count,
+                    radius,
+                    ..
+                } => vec![
+                    ("radius", radius),
+                    ("segments", f64::from(segments)),
+                    ("ring_count", f64::from(ring_count)),
+                ],
+                MeshPrimitive::Cylinder {
+                    vertices,
+                    radius,
+                    depth,
+                    ..
+                } => vec![
+                    ("radius", radius),
+                    ("depth", depth),
+                    ("segments", f64::from(vertices)),
+                ],
+                MeshPrimitive::Cone {
+                    vertices,
+                    radius1,
+                    radius2,
+                    depth,
+                    ..
+                } => vec![
+                    ("radius1", radius1),
+                    ("radius2", radius2),
+                    ("depth", depth),
+                    ("segments", f64::from(vertices)),
+                ],
+                MeshPrimitive::Torus {
+                    major_segments,
+                    minor_segments,
+                    radii:
+                        TorusRadii::MajorMinor {
+                            major_radius,
+                            minor_radius,
+                        },
+                    ..
+                } => vec![
+                    ("major_radius", major_radius),
+                    ("minor_radius", minor_radius),
+                    ("major_segments", f64::from(major_segments)),
+                    ("minor_segments", f64::from(minor_segments)),
+                ],
+                other => panic!("the protocol never resolves {other:?}"),
+            };
+            resolved.sort_by_key(|(field, _)| *field);
+            resolved
+        }
+
+        const RAW: &str = "\"@raw@\"";
+        let spec: Value = serde_json::from_str(include_str!("../../protocol/spec.json"))
+            .expect("protocol spec must be valid JSON");
+        let (limits, defaults, bounds, rules) = (
+            &spec["limits"],
+            &spec["defaults"],
+            &spec["bounds"],
+            &spec["rules"],
+        );
+        let fields = spec["fields"].as_object().expect("spec fields");
+        let counts = spec["counts"].as_object().expect("spec counts");
+        let required = names(&rules["required"]);
+        let optional: Vec<String> = names(&fields["common"])
+            .into_iter()
+            .filter(|field| !required.contains(field))
+            .collect();
+        let kinds: Vec<&str> = fields
+            .keys()
+            .map(String::as_str)
+            .filter(|kind| *kind != "common")
+            .collect();
+        let parameters: Vec<(&str, String)> = kinds
+            .iter()
+            .flat_map(|kind| {
+                names(&fields[*kind])
+                    .into_iter()
+                    .map(|field| (*kind, field))
+            })
+            .collect();
+        let scene =
+            |objects: Vec<Value>| json!({"schema": spec["schema"], "objects": objects}).to_string();
+        let raw = |objects: Vec<Value>, lexeme: &str| {
+            let text = scene(objects);
+            assert_eq!(text.matches(RAW).count(), 1, "one raw placeholder");
+            text.replace(RAW, lexeme)
+        };
+        let primitive = |kind: &str, extra: Value| {
+            let mut object = json!({"kind": kind, "name": "A"});
+            if let (Value::Object(object), Value::Object(extra)) = (&mut object, extra) {
+                object.extend(extra);
+            }
+            object
+        };
+        let accepts = |text: &str| {
+            text.len() <= MAX_SCENE_TEXT
+                && serde_json::from_str::<SceneCommand>(text)
+                    .map_err(|_| ())
+                    .and_then(|command| normalize_scene(&command).map_err(|_| ()))
+                    .is_ok()
+        };
+        let above = |value: f64| value + value.abs() * 1e-7;
+
+        let mut probes: Vec<(String, bool, String)> = Vec::new();
+        let mut add = |id: String, accept: bool, text: String| probes.push((id, accept, text));
+        for kind in &kinds {
+            let text = scene(vec![primitive(kind, json!({}))]);
+            add(format!("{kind}: defaults only"), true, text);
+        }
+        for key in names(&rules["document"]) {
+            let mut document = json!({"schema": spec["schema"], "objects": []});
+            document.as_object_mut().expect("document").remove(&key);
+            add(
+                format!("document without {key}"),
+                false,
+                document.to_string(),
+            );
+        }
+        let extra = json!({"schema": spec["schema"], "objects": [], "extra": 1});
+        add(
+            "document with an extra field".into(),
+            false,
+            extra.to_string(),
+        );
+        let schema = format!("{}x", spec["schema"].as_str().expect("spec schema"));
+        let other = json!({"schema": schema, "objects": []});
+        add(
+            "document with another schema".into(),
+            false,
+            other.to_string(),
+        );
+        for objects in [json!({}), json!("cube"), Value::Null, json!(1)] {
+            let document = json!({"schema": spec["schema"], "objects": objects});
+            add(
+                format!("document objects {objects}"),
+                false,
+                document.to_string(),
+            );
+        }
+        let object_limit = usize::try_from(limits["objects"].as_u64().expect("object limit"))
+            .expect("object limit fits usize");
+        let cubes = |count: usize| {
+            let cubes =
+                (0..count).map(|index| primitive("cube", json!({"name": format!("A{index}")})));
+            scene(cubes.collect())
+        };
+        add(
+            "document at the object limit".into(),
+            true,
+            cubes(object_limit),
+        );
+        add(
+            "document over the object limit".into(),
+            false,
+            cubes(object_limit + 1),
+        );
+        let duplicate = scene(vec![primitive("cube", json!({}))])
+            .replace("\"name\":\"A\"", "\"name\":\"A\",\"name\":\"B\"");
+        add("duplicate object key".into(), false, duplicate);
+
+        for field in &required {
+            let mut object = primitive("cube", json!({}));
+            object.as_object_mut().expect("object").remove(field);
+            add(
+                format!("required {field} omitted"),
+                false,
+                scene(vec![object]),
+            );
+            let text = scene(vec![primitive("cube", with(field, Value::Null))]);
+            add(format!("required {field} null"), false, text);
+        }
+        for field in &optional {
+            let text = scene(vec![primitive("cube", with(field, Value::Null))]);
+            add(format!("common {field} null rejects"), false, text);
+            let text = scene(vec![primitive(
+                "cube",
+                with(field, defaults[field].clone()),
+            )]);
+            add(format!("common {field} default accepts"), true, text);
+        }
+        for (kind, field) in &parameters {
+            let key = format!("{kind}.{field}");
+            let text = scene(vec![primitive(kind, with(field, Value::Null))]);
+            add(format!("{key} null selects the default"), true, text);
+            let text = scene(vec![primitive(kind, with(field, defaults[&key].clone()))]);
+            add(format!("{key} default accepts"), true, text);
+            for other in kinds
+                .iter()
+                .filter(|other| !names(&fields[**other]).contains(field))
+            {
+                let text = scene(vec![primitive(other, with(field, Value::Null))]);
+                add(format!("{key} unknown on {other}"), false, text);
+            }
+        }
+        let text = scene(vec![primitive("cube", json!({"extra": 1}))]);
+        add("unknown field".into(), false, text);
+
+        for kind in [json!(1), json!("nope"), json!([]), json!({})] {
+            let text = scene(vec![json!({"kind": kind, "name": "A"})]);
+            add(format!("kind {kind}"), false, text);
+        }
+        let name_rule = &rules["name"];
+        let flag = |key: &str| name_rule[key].as_bool().expect("name rule flag");
+        let name_limit = name_rule["maximumUtf8Bytes"].as_str().expect("limit name");
+        let name_bytes = usize::try_from(limits[name_limit].as_u64().expect("name byte limit"))
+            .expect("name byte limit fits usize");
+        for (id, name, accept) in [
+            ("number", json!(1), false),
+            ("empty", json!(""), !flag("nonEmpty")),
+            ("NUL", json!("A\0"), !flag("forbidNul")),
+            ("at the byte limit", json!("a".repeat(name_bytes)), true),
+            (
+                "over the byte limit",
+                json!("a".repeat(name_bytes + 1)),
+                false,
+            ),
+            (
+                "multibyte at the byte limit",
+                json!("\u{e9}".repeat(name_bytes / 2)),
+                true,
+            ),
+            (
+                "multibyte over the byte limit",
+                json!(format!("{}a", "\u{e9}".repeat(name_bytes / 2))),
+                false,
+            ),
+        ] {
+            let text = scene(vec![primitive("cube", with("name", name))]);
+            add(format!("name {id}"), accept, text);
+        }
+        let text = scene(vec![
+            primitive("cube", json!({})),
+            primitive("plane", json!({})),
+        ]);
+        add("duplicate names".into(), !flag("unique"), text);
+
+        let vector_limit = bounds["vector3"]["maximumAbs"]
+            .as_str()
+            .expect("limit name");
+        let vector_abs = number(&limits[vector_limit]);
+        let types = rules["types"].as_object().expect("spec types");
+        for (field, _) in types.iter().filter(|(_, kind)| *kind == "vector3") {
+            for value in [
+                json!("0"),
+                json!([0, 0]),
+                json!([1, 1, 1, 1]),
+                json!([1, "1", 1]),
+                json!([1, true, 1]),
+                json!([1, null, 1]),
+                json!({"x": 1}),
+            ] {
+                let id = format!("{field} {value}");
+                add(
+                    id,
+                    false,
+                    scene(vec![primitive("cube", with(field, value))]),
+                );
+            }
+            let nonzero = bounds[field]["nonzero"].as_bool().unwrap_or(false);
+            for axis in 0..3 {
+                let vector = |component: Value| {
+                    let mut vector = vec![json!(1), json!(1), json!(1)];
+                    vector[axis] = component;
+                    primitive("cube", with(field, Value::Array(vector)))
+                };
+                for (id, component, accept) in [
+                    ("at +vector3 bound", json!(vector_abs), true),
+                    ("at -vector3 bound", json!(-vector_abs), true),
+                    ("above bound", json!(above(vector_abs)), false),
+                    ("zero", json!(0), !nonzero),
+                ] {
+                    add(
+                        format!("{field}[{axis}] {id}"),
+                        accept,
+                        scene(vec![vector(component)]),
+                    );
+                }
+                let text = raw(vec![vector(json!("@raw@"))], "1e400");
+                add(format!("{field}[{axis}] overflow"), false, text);
+            }
+        }
+
+        assert_eq!(rules["types"]["color"], "rgba");
+        assert_eq!(bounds["color"]["rounding"], "float32");
+        for value in [
+            json!("1"),
+            json!([1, 1, 1]),
+            json!([1, 1, 1, 1, 1]),
+            json!([1, 1, "1", 1]),
+            json!([1, 1, true, 1]),
+            json!([1, 1, null, 1]),
+        ] {
+            let id = format!("color {value}");
+            add(
+                id,
+                false,
+                scene(vec![primitive("cube", with("color", value))]),
+            );
+        }
+        let minimum = number(&bounds["color"]["minimum"]);
+        let maximum = number(&bounds["color"]["maximum"]);
+        for channel in 0..4 {
+            for (id, value, accept) in [
+                ("minimum", minimum, true),
+                ("maximum", maximum, true),
+                ("below", minimum - 1e-6, false),
+                ("above", maximum + 1e-6, false),
+                ("rounds to the maximum", maximum + 2f64.powi(-25), true),
+            ] {
+                let mut color = vec![json!(0.5); 4];
+                color[channel] = json!(value);
+                let text = scene(vec![primitive("cube", with("color", Value::Array(color)))]);
+                add(format!("color[{channel}] {id}"), accept, text);
+            }
+        }
+
+        for (kind, field) in &parameters {
+            let key = format!("{kind}.{field}");
+            let object = |value: Value| primitive(kind, with(field, value));
+            if let Some(range) = counts.get(&key) {
+                assert_eq!(rules["types"]["count"], "integer");
+                let minimum = range[0].as_i64().expect("count minimum");
+                let maximum = range[1].as_i64().expect("count maximum");
+                for (id, value, accept) in [
+                    ("minimum", minimum, true),
+                    ("maximum", maximum, true),
+                    ("below minimum", minimum - 1, false),
+                    ("above maximum", maximum + 1, false),
+                ] {
+                    add(
+                        format!("{key} {id}"),
+                        accept,
+                        scene(vec![object(json!(value))]),
+                    );
+                }
+                for lexeme in [
+                    format!("{minimum}.0"),
+                    format!("{minimum}e0"),
+                    format!("{minimum}.5"),
+                    format!("\"{minimum}\""),
+                ] {
+                    let text = raw(vec![object(json!("@raw@"))], &lexeme);
+                    add(format!("{key} lexeme {lexeme}"), false, text);
+                }
+                continue;
+            }
+            assert_eq!(rules["types"]["dimension"], "number");
+            let bound = if bounds[&key].is_object() {
+                &bounds[&key]
+            } else {
+                &bounds["dimension"]
+            };
+            for value in [json!("1"), json!(true), json!([1])] {
+                add(format!("{key} {value}"), false, scene(vec![object(value)]));
+            }
+            let text = raw(vec![object(json!("@raw@"))], "1e400");
+            add(format!("{key} overflow"), false, text);
+            let maximum = number(&bound["maximum"]);
+            let text = scene(vec![object(json!(above(maximum)))]);
+            add(format!("{key} above maximum"), false, text);
+            // A torus minor radius at the maximum cannot satisfy minor < major; the constraint
+            // probes cover it.
+            if key != "torus.minor_radius" {
+                add(
+                    format!("{key} maximum"),
+                    true,
+                    scene(vec![object(json!(maximum))]),
+                );
+            }
+            if let Some(minimum) = bound.get("exclusiveMinimum") {
+                let text = scene(vec![object(minimum.clone())]);
+                add(format!("{key} at the exclusive minimum"), false, text);
+            } else {
+                let minimum = number(&bound["minimum"]);
+                add(
+                    format!("{key} minimum"),
+                    true,
+                    scene(vec![object(json!(minimum))]),
+                );
+                let text = scene(vec![object(json!(minimum - 0.5))]);
+                add(format!("{key} below minimum"), false, text);
+            }
+        }
+
+        assert_eq!(
+            spec["constraints"],
+            json!(["torus.minor_radius < torus.major_radius"])
+        );
+        for (id, extra, accept) in [
+            (
+                "torus minor equal to major",
+                json!({"major_radius": 2, "minor_radius": 2}),
+                false,
+            ),
+            (
+                "torus minor just below major",
+                json!({"major_radius": 2, "minor_radius": 1.999}),
+                true,
+            ),
+            (
+                "torus minor default against a smaller major",
+                json!({"major_radius": defaults["torus.minor_radius"]}),
+                false,
+            ),
+        ] {
+            add(id.into(), accept, scene(vec![primitive("torus", extra)]));
+        }
+
+        assert!(probes.len() > 250, "{} spec probes", probes.len());
+        let ids: HashSet<&str> = probes.iter().map(|(id, ..)| id.as_str()).collect();
+        assert_eq!(ids.len(), probes.len(), "probe ids are unique");
+        let wrong: Vec<&str> = probes
+            .iter()
+            .filter(|(_, accept, text)| accepts(text) != *accept)
+            .map(|(id, ..)| id.as_str())
+            .collect();
+        assert!(
+            wrong.is_empty(),
+            "bridge disagrees with spec probes: {wrong:?}"
+        );
+
+        let resolve = |kind: &str, extra: Value| {
+            let text = scene(vec![primitive(kind, extra)]);
+            let command: SceneCommand =
+                serde_json::from_str(&text).expect("default probe must deserialize");
+            normalize_scene(&command)
+                .expect("default probe must normalize")
+                .objects
+                .remove(0)
+        };
+        let vector = |value: &Value| -> [f64; 3] {
+            let values: Vec<f64> = value
+                .as_array()
+                .expect("vector")
+                .iter()
+                .map(number)
+                .collect();
+            values.try_into().expect("three components")
+        };
+        for kind in &kinds {
+            let omitted = resolve(kind, json!({}));
+            let nulls = names(&fields[*kind])
+                .into_iter()
+                .map(|field| (field, Value::Null));
+            let nulled = resolve(kind, Value::Object(nulls.collect()));
+            assert_eq!(
+                omitted, nulled,
+                "{kind}: null and omitted parameters resolve alike"
+            );
+            let mut declared: Vec<(String, f64)> = names(&fields[*kind])
+                .into_iter()
+                .map(|field| {
+                    let value = number(&defaults[format!("{kind}.{field}").as_str()]);
+                    (field, value)
+                })
+                .collect();
+            declared.sort_by(|left, right| left.0.cmp(&right.0));
+            let resolved: Vec<(String, f64)> = resolved_parameters(&omitted.primitive)
+                .into_iter()
+                .map(|(field, value)| (field.to_owned(), value))
+                .collect();
+            assert_eq!(
+                resolved, declared,
+                "{kind}: resolved defaults match the spec"
+            );
+            assert_eq!(
+                omitted.placement,
+                PrimitivePlacement {
+                    location: vector(&defaults["location"]),
+                    rotation: vector(&defaults["rotation"]),
+                    scale: vector(&defaults["scale"]),
+                },
+                "{kind}: placement defaults match the spec"
+            );
+            let color: Vec<f64> = defaults["color"]
+                .as_array()
+                .expect("color")
+                .iter()
+                .map(number)
+                .collect();
+            assert_eq!(
+                omitted.color.map(f64::from).to_vec(),
+                color,
+                "{kind}: color default"
+            );
+        }
+    }
 }

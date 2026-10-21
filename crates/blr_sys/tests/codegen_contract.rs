@@ -690,6 +690,66 @@ fn provider_degrades_known_reduced_away_reference_to_any() {
     );
 }
 
+fn minimal_rna_with_type_order(names: [&str; 2]) -> String {
+    let types = names
+        .iter()
+        .map(|name| {
+            format!(
+                r#""{name}":{{"module":"bpy.types","base":null,"bases":[],"nested":null,"n_functions":0,"functions":[],"properties":[{{"identifier":"mode","type":"enum","subtype":"","is_array":false,"array_length":0,"array_dimensions":[],"is_readonly":false,"is_required":false,"is_never_none":false,"is_argument_optional":false,"default_str":"","fixed_type":null,"collection_srna":null,"is_enum_flag":false,"enum_items":[["SECOND","Second","",0,0],["FIRST","First","",1,1]]}}]}}"#
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    format!(
+        r#"{{"blender_version":[5,2,0],"blender_version_string":"5.2.0 LTS","counts":{{"types":2,"operators":2,"functions":0,"functions_on_types":0,"function_args_total":0,"operator_args_total":0,"properties_total":2,"enum_properties":2,"typed_pointer_props":0,"max_inheritance_depth":0}},"types":{{{types}}},"operators":{{"{}":{{"module":"bpy.ops","n_args":0,"args":[]}},"{}":{{"module":"bpy.ops","n_args":0,"args":[]}}}}}}"#,
+        if names[0] < names[1] {
+            "MESH_OT_alpha"
+        } else {
+            "MESH_OT_zeta"
+        },
+        if names[0] < names[1] {
+            "MESH_OT_zeta"
+        } else {
+            "MESH_OT_alpha"
+        },
+    )
+}
+
+/// JSON object key order is not data: two dumps that differ only in the order of their `types` and
+/// `operators` keys must reduce to byte-identical IR (so the generator, which reads only the IR,
+/// emits identical bindings), with classes in key order and array order (enum items) preserved.
+#[test]
+fn provider_ir_is_independent_of_object_key_order() {
+    let (sorted_success, sorted_ir) = run_provider_fixture(
+        "provider_key_order_sorted",
+        &minimal_rna_with_type_order(["Action", "Camera"]),
+    );
+    let (reversed_success, reversed_ir) = run_provider_fixture(
+        "provider_key_order_reversed",
+        &minimal_rna_with_type_order(["Camera", "Action"]),
+    );
+    assert!(
+        sorted_success && reversed_success,
+        "provider rejected the key-order fixtures"
+    );
+    assert_eq!(
+        String::from_utf8(sorted_ir.clone()).expect("provider emitted UTF-8 IR"),
+        String::from_utf8(reversed_ir).expect("provider emitted UTF-8 IR"),
+        "reordered RNA object keys changed the emitted IR"
+    );
+    let ir = String::from_utf8(sorted_ir).expect("provider emitted UTF-8 IR");
+    let action = ir
+        .find("\"bpy.types.Action\"")
+        .expect("Action class emitted");
+    let camera = ir
+        .find("\"bpy.types.Camera\"")
+        .expect("Camera class emitted");
+    assert!(action < camera, "classes are not emitted in key order");
+    let second = ir.find("SECOND").expect("enum item SECOND emitted");
+    let first = ir.find("FIRST").expect("enum item FIRST emitted");
+    assert!(second < first, "enum item array order was not preserved");
+}
+
 #[test]
 fn provenance_rejects_boolean_or_float_schema_counts() {
     for (label, value) in [("bool", "true"), ("float", "1.0")] {

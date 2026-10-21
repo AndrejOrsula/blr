@@ -48,12 +48,14 @@ if ! grep -Fq "$fixture_runtime/../activate-emsdk.sh" "$tmp/bad-import.out"; the
 fi
 printf '%s\n' 'CPYTHON_ENTRYPOINT_PATHS_NEGATIVE_OK bad-activation-import=blocked-before-help'
 
-if ! rg -Fq '"$emsdk/upstream/bin/llvm-ar" t "$sysroot/lib/libpython3.13.a"' \
+# The patterns match the recipe's literal shell text, so they must not expand here.
+# shellcheck disable=SC2016
+if ! grep -Fq '"$emsdk/upstream/bin/llvm-ar" t "$sysroot/lib/libpython3.13.a"' \
   "$python_dir/build-cpython.sh"; then
   echo 'CPython archive audit does not use llvm-ar from the selected SDK' >&2
   exit 1
 fi
-if rg -q -e '(^|[[:space:]])llvm-ar[[:space:]]+t[[:space:]]' "$python_dir/build-cpython.sh"; then
+if grep -Eq -e '(^|[[:space:]])llvm-ar[[:space:]]+t[[:space:]]' "$python_dir/build-cpython.sh"; then
   echo 'CPython archive audit uses an unqualified llvm-ar from PATH' >&2
   exit 1
 fi
@@ -63,13 +65,14 @@ printf '%s\n' 'CPYTHON_ENTRYPOINT_PATHS_OK archive-audit=selected-sdk-llvm-ar'
 for make_line in \
   'emmake make -j"$jobs" PYTHON_GETPATH_VPATH=/build/cpython-src' \
   'emmake make install PYTHON_GETPATH_VPATH=/build/cpython-src'; do
-  if ! rg -Fq "$make_line" "$python_dir/build-cpython.sh"; then
+  if ! grep -Fq "$make_line" "$python_dir/build-cpython.sh"; then
     printf 'CPython Wasm make invocation omits logical VPATH: %s\n' "$make_line" >&2
     exit 1
   fi
 done
-if rg -q 'emmake make -j"\$jobs"[[:space:]]+VPATH=' "$python_dir/build-cpython.sh" ||
-  rg -q 'emmake make install[[:space:]]+VPATH=' "$python_dir/build-cpython.sh"; then
+# shellcheck disable=SC2016
+if grep -Eq 'emmake make -j"\$jobs"[[:space:]]+VPATH=' "$python_dir/build-cpython.sh" ||
+  grep -Eq 'emmake make install[[:space:]]+VPATH=' "$python_dir/build-cpython.sh"; then
   echo 'CPython Wasm make invocation overrides physical GNU make VPATH' >&2
   exit 1
 fi
