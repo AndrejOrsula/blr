@@ -3,10 +3,166 @@
 //! A mutation is deliberately represented as a short, local plan rather than a public
 //! transaction abstraction.  The runner owns only the rollback actions that have been registered
 //! after successful mutation steps; callers keep the domain-specific plan and its Blender handles.
+//!
+//! Unwinding is contained, not absorbed. A panic in the plan, in an inverse or in a rollback
+//! diagnostic cannot skip the remaining inverses. The first payload resumes once the rollback loop
+//! has finished, and the runtime is terminally invalidated when the outermost plan exits, because
+//! the unwind discards the returned error which would otherwise describe what rollback restored.
+//! This guarantee holds only while unwinding: a `panic = "abort"` build, or a second panic that
+//! escapes a destructor during an unwind, aborts the process before the remaining inverses run.
 
-use crate::{error::BlError, result::Result};
+use crate::{error::BlError, result::Result, runtime::BlenderSession};
+use std::{
+    any::Any,
+    cell::Cell,
+    panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
+};
 
 type RollbackAction<'a> = Box<dyn FnOnce() -> Result<()> + 'a>;
+type PanicPayload = Box<dyn Any + Send>;
+
+/// Why a plan stopped before it committed.
+enum Abort {
+    Error(BlError),
+    Panic(PanicPayload),
+}
+
+impl Abort {
+    /// Bounded category for the rollback diagnostics; a panic payload is never rendered.
+    fn tracing_category(&self) -> &'static str {
+        match self {
+            Self::Error(error) => error.tracing_category(),
+            Self::Panic(_) => "panic",
+        }
+    }
+}
+
+/// The first panic caught during rollback; every later payload is discarded.
+#[derive(Default)]
+struct DeferredUnwind(Option<PanicPayload>);
+
+impl DeferredUnwind {
+    fn defer(&mut self, payload: PanicPayload) {
+        if self.0.is_none() {
+            self.0 = Some(payload);
+        } else {
+            discard(payload);
+        }
+    }
+
+    /// Runs `f` as its own unwind boundary, so a panic cannot skip the remaining rollback.
+    fn contain(&mut self, f: impl FnOnce()) {
+        if let Err(payload) = catch_unwind(AssertUnwindSafe(f)) {
+            self.defer(payload);
+        }
+    }
+
+    /// Runs one inverse. Its panic is an uncertain cleanup: it is reported like a failed inverse
+    /// and deferred, so the remaining inverses still run.
+    fn inverse(&mut self, inverse: RollbackAction<'_>) -> Result<()> {
+        catch_unwind(AssertUnwindSafe(inverse)).unwrap_or_else(|payload| {
+            let error = BlError::DependencyError(format!(
+                "rollback action panicked: {}",
+                panic_message(payload.as_ref()),
+            ));
+            self.defer(payload);
+            Err(error)
+        })
+    }
+
+    /// Returns only when rollback caught no panic.
+    fn resume_if_caught(self) {
+        if let Some(payload) = self.0 {
+            resume_uncertain(payload);
+        }
+    }
+
+    /// Resumes the plan's own panic, which precedes any caught during its rollback.
+    fn resume_original(self, original: PanicPayload) -> ! {
+        if let Some(later) = self.0 {
+            discard(later);
+        }
+        resume_uncertain(original)
+    }
+}
+
+thread_local! {
+    /// Nesting depth of [`run`] on this thread, and whether a contained panic is still waiting for
+    /// the outermost run to invalidate the runtime.
+    static RUN_SCOPE: Cell<(usize, bool)> = const { Cell::new((0, false)) };
+}
+
+/// Keeps terminal invalidation behind the outermost [`run`]'s rollback loop.
+///
+/// Plans nest: a plan step or an inverse can run its own plan. A nested plan that caught a panic
+/// only marks the invalidation pending, so the enclosing rollback still runs every remaining
+/// inverse against a live runtime. The outermost scope invalidates on exit, after its own loop,
+/// including when code between the two swallowed the nested panic.
+struct RunScope;
+
+impl RunScope {
+    fn enter() -> Self {
+        let _ = RUN_SCOPE.try_with(|scope| {
+            let (depth, pending) = scope.get();
+            scope.set((depth.saturating_add(1), pending));
+        });
+        Self
+    }
+}
+
+impl Drop for RunScope {
+    fn drop(&mut self) {
+        let invalidate = RUN_SCOPE
+            .try_with(|scope| {
+                let (depth, pending) = scope.get();
+                let depth = depth.saturating_sub(1);
+                let invalidate = depth == 0 && pending;
+                scope.set((depth, pending && !invalidate));
+                invalidate
+            })
+            .unwrap_or(false);
+        if invalidate {
+            invalidate_runtime();
+        }
+    }
+}
+
+/// Marks the runtime for terminal invalidation, then resumes `payload`.
+///
+/// Called only after a rollback loop has finished. A panic can interrupt a step after Blender
+/// changed but before its inverse was registered, and the unwind drops the paired error which
+/// would report a failed or partial rollback, so the runtime cannot stay valid over that outcome.
+fn resume_uncertain(payload: PanicPayload) -> ! {
+    let marked = RUN_SCOPE.try_with(|scope| {
+        let (depth, _) = scope.get();
+        scope.set((depth, true));
+    });
+    if marked.is_err() {
+        invalidate_runtime();
+    }
+    resume_unwind(payload)
+}
+
+fn invalidate_runtime() {
+    if let Err(nested) = catch_unwind(BlenderSession::invalidate_after_unwind) {
+        discard(nested);
+    }
+}
+
+/// Drops a secondary panic payload without letting its destructor unwind.
+fn discard(payload: PanicPayload) {
+    if let Err(nested) = catch_unwind(AssertUnwindSafe(move || drop(payload))) {
+        std::mem::forget(nested);
+    }
+}
+
+fn panic_message(payload: &(dyn Any + Send)) -> &str {
+    payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("unknown panic payload")
+}
 
 /// Fallible rollback runner used by bounded domain mutation plans.
 pub(crate) struct RollbackRunner<'a> {
@@ -72,50 +228,72 @@ impl<'a> RollbackRunner<'a> {
         self.rollback_actions.push(Box::new(rollback));
     }
 
-    fn rollback(mut self, primary: BlError) -> BlError {
-        let primary =
-            if self.irreversible_steps > 0 && !matches!(primary, BlError::PartialMutation { .. }) {
-                BlError::PartialMutation {
+    fn rollback(mut self, primary: Abort) -> BlError {
+        let primary = match primary {
+            Abort::Error(primary)
+                if self.irreversible_steps > 0
+                    && !matches!(primary, BlError::PartialMutation { .. }) =>
+            {
+                Abort::Error(BlError::PartialMutation {
                     operation: self.operation,
                     completed_steps: self.completed_steps,
                     source: Box::new(primary),
-                }
-            } else {
-                primary
-            };
+                })
+            }
+            primary => primary,
+        };
+        // Each diagnostic and each inverse is its own unwind boundary; a caught panic is deferred
+        // until the loop below has run every remaining inverse in LIFO order.
+        let mut unwind = DeferredUnwind::default();
         // Structured primary/rollback diagnostics: the runner is the only seam that knows the
         // plan shape, so it reports the primary error and per-action rollback failures here.
         // The combined error below still carries every diagnostic for the caller; warn level is
         // reserved for the rollback-action failures this seam owns.
-        tracing::debug!(
-            operation = self.operation,
-            completed_steps = self.completed_steps,
-            irreversible_steps = self.irreversible_steps,
-            rollback_action_count = self.rollback_actions.len(),
-            primary_category = primary.tracing_category(),
-            "mutation rollback started"
-        );
+        unwind.contain(|| {
+            tracing::debug!(
+                operation = self.operation,
+                completed_steps = self.completed_steps,
+                irreversible_steps = self.irreversible_steps,
+                rollback_action_count = self.rollback_actions.len(),
+                primary_category = primary.tracing_category(),
+                "mutation rollback started"
+            );
+        });
         let mut cleanup_errors = Vec::new();
         // Index in rollback execution order (actions run in reverse registration order).
         let mut rollback_action_index = 0_usize;
         while let Some(rollback) = self.rollback_actions.pop() {
-            if let Err(error) = rollback() {
-                tracing::warn!(
-                    operation = self.operation,
-                    rollback_action_index,
-                    cleanup_category = error.tracing_category(),
-                    "rollback action failed"
-                );
+            if let Err(error) = unwind.inverse(rollback) {
+                unwind.contain(|| {
+                    tracing::warn!(
+                        operation = self.operation,
+                        rollback_action_index,
+                        cleanup_category = error.tracing_category(),
+                        "rollback action failed"
+                    );
+                });
                 cleanup_errors.push(error);
             }
             rollback_action_index += 1;
         }
-        tracing::debug!(
-            operation = self.operation,
-            failed_rollback_count = cleanup_errors.len(),
-            "mutation rollback completed"
-        );
+        unwind.contain(|| {
+            tracing::debug!(
+                operation = self.operation,
+                failed_rollback_count = cleanup_errors.len(),
+                "mutation rollback completed"
+            );
+        });
 
+        // A caught panic resumes only here, after the loop, and terminal invalidation waits for
+        // the outermost run's scope: no inverse may observe a runtime invalidated by an earlier
+        // panic in the same or an enclosing rollback.
+        let primary = match primary {
+            Abort::Error(primary) => {
+                unwind.resume_if_caught();
+                primary
+            }
+            Abort::Panic(payload) => unwind.resume_original(payload),
+        };
         match combine_diagnostics(cleanup_errors) {
             Some(cleanup) => BlError::PrimaryAndCleanup {
                 primary: Box::new(primary),
@@ -127,15 +305,24 @@ impl<'a> RollbackRunner<'a> {
 }
 
 /// Runs a domain-specific mutation plan and rolls back every committed step when the plan fails.
+///
+/// A panic from the plan is contained only long enough to run the registered inverses, then the
+/// original panic resumes. A panic during rollback resumes after the remaining inverses ran. Either
+/// way the outermost run terminally invalidates the runtime as it exits. Returned errors are
+/// unchanged.
 pub(crate) fn run<'a, T, F>(operation: &'static str, plan: F) -> Result<T>
 where
     F: FnOnce(&mut RollbackRunner<'a>) -> Result<T>,
 {
+    // Declared first so it drops last: after the rollback below has finished.
+    let _scope = RunScope::enter();
     let mut runner = RollbackRunner::new(operation);
-    match plan(&mut runner) {
-        Ok(value) => Ok(value),
-        Err(primary) => Err(runner.rollback(primary)),
-    }
+    let primary = match catch_unwind(AssertUnwindSafe(|| plan(&mut runner))) {
+        Ok(Ok(value)) => return Ok(value),
+        Ok(Err(primary)) => Abort::Error(primary),
+        Err(payload) => Abort::Panic(payload),
+    };
+    Err(runner.rollback(primary))
 }
 
 /// Retains every diagnostic in execution order by nesting the existing binary error shape.
@@ -594,5 +781,284 @@ mod tests {
             log.events.is_empty() && log.spans.is_empty(),
             "a committed plan must not emit rollback diagnostics: {log:?}"
         );
+    }
+
+    /// Unwind tests observe the process-wide runtime registry, so each runs alone in a child.
+    fn in_unwind_child(test: &str) -> bool {
+        const CHILD: &str = "BLR_TRANSACTION_UNWIND_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            return true;
+        }
+        crate::utils::test_child::run_exact_child(
+            &format!("utils::transaction::tests::{test}"),
+            CHILD,
+            "1",
+        );
+        false
+    }
+
+    type Order = Rc<RefCell<Vec<&'static str>>>;
+
+    fn record(order: &Order, name: &'static str) -> impl FnOnce() -> Result<()> + 'static {
+        let order = Rc::clone(order);
+        move || {
+            order.borrow_mut().push(name);
+            Ok(())
+        }
+    }
+
+    /// Panics on the one event whose message matches, leaving every other emission alone.
+    struct PanicOnMessage(&'static str);
+
+    impl tracing::Subscriber for PanicOnMessage {
+        fn register_callsite(
+            &self,
+            _metadata: &'static tracing::Metadata<'static>,
+        ) -> tracing::subscriber::Interest {
+            tracing::subscriber::Interest::always()
+        }
+
+        fn enabled(&self, _metadata: &tracing::Metadata<'_>) -> bool {
+            true
+        }
+
+        fn new_span(&self, _attributes: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+            tracing::span::Id::from_u64(1)
+        }
+
+        fn record(&self, _span: &tracing::span::Id, _values: &tracing::span::Record<'_>) {}
+
+        fn record_follows_from(&self, _span: &tracing::span::Id, _follows: &tracing::span::Id) {}
+
+        fn event(&self, event: &tracing::Event<'_>) {
+            struct Message(Option<String>);
+            impl tracing::field::Visit for Message {
+                fn record_debug(
+                    &mut self,
+                    field: &tracing::field::Field,
+                    value: &dyn std::fmt::Debug,
+                ) {
+                    if field.name() == "message" {
+                        self.0 = Some(format!("{value:?}"));
+                    }
+                }
+            }
+            let mut message = Message(None);
+            event.record(&mut message);
+            assert!(
+                message.0.as_deref() != Some(self.0),
+                "injected tracing subscriber panic"
+            );
+        }
+
+        fn enter(&self, _span: &tracing::span::Id) {}
+
+        fn exit(&self, _span: &tracing::span::Id) {}
+    }
+
+    #[test]
+    fn plan_panic_rolls_back_lifo_then_invalidates_and_resumes() {
+        if !in_unwind_child("plan_panic_rolls_back_lifo_then_invalidates_and_resumes") {
+            return;
+        }
+        let invalidated = BlenderSession::install_process_runtime_for_test();
+        let order = Order::default();
+        let (unwind, log) = crate::utils::test_tracing::with_capture(|| {
+            catch_unwind(AssertUnwindSafe(|| {
+                run("panicking plan", |runner| -> Result<()> {
+                    runner.step(|| Ok(()))?;
+                    runner.register_rollback(record(&order, "first"));
+                    runner.step(|| Ok(()))?;
+                    runner.register_rollback(record(&order, "second"));
+                    panic!("plan panicked after two steps");
+                })
+            }))
+        });
+
+        let payload = unwind.expect_err("the plan panic must propagate");
+        assert_eq!(*order.borrow(), ["second", "first"]);
+        assert_eq!(
+            panic_message(payload.as_ref()),
+            "plan panicked after two steps"
+        );
+        assert!(
+            invalidated(),
+            "an unwound plan must terminally invalidate the runtime"
+        );
+        assert_eq!(
+            log.event_messages(),
+            [
+                "mutation rollback started",
+                "mutation rollback completed",
+                "blender session invalidated",
+            ]
+        );
+        let started = log.events_named("mutation rollback started")[0];
+        assert_eq!(started.field("primary_category"), Some("panic"));
+        assert_eq!(started.field("rollback_action_count"), Some("2"));
+    }
+
+    #[test]
+    fn inverse_panic_still_runs_the_next_inverse_then_resumes() {
+        if !in_unwind_child("inverse_panic_still_runs_the_next_inverse_then_resumes") {
+            return;
+        }
+        let invalidated = BlenderSession::install_process_runtime_for_test();
+        let returned = run("failing inverse", |runner| -> Result<()> {
+            runner.register_rollback(|| Err(BlError::ValueError("inverse failed".to_owned())));
+            Err(BlError::ValueError("plan failed".to_owned()))
+        });
+        assert!(matches!(returned, Err(BlError::PrimaryAndCleanup { .. })));
+        assert!(
+            !invalidated(),
+            "a returned rollback failure keeps its paired error and the runtime"
+        );
+
+        let order = Order::default();
+        let (unwind, log) = crate::utils::test_tracing::with_capture(|| {
+            catch_unwind(AssertUnwindSafe(|| {
+                run("panicking inverse", |runner| -> Result<()> {
+                    runner.register_rollback(record(&order, "first"));
+                    let panicking = Rc::clone(&order);
+                    runner.register_rollback(move || -> Result<()> {
+                        panicking.borrow_mut().push("second");
+                        panic!("inverse panicked");
+                    });
+                    Err(BlError::ValueError("plan failed".to_owned()))
+                })
+            }))
+        });
+
+        let payload = unwind.expect_err("the inverse panic must propagate");
+        assert_eq!(*order.borrow(), ["second", "first"]);
+        assert_eq!(panic_message(payload.as_ref()), "inverse panicked");
+        assert!(
+            invalidated(),
+            "a panicking inverse must terminally invalidate the runtime"
+        );
+        // The panic is an uncertain cleanup: reported like a failed inverse, and the runtime is
+        // invalidated only after every remaining inverse ran.
+        assert_eq!(
+            log.event_messages(),
+            [
+                "mutation rollback started",
+                "rollback action failed",
+                "mutation rollback completed",
+                "blender session invalidated",
+            ]
+        );
+        let failure = log.events_named("rollback action failed")[0];
+        assert_eq!(failure.field("rollback_action_index"), Some("0"));
+        assert_eq!(failure.field("cleanup_category"), Some("dependency"));
+        assert_eq!(
+            log.events_named("mutation rollback completed")[0].field("failed_rollback_count"),
+            Some("1")
+        );
+    }
+
+    #[test]
+    fn panicking_rollback_subscriber_still_runs_every_inverse() {
+        if !in_unwind_child("panicking_rollback_subscriber_still_runs_every_inverse") {
+            return;
+        }
+        let invalidated = BlenderSession::install_process_runtime_for_test();
+        let order = Order::default();
+        let unwind =
+            tracing::subscriber::with_default(PanicOnMessage("mutation rollback started"), || {
+                catch_unwind(AssertUnwindSafe(|| {
+                    run("traced rollback", |runner| -> Result<()> {
+                        runner.register_rollback(record(&order, "first"));
+                        runner.register_rollback(record(&order, "second"));
+                        Err(BlError::ValueError("plan failed".to_owned()))
+                    })
+                }))
+            });
+
+        let payload = unwind.expect_err("the subscriber panic must propagate");
+        assert_eq!(*order.borrow(), ["second", "first"]);
+        assert_eq!(
+            panic_message(payload.as_ref()),
+            "injected tracing subscriber panic"
+        );
+        assert!(
+            invalidated(),
+            "an unwind out of rollback must terminally invalidate the runtime"
+        );
+    }
+
+    type Observed = Rc<RefCell<Vec<(&'static str, bool)>>>;
+
+    /// Records an inverse together with whether the runtime was already invalidated when it ran.
+    fn observe(
+        observed: &Observed,
+        invalidated: &Rc<dyn Fn() -> bool>,
+        name: &'static str,
+    ) -> impl FnOnce() -> Result<()> + 'static {
+        let observed = Rc::clone(observed);
+        let invalidated = Rc::clone(invalidated);
+        move || {
+            observed.borrow_mut().push((name, invalidated()));
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn nested_plan_panic_invalidates_only_after_the_outer_rollback() {
+        if !in_unwind_child("nested_plan_panic_invalidates_only_after_the_outer_rollback") {
+            return;
+        }
+        let invalidated: Rc<dyn Fn() -> bool> =
+            Rc::new(BlenderSession::install_process_runtime_for_test());
+        let observed = Observed::default();
+        let unwind = catch_unwind(AssertUnwindSafe(|| {
+            run("outer plan", |outer| -> Result<()> {
+                outer.register_rollback(observe(&observed, &invalidated, "outer"));
+                run("inner plan", |inner| -> Result<()> {
+                    inner.register_rollback(observe(&observed, &invalidated, "inner"));
+                    panic!("inner plan panicked");
+                })
+            })
+        }));
+
+        let payload = unwind.expect_err("the nested plan panic must propagate");
+        assert_eq!(panic_message(payload.as_ref()), "inner plan panicked");
+        assert_eq!(
+            *observed.borrow(),
+            [("inner", false), ("outer", false)],
+            "every inverse, including the enclosing plan's, runs before invalidation"
+        );
+        assert!(invalidated(), "the outermost run must invalidate on exit");
+    }
+
+    #[test]
+    fn panic_in_a_nested_inverse_plan_keeps_the_outer_loop_live() {
+        if !in_unwind_child("panic_in_a_nested_inverse_plan_keeps_the_outer_loop_live") {
+            return;
+        }
+        let invalidated: Rc<dyn Fn() -> bool> =
+            Rc::new(BlenderSession::install_process_runtime_for_test());
+        let observed = Observed::default();
+        let unwind = catch_unwind(AssertUnwindSafe(|| {
+            run("outer plan", |outer| -> Result<()> {
+                outer.register_rollback(observe(&observed, &invalidated, "first"));
+                let inner_inverse = observe(&observed, &invalidated, "inner");
+                outer.register_rollback(move || {
+                    run("inverse plan", move |inner| -> Result<()> {
+                        inner.register_rollback(inner_inverse);
+                        panic!("inverse plan panicked");
+                    })
+                });
+                Err(BlError::ValueError("outer plan failed".to_owned()))
+            })
+        }));
+
+        let payload = unwind.expect_err("the nested inverse panic must propagate");
+        assert_eq!(panic_message(payload.as_ref()), "inverse plan panicked");
+        assert_eq!(
+            *observed.borrow(),
+            [("inner", false), ("first", false)],
+            "a nested inverse plan must not invalidate in the middle of the outer loop"
+        );
+        assert!(invalidated(), "the outermost run must invalidate on exit");
     }
 }

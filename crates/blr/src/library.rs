@@ -14,6 +14,12 @@
 //! `&[String]` and `&[&str]`. For an empty request, specify the slice element type (for
 //! example, `&[] as &[&str]`) because Rust cannot infer it from an empty slice.
 //!
+//! The path and every name are converted exactly once, before the project's document check and
+//! before Python is entered. A conversion is caller code: if it panics, the panic unwinds before
+//! any `blr` or Blender state is touched, and if it replaces the document (for example, by
+//! creating another project), the call fails with [`BlError::StaleDocument`] instead of loading
+//! into the replacement.
+//!
 //! After a successful `__enter__`, the Rust methods preserve a body failure even if the Python
 //! context manager returns a truthy value from `__exit__`: a `Result<Vec<_>>` has no meaningful
 //! suppressed-load value. The `__exit__` hook still receives the exact Python exception triple,
@@ -107,6 +113,16 @@ pub(crate) fn missing_requested_names<'a, N: AsRef<str>>(
         .map(AsRef::as_ref)
         .filter(|name| !present.contains(name))
         .collect()
+}
+
+/// Converts caller-supplied names once, before the project's document check and Python entry.
+///
+/// `AsRef<str>` is caller code that may panic or re-enter `blr`, for example by creating another
+/// project. Converted inside the entered body, such a re-entry would replace the document that the
+/// load then mutates before the post-body stale check could reject it. The returned views borrow
+/// the caller's values, so names are still not cloned into owned Rust strings.
+fn requested_names<N: AsRef<str>>(names: &[N]) -> Vec<&str> {
+    names.iter().map(AsRef::as_ref).collect()
 }
 
 /// Validates requested library names and formats the production missing-name diagnostic.
@@ -684,16 +700,17 @@ fn finish_library_post_exit_error(
 /// e.g. `"objects"`) from `filepath` via `bpy.data.libraries.load`, linking or appending,
 /// and returns them typed as `T`. After a successful `__enter__`, the context manager's
 /// `__exit__` is always called, so the load context is never left open.
-fn load_ids<'py, T, N>(
+///
+/// `names` are already converted by [`requested_names`]: this entered body runs no caller code.
+fn load_ids<'py, T>(
     py: Python<'py>,
     filepath: &Path,
     attr: &str,
-    names: &[N],
+    names: &[&str],
     link: bool,
 ) -> Result<Vec<T>>
 where
     T: for<'a> FromPyObject<'a, 'py>,
-    N: AsRef<str>,
 {
     let span = tracing::info_span!(
         "blr.library.load",
@@ -710,10 +727,6 @@ where
                 filepath.display()
             )));
         }
-
-        // Resolve user-provided conversions before creating Blender's load context. An `AsRef`
-        // implementation may panic, and unwinding through an entered context could strand it.
-        let names: Vec<&str> = names.iter().map(AsRef::as_ref).collect();
 
         let data = py
             .import(intern!(py, "bpy"))?
@@ -742,7 +755,7 @@ where
             let data_from = entered.get_item(0usize)?;
             let data_to = entered.get_item(1usize)?;
             let available: Vec<String> = data_from.getattr(attr)?.extract()?;
-            validate_requested_names(attr, &names, &available, filepath)?;
+            validate_requested_names(attr, names, &available, filepath)?;
             // Blender's descriptor may report an error after changing its destination list.  The
             // before/after identity witness below decides whether that state can be removed.
             assignment_attempted.set(true);
@@ -785,6 +798,25 @@ where
 }
 
 impl BlendProject {
+    /// Shared entry for every append/link method. The caller's path (converted by the public
+    /// method) and names are converted before the document check, so no caller code runs after
+    /// that check or inside the entered body.
+    fn load_library_ids<T, N>(
+        &self,
+        filepath: &Path,
+        attr: &str,
+        names: &[N],
+        link: bool,
+    ) -> Result<Vec<T>>
+    where
+        T: for<'a, 'py> FromPyObject<'a, 'py>,
+        N: AsRef<str>,
+    {
+        let names = requested_names(names);
+        self.session()
+            .with_python(|access| load_ids(access.raw_python(), filepath, attr, &names, link))
+    }
+
     /// Appends (copies local) the named objects from the `.blend` at `filepath`.
     /// Returns the loaded objects; they are NOT added to any scene — link them into a
     /// collection to make them visible.
@@ -816,9 +848,7 @@ impl BlendProject {
         filepath: impl AsRef<Path>,
         names: &[impl AsRef<str>],
     ) -> Result<Vec<Object>> {
-        let filepath = filepath.as_ref();
-        self.session()
-            .with_python(|access| load_ids(access.raw_python(), filepath, "objects", names, false))
+        self.load_library_ids(filepath.as_ref(), "objects", names, false)
     }
 
     /// Links (references) the named objects from the `.blend` at `filepath`. Returns the
@@ -838,9 +868,7 @@ impl BlendProject {
         filepath: impl AsRef<Path>,
         names: &[impl AsRef<str>],
     ) -> Result<Vec<Object>> {
-        let filepath = filepath.as_ref();
-        self.session()
-            .with_python(|access| load_ids(access.raw_python(), filepath, "objects", names, true))
+        self.load_library_ids(filepath.as_ref(), "objects", names, true)
     }
 
     /// Appends the named collections from the `.blend` at `filepath`.
@@ -859,10 +887,7 @@ impl BlendProject {
         filepath: impl AsRef<Path>,
         names: &[impl AsRef<str>],
     ) -> Result<Vec<Collection>> {
-        let filepath = filepath.as_ref();
-        self.session().with_python(|access| {
-            load_ids(access.raw_python(), filepath, "collections", names, false)
-        })
+        self.load_library_ids(filepath.as_ref(), "collections", names, false)
     }
 
     /// Links the named collections from the `.blend` at `filepath`.
@@ -881,10 +906,7 @@ impl BlendProject {
         filepath: impl AsRef<Path>,
         names: &[impl AsRef<str>],
     ) -> Result<Vec<Collection>> {
-        let filepath = filepath.as_ref();
-        self.session().with_python(|access| {
-            load_ids(access.raw_python(), filepath, "collections", names, true)
-        })
+        self.load_library_ids(filepath.as_ref(), "collections", names, true)
     }
 
     /// Appends the named materials from the `.blend` at `filepath`.
@@ -903,10 +925,7 @@ impl BlendProject {
         filepath: impl AsRef<Path>,
         names: &[impl AsRef<str>],
     ) -> Result<Vec<Material>> {
-        let filepath = filepath.as_ref();
-        self.session().with_python(|access| {
-            load_ids(access.raw_python(), filepath, "materials", names, false)
-        })
+        self.load_library_ids(filepath.as_ref(), "materials", names, false)
     }
 
     /// Links the named materials from the `.blend` at `filepath`.
@@ -925,9 +944,7 @@ impl BlendProject {
         filepath: impl AsRef<Path>,
         names: &[impl AsRef<str>],
     ) -> Result<Vec<Material>> {
-        let filepath = filepath.as_ref();
-        self.session()
-            .with_python(|access| load_ids(access.raw_python(), filepath, "materials", names, true))
+        self.load_library_ids(filepath.as_ref(), "materials", names, true)
     }
 
     /// Appends the named node groups from the `.blend` at `filepath`. They come back as the
@@ -947,10 +964,7 @@ impl BlendProject {
         filepath: impl AsRef<Path>,
         names: &[impl AsRef<str>],
     ) -> Result<Vec<NodeTree>> {
-        let filepath = filepath.as_ref();
-        self.session().with_python(|access| {
-            load_ids(access.raw_python(), filepath, "node_groups", names, false)
-        })
+        self.load_library_ids(filepath.as_ref(), "node_groups", names, false)
     }
 
     /// Links the named node groups from the `.blend` at `filepath` (as base [`NodeTree`]).
@@ -969,10 +983,7 @@ impl BlendProject {
         filepath: impl AsRef<Path>,
         names: &[impl AsRef<str>],
     ) -> Result<Vec<NodeTree>> {
-        let filepath = filepath.as_ref();
-        self.session().with_python(|access| {
-            load_ids(access.raw_python(), filepath, "node_groups", names, true)
-        })
+        self.load_library_ids(filepath.as_ref(), "node_groups", names, true)
     }
 }
 
@@ -1243,13 +1254,8 @@ data = FakeData()\n",
             let file = NamedTempFile::new()?;
             let before = snapshot_identity_sets(&data)?;
             let unwind = std::panic::catch_unwind(AssertUnwindSafe(|| {
-                let _ = super::load_ids::<Py<PyAny>, _>(
-                    py,
-                    file.path(),
-                    "objects",
-                    &[PanickingName],
-                    false,
-                );
+                let names = super::requested_names(&[PanickingName]);
+                let _ = super::load_ids::<Py<PyAny>>(py, file.path(), "objects", &names, false);
             }));
 
             assert!(unwind.is_err(), "custom name conversion must panic");
@@ -1263,14 +1269,14 @@ data = FakeData()\n",
     }
 
     #[test]
-    fn missing_file_preflight_precedes_name_conversion() {
+    fn missing_file_preflight_precedes_bpy_access() {
         Python::initialize();
         Python::attach(|py| {
-            let result = super::load_ids::<Py<PyAny>, _>(
+            let result = super::load_ids::<Py<PyAny>>(
                 py,
                 Path::new("missing-library-preflight.blend"),
                 "objects",
-                &[PanickingName],
+                &["Wanted"],
                 false,
             );
             assert!(matches!(
@@ -1288,8 +1294,8 @@ data = FakeData()\n",
             let (_fake, data, stats) = install_fake_bpy(py, false, false, None)?;
             let file = NamedTempFile::new()?;
             let requested = [ChangingName(Cell::new(0))];
-            let result =
-                super::load_ids::<Py<PyAny>, _>(py, file.path(), "objects", &requested, false)?;
+            let names = super::requested_names(&requested);
+            let result = super::load_ids::<Py<PyAny>>(py, file.path(), "objects", &names, false)?;
 
             assert_eq!(result.len(), 1);
             assert_eq!(requested[0].0.get(), 1);
@@ -1389,8 +1395,7 @@ data = FakeData()\n",
         let (_fake, data, stats) = install_fake_bpy(py, fail_assignment, fail_exit, fail_remove)?;
         let file = NamedTempFile::new()?;
         let before = snapshot_identity_sets(&data)?;
-        let result =
-            super::load_ids::<Py<PyAny>, _>(py, file.path(), "objects", &["Wanted"], false);
+        let result = super::load_ids::<Py<PyAny>>(py, file.path(), "objects", &["Wanted"], false);
         check(py, &data, &stats, &before, result)
     }
 
@@ -1980,6 +1985,118 @@ data = FakeData()\n",
                     Ok(())
                 },
             )
+        })
+    }
+
+    /// Adds the session-activation surface (`bpy.app`, the persistent load handlers, and a
+    /// factory-settings operator that fires them) to the fake library `bpy`, so a real
+    /// [`BlenderSession`](crate::runtime::BlenderSession) and project drive the production
+    /// `append_objects` path. Child-process tests only: activation is process-global.
+    fn install_fake_session_api(py: Python<'_>) -> Result<()> {
+        let code = std::ffi::CString::new(
+            r"import sys, types
+bpy = sys.modules['bpy']
+bpy.stats['factory_loads'] = 0
+bpy.app = types.SimpleNamespace(version=(5, 2, 2))
+bpy.app.handlers = types.SimpleNamespace(load_pre=[], load_post=[], load_post_fail=[])
+def persistent(callback):
+    callback._bpy_persistent = None
+    return callback
+bpy.app.handlers.persistent = persistent
+def read_factory_settings(**kwargs):
+    bpy.stats['factory_loads'] += 1
+    [handler() for handler in list(bpy.app.handlers.load_pre)]
+    [handler() for handler in list(bpy.app.handlers.load_post)]
+    return {'FINISHED'}
+read_factory_settings.poll = lambda: True
+bpy.ops = types.SimpleNamespace(wm=types.SimpleNamespace(read_factory_settings=read_factory_settings))
+",
+        )
+        .expect("fake session source has no interior NUL");
+        py.run(code.as_c_str(), None, None)?;
+        Ok(())
+    }
+
+    /// A caller conversion that replaces the current document, as any user code may.
+    struct ReentrantName<'session> {
+        session: &'session crate::runtime::BlenderSession,
+        name: String,
+        conversions: Cell<usize>,
+        replacement: std::cell::RefCell<Option<Result<crate::project::BlendProject>>>,
+    }
+
+    impl AsRef<str> for ReentrantName<'_> {
+        fn as_ref(&self) -> &str {
+            self.conversions.set(self.conversions.get() + 1);
+            let replacement = crate::project::BlendProject::empty(self.session);
+            self.replacement.borrow_mut().get_or_insert(replacement);
+            &self.name
+        }
+    }
+
+    #[test]
+    fn reentrant_name_conversion_fails_stale_before_the_library_load() -> Result<()> {
+        const CHILD: &str = "BLR_LIBRARY_REENTRANT_NAME_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            crate::utils::test_child::run_exact_child(
+                "library::tests::reentrant_name_conversion_fails_stale_before_the_library_load",
+                CHILD,
+                "1",
+            );
+            return Ok(());
+        }
+
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            let (_fake, data, stats) = install_fake_bpy(py, false, false, None)?;
+            install_fake_session_api(py)?;
+            let session = crate::runtime::BlenderSession::from_attached(py)?;
+            let project = crate::project::BlendProject::empty(&session)?;
+            let file = NamedTempFile::new()?;
+            let before = snapshot_identity_sets(&data)?;
+            let name = ReentrantName {
+                session: &session,
+                name: String::from("Wanted"),
+                conversions: Cell::new(0),
+                replacement: std::cell::RefCell::new(None),
+            };
+
+            let result = project.append_objects(file.path(), &[&name]);
+
+            // The conversion replaced the document. The append must reject the old project
+            // before Blender's load context exists, never load into the replacement document.
+            assert_eq!(name.conversions.get(), 1);
+            assert_eq!(stat::<usize>(&stats, "factory_loads")?, 2);
+            assert_eq!(
+                stat::<usize>(&stats, "load_calls")?,
+                0,
+                "the library load ran after a caller conversion replaced the document"
+            );
+            assert_eq!(stat::<usize>(&stats, "enter_calls")?, 0);
+            assert_eq!(snapshot_identity_sets(&data)?, before);
+            assert!(
+                matches!(&result, Err(BlError::StaleDocument { .. })),
+                "expected StaleDocument, got {:?}",
+                result.as_ref().map(Vec::len)
+            );
+            let replacement = name
+                .replacement
+                .take()
+                .expect("the conversion created a project")?;
+
+            // A panicking conversion unwinds before entry: the runtime and the replacement
+            // project stay usable, and no library context was constructed.
+            let unwind = std::panic::catch_unwind(AssertUnwindSafe(|| {
+                let _ = replacement.append_objects(file.path(), &[PanickingName]);
+            }));
+            assert!(unwind.is_err(), "custom name conversion must panic");
+            assert_eq!(stat::<usize>(&stats, "load_calls")?, 0);
+            assert!(matches!(
+                replacement.append_objects("missing-reentrant-library.blend", &["Wanted"]),
+                Err(BlError::ValueError(message))
+                    if message == "file \"missing-reentrant-library.blend\" does not exist"
+            ));
+            Ok(())
         })
     }
 }
