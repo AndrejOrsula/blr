@@ -34,8 +34,8 @@
     },
     {
       "path": "web/guest/tools/build_authoring_library.mjs",
-      "size": 24144,
-      "sha256": "8b562ac3cb8cfd901702b35c53441db039ead9f57ad3016a738c4ee27d957282"
+      "size": 29265,
+      "sha256": "e63958248523072fa378eead46c99ed2480a25a000253a9a2c39cf5996b3004f"
     }
   ],
   "sourceDigest": "fcd92429626be765fd7a6665e26d7cefa4f94b9a84717a28457515b242cbdd6d",

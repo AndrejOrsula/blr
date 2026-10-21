@@ -130,7 +130,7 @@ pub trait NodeCombineBundleExt {
 
 impl<T: NodeCombineBundleMethods> NodeCombineBundleExt for T {
     fn bundle_items(&self, access: SessionAccess<'_, '_>) -> Result<NodeItemCollection> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         items_collection(
             self.__pyo3_obj().bind(py),
             "bundle_items",
@@ -144,8 +144,9 @@ impl<T: NodeCombineBundleMethods> NodeCombineBundleExt for T {
         socket_type: SocketItemType,
         name: &str,
     ) -> Result<NodeItemKey> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         items_new(
+            access,
             self.__pyo3_obj().bind(py),
             py,
             "bundle_items",
@@ -156,8 +157,9 @@ impl<T: NodeCombineBundleMethods> NodeCombineBundleExt for T {
     }
 
     fn remove_bundle_item(&self, access: SessionAccess<'_, '_>, item: &NodeItemKey) -> Result<()> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         items_remove(
+            access,
             self.__pyo3_obj().bind(py),
             py,
             "bundle_items",
@@ -167,8 +169,9 @@ impl<T: NodeCombineBundleMethods> NodeCombineBundleExt for T {
     }
 
     fn remove_bundle_item_at(&self, access: SessionAccess<'_, '_>, index: usize) -> Result<()> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         items_remove_at(
+            access,
             self.__pyo3_obj().bind(py),
             py,
             "bundle_items",
@@ -178,8 +181,9 @@ impl<T: NodeCombineBundleMethods> NodeCombineBundleExt for T {
     }
 
     fn clear_bundle_items(&self, access: SessionAccess<'_, '_>) -> Result<()> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         items_clear(
+            access,
             self.__pyo3_obj().bind(py),
             py,
             "bundle_items",
@@ -193,8 +197,9 @@ impl<T: NodeCombineBundleMethods> NodeCombineBundleExt for T {
         from_index: usize,
         to_index: usize,
     ) -> Result<()> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         items_move(
+            access,
             self.__pyo3_obj().bind(py),
             py,
             "bundle_items",
@@ -288,7 +293,7 @@ pub trait NodeSeparateBundleExt {
 
 impl<T: NodeSeparateBundleMethods> NodeSeparateBundleExt for T {
     fn bundle_items(&self, access: SessionAccess<'_, '_>) -> Result<NodeItemCollection> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         items_collection(
             self.__pyo3_obj().bind(py),
             "bundle_items",
@@ -302,8 +307,9 @@ impl<T: NodeSeparateBundleMethods> NodeSeparateBundleExt for T {
         socket_type: SocketItemType,
         name: &str,
     ) -> Result<NodeItemKey> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         items_new(
+            access,
             self.__pyo3_obj().bind(py),
             py,
             "bundle_items",
@@ -314,8 +320,9 @@ impl<T: NodeSeparateBundleMethods> NodeSeparateBundleExt for T {
     }
 
     fn remove_bundle_item(&self, access: SessionAccess<'_, '_>, item: &NodeItemKey) -> Result<()> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         items_remove(
+            access,
             self.__pyo3_obj().bind(py),
             py,
             "bundle_items",
@@ -325,8 +332,9 @@ impl<T: NodeSeparateBundleMethods> NodeSeparateBundleExt for T {
     }
 
     fn remove_bundle_item_at(&self, access: SessionAccess<'_, '_>, index: usize) -> Result<()> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         items_remove_at(
+            access,
             self.__pyo3_obj().bind(py),
             py,
             "bundle_items",
@@ -336,8 +344,9 @@ impl<T: NodeSeparateBundleMethods> NodeSeparateBundleExt for T {
     }
 
     fn clear_bundle_items(&self, access: SessionAccess<'_, '_>) -> Result<()> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         items_clear(
+            access,
             self.__pyo3_obj().bind(py),
             py,
             "bundle_items",
@@ -351,8 +360,9 @@ impl<T: NodeSeparateBundleMethods> NodeSeparateBundleExt for T {
         from_index: usize,
         to_index: usize,
     ) -> Result<()> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         items_move(
+            access,
             self.__pyo3_obj().bind(py),
             py,
             "bundle_items",

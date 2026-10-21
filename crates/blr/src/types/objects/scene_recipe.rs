@@ -15,7 +15,7 @@ use crate::{
     result::Result,
     runtime::SessionAccess,
     types::objects::{
-        creation::remove_owned_datablock,
+        creation::remove_owned_datablock_for_access,
         object::ObjectExt,
         primitives::{ObjectPrimitivesExt, mesh::preflight_mesh_primitive},
     },
@@ -61,14 +61,7 @@ fn mesh_session_uids(meshes: &Bound<'_, PyAny>) -> Result<BTreeSet<i64>> {
 }
 
 fn require_document_epoch(access: SessionAccess<'_, '_>, expected: u64) -> Result<()> {
-    let actual = access.temp_override_epoch()?;
-    if actual != expected {
-        return Err(BlError::StaleDocument {
-            expected_epoch: expected,
-            actual_epoch: Some(actual),
-        });
-    }
-    Ok(())
+    access.ensure_document_epoch(expected)
 }
 
 fn recipe_primitive_placement(placement: PrimitivePlacement) -> PrimitivePlacement {
@@ -89,26 +82,34 @@ fn configure_recipe_object(
         invalidate_runtime();
         return Err(error);
     }
-    let py = access.raw_python();
-    crate::types::objects::mesh_geometry::invalidate_after_dispatch(
+    let py = access.checked_python()?;
+    let renamed = crate::types::objects::mesh_geometry::invalidate_after_dispatch(
         object
             .bind(py)
             .setattr(intern!(py, "name"), recipe.name.as_str()),
-    )?;
-
-    if let Err(error) = require_document_epoch(access, document_epoch) {
+    )
+    .map_err(Into::into);
+    let integrity = access.ensure_document_epoch(document_epoch);
+    if integrity.is_err() {
         invalidate_runtime();
-        return Err(error);
     }
-    crate::types::objects::mesh_geometry::invalidate_after_dispatch(
+    crate::utils::pyx::finish_with_cleanup(renamed, integrity)?;
+
+    let recolored = crate::types::objects::mesh_geometry::invalidate_after_dispatch(
         object.bind(py).setattr(intern!(py, "color"), recipe.color),
-    )?;
+    )
+    .map_err(Into::into);
+    let integrity = access.ensure_document_epoch(document_epoch);
+    if integrity.is_err() {
+        invalidate_runtime();
+    }
+    crate::utils::pyx::finish_with_cleanup(recolored, integrity)?;
 
-    if let Err(error) = require_document_epoch(access, document_epoch) {
+    object.resize(access, recipe.placement.scale)?;
+    if let Err(error) = access.ensure_document_epoch(document_epoch) {
         invalidate_runtime();
         return Err(error);
     }
-    object.resize(access, recipe.placement.scale)?;
     Ok(())
 }
 
@@ -162,7 +163,7 @@ impl SceneRecipe {
             preflight_mesh_primitive(mesh.primitive, mesh.placement)?;
         }
 
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let data = py
             .import(intern!(py, "bpy"))?
             .getattr(intern!(py, "data"))?;
@@ -231,7 +232,13 @@ impl SceneRecipe {
                         expected_object.session_uid,
                     );
                     if let Err(error) =
-                        remove_owned_datablock(py, rollback_objects, rollback_object)
+                        remove_owned_datablock_for_access(
+                            access,
+                            document_epoch,
+                            py,
+                            rollback_objects,
+                            &rollback_object,
+                        )
                     {
                         rollback_invalidate_runtime();
                         return Err(error);
@@ -282,7 +289,13 @@ impl SceneRecipe {
                                 )));
                             }
                             if let Err(error) =
-                                remove_owned_datablock(py, rollback_meshes, mesh.raw)
+                                remove_owned_datablock_for_access(
+                                    access,
+                                    document_epoch,
+                                    py,
+                                    rollback_meshes,
+                                    &mesh.raw,
+                                )
                             {
                                 rollback_invalidate_runtime();
                                 return Err(error);
@@ -324,13 +337,18 @@ impl SceneRecipe {
                 })?;
 
                 runner.non_restorable_step(|| {
-                    configure(
+                    let configured = configure(
                         &object,
                         mesh_recipe,
                         access,
                         document_epoch,
                         &invalidate_runtime,
-                    )
+                    );
+                    let integrity = require_document_epoch(access, document_epoch);
+                    if integrity.is_err() {
+                        invalidate_runtime();
+                    }
+                    crate::utils::pyx::finish_with_cleanup(configured, integrity)
                 })?;
                 created.push(object);
             }
@@ -519,11 +537,25 @@ mod tests {
                 },
             );
 
+            // The epoch check after the callback reports the replaced document and invalidates
+            // the runtime, so rollback never touches the new document and reports its skip.
             assert!(matches!(
                 result,
                 Err(BlError::PrimaryAndCleanup { primary, cleanup })
-                    if matches!(primary.as_ref(), BlError::PartialMutation { .. })
-                    && matches!(cleanup.as_ref(), BlError::StaleDocument { .. })
+                    if matches!(
+                        primary.as_ref(),
+                        BlError::PartialMutation { source, .. }
+                            if matches!(
+                                source.as_ref(),
+                                BlError::PrimaryAndCleanup { primary, cleanup }
+                                    if matches!(primary.as_ref(), BlError::ValueError(_))
+                                    && matches!(cleanup.as_ref(), BlError::StaleDocument { .. })
+                            )
+                    )
+                    && matches!(
+                        cleanup.as_ref(),
+                        BlError::DependencyError(message) if message.contains("rollback skipped")
+                    )
             ));
             assert!(contains_name(py, "objects", "scene-recipe-epoch-sentinel")?);
             assert!(matches!(

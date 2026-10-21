@@ -179,7 +179,7 @@ pub(crate) fn capture_scene(
     access: SessionAccess<'_, '_>,
     options: &RenderObservationOptions,
 ) -> Result<RenderObservation> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     validate_options(options)?;
     let epoch = runtime::current_document_epoch()?;
     let scene_value = scene.bind(py);
@@ -673,13 +673,7 @@ fn validate_scene_snapshot(
     camera_handle: &Object,
     expected_calibration: &CameraCalibration,
 ) -> Result<()> {
-    let actual_epoch = runtime::current_document_epoch()?;
-    if actual_epoch != before.epoch {
-        return Err(BlError::StaleDocument {
-            expected_epoch: before.epoch,
-            actual_epoch: Some(actual_epoch),
-        });
-    }
+    access.ensure_document_epoch(before.epoch)?;
     let camera = scene.getattr(intern!(py, "camera"))?;
     let camera_pointer = if camera.is_none() {
         None
@@ -752,35 +746,15 @@ struct CaptureCleanup<'a, 'session, 'py> {
     expected_epoch: u64,
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "each restore step must run and collect its error in a fixed order"
-)]
 fn cleanup_capture(
     py: Python<'_>,
     state: &CaptureCleanup<'_, '_, '_>,
     temp_dir: TempDir,
 ) -> Result<()> {
     let mut errors = Vec::new();
-    match runtime::current_document_epoch() {
-        Ok(actual) if actual == state.expected_epoch => {}
-        Ok(actual) => errors.push(BlError::StaleDocument {
-            expected_epoch: state.expected_epoch,
-            actual_epoch: Some(actual),
-        }),
-        Err(error) => errors.push(error),
-    }
-    if !errors.is_empty() {
-        if let Err(error) = temp_dir.close() {
-            errors.push(error.into());
-        }
-        return errors
-            .into_iter()
-            .reduce(|primary, cleanup| BlError::PrimaryAndCleanup {
-                primary: Box::new(primary),
-                cleanup: Box::new(cleanup),
-            })
-            .map_or(Ok(()), Err);
+    if let Err(error) = state.access.ensure_document_epoch(state.expected_epoch) {
+        let cleanup = temp_dir.close().map_err(Into::into);
+        return crate::utils::pyx::finish_with_cleanup(Err(error), cleanup);
     }
     let restore_group = match state.original_group {
         Some(group) => state

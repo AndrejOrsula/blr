@@ -349,6 +349,25 @@ assert any(
     "must use the exact trusted-hosted runner expression" in error
     for error in runner_policy_errors(legacy_colliding_selector)
 ), "runner policy accepted the observed ubuntu-latest fallback collision"
+assert not runner_policy_errors(parser.ADVISORY_RUNNER, "advisory.yml"), (
+    "advisory policy rejected its scheduled default-branch runner"
+)
+assert any(
+    "must use the exact trusted-hosted runner expression" in error
+    for error in runner_policy_errors(parser.HOSTED_FALLBACK_RUNNER, "advisory.yml")
+), "advisory policy accepted the expression that routes schedule to hosted runners"
+for other_workflow in ("rust.yml", "web.yml"):
+    assert any(
+        "must use the exact trusted-hosted runner expression" in error
+        for error in runner_policy_errors(parser.ADVISORY_RUNNER, other_workflow)
+    ), f"advisory schedule exception escaped into {other_workflow}"
+assert any(
+    "must use the exact trusted-hosted runner expression" in error
+    for error in runner_policy_errors(
+        parser.ADVISORY_RUNNER.replace(" || github.event_name == 'schedule'", ""),
+        "advisory.yml",
+    )
+), "advisory runner without schedule admission unexpectedly passed"
 assert not release_runner_policy_errors(
     "ubuntu-24.04"
 ), "release runner policy rejected the fixed hosted candidate route"
@@ -1555,6 +1574,14 @@ jobs:
     steps:
       - uses: Swatinem/rust-cache@49a0bdc2af2e2d0a1a5b6b0b6dfef6e3c7fdc3c5 # v2
 """,
+)
+rejected(
+    "reviewed Docker action identity",
+    "jobs:\n  check:\n    runs-on: ubuntu-24.04\n    steps:\n      - uses: docker/build-push-action@0123456789abcdef0123456789abcdef01234567 # v7.4.0\n",
+)
+rejected(
+    "reviewed Rust toolchain action identity",
+    "jobs:\n  check:\n    runs-on: ubuntu-24.04\n    steps:\n      - uses: dtolnay/rust-toolchain@0123456789abcdef0123456789abcdef01234567 # master, pinned 2026-10-21\n",
 )
 rejected(
     "forbidden pre-commit action",

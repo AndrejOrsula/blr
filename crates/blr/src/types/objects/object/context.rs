@@ -92,7 +92,7 @@ pub(super) fn token_for_access(
     access: SessionAccess<'_, '_>,
 ) -> Result<ObjectToken> {
     let document_epoch = crate::runtime::current_document_epoch()?;
-    token_for_object(object, access.raw_python(), document_epoch)
+    token_for_object(object, access.checked_python()?, document_epoch)
 }
 
 fn ensure_token_epoch(token: ObjectToken, actual_epoch: u64) -> Result<()> {
@@ -199,7 +199,7 @@ fn restore_selection(
     view_layer: &ViewLayer,
     selected_before: &[ObjectToken],
 ) -> Result<()> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let document_epoch = crate::runtime::current_document_epoch()?;
     for token in selected_before {
         ensure_token_epoch(*token, document_epoch)?;
@@ -207,10 +207,12 @@ fn restore_selection(
     let selected_before_ids = selected_before.iter().copied().collect::<HashSet<_>>();
     let mut result = Ok(());
 
+    access.ensure_live()?;
     match bpy::context_manifest::selected_objects(py) {
         Ok(current) => {
             for object in current {
                 let step = (|| {
+                    access.ensure_live()?;
                     let token = token_for_object(&object, py, document_epoch)?;
                     if selected_before_ids.contains(&token) {
                         Ok(())
@@ -224,9 +226,17 @@ fn restore_selection(
         Err(error) => result = Err(error),
     }
 
-    match view_layer_objects_by_uid(py, view_layer) {
+    let by_uid = match access.ensure_live() {
+        Ok(()) => view_layer_objects_by_uid(py, view_layer),
+        Err(error) => Err(error),
+    };
+    match by_uid {
         Ok(by_uid) => {
             for token in selected_before {
+                if let Err(error) = access.ensure_live() {
+                    result = finish_with_cleanup(result, Err(error));
+                    break;
+                }
                 let step = by_uid
                     .get(&token.session_uid)
                     .ok_or_else(|| {
@@ -246,6 +256,7 @@ fn restore_selection(
     // set (for example after an edit-mode resync). Read the whole set back and report the exact
     // mismatch instead of claiming context restoration succeeded.
     let readback = (|| {
+        access.ensure_live()?;
         let actual = selected_tokens(py, document_epoch)?;
         let actual_set = actual.iter().copied().collect::<HashSet<_>>();
         if actual.len() != selected_before.len() || actual_set != selected_before_ids {
@@ -292,22 +303,28 @@ fn restore_object_context(
     view_layer: &ViewLayer,
     snapshot: &ObjectContextSnapshot,
 ) -> Result<()> {
-    let py = access.raw_python();
-    finish_with_cleanup(
-        restore_selection(access, view_layer, &snapshot.selected),
-        restore_active(py, view_layer, snapshot.active),
-    )
+    let py = access.checked_python()?;
+    let selection = restore_selection(access, view_layer, &snapshot.selected);
+    let active = access
+        .ensure_live()
+        .and_then(|()| restore_active(access, py, view_layer, snapshot.active));
+    finish_with_cleanup(selection, active)
 }
 
 fn restore_active(
+    access: SessionAccess<'_, '_>,
     py: Python<'_>,
     view_layer: &ViewLayer,
     active_before: Option<ObjectToken>,
 ) -> Result<()> {
+    access.ensure_live()?;
     let document_epoch = crate::runtime::current_document_epoch()?;
     let mut result = Ok(());
     let active = match active_before {
-        Some(token) => match object_from_view_layer(py, view_layer, token, document_epoch) {
+        Some(token) => match access
+            .ensure_live()
+            .and_then(|()| object_from_view_layer(py, view_layer, token, document_epoch))
+        {
             Ok(object) => Some(object),
             Err(error) => {
                 result = finish_with_cleanup(result, Err(error));
@@ -320,10 +337,14 @@ fn restore_active(
     // `None` case, then always read the result back below so setter and readback failures remain
     // separately visible.
     if active_before.is_none() || active.is_some() {
-        result = finish_with_cleanup(result, set_active_object(py, view_layer, active.as_ref()));
+        let write = access
+            .ensure_live()
+            .and_then(|()| set_active_object(py, view_layer, active.as_ref()));
+        result = finish_with_cleanup(result, write);
     }
 
     let readback = (|| {
+        access.ensure_live()?;
         let actual = bpy::context_manifest::active_object(py)?;
         let actual_token = actual
             .as_ref()
@@ -391,7 +412,7 @@ fn isolate_receiver_selection(
     Object_mode,
     Object,
 )> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let document_epoch = crate::runtime::current_document_epoch()?;
     let view_layer = bpy::context::view_layer(py)?
         .ok_or_else(|| BlError::ValueError("There is no active view layer".to_owned()))?;
@@ -472,7 +493,7 @@ fn run_receiver_override_parts<'py, R>(
     access: SessionAccess<'_, 'py>,
     operation: impl FnOnce(Python<'py>) -> Result<R>,
 ) -> Result<(Result<R>, Result<()>)> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let overrides = single_object_override(py, object.bind(py).as_any())?;
     let mut guard = TempOverride::new(access, &overrides)?;
     let primary = operation(py);
@@ -496,13 +517,34 @@ fn with_receiver_operator<'py, R>(
         match run_receiver_override_parts(&receiver, access, operation) {
             Ok(parts) => parts,
             Err(error) => {
-                return finish_isolation_failure(
-                    "object.origin_set",
-                    Err(error),
-                    restore_object_context(access, &view_layer, &snapshot),
-                );
+                return match access.checked_python() {
+                    Ok(_) => finish_isolation_failure(
+                        "object.origin_set",
+                        Err(error),
+                        restore_object_context(access, &view_layer, &snapshot),
+                    ),
+                    Err(integrity) => finish_with_cleanup(
+                        Err(error),
+                        Err(partial_context_cleanup("object.origin_set", integrity)),
+                    ),
+                };
             }
         };
+    // The operator callback and override exit are retained calls. Either can invalidate safe
+    // access, so recheck before restoring process-wide Blender context.
+    if let Err(integrity) = access.checked_python() {
+        let cleanup = finish_with_cleanup(override_cleanup, Err(integrity))
+            .expect_err("a failed integrity check cannot produce successful cleanup");
+        let primary =
+            primary.map_err(|error| uncertain_mutation_failure("object.origin_set", error));
+        return match primary {
+            Ok(_) => Err(successful_mutation_cleanup("object.origin_set", cleanup)),
+            Err(primary) => finish_with_cleanup(
+                Err(primary),
+                Err(partial_context_cleanup("object.origin_set", cleanup)),
+            ),
+        };
+    }
     let cleanup = finish_with_cleanup(
         override_cleanup,
         restore_object_context(access, &view_layer, &snapshot),
@@ -710,7 +752,7 @@ pub(super) fn set_active(object: &Object, access: SessionAccess<'_, '_>) -> Resu
     // deferred non-Object snapshot owns restoration.
     let token = token_for_access(object, access)?;
     ensure_deferred_mode_receiver(token)?;
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let document_epoch = crate::runtime::current_document_epoch()?;
     let view_layer = bpy::context::view_layer(py)?.ok_or_else(|| {
         BlError::ValueError("There is no view layer in the current context".to_owned())
@@ -747,7 +789,7 @@ pub(super) fn set_mode(
     // receiver before isolation writes, because Blender's multi-object edit state has no safe
     // LIFO restoration semantics for two independent receivers.
     ensure_deferred_mode_receiver(receiver_token)?;
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let (view_layer, context_before, isolated_receiver_token, mode_before, receiver) =
         isolate_receiver_selection(object, access, MODE_SET_OPERATION)?;
     let operation = run_receiver_override_parts(&receiver, access, |py| {
@@ -760,12 +802,28 @@ pub(super) fn set_mode(
     });
 
     match operation {
-        Err(error) => finish_isolation_failure(
-            MODE_SET_OPERATION,
-            Err(error),
-            restore_object_context(access, &view_layer, &context_before),
-        ),
+        Err(error) => match access.checked_python() {
+            Ok(_) => finish_isolation_failure(
+                MODE_SET_OPERATION,
+                Err(error),
+                restore_object_context(access, &view_layer, &context_before),
+            ),
+            Err(integrity) => finish_with_cleanup(
+                Err(error),
+                Err(partial_context_cleanup(MODE_SET_OPERATION, integrity)),
+            ),
+        },
         Ok((Err(primary), override_cleanup)) => {
+            // `TempOverride::close` may invalidate the session. A checked borrow after the
+            // retained operator callback is the last safe point before mode readback and context
+            // restoration; never touch Blender after it fails.
+            if let Err(integrity) = access.checked_python() {
+                let cleanup = finish_with_cleanup(override_cleanup, Err(integrity))
+                    .expect_err("a failed integrity check cannot produce successful cleanup");
+                let primary = finish_with_cleanup::<()>(Err(primary), Err(cleanup))
+                    .expect_err("a failed mode operator or integrity check cannot succeed");
+                return finish_mode_set(Err(partial_mode_failure(primary, 0)), Ok(()));
+            }
             let (mode_result, actual_mode) = reconcile_mode_result(
                 mode_before,
                 mode,
@@ -799,6 +857,16 @@ pub(super) fn set_mode(
             finish_mode_set(mode_result, cleanup)
         }
         Ok((Ok(()), override_cleanup)) => {
+            // The override exit callback can poison the runtime after the operator returns.
+            // Do not continue with mode readback or context restoration in that state.
+            if let Err(integrity) = access.checked_python() {
+                let cleanup = finish_with_cleanup(override_cleanup, Err(integrity))
+                    .expect_err("a failed integrity check cannot produce successful cleanup");
+                return finish_mode_set(
+                    Err(successful_mutation_cleanup(MODE_SET_OPERATION, cleanup)),
+                    Ok(()),
+                );
+            }
             let (mode_result, actual_mode) = reconcile_mode_result(
                 mode_before,
                 mode,
@@ -846,7 +914,7 @@ pub(super) fn set_origin(
 }
 
 pub(super) fn force_object_mode(access: SessionAccess<'_, '_>) -> Result<()> {
-    if let Some(object) = bpy::context_manifest::active_object(access.raw_python())? {
+    if let Some(object) = bpy::context_manifest::active_object(access.checked_python()?)? {
         set_mode(&object, access, Object_mode::Object)?;
     }
     Ok(())
@@ -1421,13 +1489,20 @@ class FakeObject:
     def __init__(self, session_uid, pointer):
         self.session_uid = session_uid
         self.pointer = pointer
-        self.mode = 'OBJECT'
+        self._mode = 'OBJECT'
+        self.mode_reads = 0
         self.selected = False
+
+    @property
+    def mode(self):
+        self.mode_reads += 1
+        return self._mode
 
     def as_pointer(self):
         return self.pointer
 
     def select_set(self, *, state, view_layer):
+        fake_bpy.context.select_set_calls += 1
         self.selected = state
         context = fake_bpy.context
         if (not state and context.fail_select_false) or (state and context.fail_select_true):
@@ -1541,6 +1616,13 @@ class FakeContext:
         self.operator_calls = 0
         self.mode_calls = 0
         self.active_set_calls = 0
+        self.select_set_calls = 0
+        self.receiver.mode_reads = 0
+        self.receiver._mode = 'OBJECT'
+        self.other.mode_reads = 0
+        self.other._mode = 'OBJECT'
+        self.extra.mode_reads = 0
+        self.extra._mode = 'OBJECT'
         self.receiver.selected = selection in ('receiver', 'both')
         self.other.selected = selection in ('other', 'both')
         self.extra.selected = False
@@ -1553,7 +1635,7 @@ class FakeObjectOps:
         if fake_bpy.context.fail_mode:
             fake_bpy.context.fail_mode = False
             raise RuntimeError('injected unchanged mode operator failure')
-        fake_bpy.context.receiver.mode = requested
+        fake_bpy.context.receiver._mode = requested
         return {'FINISHED'}
 
     def origin_set(self, **kwargs):
@@ -1812,6 +1894,20 @@ sys.modules['bpy.types'] = fake_types
                 1
             );
             assert_context(&[101], 101)?;
+            assert_eq!(
+                context
+                    .getattr(intern!(py, "select_set_calls"))?
+                    .extract::<usize>()?,
+                1,
+                "poisoned access must prevent origin context selection restoration"
+            );
+            assert_eq!(
+                context
+                    .getattr(intern!(py, "active_set_calls"))?
+                    .extract::<usize>()?,
+                1,
+                "poisoned access must prevent origin active-object restoration"
+            );
             assert!(matches!(
                 session.access(py),
                 Err(BlError::DependencyError(message)) if message.contains("invalidated")
@@ -1985,7 +2081,35 @@ sys.modules['bpy.types'] = fake_types
                 "{error:?}"
             );
             assert!(error.to_string().contains("injected override exit failure"));
-            assert_eq!(receiver.mode(py)?, Object_mode::Edit);
+            assert_eq!(
+                receiver
+                    .bind(py)
+                    .getattr(intern!(py, "_mode"))?
+                    .extract::<String>()?,
+                "EDIT"
+            );
+            assert_eq!(
+                receiver
+                    .bind(py)
+                    .getattr(intern!(py, "mode_reads"))?
+                    .extract::<usize>()?,
+                1,
+                "poisoned access must prevent the post-operator mode readback"
+            );
+            assert_eq!(
+                context
+                    .getattr(intern!(py, "select_set_calls"))?
+                    .extract::<usize>()?,
+                1,
+                "poisoned access must prevent selection restoration"
+            );
+            assert_eq!(
+                context
+                    .getattr(intern!(py, "active_set_calls"))?
+                    .extract::<usize>()?,
+                1,
+                "poisoned access must prevent active-object restoration"
+            );
             assert!(matches!(
                 session.access(py),
                 Err(BlError::DependencyError(message)) if message.contains("invalidated")

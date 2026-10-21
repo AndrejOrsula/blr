@@ -50,7 +50,7 @@ fn object_from_data<'py>(
     data: &Bound<'py, PyAny>,
     name: &str,
 ) -> Result<Object> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let bpy = py.import(intern!(py, "bpy"))?;
     let objects = bpy
         .getattr(intern!(py, "data"))?
@@ -416,7 +416,7 @@ impl SplineMutationBackend for BlenderSplineBackend<'_, '_> {
 fn add_spline(curve: &Curve, access: SessionAccess<'_, '_>, plan: &SplinePlan) -> Result<()> {
     execute_spline_plan(
         &BlenderSplineBackend {
-            py: access.raw_python(),
+            py: access.checked_python()?,
             curve,
         },
         plan,
@@ -529,7 +529,7 @@ pub trait CurveExt: Sized {
 
 impl CurveExt for Curve {
     fn new(access: SessionAccess<'_, '_>, name: &str) -> Result<Curve> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let curves = py
             .import(intern!(py, "bpy"))?
             .getattr(intern!(py, "data"))?
@@ -603,7 +603,7 @@ impl CurveExt for Curve {
     }
 
     fn to_object(&self, access: SessionAccess<'_, '_>, name: &str) -> Result<Object> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         object_from_data(access, self.bind(py), name)
     }
 }
@@ -635,7 +635,7 @@ pub trait TextCurveExt: Sized {
 
 impl TextCurveExt for TextCurve {
     fn new(access: SessionAccess<'_, '_>, name: &str) -> Result<TextCurve> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let curves = py
             .import(intern!(py, "bpy"))?
             .getattr(intern!(py, "data"))?
@@ -653,7 +653,7 @@ impl TextCurveExt for TextCurve {
     }
 
     fn to_object(&self, access: SessionAccess<'_, '_>, name: &str) -> Result<Object> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         object_from_data(access, self.bind(py), name)
     }
 }

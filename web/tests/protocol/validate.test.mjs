@@ -31,6 +31,46 @@ test('browser validator matches every shared raw-JSON acceptance fixture', () =>
   }
 });
 
+// The shared file must keep the boundary cases both validators consume; a count
+// floor alone lets one disappear unnoticed.
+test('shared protocol fixtures cover the boundary inventory', () => {
+  const required = {
+    'valid-transform-boundaries': true,
+    'invalid-location-above-transform-limit': false,
+    'invalid-rotation-below-transform-limit': false,
+    'invalid-scale-above-transform-limit': false,
+    'invalid-zero-scale-component': false,
+    'valid-color-boundaries': true,
+    'invalid-color-above-one': false,
+    'invalid-negative-color': false,
+    'valid-dimension-upper-boundaries': true,
+    'invalid-dimension-above-limit': false,
+    'invalid-negative-dimension': false,
+    'valid-cone-radius2-upper-boundary': true,
+    'invalid-radius2-above-limit': false,
+    'invalid-negative-radius2': false,
+    'valid-count-boundaries': true,
+    'invalid-low-count': false,
+    'invalid-cylinder-count-above-limit': false,
+    'invalid-torus-count-above-limit': false,
+    'valid-torus-minor-below-major': true,
+    'invalid-torus-equal-radii': false,
+    'invalid-torus-minor-above-major': false,
+    'invalid-unknown-kind': false,
+    'invalid-kind-wrong-case': false,
+  };
+  const byId = new Map(fixtures.cases.map(fixture => [fixture.id, fixture]));
+  assert.equal(byId.size, fixtures.cases.length, 'fixture ids are unique');
+  for (const [id, bridgeAccept] of Object.entries(required)) {
+    const fixture = byId.get(id);
+    assert.ok(fixture, `shared fixture ${id} is present`);
+    assert.equal(fixture.bridgeAccept, bridgeAccept, id);
+    const rawText = expand(fixture.commandText, fixture.repeat);
+    if (bridgeAccept) assert.equal(validateSceneCommands(rawText), rawText, id);
+    else assert.throws(() => validateSceneCommands(rawText), Error, id);
+  }
+});
+
 test('duplicate JSON keys reject even when escaped spellings are equal', () => {
   for (const rawText of [
     '{"schema":"blr-scene-commands-v1","schema":"blr-scene-commands-v1","objects":[]}',

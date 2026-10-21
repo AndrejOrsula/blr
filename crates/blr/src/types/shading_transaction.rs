@@ -460,7 +460,7 @@ impl TextureMutationBackend for BlenderTextureBackend<'_, '_, '_> {
     type Node = Node;
 
     fn load_image(&self, path: &str) -> Result<LoadedImage<Self::Image>> {
-        let py = self.access.raw_python();
+        let py = self.access.checked_python()?;
         let images = py
             .import(intern!(py, "bpy"))?
             .getattr(intern!(py, "data"))?
@@ -472,11 +472,12 @@ impl TextureMutationBackend for BlenderTextureBackend<'_, '_, '_> {
     }
 
     fn clone_image(&self, image: &Self::Image) -> Self::Image {
+        // Refcount-only clone; this does not inspect Blender state.
         image.clone_ref(self.access.raw_python())
     }
 
     fn remove_image(&self, image: &Self::Image) -> Result<()> {
-        let py = self.access.raw_python();
+        let py = self.access.checked_python()?;
         let images = py
             .import(intern!(py, "bpy"))?
             .getattr(intern!(py, "data"))?
@@ -485,7 +486,7 @@ impl TextureMutationBackend for BlenderTextureBackend<'_, '_, '_> {
     }
 
     fn set_non_color(&self, image: &Self::Image) -> Result<()> {
-        let py = self.access.raw_python();
+        let py = self.access.checked_python()?;
         set_image_non_color(image.bind(py))
     }
 
@@ -511,6 +512,7 @@ impl TextureMutationBackend for BlenderTextureBackend<'_, '_, '_> {
     }
 
     fn clone_node(&self, node: &Self::Node) -> Self::Node {
+        // Refcount-only clone; this does not inspect Blender state.
         node.clone_ref(self.access.raw_python())
     }
 
@@ -519,7 +521,7 @@ impl TextureMutationBackend for BlenderTextureBackend<'_, '_, '_> {
     }
 
     fn bind_image(&self, node: &Self::Node, image: &Self::Image) -> Result<()> {
-        let py = self.access.raw_python();
+        let py = self.access.checked_python()?;
         bind_image_with_readback(node.bind(py), image.bind(py))
     }
 
@@ -529,6 +531,7 @@ impl TextureMutationBackend for BlenderTextureBackend<'_, '_, '_> {
     }
 
     fn target(&self) -> Self::Node {
+        // Refcount-only clone; this does not inspect Blender state.
         self.target.clone_ref(self.access.raw_python())
     }
 

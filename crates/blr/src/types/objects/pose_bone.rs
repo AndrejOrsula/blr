@@ -155,7 +155,7 @@ impl PoseBoneExt for PoseBone {
         rotation: UnitQuaternion<f64>,
     ) -> Result<()> {
         let rotation_wxyz = checked_rotation_wxyz(&rotation)?;
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let mut runner = RollbackRunner::new("PoseBone::set_rotation");
         runner.non_restorable_step(|| {
             crate::types::objects::mesh_geometry::invalidate_after_dispatch(
@@ -173,7 +173,7 @@ impl PoseBoneExt for PoseBone {
     }
 
     fn rotation(&self, access: SessionAccess<'_, '_>) -> Result<UnitQuaternion<f64>> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         // Read the representation that is actually live for the bone's mode. Reading
         // `rotation_quaternion` unconditionally returns a stale/identity value for a bone in an
         // Euler or axis-angle mode — Blender only keeps `rotation_quaternion` current in QUATERNION

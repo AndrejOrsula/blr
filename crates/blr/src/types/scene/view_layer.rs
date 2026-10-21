@@ -258,7 +258,7 @@ pub trait ViewLayerExt: Sized {
 }
 
 fn add_view_layer(access: SessionAccess<'_, '_>, kind: &str) -> Result<ViewLayer> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let scene = bpy::context::scene(py)?.ok_or_else(|| {
         BlError::ValueError("view_layer_add requires a scene in the context".to_owned())
     })?;
@@ -364,7 +364,7 @@ impl ViewLayerExt for ViewLayer {
         normal: bool,
         object_index: bool,
     ) -> Result<()> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let previous = [
             self.use_pass_z(py)?,
             self.use_pass_normal(py)?,

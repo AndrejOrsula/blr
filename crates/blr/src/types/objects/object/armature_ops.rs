@@ -19,7 +19,7 @@ pub(super) fn add_bones(
     access: SessionAccess<'_, '_>,
     bones: &[BoneSpec],
 ) -> Result<()> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let mut existing_names = HashSet::new();
     let existing = object
         .bind(py)
@@ -68,7 +68,7 @@ fn mode_entry_may_have_changed(error: &BlError) -> bool {
 }
 
 pub(super) fn bones(object: &Object, access: SessionAccess<'_, '_>) -> Result<Vec<Bone>> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let bones = object
         .bind(py)
         .getattr(intern!(py, "data"))?
@@ -85,7 +85,7 @@ pub(super) fn bone(
     access: SessionAccess<'_, '_>,
     name: &str,
 ) -> Result<Option<Bone>> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     get_opt(
         &object
             .bind(py)
@@ -97,7 +97,7 @@ pub(super) fn bone(
 }
 
 pub(super) fn bone_parent(bone: &Bone, access: SessionAccess<'_, '_>) -> Result<Option<Bone>> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let parent = bone.bind(py).getattr(intern!(py, "parent"))?;
     if parent.is_none() {
         Ok(None)
@@ -111,7 +111,7 @@ pub(super) fn pose_bone(
     access: SessionAccess<'_, '_>,
     name: &str,
 ) -> Result<Option<PoseBone>> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let bones = object
         .bind(py)
         .getattr(intern!(py, "pose"))?
@@ -120,7 +120,7 @@ pub(super) fn pose_bone(
 }
 
 pub(super) fn pose_bones(object: &Object, access: SessionAccess<'_, '_>) -> Result<Vec<PoseBone>> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let bones = object
         .bind(py)
         .getattr(intern!(py, "pose"))?

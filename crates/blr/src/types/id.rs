@@ -62,7 +62,7 @@ pub trait IdExt: IDMethods {
         key: &str,
         value: V,
     ) -> Result<()> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         // `key` is a runtime string, so it cannot be `intern!`d (that needs a literal);
         // `set_item` converts the `&str` to a `PyString` itself.
         self.__pyo3_obj().bind(py).set_item(key, value)?;
@@ -81,7 +81,7 @@ pub trait IdExt: IDMethods {
         access: SessionAccess<'_, 'py>,
         key: &str,
     ) -> Result<Option<T>> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         // bpy's `.get(key)` returns Python `None` when absent (id-properties never store
         // a real `None`), which avoids `KeyError` handling.
         get_opt::<T>(self.__pyo3_obj().bind(py), py, key)
@@ -94,7 +94,7 @@ pub trait IdExt: IDMethods {
     /// Returns `BlError::PyError` when the Python membership test fails, for example on a removed
     /// datablock.
     fn has_custom_property(&self, access: SessionAccess<'_, '_>, key: &str) -> Result<bool> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         Ok(self.__pyo3_obj().bind(py).contains(key)?)
     }
 
@@ -106,7 +106,7 @@ pub trait IdExt: IDMethods {
     /// Returns `BlError::PyError` when the Python membership test or deletion fails, for example on
     /// a removed datablock.
     fn remove_custom_property(&self, access: SessionAccess<'_, '_>, key: &str) -> Result<bool> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let bound = self.__pyo3_obj().bind(py);
         if bound.contains(key)? {
             bound.del_item(key)?;
@@ -130,7 +130,7 @@ pub trait IdExt: IDMethods {
     /// Returns `BlError::PyError` when `id.keys()` or its iteration fails, or when a key cannot be
     /// extracted as a `String`.
     fn custom_property_keys(&self, access: SessionAccess<'_, '_>) -> Result<Vec<String>> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let keys = self
             .__pyo3_obj()
             .bind(py)

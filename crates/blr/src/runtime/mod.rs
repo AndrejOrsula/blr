@@ -12,4 +12,5 @@ pub(crate) use blender::arguments_to_kwargs;
 pub(crate) use executor::OperatorExecutionPhase;
 pub use executor::{OperatorExecutionError, OperatorExecutor, OperatorResult};
 pub(crate) use session::current_document_epoch;
+pub(crate) use session::ensure_live_if_initialized;
 pub use session::{BlenderSession, SessionAccess};

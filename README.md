@@ -823,6 +823,12 @@ handler, loads a document, and restores the exact handler before safe access era
 needed to certify that transition. Treat the process as raw-only and start a fresh process before
 resuming safe use.
 
+Safe operation boundaries recheck process liveness and owner-thread identity after Python callbacks,
+user closures, and cleanup. A retained `SessionAccess` therefore cannot continue a safe operation
+after uncertain cleanup terminally invalidates the runtime. `SessionAccess` is a runtime capability,
+not a document handle; epoch-bound operations must also check their expected document epoch. Calling
+`raw_python()` explicitly selects the raw tier and bypasses these safe operation checks.
+
 Activation cannot certify a load already started by an embedding application: the handlers cannot
 retroactively observe its `load_pre`. Blender 5.2 exposes no reliable preflight query for that
 in-flight boundary; wait for the external load to settle before activation. If activation already

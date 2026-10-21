@@ -267,31 +267,48 @@ fn apply_rigid_body(
     access: SessionAccess<'_, '_>,
     spec: &RigidBodySpec,
 ) -> Result<()> {
-    let py = access.raw_python();
-    runner.non_restorable_step(|| rb.set_type(py, &spec.kind).map_err(Into::into))?;
     runner.non_restorable_step(|| {
-        rb.set_collision_shape(py, &spec.collision_shape)
-            .map_err(Into::into)
-    })?;
-    runner.non_restorable_step(|| rb.set_mass(py, spec.mass).map_err(Into::into))?;
-    runner.non_restorable_step(|| rb.set_friction(py, spec.friction).map_err(Into::into))?;
-    runner.non_restorable_step(|| rb.set_restitution(py, spec.restitution).map_err(Into::into))?;
-    runner.non_restorable_step(|| rb.set_kinematic(py, spec.kinematic).map_err(Into::into))?;
-    runner.non_restorable_step(|| rb.set_use_margin(py, spec.use_margin).map_err(Into::into))?;
-    runner.non_restorable_step(|| {
-        rb.set_collision_margin(py, spec.collision_margin)
+        rb.set_type(access.checked_python()?, &spec.kind)
             .map_err(Into::into)
     })?;
     runner.non_restorable_step(|| {
-        rb.set_linear_damping(py, spec.linear_damping)
+        rb.set_collision_shape(access.checked_python()?, &spec.collision_shape)
             .map_err(Into::into)
     })?;
     runner.non_restorable_step(|| {
-        rb.set_angular_damping(py, spec.angular_damping)
+        rb.set_mass(access.checked_python()?, spec.mass)
             .map_err(Into::into)
     })?;
     runner.non_restorable_step(|| {
-        rb.set_use_deactivation(py, spec.use_deactivation)
+        rb.set_friction(access.checked_python()?, spec.friction)
+            .map_err(Into::into)
+    })?;
+    runner.non_restorable_step(|| {
+        rb.set_restitution(access.checked_python()?, spec.restitution)
+            .map_err(Into::into)
+    })?;
+    runner.non_restorable_step(|| {
+        rb.set_kinematic(access.checked_python()?, spec.kinematic)
+            .map_err(Into::into)
+    })?;
+    runner.non_restorable_step(|| {
+        rb.set_use_margin(access.checked_python()?, spec.use_margin)
+            .map_err(Into::into)
+    })?;
+    runner.non_restorable_step(|| {
+        rb.set_collision_margin(access.checked_python()?, spec.collision_margin)
+            .map_err(Into::into)
+    })?;
+    runner.non_restorable_step(|| {
+        rb.set_linear_damping(access.checked_python()?, spec.linear_damping)
+            .map_err(Into::into)
+    })?;
+    runner.non_restorable_step(|| {
+        rb.set_angular_damping(access.checked_python()?, spec.angular_damping)
+            .map_err(Into::into)
+    })?;
+    runner.non_restorable_step(|| {
+        rb.set_use_deactivation(access.checked_python()?, spec.use_deactivation)
             .map_err(Into::into)
     })?;
     Ok(())
@@ -305,27 +322,34 @@ fn apply_constraint(
     object1: &Object,
     object2: &Object,
 ) -> Result<()> {
-    let py = access.raw_python();
-    runner.non_restorable_step(|| c.set_type(py, &spec.kind).map_err(Into::into))?;
-    runner.non_restorable_step(|| c.set_enabled(py, spec.enabled).map_err(Into::into))?;
     runner.non_restorable_step(|| {
-        c.set_disable_collisions(py, spec.disable_collisions)
+        c.set_type(access.checked_python()?, &spec.kind)
             .map_err(Into::into)
     })?;
     runner.non_restorable_step(|| {
+        c.set_enabled(access.checked_python()?, spec.enabled)
+            .map_err(Into::into)
+    })?;
+    runner.non_restorable_step(|| {
+        c.set_disable_collisions(access.checked_python()?, spec.disable_collisions)
+            .map_err(Into::into)
+    })?;
+    runner.non_restorable_step(|| {
+        let py = access.checked_python()?;
         c.set_object1(py, Some(object1.clone_ref(py)))
             .map_err(Into::into)
     })?;
     runner.non_restorable_step(|| {
+        let py = access.checked_python()?;
         c.set_object2(py, Some(object2.clone_ref(py)))
             .map_err(Into::into)
     })?;
     runner.non_restorable_step(|| {
-        c.set_use_breaking(py, spec.use_breaking)
+        c.set_use_breaking(access.checked_python()?, spec.use_breaking)
             .map_err(Into::into)
     })?;
     runner.non_restorable_step(|| {
-        c.set_breaking_threshold(py, spec.breaking_threshold)
+        c.set_breaking_threshold(access.checked_python()?, spec.breaking_threshold)
             .map_err(Into::into)
     })?;
     Ok(())
@@ -363,28 +387,50 @@ fn snapshot_rigid_body(rb: &RigidBodyObject, py: pyo3::Python<'_>) -> Result<Rig
 
 fn restore_rigid_body(
     rb: &RigidBodyObject,
-    py: pyo3::Python<'_>,
+    access: SessionAccess<'_, '_>,
     snapshot: &RigidBodySnapshot,
 ) -> Result<()> {
-    let mut result = rb.set_mass(py, snapshot.mass).map_err(Into::into);
+    let mut result = access
+        .checked_python()
+        .and_then(|py| rb.set_mass(py, snapshot.mass).map_err(Into::into));
     for step in [
-        rb.set_friction(py, snapshot.friction).map_err(Into::into),
-        rb.set_restitution(py, snapshot.restitution)
-            .map_err(Into::into),
-        rb.set_kinematic(py, snapshot.kinematic).map_err(Into::into),
-        rb.set_use_margin(py, snapshot.use_margin)
-            .map_err(Into::into),
-        rb.set_collision_margin(py, snapshot.collision_margin)
-            .map_err(Into::into),
-        rb.set_linear_damping(py, snapshot.linear_damping)
-            .map_err(Into::into),
-        rb.set_angular_damping(py, snapshot.angular_damping)
-            .map_err(Into::into),
-        rb.set_use_deactivation(py, snapshot.use_deactivation)
-            .map_err(Into::into),
-        rb.set_collision_shape(py, &snapshot.collision_shape)
-            .map_err(Into::into),
-        rb.set_type(py, &snapshot.kind).map_err(Into::into),
+        access
+            .checked_python()
+            .and_then(|py| rb.set_friction(py, snapshot.friction).map_err(Into::into)),
+        access.checked_python().and_then(|py| {
+            rb.set_restitution(py, snapshot.restitution)
+                .map_err(Into::into)
+        }),
+        access
+            .checked_python()
+            .and_then(|py| rb.set_kinematic(py, snapshot.kinematic).map_err(Into::into)),
+        access.checked_python().and_then(|py| {
+            rb.set_use_margin(py, snapshot.use_margin)
+                .map_err(Into::into)
+        }),
+        access.checked_python().and_then(|py| {
+            rb.set_collision_margin(py, snapshot.collision_margin)
+                .map_err(Into::into)
+        }),
+        access.checked_python().and_then(|py| {
+            rb.set_linear_damping(py, snapshot.linear_damping)
+                .map_err(Into::into)
+        }),
+        access.checked_python().and_then(|py| {
+            rb.set_angular_damping(py, snapshot.angular_damping)
+                .map_err(Into::into)
+        }),
+        access.checked_python().and_then(|py| {
+            rb.set_use_deactivation(py, snapshot.use_deactivation)
+                .map_err(Into::into)
+        }),
+        access.checked_python().and_then(|py| {
+            rb.set_collision_shape(py, &snapshot.collision_shape)
+                .map_err(Into::into)
+        }),
+        access
+            .checked_python()
+            .and_then(|py| rb.set_type(py, &snapshot.kind).map_err(Into::into)),
     ] {
         result = finish_with_cleanup(result, step);
     }
@@ -418,29 +464,43 @@ fn snapshot_constraint(
 
 fn restore_constraint(
     constraint: &RigidBodyConstraint,
-    py: pyo3::Python<'_>,
+    access: SessionAccess<'_, '_>,
     snapshot: ConstraintSnapshot,
 ) -> Result<()> {
-    let mut result = constraint
-        .set_enabled(py, snapshot.enabled)
-        .map_err(Into::into);
+    let mut result = access.checked_python().and_then(|py| {
+        constraint
+            .set_enabled(py, snapshot.enabled)
+            .map_err(Into::into)
+    });
     for step in [
-        constraint
-            .set_disable_collisions(py, snapshot.disable_collisions)
-            .map_err(Into::into),
-        constraint
-            .set_object1(py, snapshot.object1)
-            .map_err(Into::into),
-        constraint
-            .set_object2(py, snapshot.object2)
-            .map_err(Into::into),
-        constraint
-            .set_use_breaking(py, snapshot.use_breaking)
-            .map_err(Into::into),
-        constraint
-            .set_breaking_threshold(py, snapshot.breaking_threshold)
-            .map_err(Into::into),
-        constraint.set_type(py, &snapshot.kind).map_err(Into::into),
+        access.checked_python().and_then(|py| {
+            constraint
+                .set_disable_collisions(py, snapshot.disable_collisions)
+                .map_err(Into::into)
+        }),
+        access.checked_python().and_then(|py| {
+            constraint
+                .set_object1(py, snapshot.object1)
+                .map_err(Into::into)
+        }),
+        access.checked_python().and_then(|py| {
+            constraint
+                .set_object2(py, snapshot.object2)
+                .map_err(Into::into)
+        }),
+        access.checked_python().and_then(|py| {
+            constraint
+                .set_use_breaking(py, snapshot.use_breaking)
+                .map_err(Into::into)
+        }),
+        access.checked_python().and_then(|py| {
+            constraint
+                .set_breaking_threshold(py, snapshot.breaking_threshold)
+                .map_err(Into::into)
+        }),
+        access
+            .checked_python()
+            .and_then(|py| constraint.set_type(py, &snapshot.kind).map_err(Into::into)),
     ] {
         result = finish_with_cleanup(result, step);
     }
@@ -538,7 +598,7 @@ fn add_rigidbody_role(
     role: &'static str,
     operation: &'static str,
 ) -> Result<usize> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let before = object_role_pointer(object, py, role)?;
     if before.is_some() {
         return Err(BlError::ValueError(format!(
@@ -547,7 +607,9 @@ fn add_rigidbody_role(
     }
 
     let operator_result = rigidbody_operator(object, access, operator, operation);
-    let after = object_role_pointer(object, py, role);
+    let after = access
+        .checked_python()
+        .and_then(|py| object_role_pointer(object, py, role));
     classify_add_rigidbody_role(
         operator,
         role,
@@ -605,7 +667,7 @@ fn remove_rigidbody_role(
     expected: Option<usize>,
     operation: &'static str,
 ) -> Result<()> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let before = object_role_pointer(object, py, role)?;
     if let Some(expected) = expected
         && before != Some(expected)
@@ -621,7 +683,9 @@ fn remove_rigidbody_role(
     }
 
     let operator_result = rigidbody_operator(object, access, operator, operation);
-    let after = object_role_pointer(object, py, role);
+    let after = access
+        .checked_python()
+        .and_then(|py| object_role_pointer(object, py, role));
     classify_remove_rigidbody_role(before, operator_result, after, operation)
 }
 
@@ -631,9 +695,10 @@ fn rigidbody_operator(
     operator: &'static str,
     operation: &'static str,
 ) -> Result<()> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let overrides = single_object_override(py, object.bind(py).as_any())?;
     let mut guard = TempOverride::new(access, &overrides)?;
+    let py = access.checked_python()?;
     let primary = bpy::ops_call(py, "rigidbody", operator, &PyDict::new(py)).map(|_| ());
     crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
     finish_with_mutation_cleanup(operation, primary, guard.close(access))
@@ -645,13 +710,13 @@ pub(crate) fn enable_rigid_body(
     spec: &RigidBodySpec,
 ) -> Result<RigidBodyObject> {
     spec.validate()?;
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     if let Some(existing) = rigid_body_object(object, access)? {
         let snapshot = snapshot_rigid_body(&existing, py)?;
         let rollback = existing.clone_ref(py);
         return configure_existing(
             "configure existing rigid body",
-            move || restore_rigid_body(&rollback, py, &snapshot),
+            move || restore_rigid_body(&rollback, access, &snapshot),
             |runner| {
                 apply_rigid_body(runner, &existing, access, spec)?;
                 Ok(existing)
@@ -691,6 +756,7 @@ pub(crate) fn enable_rigid_body(
             )
         });
         let rb = runner.non_restorable_step(|| {
+            let py = access.checked_python()?;
             let actual = object_role_pointer(object, py, "rigid_body")?;
             if actual != Some(pointer) {
                 return Err(BlError::ValueError(format!(
@@ -712,7 +778,7 @@ pub(crate) fn rigid_body_object(
     object: &Object,
     access: SessionAccess<'_, '_>,
 ) -> Result<Option<RigidBodyObject>> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let value = object.bind(py).getattr(intern!(py, "rigid_body"))?;
     if value.is_none() {
         return Ok(None);
@@ -721,7 +787,7 @@ pub(crate) fn rigid_body_object(
 }
 
 pub(crate) fn remove_rigid_body(object: &Object, access: SessionAccess<'_, '_>) -> Result<()> {
-    let expected = object_role_pointer(object, access.raw_python(), "rigid_body")?;
+    let expected = object_role_pointer(object, access.checked_python()?, "rigid_body")?;
     remove_rigidbody_role(
         object,
         access,
@@ -740,13 +806,13 @@ pub(crate) fn enable_rigid_body_constraint(
     object2: &Object,
 ) -> Result<RigidBodyConstraint> {
     spec.validate()?;
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     if let Some(existing) = rigid_body_constraint_object(object, access)? {
         let snapshot = snapshot_constraint(&existing, py)?;
         let rollback = existing.clone_ref(py);
         return configure_existing(
             "configure existing rigid-body constraint",
-            move || restore_constraint(&rollback, py, snapshot),
+            move || restore_constraint(&rollback, access, snapshot),
             |runner| {
                 apply_constraint(runner, &existing, access, spec, object1, object2)?;
                 Ok(existing)
@@ -786,6 +852,7 @@ pub(crate) fn enable_rigid_body_constraint(
             )
         });
         let constraint = runner.non_restorable_step(|| {
+            let py = access.checked_python()?;
             let actual = object_role_pointer(object, py, "rigid_body_constraint")?;
             if actual != Some(pointer) {
                 return Err(BlError::ValueError(format!(
@@ -807,7 +874,7 @@ pub(crate) fn rigid_body_constraint_object(
     object: &Object,
     access: SessionAccess<'_, '_>,
 ) -> Result<Option<RigidBodyConstraint>> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let value = object
         .bind(py)
         .getattr(intern!(py, "rigid_body_constraint"))?;
@@ -821,7 +888,7 @@ pub(crate) fn remove_rigid_body_constraint(
     object: &Object,
     access: SessionAccess<'_, '_>,
 ) -> Result<()> {
-    let expected = object_role_pointer(object, access.raw_python(), "rigid_body_constraint")?;
+    let expected = object_role_pointer(object, access.checked_python()?, "rigid_body_constraint")?;
     remove_rigidbody_role(
         object,
         access,

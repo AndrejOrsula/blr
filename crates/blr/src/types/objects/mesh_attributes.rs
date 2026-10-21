@@ -1268,7 +1268,7 @@ pub trait MeshAttributeExt: Sized {
 
 impl MeshAttributeExt for Mesh {
     fn attribute_info(&self, access: SessionAccess<'_, '_>) -> Result<Vec<MeshAttributeInfo>> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         mesh_read_mode_preflight(self, py)?;
         let attributes = self.bind(py).getattr(intern!(py, "attributes"))?;
         attributes
@@ -1282,7 +1282,7 @@ impl MeshAttributeExt for Mesh {
         access: SessionAccess<'_, '_>,
         name: &str,
     ) -> Result<Option<MeshAttributeSnapshot>> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         mesh_read_mode_preflight(self, py)?;
         let attributes = self.bind(py).getattr(intern!(py, "attributes"))?;
         let attribute = attributes.call_method1(intern!(py, "get"), (name,))?;
@@ -1299,7 +1299,7 @@ impl MeshAttributeExt for Mesh {
         access: SessionAccess<'_, '_>,
         name: &str,
     ) -> Result<Option<Vec<[f32; 2]>>> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         mesh_read_mode_preflight(self, py)?;
         let Some((info, data)) = uv_layer_data(self, py, name)? else {
             return Ok(None);
@@ -1316,7 +1316,7 @@ impl MeshAttributeExt for Mesh {
         data_type: Attribute_data_type,
         domain: Attribute_domain,
     ) -> Result<Attribute> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let attributes = self.bind(py).getattr(intern!(py, "attributes"))?;
         transaction::run("add mesh attribute", |runner| {
             let created = runner.non_restorable_step(|| {
@@ -1338,7 +1338,7 @@ impl MeshAttributeExt for Mesh {
     }
 
     fn remove_attribute(&self, access: SessionAccess<'_, '_>, name: &str) -> Result<bool> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let group = self.attributes(py)?;
         match group.get_by_key(py, name)? {
             None => Ok(false),
@@ -1368,7 +1368,7 @@ impl MeshAttributeExt for Mesh {
         values: &[f32],
     ) -> Result<Attribute> {
         validate_finite_components("float attribute", values.iter().copied())?;
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         ensure_domain_len(self, py, domain, values.len(), 1)?;
         transaction::run("set mesh float attribute", |runner| {
             let attr = upsert_in_group(
@@ -1400,7 +1400,7 @@ impl MeshAttributeExt for Mesh {
         domain: Attribute_domain,
         values: &[i32],
     ) -> Result<Attribute> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         ensure_domain_len(self, py, domain, values.len(), 1)?;
         transaction::run("set mesh int attribute", |runner| {
             let attr = upsert_in_group(
@@ -1432,7 +1432,7 @@ impl MeshAttributeExt for Mesh {
         domain: Attribute_domain,
         values: &[bool],
     ) -> Result<Attribute> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         ensure_domain_len(self, py, domain, values.len(), 1)?;
         transaction::run("set mesh boolean attribute", |runner| {
             let attr = upsert_in_group(
@@ -1465,7 +1465,7 @@ impl MeshAttributeExt for Mesh {
         values: &[[f32; 3]],
     ) -> Result<Attribute> {
         validate_finite_components("vector attribute", values.iter().flatten().copied())?;
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         ensure_domain_len(self, py, domain, values.len(), 3)?;
         transaction::run("set mesh vector attribute", |runner| {
             let attr = upsert_in_group(
@@ -1495,7 +1495,7 @@ impl MeshAttributeExt for Mesh {
         values: &[[f32; 4]],
     ) -> Result<Attribute> {
         validate_finite_components("color attribute", values.iter().flatten().copied())?;
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         ensure_color_domain(domain)?;
         ensure_domain_len(self, py, domain, values.len(), 4)?;
         let color_attributes = self.bind(py).getattr(intern!(py, "color_attributes"))?;
@@ -1573,7 +1573,7 @@ impl MeshAttributeExt for Mesh {
         uvs: &[[f32; 2]],
     ) -> Result<()> {
         validate_finite_components("UV map", uvs.iter().flatten().copied())?;
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         ensure_domain_len(self, py, Attribute_domain::Corner, uvs.len(), 2)?;
         let uv_layers = self.bind(py).getattr(intern!(py, "uv_layers"))?;
         let existing = uv_layers.call_method1(intern!(py, "get"), (name,))?;

@@ -69,7 +69,7 @@ pub(super) fn new_camera(
     location: [f64; 3],
     rotation: [f64; 3],
 ) -> Result<Object> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     with_object_transform_preflight("camera_add", location, rotation, || {
         context::force_object_mode(access)?;
         let kwargs = transform_kwargs(py, location, rotation)?;
@@ -83,7 +83,7 @@ pub(super) fn new_empty(
     location: [f64; 3],
     rotation: [f64; 3],
 ) -> Result<Object> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     with_object_transform_preflight("empty_add", location, rotation, || {
         context::force_object_mode(access)?;
         let kwargs = transform_kwargs(py, location, rotation)?;
@@ -99,7 +99,7 @@ pub(super) fn new_light(
     location: [f64; 3],
     rotation: [f64; 3],
 ) -> Result<Object> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     with_object_transform_preflight("light_add", location, rotation, || {
         context::force_object_mode(access)?;
         let kwargs = transform_kwargs(py, location, rotation)?;
@@ -114,7 +114,7 @@ pub(super) fn new_mesh(
     location: [f64; 3],
     rotation: [f64; 3],
 ) -> Result<Object> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     with_object_transform_preflight("add", location, rotation, || {
         context::force_object_mode(access)?;
         let kwargs = transform_kwargs(py, location, rotation)?;
@@ -130,7 +130,7 @@ pub(super) fn new_pointcloud(
     location: [f64; 3],
     rotation: [f64; 3],
 ) -> Result<Object> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     with_object_transform_preflight("pointcloud_random_add", location, rotation, || {
         context::force_object_mode(access)?;
         let kwargs = transform_kwargs(py, location, rotation)?;
@@ -144,7 +144,7 @@ pub(super) fn new_text(
     location: [f64; 3],
     rotation: [f64; 3],
 ) -> Result<Object> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     with_object_transform_preflight("text_add", location, rotation, || {
         context::force_object_mode(access)?;
         let kwargs = transform_kwargs(py, location, rotation)?;
@@ -159,7 +159,7 @@ pub(super) fn new_volume(
     location: [f64; 3],
     rotation: [f64; 3],
 ) -> Result<Object> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     with_object_transform_preflight("volume_add", location, rotation, || {
         context::force_object_mode(access)?;
         let kwargs = transform_kwargs(py, location, rotation)?;
@@ -176,7 +176,7 @@ fn get_object_by_name(
 }
 
 pub(super) fn try_from_name(access: SessionAccess<'_, '_>, name: &str) -> Result<Option<Object>> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let objects = bpy::data(py)?.objects(py)?;
     get_object_by_name(&objects, py, name)
 }
@@ -187,7 +187,7 @@ pub(super) fn from_name(access: SessionAccess<'_, '_>, name: &str) -> Result<Obj
 }
 
 pub(super) fn try_from_active(access: SessionAccess<'_, '_>) -> Result<Option<Object>> {
-    bpy::context_manifest::active_object(access.raw_python())
+    bpy::context_manifest::active_object(access.checked_python()?)
 }
 
 #[expect(
@@ -196,7 +196,7 @@ pub(super) fn try_from_active(access: SessionAccess<'_, '_>) -> Result<Option<Ob
 )]
 pub(super) fn delete(object: Object, access: SessionAccess<'_, '_>) -> Result<()> {
     let token = context::token_for_access(&object, access)?;
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let objects = bpy::data(py)?.objects(py)?;
     let requested_pointer = rna_pointer(object.bind(py).as_any())?;
     // Reject a stale/foreign wrapper before touching any deferred context or evaluated cache. The
@@ -221,6 +221,17 @@ pub(super) fn delete(object: Object, access: SessionAccess<'_, '_>) -> Result<()
                 .map(|_| ())
                 .map_err(Into::into)
         })?;
+        // Deletion is also used with an attached Session-owned document. Preserve the exact
+        // epoch check while allowing either Ready ownership kind; `ensure_document_epoch` is
+        // intentionally stricter and accepts only Project ownership.
+        access.ensure_live()?;
+        let actual_epoch = crate::runtime::current_document_epoch()?;
+        if actual_epoch != token.document_epoch {
+            return Err(BlError::StaleDocument {
+                expected_epoch: token.document_epoch,
+                actual_epoch: Some(actual_epoch),
+            });
+        }
         if data_contains_object(&objects, py, requested_pointer, token.session_uid)? {
             return Err(BlError::ValueError(
                 "object.remove reported success but the object remains in bpy.data.objects"
@@ -242,11 +253,11 @@ pub(super) fn delete(object: Object, access: SessionAccess<'_, '_>) -> Result<()
 }
 
 pub(super) fn object_type(object: &Object, access: SessionAccess<'_, '_>) -> Result<Object_type> {
-    Ok(object.r#type(access.raw_python())?)
+    Ok(object.r#type(access.checked_python()?)?)
 }
 
 pub(super) fn camera_data(object: &Object, access: SessionAccess<'_, '_>) -> Result<Camera> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     Ok(object
         .data(py)?
         .ok_or_else(|| {
@@ -256,7 +267,7 @@ pub(super) fn camera_data(object: &Object, access: SessionAccess<'_, '_>) -> Res
 }
 
 pub(super) fn light_data(object: &Object, access: SessionAccess<'_, '_>) -> Result<Light> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     Ok(object
         .data(py)?
         .ok_or_else(|| {

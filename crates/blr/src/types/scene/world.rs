@@ -82,7 +82,7 @@ pub trait WorldExt: Sized {
 
 impl WorldExt for World {
     fn shader_node_tree(&self, access: SessionAccess<'_, '_>) -> Result<ShaderNodeTree> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         Ok(self
             .node_tree(py)?
             .ok_or_else(|| {
@@ -98,7 +98,7 @@ impl WorldExt for World {
         strength: f64,
     ) -> Result<()> {
         validate_shader_inputs(&[color[0], color[1], color[2], color[3], strength])?;
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let background = self
             .shader_node_tree(access)?
             .find_node_of::<ShaderNodeBackground>(access)?;
@@ -137,7 +137,7 @@ impl WorldExt for World {
         access: SessionAccess<'_, '_>,
         image_path: &Path,
     ) -> Result<()> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let tree = self.shader_node_tree(access)?;
         // The shared texture backend explicitly passes `check_existing=false`: image colorspace is
         // assigned per role, so reusing one datablock for a path already loaded in a different

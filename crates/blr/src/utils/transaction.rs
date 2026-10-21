@@ -229,7 +229,7 @@ impl<'a> RollbackRunner<'a> {
     }
 
     fn rollback(mut self, primary: Abort) -> BlError {
-        let primary = match primary {
+        let mut primary = match primary {
             Abort::Error(primary)
                 if self.irreversible_steps > 0
                     && !matches!(primary, BlError::PartialMutation { .. }) =>
@@ -262,7 +262,42 @@ impl<'a> RollbackRunner<'a> {
         let mut cleanup_errors = Vec::new();
         // Index in rollback execution order (actions run in reverse registration order).
         let mut rollback_action_index = 0_usize;
-        while let Some(rollback) = self.rollback_actions.pop() {
+        let mut failed_rollback_count = 0_usize;
+        while !self.rollback_actions.is_empty() {
+            if let Err(liveness) = crate::runtime::ensure_live_if_initialized() {
+                let skipped_count = self.rollback_actions.len();
+                let skipped = BlError::DependencyError(format!(
+                    "rollback skipped {skipped_count} remaining action(s) because the Blender runtime is not live: {liveness}"
+                ));
+                unwind.contain(|| {
+                    tracing::warn!(
+                        operation = self.operation,
+                        rollback_action_index,
+                        skipped_rollback_action_count = skipped_count,
+                        cleanup_category = skipped.tracing_category(),
+                        "rollback actions skipped because Blender runtime is not live"
+                    );
+                });
+                cleanup_errors.push(skipped);
+                failed_rollback_count += skipped_count;
+                primary = match primary {
+                    Abort::Error(primary)
+                        if !matches!(primary, BlError::PartialMutation { .. }) =>
+                    {
+                        Abort::Error(BlError::PartialMutation {
+                            operation: self.operation,
+                            completed_steps: self.completed_steps,
+                            source: Box::new(primary),
+                        })
+                    }
+                    other => other,
+                };
+                break;
+            }
+            let rollback = self
+                .rollback_actions
+                .pop()
+                .expect("rollback action exists after nonempty check");
             if let Err(error) = unwind.inverse(rollback) {
                 unwind.contain(|| {
                     tracing::warn!(
@@ -273,13 +308,14 @@ impl<'a> RollbackRunner<'a> {
                     );
                 });
                 cleanup_errors.push(error);
+                failed_rollback_count += 1;
             }
             rollback_action_index += 1;
         }
         unwind.contain(|| {
             tracing::debug!(
                 operation = self.operation,
-                failed_rollback_count = cleanup_errors.len(),
+                failed_rollback_count,
                 "mutation rollback completed"
             );
         });
@@ -1060,5 +1096,86 @@ mod tests {
             "a nested inverse plan must not invalidate in the middle of the outer loop"
         );
         assert!(invalidated(), "the outermost run must invalidate on exit");
+    }
+
+    #[test]
+    fn invalidated_runtime_stops_later_rollback_actions_and_reports_partial_state() {
+        const CHILD: &str = "BLR_TRANSACTION_POISON_ROLLBACK_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            crate::utils::test_child::run_exact_child(
+                "utils::transaction::tests::invalidated_runtime_stops_later_rollback_actions_and_reports_partial_state",
+                CHILD,
+                "1",
+            );
+            return;
+        }
+
+        let invalidated = BlenderSession::install_process_runtime_for_test();
+        let later_inverse_calls = Cell::new(0);
+        let result = run("poisoned rollback", |runner| {
+            runner.step(|| Ok(()))?;
+            let later_inverse_calls = &later_inverse_calls;
+            runner.register_rollback(move || {
+                later_inverse_calls.set(later_inverse_calls.get() + 1);
+                Ok(())
+            });
+            runner.register_rollback(|| {
+                BlenderSession::invalidate_after_unwind();
+                Ok(())
+            });
+            Err::<(), _>(BlError::ValueError("primary plan failure".to_owned()))
+        });
+
+        assert_eq!(later_inverse_calls.get(), 0);
+        assert!(invalidated());
+        let Err(BlError::PrimaryAndCleanup { primary, cleanup }) = result else {
+            panic!("skipped rollback must retain primary and cleanup errors: {result:?}");
+        };
+        let BlError::PartialMutation {
+            operation,
+            completed_steps,
+            source,
+        } = *primary
+        else {
+            panic!("an incomplete rollback must report partial mutation");
+        };
+        assert_eq!(operation, "poisoned rollback");
+        assert_eq!(completed_steps, 1);
+        assert!(matches!(
+            *source,
+            BlError::ValueError(message) if message == "primary plan failure"
+        ));
+        assert!(
+            cleanup
+                .to_string()
+                .contains("rollback skipped 1 remaining action")
+        );
+    }
+
+    #[test]
+    fn rollback_without_initialized_runtime_still_runs_inverses() {
+        const CHILD: &str = "BLR_TRANSACTION_NO_RUNTIME_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            crate::utils::test_child::run_exact_child(
+                "utils::transaction::tests::rollback_without_initialized_runtime_still_runs_inverses",
+                CHILD,
+                "1",
+            );
+            return;
+        }
+
+        crate::runtime::ensure_live_if_initialized().expect("no runtime permits Rust rollback");
+        let calls = Cell::new(0);
+        let result = run("runtime-free rollback", |runner| {
+            let calls = &calls;
+            runner.register_rollback(move || {
+                calls.set(calls.get() + 1);
+                Ok(())
+            });
+            Err::<(), _>(BlError::ValueError("plan failed".to_owned()))
+        });
+
+        assert!(matches!(result, Err(BlError::ValueError(_))));
+        assert_eq!(calls.get(), 1);
     }
 }

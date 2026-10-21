@@ -18,7 +18,12 @@ use blr_sys::{PyObjectBase, PyTypeMarker};
 use pyo3::{intern, prelude::*, types::PyIterator};
 use std::collections::HashSet;
 
-use crate::{error::BlError, result::Result, runtime::SessionAccess, utils::transaction};
+use crate::{
+    error::BlError,
+    result::Result,
+    runtime::SessionAccess,
+    utils::{pyx::finish_with_cleanup, transaction},
+};
 
 const GROUP_ASSIGNMENT_OPERATION: &str = "assign node tree";
 
@@ -75,6 +80,7 @@ fn verify_group_assignment_identity(
 }
 
 fn restore_group_assignment(
+    integrity: impl Fn() -> Result<()>,
     group: &Bound<'_, PyAny>,
     previous: Option<&Py<PyAny>>,
     previous_identity: Option<&TreeIdentity>,
@@ -95,7 +101,9 @@ fn restore_group_assignment(
         Some(previous) => group.setattr(intern!(py, "node_tree"), previous.bind(py)),
         None => group.setattr(intern!(py, "node_tree"), py.None()),
     };
-    crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+    let primary =
+        crate::types::objects::mesh_geometry::invalidate_after_dispatch(result.map_err(Into::into));
+    finish_with_cleanup(primary, integrity())?;
     if verify_group_assignment_identity(group, previous_identity)? {
         Ok(())
     } else {
@@ -146,7 +154,8 @@ fn validate_group_assignment_preflight(
     Ok((previous, previous_identity, requested_identity))
 }
 
-fn assign_group_node_tree<F>(
+fn assign_group_node_tree<F, I>(
+    integrity: I,
     group: &Bound<'_, PyAny>,
     sub: &Bound<'_, PyAny>,
     expected_group_identifier: &str,
@@ -155,6 +164,7 @@ fn assign_group_node_tree<F>(
 ) -> Result<()>
 where
     F: FnOnce() -> Result<()>,
+    I: Fn() -> Result<()> + Copy,
 {
     let (previous, previous_identity, requested_identity) = validate_group_assignment_preflight(
         group,
@@ -167,11 +177,15 @@ where
     let rollback_requested_identity = &requested_identity;
 
     transaction::run(GROUP_ASSIGNMENT_OPERATION, |runner| {
-        let dispatch = || crate::types::objects::mesh_geometry::invalidate_after_dispatch(set());
+        let dispatch = || {
+            let primary = crate::types::objects::mesh_geometry::invalidate_after_dispatch(set());
+            finish_with_cleanup(primary, integrity())
+        };
         match dispatch() {
             Ok(()) => {
                 runner.register_rollback(move || {
                     restore_group_assignment(
+                        integrity,
                         group,
                         rollback_previous,
                         rollback_previous_identity,
@@ -195,11 +209,15 @@ where
                 }
             }
             Err(source) => {
+                if integrity().is_err() {
+                    return Err(source);
+                }
                 match verify_group_assignment_identity(group, previous_identity.as_ref()) {
                     Ok(true) => Err(source),
                     Ok(false) => {
                         runner.register_rollback(move || {
                             restore_group_assignment(
+                                integrity,
                                 group,
                                 rollback_previous,
                                 rollback_previous_identity,
@@ -215,6 +233,7 @@ where
                     Err(observation) => {
                         runner.register_rollback(move || {
                             restore_group_assignment(
+                                integrity,
                                 group,
                                 rollback_previous,
                                 rollback_previous_identity,
@@ -361,11 +380,12 @@ pub trait NodeGroupInstance: PyTypeMarker {
 impl NodeGroupInstance for GeometryNodeGroup {
     type Tree = blr_sys::bpy::types::GeometryNodeTree;
     fn assign_node_tree(&self, access: SessionAccess<'_, '_>, tree: &Self::Tree) -> Result<()> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         // `node_tree` is a nullable pointer, so the generated setter takes `Option` (None
         // unassigns); this always assigns, hence `Some` of a cheap refcount clone.
         let tree: &NodeTree = tree.as_ref();
         assign_group_node_tree(
+            || access.ensure_live(),
             self.__pyo3_obj().bind(py),
             tree.__pyo3_obj().bind(py),
             crate::types::nodes::bl_idname::<GeometryNodeGroup>(),
@@ -381,9 +401,10 @@ impl NodeGroupInstance for GeometryNodeGroup {
 impl NodeGroupInstance for ShaderNodeGroup {
     type Tree = blr_sys::bpy::types::ShaderNodeTree;
     fn assign_node_tree(&self, access: SessionAccess<'_, '_>, tree: &Self::Tree) -> Result<()> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let tree: &NodeTree = tree.as_ref();
         assign_group_node_tree(
+            || access.ensure_live(),
             self.__pyo3_obj().bind(py),
             tree.__pyo3_obj().bind(py),
             crate::types::nodes::bl_idname::<ShaderNodeGroup>(),
@@ -399,9 +420,10 @@ impl NodeGroupInstance for ShaderNodeGroup {
 impl NodeGroupInstance for CompositorNodeGroup {
     type Tree = blr_sys::bpy::types::CompositorNodeTree;
     fn assign_node_tree(&self, access: SessionAccess<'_, '_>, tree: &Self::Tree) -> Result<()> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let tree: &NodeTree = tree.as_ref();
         assign_group_node_tree(
+            || access.ensure_live(),
             self.__pyo3_obj().bind(py),
             tree.__pyo3_obj().bind(py),
             crate::types::nodes::bl_idname::<CompositorNodeGroup>(),
@@ -587,6 +609,7 @@ def make_case(mode, old_present=True):
                 let forward_group = group.clone();
                 let forward_requested = requested.clone();
                 let result = assign_group_node_tree(
+                    || Ok(()),
                     &group,
                     &requested,
                     "GeometryNodeGroup",
@@ -650,6 +673,7 @@ def make_case(mode, old_present=True):
             let forward_group = group.clone();
             let forward_requested = requested.clone();
             let error = assign_group_node_tree(
+                || Ok(()),
                 &group,
                 &requested,
                 "GeometryNodeGroup",

@@ -250,7 +250,7 @@ pub trait CollectionExt: Sized {
 
 impl CollectionExt for Collection {
     fn new(access: SessionAccess<'_, '_>, name: &str) -> Result<Collection> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         Ok(py
             .import(intern!(py, "bpy"))?
             .getattr(intern!(py, "data"))?
@@ -260,7 +260,7 @@ impl CollectionExt for Collection {
     }
 
     fn try_from_name(access: SessionAccess<'_, '_>, name: &str) -> Result<Option<Collection>> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let collections = py
             .import(intern!(py, "bpy"))?
             .getattr(intern!(py, "data"))?
@@ -269,7 +269,7 @@ impl CollectionExt for Collection {
     }
 
     fn link_object(&self, access: SessionAccess<'_, '_>, obj: &Object) -> Result<()> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let objects = self.bind(py).getattr(intern!(py, "objects"))?;
         let requested_pointer = rna_pointer(obj.bind(py).as_any())?;
         let requested_uid = obj.session_uid(py)?;
@@ -307,7 +307,7 @@ impl CollectionExt for Collection {
     }
 
     fn unlink_object(&self, access: SessionAccess<'_, '_>, obj: &Object) -> Result<()> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let objects = self.bind(py).getattr(intern!(py, "objects"))?;
         let requested_pointer = rna_pointer(obj.bind(py).as_any())?;
         let document_epoch = crate::runtime::current_document_epoch()?;
@@ -347,7 +347,7 @@ impl CollectionExt for Collection {
     }
 
     fn link_child(&self, access: SessionAccess<'_, '_>, child: &Collection) -> Result<()> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let children = self.bind(py).getattr(intern!(py, "children"))?;
         let requested_pointer = rna_pointer(child.bind(py).as_any())?;
         let requested_uid = child.session_uid(py)?;
@@ -373,7 +373,7 @@ impl CollectionExt for Collection {
     }
 
     fn unlink_child(&self, access: SessionAccess<'_, '_>, child: &Collection) -> Result<()> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let children = self.bind(py).getattr(intern!(py, "children"))?;
         let requested_pointer = rna_pointer(child.bind(py).as_any())?;
         let requested_uid = child.session_uid(py)?;
@@ -402,7 +402,7 @@ impl CollectionExt for Collection {
     }
 
     fn link_to_scene(&self, access: SessionAccess<'_, '_>) -> Result<()> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let children = scene_master_collection(py)?.getattr(intern!(py, "children"))?;
         let requested_pointer = rna_pointer(self.bind(py).as_any())?;
         let requested_uid = self.session_uid(py)?;
@@ -434,7 +434,7 @@ impl CollectionExt for Collection {
         view_layer: &ViewLayer,
         excluded: bool,
     ) -> Result<()> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let root = view_layer.layer_collection(py)?;
         // Two-phase: collect every matching node read-only first, then write. Writing `.exclude`
         // triggers a Blender view-layer resync, so mutating mid-traversal could invalidate the

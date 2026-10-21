@@ -125,7 +125,7 @@ impl VertexGroupExt for VertexGroup {
         mode: VertexGroupAssign,
     ) -> Result<()> {
         dispatch_assignment(weight, || {
-            let py = access.raw_python();
+            let py = access.checked_python()?;
             let index_list: Vec<i64> = indices.iter().copied().map(i64::from).collect();
             let result = self
                 .bind(py)
@@ -136,7 +136,7 @@ impl VertexGroupExt for VertexGroup {
     }
 
     fn remove_vertices(&self, access: SessionAccess<'_, '_>, indices: &[u32]) -> Result<()> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let index_list: Vec<i64> = indices.iter().copied().map(i64::from).collect();
         let result = self
             .bind(py)
@@ -146,7 +146,7 @@ impl VertexGroupExt for VertexGroup {
     }
 
     fn vertex_weight(&self, access: SessionAccess<'_, '_>, index: u32) -> Result<Option<f64>> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         match self
             .bind(py)
             .call_method1(intern!(py, "weight"), (i64::from(index),))

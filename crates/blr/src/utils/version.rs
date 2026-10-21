@@ -19,7 +19,7 @@ pub(crate) fn bpy_version_raw(py: Python<'_>) -> Result<Version> {
 /// Returns [`BlError::PyError`](crate::BlError::PyError) if `bpy.app.version` cannot be read
 /// or is not three integers that each fit in a `u8`.
 pub fn bpy_version(access: SessionAccess<'_, '_>) -> Result<Version> {
-    bpy_version_raw(access.raw_python())
+    bpy_version_raw(access.checked_python()?)
 }
 
 /// Returns the major version of the Python module of Blender (`bpy`).
@@ -29,7 +29,7 @@ pub fn bpy_version(access: SessionAccess<'_, '_>) -> Result<Version> {
 /// Returns [`BlError::PyError`](crate::BlError::PyError) if `bpy.app.version` cannot be read
 /// or is not three integers that each fit in a `u8`.
 pub fn bpy_version_major(access: SessionAccess<'_, '_>) -> Result<u8> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     Ok(bpy::app::version(py)?[0])
 }
 
@@ -40,7 +40,7 @@ pub fn bpy_version_major(access: SessionAccess<'_, '_>) -> Result<u8> {
 /// Returns [`BlError::PyError`](crate::BlError::PyError) if `bpy.app.version` cannot be read
 /// or is not three integers that each fit in a `u8`.
 pub fn bpy_version_minor(access: SessionAccess<'_, '_>) -> Result<u8> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     Ok(bpy::app::version(py)?[1])
 }
 
@@ -51,6 +51,6 @@ pub fn bpy_version_minor(access: SessionAccess<'_, '_>) -> Result<u8> {
 /// Returns [`BlError::PyError`](crate::BlError::PyError) if `bpy.app.version` cannot be read
 /// or is not three integers that each fit in a `u8`.
 pub fn bpy_version_patch(access: SessionAccess<'_, '_>) -> Result<u8> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     Ok(bpy::app::version(py)?[2])
 }

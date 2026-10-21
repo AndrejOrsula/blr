@@ -968,8 +968,9 @@ fn restore_input_with_tag(
 
 /// Runs the shared VALUE/ATTRIBUTE mutation shape. The full-state restore is registered before
 /// the first setter because a Python descriptor may mutate Blender and still return an error.
-fn run_input_mutation<'a, Prepare, Mutate, Tag, Restore>(
+fn run_input_mutation<'a, Integrity, Prepare, Mutate, Tag, Restore>(
     operation: &'static str,
+    integrity: Integrity,
     has_prepare: bool,
     prepare: Prepare,
     mutate: Mutate,
@@ -977,6 +978,7 @@ fn run_input_mutation<'a, Prepare, Mutate, Tag, Restore>(
     restore: Restore,
 ) -> Result<()>
 where
+    Integrity: Fn() -> Result<()> + Copy,
     Prepare: FnOnce() -> Result<()>,
     Mutate: FnOnce() -> Result<()>,
     Tag: FnOnce() -> Result<()>,
@@ -985,13 +987,13 @@ where
     transaction::run(operation, |runner| {
         runner.register_rollback(restore);
         if has_prepare {
-            runner.non_restorable_step(prepare)?;
+            runner.non_restorable_step(|| finish_with_cleanup(prepare(), integrity()))?;
         }
-        runner.non_restorable_step(mutate)?;
+        runner.non_restorable_step(|| finish_with_cleanup(mutate(), integrity()))?;
         // update_tag changes the owner/depsgraph state and has no inverse. Treat a failed call as
         // an uncertain mutation, so rollback runs and the result carries the exact completed-step
         // count (including the prepare and value writes when they succeeded).
-        runner.non_restorable_step(tag)?;
+        runner.non_restorable_step(|| finish_with_cleanup(tag(), integrity()))?;
         Ok(())
     })
 }
@@ -1074,14 +1076,48 @@ fn bake_op_single(
 /// committed cache state before reporting an error, so each call is marked non-restorable and the
 /// shared runner returns a structural [`BlError::PartialMutation`] with the count of preceding
 /// calls known to have completed.
-fn run_uncertain_batch<I, F>(operation: &'static str, ids: I, mut apply: F) -> Result<()>
+fn run_uncertain_batch<I, F>(operation: &'static str, ids: I, apply: F) -> Result<()>
 where
     I: IntoIterator,
     F: FnMut(I::Item) -> Result<()>,
 {
+    run_checked_uncertain_batch(operation, ids, || Ok(()), apply)
+}
+
+/// Runs an uncertain batch while checking runtime integrity around every operator call.
+/// A successful call is counted before the post-call check, since invalidation can occur inside
+/// Blender while the operator itself still returns successfully.
+fn run_checked_uncertain_batch<I, Integrity, F>(
+    operation: &'static str,
+    ids: I,
+    mut integrity: Integrity,
+    mut apply: F,
+) -> Result<()>
+where
+    I: IntoIterator,
+    Integrity: FnMut() -> Result<()>,
+    F: FnMut(I::Item) -> Result<()>,
+{
     transaction::run(operation, |runner| {
-        for id in ids {
+        for (index, id) in ids.into_iter().enumerate() {
+            if let Err(source) = integrity() {
+                if index == 0 {
+                    return Err(source);
+                }
+                return Err(BlError::PartialMutation {
+                    operation,
+                    completed_steps: index,
+                    source: Box::new(source),
+                });
+            }
             runner.non_restorable_step(|| apply(id))?;
+            if let Err(source) = integrity() {
+                return Err(BlError::PartialMutation {
+                    operation,
+                    completed_steps: index + 1,
+                    source: Box::new(source),
+                });
+            }
         }
         Ok(())
     })
@@ -1291,7 +1327,7 @@ impl NodesModifierExt for NodesModifier {
         key: &str,
         value: V,
     ) -> Result<()> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let item = input_item(self, py, key)?;
         // Force VALUE mode so the written value is authoritative even if the input was previously
         // switched to ATTRIBUTE (a value write alone is silently ignored in ATTRIBUTE mode).
@@ -1311,6 +1347,7 @@ impl NodesModifierExt for NodesModifier {
         let rollback_modifier = tag_modifier.clone();
         run_input_mutation(
             "set geometry-nodes modifier input value",
+            || access.ensure_live(),
             has_type,
             || {
                 item.setattr(intern!(py, "type"), "VALUE")
@@ -1330,7 +1367,7 @@ impl NodesModifierExt for NodesModifier {
         access: SessionAccess<'_, 'py>,
         key: &str,
     ) -> Result<V> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         // `V::Error` is only bound `Into<PyErr>` (not `Into<BlError>`), so `?` cannot convert it
         // directly; route it through `PyErr` (which `BlError` does implement `From` for).
         Ok(input_item(self, py, key)?
@@ -1345,7 +1382,7 @@ impl NodesModifierExt for NodesModifier {
         key: &str,
         attribute_name: &str,
     ) -> Result<()> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let item = input_item(self, py, key)?;
         let snapshot = snapshot_input(&item, py)?;
         if snapshot.input_type.is_none() || snapshot.attribute_name.is_none() {
@@ -1358,6 +1395,7 @@ impl NodesModifierExt for NodesModifier {
         let rollback_modifier = tag_modifier.clone();
         run_input_mutation(
             "set geometry-nodes modifier input attribute",
+            || access.ensure_live(),
             true,
             || {
                 item.setattr(intern!(py, "type"), "ATTRIBUTE")
@@ -1373,7 +1411,7 @@ impl NodesModifierExt for NodesModifier {
     }
 
     fn input_uses_attribute(&self, access: SessionAccess<'_, '_>, key: &str) -> Result<bool> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         // A scalar/reference input may expose a VALUE-only `type` toggle, but can never be in
         // ATTRIBUTE mode without a corresponding attribute name.
         match input_item(self, py, key)?.getattr(intern!(py, "type")) {
@@ -1384,7 +1422,7 @@ impl NodesModifierExt for NodesModifier {
     }
 
     fn input_attribute(&self, access: SessionAccess<'_, '_>, key: &str) -> Result<Option<String>> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let item = input_item(self, py, key)?;
         // A scalar/reference input may expose a VALUE-only `type` toggle, but is never in
         // ATTRIBUTE mode without a corresponding attribute name.
@@ -1402,15 +1440,18 @@ impl NodesModifierExt for NodesModifier {
     }
 
     fn bake(&self, access: SessionAccess<'_, '_>) -> Result<()> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         sync_bakes(py)?;
         let ids = bake_ids(self, py)?;
         let completed_steps = ids.len();
         let (overrides, session_uid, name) = bake_context(self, py)?;
         let mut guard = TempOverride::new(access, &overrides)?;
-        let primary = run_uncertain_batch("bake geometry-node modifier", ids, |bake_id| {
-            bake_op_single(py, "geometry_node_bake_single", session_uid, &name, bake_id)
-        });
+        let primary = run_checked_uncertain_batch(
+            "bake geometry-node modifier",
+            ids,
+            || access.ensure_live(),
+            |bake_id| bake_op_single(py, "geometry_node_bake_single", session_uid, &name, bake_id),
+        );
         finish_uncertain_with_cleanup(
             "bake geometry-node modifier",
             completed_steps,
@@ -1420,7 +1461,7 @@ impl NodesModifierExt for NodesModifier {
     }
 
     fn bake_single(&self, access: SessionAccess<'_, '_>, bake_id: i64) -> Result<()> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         if !(0..=i64::from(i32::MAX)).contains(&bake_id) {
             return Err(BlError::ValueError(format!(
                 "geometry-nodes bake_id {bake_id} is outside the supported range 0..={}",
@@ -1445,21 +1486,26 @@ impl NodesModifierExt for NodesModifier {
     }
 
     fn delete_bakes(&self, access: SessionAccess<'_, '_>) -> Result<()> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         sync_bakes(py)?;
         let ids = bake_ids(self, py)?;
         let completed_steps = ids.len();
         let (overrides, session_uid, name) = bake_context(self, py)?;
         let mut guard = TempOverride::new(access, &overrides)?;
-        let primary = run_uncertain_batch("delete geometry-node modifier bakes", ids, |bake_id| {
-            bake_op_single(
-                py,
-                "geometry_node_bake_delete_single",
-                session_uid,
-                &name,
-                bake_id,
-            )
-        });
+        let primary = run_checked_uncertain_batch(
+            "delete geometry-node modifier bakes",
+            ids,
+            || access.ensure_live(),
+            |bake_id| {
+                bake_op_single(
+                    py,
+                    "geometry_node_bake_delete_single",
+                    session_uid,
+                    &name,
+                    bake_id,
+                )
+            },
+        );
         finish_uncertain_with_cleanup(
             "delete geometry-node modifier bakes",
             completed_steps,
@@ -1469,7 +1515,7 @@ impl NodesModifierExt for NodesModifier {
     }
 
     fn bake_simulations(&self, access: SessionAccess<'_, '_>) -> Result<()> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let (overrides, ..) = bake_context(self, py)?;
         let mut guard = TempOverride::new(access, &overrides)?;
         let primary = run_uncertain_batch("bake geometry-node simulations", [()], |()| {
@@ -1484,7 +1530,7 @@ impl NodesModifierExt for NodesModifier {
     }
 
     fn delete_simulations(&self, access: SessionAccess<'_, '_>) -> Result<()> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let (overrides, ..) = bake_context(self, py)?;
         let mut guard = TempOverride::new(access, &overrides)?;
         let primary = run_uncertain_batch("delete geometry-node simulations", [()], |()| {
@@ -1593,6 +1639,7 @@ class Modifier:
             let rollback_modifier = modifier.clone();
             let error = run_input_mutation(
                 "record input tag",
+                || Ok(()),
                 true,
                 move || {
                     prepare_item
@@ -1734,6 +1781,7 @@ class Modifier:
             let rollback_modifier = modifier.clone();
             let error = run_input_mutation(
                 "record input restore",
+                || Ok(()),
                 false,
                 || Ok(()),
                 move || {
@@ -1827,6 +1875,7 @@ class Modifier:
                 let rollback_snapshot = before.clone();
                 let result = run_input_mutation(
                     "record value input",
+                    || Ok(()),
                     has_type,
                     move || {
                         attempted_step(&prepare_control, || {
@@ -1877,6 +1926,7 @@ class Modifier:
 
             let result = run_input_mutation(
                 "record attribute input",
+                || Ok(()),
                 true,
                 move || {
                     attempted_step(&prepare_control, || {
@@ -1906,6 +1956,7 @@ class Modifier:
     fn input_plan_preserves_every_restore_error() {
         let error = run_input_mutation(
             "record input",
+            || Ok(()),
             true,
             || Ok(()),
             || Err(BlError::ValueError("value failed".to_owned())),
@@ -1951,6 +2002,39 @@ class Modifier:
                 } if usize::try_from(fail_at) == Ok(completed_steps)
             ));
         }
+    }
+
+    #[test]
+    fn bake_batch_stops_when_runtime_invalidates_after_an_operator_call() {
+        let valid = std::cell::Cell::new(true);
+        let mut attempted = Vec::new();
+        let error = run_checked_uncertain_batch(
+            "record geometry-node bake",
+            0_i64..3,
+            || {
+                if valid.get() {
+                    Ok(())
+                } else {
+                    Err(BlError::DependencyError("runtime invalidated".to_owned()))
+                }
+            },
+            |bake_id| {
+                attempted.push(bake_id);
+                valid.set(false);
+                Ok(())
+            },
+        )
+        .expect_err("invalidated runtime must stop the remaining bake calls");
+
+        assert_eq!(attempted, [0]);
+        assert!(matches!(
+            error,
+            BlError::PartialMutation {
+                operation: "record geometry-node bake",
+                completed_steps: 1,
+                source,
+            } if matches!(&*source, BlError::DependencyError(message) if message == "runtime invalidated")
+        ));
     }
 
     #[test]

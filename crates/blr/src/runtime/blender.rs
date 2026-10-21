@@ -24,7 +24,10 @@ impl<'session, 'py> BlenderOperatorExecutor<'session, 'py> {
 
 impl OperatorExecutor for BlenderOperatorExecutor<'_, '_> {
     fn execute(&mut self, request: &OperatorRequest) -> OperatorResult<OperatorOutcome> {
-        let py = self.access.raw_python();
+        let py = self
+            .access
+            .checked_python()
+            .map_err(OperatorExecutionError::preflight_adapter)?;
         let operator = request.operator();
         let span = tracing::info_span!(
             "blr.operator.execute",
@@ -35,6 +38,9 @@ impl OperatorExecutor for BlenderOperatorExecutor<'_, '_> {
         );
         let _entered = span.enter();
         let kwargs = arguments_to_kwargs(py, request.arguments())
+            .map_err(OperatorExecutionError::preflight_adapter)?;
+        self.access
+            .ensure_live()
             .map_err(OperatorExecutionError::preflight_adapter)?;
         bpy::ops_call_neutral(py, operator.module(), operator.name(), &kwargs)
     }

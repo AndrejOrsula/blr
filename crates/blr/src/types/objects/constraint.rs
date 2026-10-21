@@ -274,130 +274,130 @@ pub trait ConstraintExt: Sized {
 
 impl ConstraintExt for Constraint {
     fn as_track_to(&self, access: SessionAccess<'_, '_>) -> Result<TrackToConstraint> {
-        Ok(self.downcast::<TrackToConstraint>(access.raw_python())?)
+        Ok(self.downcast::<TrackToConstraint>(access.checked_python()?)?)
     }
 
     fn as_copy_location(&self, access: SessionAccess<'_, '_>) -> Result<CopyLocationConstraint> {
-        Ok(self.downcast::<CopyLocationConstraint>(access.raw_python())?)
+        Ok(self.downcast::<CopyLocationConstraint>(access.checked_python()?)?)
     }
 
     fn as_copy_rotation(&self, access: SessionAccess<'_, '_>) -> Result<CopyRotationConstraint> {
-        Ok(self.downcast::<CopyRotationConstraint>(access.raw_python())?)
+        Ok(self.downcast::<CopyRotationConstraint>(access.checked_python()?)?)
     }
 
     fn as_child_of(&self, access: SessionAccess<'_, '_>) -> Result<ChildOfConstraint> {
-        Ok(self.downcast::<ChildOfConstraint>(access.raw_python())?)
+        Ok(self.downcast::<ChildOfConstraint>(access.checked_python()?)?)
     }
 
     fn as_limit_location(&self, access: SessionAccess<'_, '_>) -> Result<LimitLocationConstraint> {
-        Ok(self.downcast::<LimitLocationConstraint>(access.raw_python())?)
+        Ok(self.downcast::<LimitLocationConstraint>(access.checked_python()?)?)
     }
 
     fn as_follow_path(&self, access: SessionAccess<'_, '_>) -> Result<FollowPathConstraint> {
-        Ok(self.downcast::<FollowPathConstraint>(access.raw_python())?)
+        Ok(self.downcast::<FollowPathConstraint>(access.checked_python()?)?)
     }
 
     fn as_kinematic(&self, access: SessionAccess<'_, '_>) -> Result<KinematicConstraint> {
-        Ok(self.downcast::<KinematicConstraint>(access.raw_python())?)
+        Ok(self.downcast::<KinematicConstraint>(access.checked_python()?)?)
     }
 
     fn as_damped_track(&self, access: SessionAccess<'_, '_>) -> Result<DampedTrackConstraint> {
-        Ok(self.downcast::<DampedTrackConstraint>(access.raw_python())?)
+        Ok(self.downcast::<DampedTrackConstraint>(access.checked_python()?)?)
     }
 
     fn as_locked_track(&self, access: SessionAccess<'_, '_>) -> Result<LockedTrackConstraint> {
-        Ok(self.downcast::<LockedTrackConstraint>(access.raw_python())?)
+        Ok(self.downcast::<LockedTrackConstraint>(access.checked_python()?)?)
     }
 
     fn as_floor(&self, access: SessionAccess<'_, '_>) -> Result<FloorConstraint> {
-        Ok(self.downcast::<FloorConstraint>(access.raw_python())?)
+        Ok(self.downcast::<FloorConstraint>(access.checked_python()?)?)
     }
 
     fn as_stretch_to(&self, access: SessionAccess<'_, '_>) -> Result<StretchToConstraint> {
-        Ok(self.downcast::<StretchToConstraint>(access.raw_python())?)
+        Ok(self.downcast::<StretchToConstraint>(access.checked_python()?)?)
     }
 
     fn as_pivot(&self, access: SessionAccess<'_, '_>) -> Result<PivotConstraint> {
-        Ok(self.downcast::<PivotConstraint>(access.raw_python())?)
+        Ok(self.downcast::<PivotConstraint>(access.checked_python()?)?)
     }
 
     fn as_clamp_to(&self, access: SessionAccess<'_, '_>) -> Result<ClampToConstraint> {
-        Ok(self.downcast::<ClampToConstraint>(access.raw_python())?)
+        Ok(self.downcast::<ClampToConstraint>(access.checked_python()?)?)
     }
 
     fn as_armature(&self, access: SessionAccess<'_, '_>) -> Result<ArmatureConstraint> {
-        Ok(self.downcast::<ArmatureConstraint>(access.raw_python())?)
+        Ok(self.downcast::<ArmatureConstraint>(access.checked_python()?)?)
     }
 
     fn as_transform_cache(
         &self,
         access: SessionAccess<'_, '_>,
     ) -> Result<TransformCacheConstraint> {
-        Ok(self.downcast::<TransformCacheConstraint>(access.raw_python())?)
+        Ok(self.downcast::<TransformCacheConstraint>(access.checked_python()?)?)
     }
 
     fn as_spline_ik(&self, access: SessionAccess<'_, '_>) -> Result<SplineIKConstraint> {
-        Ok(self.downcast::<SplineIKConstraint>(access.raw_python())?)
+        Ok(self.downcast::<SplineIKConstraint>(access.checked_python()?)?)
     }
 
     fn as_copy_scale(&self, access: SessionAccess<'_, '_>) -> Result<CopyScaleConstraint> {
-        Ok(self.downcast::<CopyScaleConstraint>(access.raw_python())?)
+        Ok(self.downcast::<CopyScaleConstraint>(access.checked_python()?)?)
     }
 
     fn as_copy_transforms(
         &self,
         access: SessionAccess<'_, '_>,
     ) -> Result<CopyTransformsConstraint> {
-        Ok(self.downcast::<CopyTransformsConstraint>(access.raw_python())?)
+        Ok(self.downcast::<CopyTransformsConstraint>(access.checked_python()?)?)
     }
 
     fn as_limit_distance(&self, access: SessionAccess<'_, '_>) -> Result<LimitDistanceConstraint> {
-        Ok(self.downcast::<LimitDistanceConstraint>(access.raw_python())?)
+        Ok(self.downcast::<LimitDistanceConstraint>(access.checked_python()?)?)
     }
 
     fn as_limit_rotation(&self, access: SessionAccess<'_, '_>) -> Result<LimitRotationConstraint> {
-        Ok(self.downcast::<LimitRotationConstraint>(access.raw_python())?)
+        Ok(self.downcast::<LimitRotationConstraint>(access.checked_python()?)?)
     }
 
     fn as_limit_scale(&self, access: SessionAccess<'_, '_>) -> Result<LimitScaleConstraint> {
-        Ok(self.downcast::<LimitScaleConstraint>(access.raw_python())?)
+        Ok(self.downcast::<LimitScaleConstraint>(access.checked_python()?)?)
     }
 
     fn as_action(&self, access: SessionAccess<'_, '_>) -> Result<ActionConstraint> {
-        Ok(self.downcast::<ActionConstraint>(access.raw_python())?)
+        Ok(self.downcast::<ActionConstraint>(access.checked_python()?)?)
     }
 
     fn as_camera_solver(&self, access: SessionAccess<'_, '_>) -> Result<CameraSolverConstraint> {
-        Ok(self.downcast::<CameraSolverConstraint>(access.raw_python())?)
+        Ok(self.downcast::<CameraSolverConstraint>(access.checked_python()?)?)
     }
 
     fn as_follow_track(&self, access: SessionAccess<'_, '_>) -> Result<FollowTrackConstraint> {
-        Ok(self.downcast::<FollowTrackConstraint>(access.raw_python())?)
+        Ok(self.downcast::<FollowTrackConstraint>(access.checked_python()?)?)
     }
 
     fn as_object_solver(&self, access: SessionAccess<'_, '_>) -> Result<ObjectSolverConstraint> {
-        Ok(self.downcast::<ObjectSolverConstraint>(access.raw_python())?)
+        Ok(self.downcast::<ObjectSolverConstraint>(access.checked_python()?)?)
     }
 
     fn as_maintain_volume(
         &self,
         access: SessionAccess<'_, '_>,
     ) -> Result<MaintainVolumeConstraint> {
-        Ok(self.downcast::<MaintainVolumeConstraint>(access.raw_python())?)
+        Ok(self.downcast::<MaintainVolumeConstraint>(access.checked_python()?)?)
     }
 
     fn as_transform(&self, access: SessionAccess<'_, '_>) -> Result<TransformConstraint> {
-        Ok(self.downcast::<TransformConstraint>(access.raw_python())?)
+        Ok(self.downcast::<TransformConstraint>(access.checked_python()?)?)
     }
 
     fn as_shrinkwrap(&self, access: SessionAccess<'_, '_>) -> Result<ShrinkwrapConstraint> {
-        Ok(self.downcast::<ShrinkwrapConstraint>(access.raw_python())?)
+        Ok(self.downcast::<ShrinkwrapConstraint>(access.checked_python()?)?)
     }
 
     fn as_geometry_attribute(
         &self,
         access: SessionAccess<'_, '_>,
     ) -> Result<GeometryAttributeConstraint> {
-        Ok(self.downcast::<GeometryAttributeConstraint>(access.raw_python())?)
+        Ok(self.downcast::<GeometryAttributeConstraint>(access.checked_python()?)?)
     }
 }

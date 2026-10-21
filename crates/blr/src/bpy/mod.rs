@@ -105,7 +105,13 @@ pub mod perf_probe {
         module: &str,
         op: &str,
     ) -> OperatorResult<Bound<'py, PyAny>> {
-        super::resolve_operator(access.raw_python(), module, op)
+        super::resolve_operator(
+            access
+                .checked_python()
+                .map_err(OperatorExecutionError::preflight_adapter)?,
+            module,
+            op,
+        )
     }
 
     /// Calls an already resolved Blender operator, including the production invalidation fence.
@@ -117,7 +123,9 @@ pub mod perf_probe {
         function: &Bound<'py, PyAny>,
         kwargs: &Bound<'py, PyDict>,
     ) -> OperatorResult<Bound<'py, PyAny>> {
-        let _py = access.raw_python();
+        let _py = access
+            .checked_python()
+            .map_err(OperatorExecutionError::preflight_adapter)?;
         super::call_resolved_operator(function, kwargs)
     }
 
@@ -126,7 +134,9 @@ pub mod perf_probe {
         access: SessionAccess<'_, 'py>,
         value: &Bound<'py, PyAny>,
     ) -> OperatorResult<OperatorOutcome> {
-        let _py = access.raw_python();
+        let _py = access
+            .checked_python()
+            .map_err(OperatorExecutionError::preflight_adapter)?;
         let outcome =
             super::parse_operator_outcome(value).map_err(OperatorExecutionError::Outcome)?;
         outcome
@@ -140,7 +150,12 @@ pub mod perf_probe {
         access: SessionAccess<'_, 'py>,
         arguments: &OperatorArguments,
     ) -> Result<Bound<'py, PyDict>> {
-        crate::runtime::arguments_to_kwargs(access.raw_python(), arguments)
+        crate::runtime::arguments_to_kwargs(
+            access
+                .checked_python()
+                .map_err(OperatorExecutionError::preflight_adapter)?,
+            arguments,
+        )
     }
 
     /// The whole production dispatch: resolve, call, and parse the status set.

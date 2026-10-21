@@ -280,28 +280,51 @@ fn apply_field(
     access: SessionAccess<'_, '_>,
     spec: &ForceFieldSpec,
 ) -> Result<()> {
-    let py = access.raw_python();
-    runner.non_restorable_step(|| field.set_type(py, &spec.kind).map_err(Into::into))?;
-    runner.non_restorable_step(|| field.set_strength(py, spec.strength).map_err(Into::into))?;
-    runner.non_restorable_step(|| field.set_flow(py, spec.flow).map_err(Into::into))?;
-    runner.non_restorable_step(|| field.set_noise(py, spec.noise).map_err(Into::into))?;
-    runner.non_restorable_step(|| field.set_seed(py, spec.seed).map_err(Into::into))?;
     runner.non_restorable_step(|| {
         field
-            .set_use_max_distance(py, spec.use_max_distance)
+            .set_type(access.checked_python()?, &spec.kind)
             .map_err(Into::into)
     })?;
     runner.non_restorable_step(|| {
         field
-            .set_distance_max(py, spec.distance_max)
+            .set_strength(access.checked_python()?, spec.strength)
             .map_err(Into::into)
     })?;
     runner.non_restorable_step(|| {
         field
-            .set_falloff_power(py, spec.falloff_power)
+            .set_flow(access.checked_python()?, spec.flow)
             .map_err(Into::into)
     })?;
-    runner.non_restorable_step(|| field.set_shape(py, &spec.shape).map_err(Into::into))?;
+    runner.non_restorable_step(|| {
+        field
+            .set_noise(access.checked_python()?, spec.noise)
+            .map_err(Into::into)
+    })?;
+    runner.non_restorable_step(|| {
+        field
+            .set_seed(access.checked_python()?, spec.seed)
+            .map_err(Into::into)
+    })?;
+    runner.non_restorable_step(|| {
+        field
+            .set_use_max_distance(access.checked_python()?, spec.use_max_distance)
+            .map_err(Into::into)
+    })?;
+    runner.non_restorable_step(|| {
+        field
+            .set_distance_max(access.checked_python()?, spec.distance_max)
+            .map_err(Into::into)
+    })?;
+    runner.non_restorable_step(|| {
+        field
+            .set_falloff_power(access.checked_python()?, spec.falloff_power)
+            .map_err(Into::into)
+    })?;
+    runner.non_restorable_step(|| {
+        field
+            .set_shape(access.checked_python()?, &spec.shape)
+            .map_err(Into::into)
+    })?;
     Ok(())
 }
 
@@ -397,7 +420,7 @@ fn verify_restored_texture(
 fn restore_field(
     object: &Object,
     field: &FieldSettings,
-    py: pyo3::Python<'_>,
+    access: SessionAccess<'_, '_>,
     snapshot: FieldSnapshot,
 ) -> Result<()> {
     let FieldSnapshot {
@@ -419,40 +442,68 @@ fn restore_field(
     // release it on the next scalar or shape update. Keep the field in TEXTURE while rebinding the
     // texture and restoring every scalar/shape/display value, set the original kind last, and
     // verify the exact kind, texture pointer, and user count without any later mutating setter.
-    let mut result = Ok(());
-    result = finish_with_cleanup(
-        result,
+    let mut result = access.checked_python().and_then(|py| {
         field
             .set_type(py, &FieldSettings_type::Texture)
-            .map_err(Into::into),
+            .map_err(Into::into)
+    });
+    result = finish_with_cleanup(
+        result,
+        access
+            .checked_python()
+            .and_then(|py| field.set_texture(py, texture).map_err(Into::into)),
     );
-    result = finish_with_cleanup(result, field.set_texture(py, texture).map_err(Into::into));
     for step in [
-        field.set_strength(py, strength).map_err(Into::into),
-        field.set_flow(py, flow).map_err(Into::into),
-        field.set_noise(py, noise).map_err(Into::into),
-        field.set_seed(py, seed).map_err(Into::into),
-        field
-            .set_use_max_distance(py, use_max_distance)
-            .map_err(Into::into),
-        field.set_distance_max(py, distance_max).map_err(Into::into),
-        field
-            .set_falloff_power(py, falloff_power)
-            .map_err(Into::into),
-        field.set_shape(py, &shape).map_err(Into::into),
+        access
+            .checked_python()
+            .and_then(|py| field.set_strength(py, strength).map_err(Into::into)),
+        access
+            .checked_python()
+            .and_then(|py| field.set_flow(py, flow).map_err(Into::into)),
+        access
+            .checked_python()
+            .and_then(|py| field.set_noise(py, noise).map_err(Into::into)),
+        access
+            .checked_python()
+            .and_then(|py| field.set_seed(py, seed).map_err(Into::into)),
+        access.checked_python().and_then(|py| {
+            field
+                .set_use_max_distance(py, use_max_distance)
+                .map_err(Into::into)
+        }),
+        access
+            .checked_python()
+            .and_then(|py| field.set_distance_max(py, distance_max).map_err(Into::into)),
+        access.checked_python().and_then(|py| {
+            field
+                .set_falloff_power(py, falloff_power)
+                .map_err(Into::into)
+        }),
+        access
+            .checked_python()
+            .and_then(|py| field.set_shape(py, &shape).map_err(Into::into)),
     ] {
         result = finish_with_cleanup(result, step);
     }
     result = finish_with_cleanup(
         result,
-        object
-            .set_empty_display_type(py, &empty_display_type)
-            .map_err(Into::into),
+        access.checked_python().and_then(|py| {
+            object
+                .set_empty_display_type(py, &empty_display_type)
+                .map_err(Into::into)
+        }),
     );
-    result = finish_with_cleanup(result, field.set_type(py, &kind).map_err(Into::into));
     result = finish_with_cleanup(
         result,
-        verify_restored_texture(field, py, kind, texture_pointer, texture_users),
+        access
+            .checked_python()
+            .and_then(|py| field.set_type(py, &kind).map_err(Into::into)),
+    );
+    result = finish_with_cleanup(
+        result,
+        access.checked_python().and_then(|py| {
+            verify_restored_texture(field, py, kind, texture_pointer, texture_users)
+        }),
     );
     result
 }
@@ -566,13 +617,12 @@ fn surface_rollback_replacement(
 fn restore_surface_modifier_owner(
     object: &Object,
     access: SessionAccess<'_, '_>,
-    py: pyo3::Python<'_>,
     before: &BTreeSet<usize>,
     previous_owner: Option<usize>,
     expected_surface: bool,
 ) -> Result<()> {
-    let key = surface_modifier_owner_key(object, py)?;
-    let after = surface_modifier_state(object, py)?;
+    let key = surface_modifier_owner_key(object, access.checked_python()?)?;
+    let after = surface_modifier_state(object, access.checked_python()?)?;
     let after_pointers: BTreeSet<_> = after.iter().map(|(pointer, _)| *pointer).collect();
     let created: Vec<_> = after_pointers.difference(before).copied().collect();
 
@@ -583,7 +633,12 @@ fn restore_surface_modifier_owner(
         .into_iter()
         .filter(|(pointer, _)| !before.contains(pointer) && Some(*pointer) != replacement)
     {
-        cleanup = finish_with_cleanup(cleanup, object.remove_modifier(access, &modifier));
+        cleanup = finish_with_cleanup(
+            cleanup,
+            access
+                .ensure_live()
+                .and_then(|()| object.remove_modifier(access, &modifier)),
+        );
     }
 
     match cleanup {
@@ -624,7 +679,7 @@ fn remove_surface_modifier_delta(
     access: SessionAccess<'_, '_>,
     before: &BTreeSet<usize>,
 ) -> Result<()> {
-    let modifiers = surface_modifier_delta(object, access.raw_python(), before)?;
+    let modifiers = surface_modifier_delta(object, access.checked_python()?, before)?;
     let mut result = Ok(());
     for modifier in modifiers {
         result = finish_with_cleanup(result, object.remove_modifier(access, &modifier));
@@ -699,7 +754,7 @@ pub(crate) fn force_field(
     object: &Object,
     access: SessionAccess<'_, '_>,
 ) -> Result<Option<FieldSettings>> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let Some(field) = object.field(py)? else {
         return Ok(None);
     };
@@ -711,13 +766,17 @@ pub(crate) fn force_field(
     Ok(Some(field))
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one transaction owns shared-pd probing, field setup, and exact Surface rollback"
+)]
 pub(crate) fn set_force_field(
     object: &Object,
     access: SessionAccess<'_, '_>,
     spec: &ForceFieldSpec,
 ) -> Result<FieldSettings> {
     spec.validate()?;
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     // `Object.field` is backed by the shared `Object.pd`. Reuse an existing allocation even when
     // its field role is currently inactive; only the no-pointer path allocates a new `pd`.
     if let Some(field) = object.field(py)? {
@@ -741,13 +800,12 @@ pub(crate) fn set_force_field(
             "configure existing force field",
             move || {
                 let expected_surface = creates_surface_modifier(snapshot.kind, snapshot.shape);
-                let restored = restore_field(object, &rollback_field, py, snapshot);
+                let restored = restore_field(object, &rollback_field, access, snapshot);
                 finish_with_cleanup(
                     restored,
                     restore_surface_modifier_owner(
                         object,
                         access,
-                        py,
                         surface_before_for_rollback,
                         owned_surface_modifier,
                         expected_surface,
@@ -757,6 +815,7 @@ pub(crate) fn set_force_field(
             |runner| {
                 apply_field(runner, &field, access, spec)?;
                 runner.non_restorable_step(|| {
+                    let py = access.checked_python()?;
                     record_surface_modifier_owner(
                         object,
                         py,
@@ -789,19 +848,33 @@ pub(crate) fn set_force_field(
         run_first_shared_pd_allocation(
             runner,
             || {
-                let primary =
-                    bpy::ops_call(py, "object", "forcefield_toggle", &PyDict::new(py)).map(|_| ());
+                let primary = access.checked_python().and_then(|py| {
+                    bpy::ops_call(py, "object", "forcefield_toggle", &PyDict::new(py)).map(|_| ())
+                });
                 finish_with_cleanup(primary, guard.close(access))
             },
-            || Ok(object.field(py)?.is_some()),
+            || {
+                access.checked_python().and_then(|py| {
+                    let field = object.field(py)?;
+                    Ok(field.is_some())
+                })
+            },
             move || {
-                let primary = match object.field(py)? {
-                    Some(field) => clear_field_type(&field, py),
-                    None => Ok(()),
+                let primary = match access
+                    .checked_python()
+                    .and_then(|py| object.field(py).map_err(Into::into))
+                {
+                    Ok(Some(field)) => access
+                        .checked_python()
+                        .and_then(|py| clear_field_type(&field, py)),
+                    Ok(None) => Ok(()),
+                    Err(error) => Err(error),
                 };
-                let cleanup = object
-                    .set_empty_display_type(py, &previous_display_type)
-                    .map_err(Into::into);
+                let cleanup = access.checked_python().and_then(|py| {
+                    object
+                        .set_empty_display_type(py, &previous_display_type)
+                        .map_err(Into::into)
+                });
                 let cleanup = finish_with_cleanup(primary, cleanup);
                 finish_with_cleanup(
                     cleanup,
@@ -815,6 +888,7 @@ pub(crate) fn set_force_field(
         })?;
         apply_field(runner, &field, access, spec)?;
         runner.non_restorable_step(|| {
+            let py = access.checked_python()?;
             record_surface_modifier_owner(object, py, &surface_before, spec.kind, spec.shape)
         })?;
         Ok(field)
@@ -822,7 +896,7 @@ pub(crate) fn set_force_field(
 }
 
 pub(crate) fn clear_force_field(object: &Object, access: SessionAccess<'_, '_>) -> Result<()> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let Some(field) = object.field(py)? else {
         return Ok(());
     };
@@ -850,13 +924,12 @@ pub(crate) fn clear_force_field(object: &Object, access: SessionAccess<'_, '_>) 
         "clear force field",
         move || {
             let expected_surface = creates_surface_modifier(snapshot.kind, snapshot.shape);
-            let restored = restore_field(object, rollback_field, py, snapshot);
+            let restored = restore_field(object, rollback_field, access, snapshot);
             finish_with_cleanup(
                 restored,
                 restore_surface_modifier_owner(
                     object,
                     access,
-                    py,
                     rollback_surface_before,
                     owned_surface_modifier,
                     expected_surface,
@@ -864,8 +937,12 @@ pub(crate) fn clear_force_field(object: &Object, access: SessionAccess<'_, '_>) 
             )
         },
         |runner| {
-            runner.non_restorable_step(|| clear_field_type(&field, py))?;
             runner.non_restorable_step(|| {
+                let py = access.checked_python()?;
+                clear_field_type(&field, py)
+            })?;
+            runner.non_restorable_step(|| {
+                let py = access.checked_python()?;
                 if matches!(field.r#type(py)?, FieldSettings_type::None) {
                     clear_surface_modifier_owner(owner_key, None);
                     Ok(())

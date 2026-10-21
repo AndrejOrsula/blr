@@ -290,7 +290,7 @@ impl BlendProject {
             let Some(object) = reacquire_object(access, self.epoch, selector)? else {
                 return Ok(None);
             };
-            Ok(Some(snapshot(&object, access.raw_python(), selector)?))
+            Ok(Some(snapshot(&object, access.checked_python()?, selector)?))
         });
         self.finish_document_operation(result)
     }
@@ -328,7 +328,7 @@ impl BlendProject {
             let Some(object) = reacquire_object(access, self.epoch, selector)? else {
                 return Ok(None);
             };
-            let observed = read_transform(&object, access.raw_python())?;
+            let observed = read_transform(&object, access.checked_python()?)?;
             match decide_edit(observed, expected, target) {
                 EditDecision::Noop => Ok(Some(ObjectEditReport {
                     selector,
@@ -342,12 +342,11 @@ impl BlendProject {
                 })),
                 EditDecision::Apply => {
                     let completed_steps = apply_transform(self, &object, access, observed, target)?;
-                    let readback = verify_readback(
-                        completed_steps,
-                        read_transform(&object, access.raw_python()),
-                        target,
-                        self.ensure_current(),
-                    )?;
+                    let readback = access
+                        .ensure_document_epoch(self.epoch)
+                        .and_then(|()| read_transform(&object, access.checked_python()?));
+                    let readback =
+                        verify_readback(completed_steps, readback, target, self.ensure_current())?;
                     Ok(Some(ObjectEditReport {
                         selector,
                         state: ObjectEditState::Applied,
@@ -418,7 +417,7 @@ fn inventory(
     scope: ObjectInventoryScope,
     limit: usize,
 ) -> Result<ObjectInventory> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let (objects, scene_session_uid) = match scope {
         ObjectInventoryScope::CurrentScene => {
             let scene = bpy::context::scene(py)?.ok_or_else(|| {
@@ -495,7 +494,7 @@ fn reacquire_object(
             actual_epoch: Some(epoch),
         });
     }
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let objects = if let Some(scene_uid) = selector.scene_session_uid {
         let Some(scene) = bpy::context::scene(py)? else {
             return Ok(None);
@@ -683,7 +682,7 @@ fn apply_transform(
     observed: ObjectTransform,
     target: ObjectTransform,
 ) -> Result<usize> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let mut completed = 0;
     if observed.rotation_mode != target.rotation_mode {
         completed = dispatch_setter(

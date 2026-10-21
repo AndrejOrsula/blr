@@ -345,7 +345,7 @@ pub trait MeshExt: Sized {
 
 impl MeshExt for Mesh {
     fn from_name(access: SessionAccess<'_, '_>, name: &str) -> Result<Mesh> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         bpy::data(py)?
             .meshes(py)?
             .get_by_key(py, name)?
@@ -353,7 +353,7 @@ impl MeshExt for Mesh {
     }
 
     fn from_active(access: SessionAccess<'_, '_>) -> Result<Mesh> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let object = <Object as ObjectExt>::try_from_active(access)?
             .ok_or_else(|| BlError::ValueError("There is no active object".to_string()))?;
         Ok(object
@@ -372,7 +372,7 @@ impl MeshExt for Mesh {
     ) -> Result<Mesh> {
         validate_mesh_input(&vertices, &edges, &faces)?;
 
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let bound = self.bind(py);
         let receiver_facts = MeshReceiverFacts {
             is_editable: self.is_editable(py)?,
@@ -405,7 +405,7 @@ impl MeshExt for Mesh {
         // evaluated-mesh reservations.
         validate_mesh_input(vertices, edges, faces)?;
 
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let bound = self.bind(py);
         let name = self.name(py)?;
         let receiver_facts = MeshReceiverFacts {
@@ -426,7 +426,7 @@ impl MeshExt for Mesh {
     }
 
     fn parent_objects(&self, access: SessionAccess<'_, '_>) -> Result<Vec<Object>> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let self_bound = self.bind(py);
         let requested_pointer = rna_pointer(self_bound)?;
         let mut parents = Vec::new();
@@ -442,7 +442,7 @@ impl MeshExt for Mesh {
     }
 
     fn find_parent_object(&self, access: SessionAccess<'_, '_>) -> Result<Option<Object>> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         let parents = self.parent_objects(access)?;
         let Some(view_layer) = bpy::context::view_layer(py)? else {
             return Ok(None);
@@ -463,7 +463,7 @@ impl MeshExt for Mesh {
     }
 
     fn set_edit_mode(&self, access: SessionAccess<'_, '_>) -> Result<()> {
-        let py = access.raw_python();
+        let py = access.checked_python()?;
         match self.find_parent_object(access)? {
             None => Err(BlError::ValueError(format!(
                 "Mesh '{}' has no current-view-layer-visible parent object",

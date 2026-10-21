@@ -374,51 +374,59 @@ pub(crate) fn enable_cloth(
     spec: &ClothSpec,
 ) -> Result<ClothSettings> {
     spec.validate()?;
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let (_, settings) = configure_created(
         "enable cloth physics",
         |runner| runner.non_restorable_step(|| object.add_modifier(access, Modifier_type::Cloth)),
         |modifier: &Modifier| modifier.clone_ref(py),
         |modifier| object.remove_modifier(access, &modifier),
         |runner, modifier| {
-            let settings = modifier.as_cloth(access)?.settings(py)?;
-            runner.non_restorable_step(|| {
-                settings.set_quality(py, spec.quality).map_err(Into::into)
-            })?;
-            runner.non_restorable_step(|| settings.set_mass(py, spec.mass).map_err(Into::into))?;
+            let settings = modifier
+                .as_cloth(access)?
+                .settings(access.checked_python()?)?;
             runner.non_restorable_step(|| {
                 settings
-                    .set_air_damping(py, spec.air_damping)
+                    .set_quality(access.checked_python()?, spec.quality)
                     .map_err(Into::into)
             })?;
             runner.non_restorable_step(|| {
                 settings
-                    .set_tension_stiffness(py, spec.tension_stiffness)
+                    .set_mass(access.checked_python()?, spec.mass)
                     .map_err(Into::into)
             })?;
             runner.non_restorable_step(|| {
                 settings
-                    .set_compression_stiffness(py, spec.compression_stiffness)
+                    .set_air_damping(access.checked_python()?, spec.air_damping)
                     .map_err(Into::into)
             })?;
             runner.non_restorable_step(|| {
                 settings
-                    .set_shear_stiffness(py, spec.shear_stiffness)
+                    .set_tension_stiffness(access.checked_python()?, spec.tension_stiffness)
                     .map_err(Into::into)
             })?;
             runner.non_restorable_step(|| {
                 settings
-                    .set_bending_stiffness(py, spec.bending_stiffness)
+                    .set_compression_stiffness(access.checked_python()?, spec.compression_stiffness)
                     .map_err(Into::into)
             })?;
             runner.non_restorable_step(|| {
                 settings
-                    .set_use_pressure(py, spec.use_pressure)
+                    .set_shear_stiffness(access.checked_python()?, spec.shear_stiffness)
                     .map_err(Into::into)
             })?;
             runner.non_restorable_step(|| {
                 settings
-                    .set_pin_stiffness(py, spec.pin_stiffness)
+                    .set_bending_stiffness(access.checked_python()?, spec.bending_stiffness)
+                    .map_err(Into::into)
+            })?;
+            runner.non_restorable_step(|| {
+                settings
+                    .set_use_pressure(access.checked_python()?, spec.use_pressure)
+                    .map_err(Into::into)
+            })?;
+            runner.non_restorable_step(|| {
+                settings
+                    .set_pin_stiffness(access.checked_python()?, spec.pin_stiffness)
                     .map_err(Into::into)
             })?;
             Ok(settings)
@@ -431,7 +439,7 @@ pub(crate) fn cloth_settings(
     object: &Object,
     access: SessionAccess<'_, '_>,
 ) -> Result<Option<ClothSettings>> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     for modifier in object.modifiers(py)?.iter(py)? {
         if matches!(modifier.r#type(py)?, Modifier_type::Cloth) {
             return Ok(Some(modifier.as_cloth(access)?.settings(py)?));
@@ -445,7 +453,7 @@ fn has_modifier_type(
     access: SessionAccess<'_, '_>,
     wanted: Modifier_type,
 ) -> Result<bool> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     for modifier in object.modifiers(py)?.iter(py)? {
         if modifier.r#type(py)? == wanted {
             return Ok(true);
@@ -488,11 +496,16 @@ fn remove_collision_modifier_delta(
     access: SessionAccess<'_, '_>,
     before: &BTreeSet<usize>,
 ) -> Result<()> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let modifiers = collision_modifier_delta(object, py, before)?;
     let mut result = Ok(());
     for modifier in modifiers {
-        result = finish_with_cleanup(result, object.remove_modifier(access, &modifier));
+        result = finish_with_cleanup(
+            result,
+            access
+                .ensure_live()
+                .and_then(|()| object.remove_modifier(access, &modifier)),
+        );
     }
     result
 }
@@ -503,7 +516,7 @@ fn create_collision_modifier<'a>(
     runner: &mut RollbackRunner<'a>,
     shared_pd_exists: bool,
 ) -> Result<Modifier> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let before_state = collision_modifier_state(object, py)?;
     let before: BTreeSet<_> = before_state.iter().map(|(pointer, _)| *pointer).collect();
     let cleanup_before = before.clone();
@@ -526,12 +539,18 @@ fn create_collision_modifier<'a>(
                     .add_modifier(access, Modifier_type::Collision)
                     .map(|_| ())
             },
-            || Ok(object.field(py)?.is_some()),
+            || {
+                access.checked_python().and_then(|py| {
+                    let field = object.field(py)?;
+                    Ok(field.is_some())
+                })
+            },
             move || remove_collision_modifier_delta(&cleanup_object, access, &cleanup_before),
         )?;
     }
 
-    let after = runner.non_restorable_step(|| collision_modifier_state(object, py))?;
+    let after = runner
+        .non_restorable_step(|| collision_modifier_state(object, access.checked_python()?))?;
     let mut created = after
         .into_iter()
         .filter(|(pointer, _)| !before.contains(pointer));
@@ -580,29 +599,43 @@ fn snapshot_collision(
 
 fn restore_collision(
     settings: &CollisionSettings,
-    py: pyo3::Python<'_>,
+    access: SessionAccess<'_, '_>,
     snapshot: &CollisionSnapshot,
 ) -> Result<()> {
-    let mut result = settings.set_use(py, snapshot.enabled).map_err(Into::into);
+    let mut result = access
+        .checked_python()
+        .and_then(|py| settings.set_use(py, snapshot.enabled).map_err(Into::into));
     for step in [
-        settings
-            .set_damping(py, snapshot.damping)
-            .map_err(Into::into),
-        settings
-            .set_thickness_outer(py, snapshot.thickness_outer)
-            .map_err(Into::into),
-        settings
-            .set_thickness_inner(py, snapshot.thickness_inner)
-            .map_err(Into::into),
-        settings
-            .set_cloth_friction(py, snapshot.cloth_friction)
-            .map_err(Into::into),
-        settings
-            .set_stickiness(py, snapshot.stickiness)
-            .map_err(Into::into),
-        settings
-            .set_permeability(py, snapshot.permeability)
-            .map_err(Into::into),
+        access.checked_python().and_then(|py| {
+            settings
+                .set_damping(py, snapshot.damping)
+                .map_err(Into::into)
+        }),
+        access.checked_python().and_then(|py| {
+            settings
+                .set_thickness_outer(py, snapshot.thickness_outer)
+                .map_err(Into::into)
+        }),
+        access.checked_python().and_then(|py| {
+            settings
+                .set_thickness_inner(py, snapshot.thickness_inner)
+                .map_err(Into::into)
+        }),
+        access.checked_python().and_then(|py| {
+            settings
+                .set_cloth_friction(py, snapshot.cloth_friction)
+                .map_err(Into::into)
+        }),
+        access.checked_python().and_then(|py| {
+            settings
+                .set_stickiness(py, snapshot.stickiness)
+                .map_err(Into::into)
+        }),
+        access.checked_python().and_then(|py| {
+            settings
+                .set_permeability(py, snapshot.permeability)
+                .map_err(Into::into)
+        }),
     ] {
         result = finish_with_cleanup(result, step);
     }
@@ -615,7 +648,7 @@ pub(crate) fn enable_collision(
     spec: &CollisionSpec,
 ) -> Result<CollisionSettings> {
     spec.validate()?;
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     // Collision and force fields share `Object.pd`. Blender does not release that allocation when
     // a collision modifier is removed, so an operation that creates the first `pd` cannot promise
     // exact absence restoration if a later settings write fails.
@@ -626,40 +659,51 @@ pub(crate) fn enable_collision(
         |modifier: &Modifier| modifier.clone_ref(py),
         |modifier| object.remove_modifier(access, &modifier),
         |runner, modifier| {
-            let collision_modifier =
-                runner.non_restorable_step(|| Ok(modifier.downcast::<CollisionModifier>(py)?))?;
-            let settings = runner.non_restorable_step(|| Ok(collision_modifier.settings(py)?))?;
-            let snapshot = runner.non_restorable_step(|| snapshot_collision(&settings, py))?;
+            let collision_modifier = runner.non_restorable_step(|| {
+                Ok(modifier.downcast::<CollisionModifier>(access.checked_python()?)?)
+            })?;
+            let settings = runner.non_restorable_step(|| {
+                Ok(collision_modifier.settings(access.checked_python()?)?)
+            })?;
+            let snapshot = runner
+                .non_restorable_step(|| snapshot_collision(&settings, access.checked_python()?))?;
             let rollback_settings = settings.clone_ref(py);
-            runner.register_rollback(move || restore_collision(&rollback_settings, py, &snapshot));
-            runner
-                .non_restorable_step(|| settings.set_use(py, spec.enabled).map_err(Into::into))?;
-            runner.non_restorable_step(|| {
-                settings.set_damping(py, spec.damping).map_err(Into::into)
-            })?;
+            runner.register_rollback(move || {
+                restore_collision(&rollback_settings, access, &snapshot)
+            });
             runner.non_restorable_step(|| {
                 settings
-                    .set_thickness_outer(py, spec.thickness_outer)
+                    .set_use(access.checked_python()?, spec.enabled)
                     .map_err(Into::into)
             })?;
             runner.non_restorable_step(|| {
                 settings
-                    .set_thickness_inner(py, spec.thickness_inner)
+                    .set_damping(access.checked_python()?, spec.damping)
                     .map_err(Into::into)
             })?;
             runner.non_restorable_step(|| {
                 settings
-                    .set_cloth_friction(py, spec.cloth_friction)
+                    .set_thickness_outer(access.checked_python()?, spec.thickness_outer)
                     .map_err(Into::into)
             })?;
             runner.non_restorable_step(|| {
                 settings
-                    .set_stickiness(py, spec.stickiness)
+                    .set_thickness_inner(access.checked_python()?, spec.thickness_inner)
                     .map_err(Into::into)
             })?;
             runner.non_restorable_step(|| {
                 settings
-                    .set_permeability(py, spec.permeability)
+                    .set_cloth_friction(access.checked_python()?, spec.cloth_friction)
+                    .map_err(Into::into)
+            })?;
+            runner.non_restorable_step(|| {
+                settings
+                    .set_stickiness(access.checked_python()?, spec.stickiness)
+                    .map_err(Into::into)
+            })?;
+            runner.non_restorable_step(|| {
+                settings
+                    .set_permeability(access.checked_python()?, spec.permeability)
                     .map_err(Into::into)
             })?;
             Ok(settings)
@@ -672,7 +716,7 @@ pub(crate) fn collision_settings(
     object: &Object,
     access: SessionAccess<'_, '_>,
 ) -> Result<Option<CollisionSettings>> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     // Blender keeps the shared `Object.pd` allocation after removing a collision modifier. The
     // generated pointer getter therefore reports a value even though collision is no longer an
     // active role; expose settings only while the owning modifier is present.
@@ -688,7 +732,7 @@ pub(crate) fn enable_soft_body(
     spec: &SoftBodySpec,
 ) -> Result<SoftBodySettings> {
     spec.validate()?;
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     let (_, settings) = configure_created(
         "enable soft-body physics",
         |runner| {
@@ -701,30 +745,53 @@ pub(crate) fn enable_soft_body(
                 BlError::ValueError("soft-body modifier did not create settings".to_owned())
             })?;
             runner.non_restorable_step(|| {
-                settings.set_friction(py, spec.friction).map_err(Into::into)
-            })?;
-            runner.non_restorable_step(|| settings.set_mass(py, spec.mass).map_err(Into::into))?;
-            runner
-                .non_restorable_step(|| settings.set_speed(py, spec.speed).map_err(Into::into))?;
-            runner.non_restorable_step(|| {
                 settings
-                    .set_goal_default(py, spec.goal_default)
+                    .set_friction(access.checked_python()?, spec.friction)
                     .map_err(Into::into)
             })?;
             runner.non_restorable_step(|| {
                 settings
-                    .set_goal_spring(py, spec.goal_spring)
+                    .set_mass(access.checked_python()?, spec.mass)
                     .map_err(Into::into)
-            })?;
-            runner.non_restorable_step(|| settings.set_pull(py, spec.pull).map_err(Into::into))?;
-            runner.non_restorable_step(|| settings.set_push(py, spec.push).map_err(Into::into))?;
-            runner.non_restorable_step(|| settings.set_bend(py, spec.bend).map_err(Into::into))?;
-            runner.non_restorable_step(|| {
-                settings.set_use_goal(py, spec.use_goal).map_err(Into::into)
             })?;
             runner.non_restorable_step(|| {
                 settings
-                    .set_use_edges(py, spec.use_edges)
+                    .set_speed(access.checked_python()?, spec.speed)
+                    .map_err(Into::into)
+            })?;
+            runner.non_restorable_step(|| {
+                settings
+                    .set_goal_default(access.checked_python()?, spec.goal_default)
+                    .map_err(Into::into)
+            })?;
+            runner.non_restorable_step(|| {
+                settings
+                    .set_goal_spring(access.checked_python()?, spec.goal_spring)
+                    .map_err(Into::into)
+            })?;
+            runner.non_restorable_step(|| {
+                settings
+                    .set_pull(access.checked_python()?, spec.pull)
+                    .map_err(Into::into)
+            })?;
+            runner.non_restorable_step(|| {
+                settings
+                    .set_push(access.checked_python()?, spec.push)
+                    .map_err(Into::into)
+            })?;
+            runner.non_restorable_step(|| {
+                settings
+                    .set_bend(access.checked_python()?, spec.bend)
+                    .map_err(Into::into)
+            })?;
+            runner.non_restorable_step(|| {
+                settings
+                    .set_use_goal(access.checked_python()?, spec.use_goal)
+                    .map_err(Into::into)
+            })?;
+            runner.non_restorable_step(|| {
+                settings
+                    .set_use_edges(access.checked_python()?, spec.use_edges)
                     .map_err(Into::into)
             })?;
             Ok(settings)
@@ -737,7 +804,7 @@ pub(crate) fn soft_body_settings(
     object: &Object,
     access: SessionAccess<'_, '_>,
 ) -> Result<Option<SoftBodySettings>> {
-    let py = access.raw_python();
+    let py = access.checked_python()?;
     // Keep the getter role-aware even if Blender retains a soft-body pointer after a failed or
     // externally managed modifier transition.
     if !has_modifier_type(object, access, Modifier_type::SoftBody)? {

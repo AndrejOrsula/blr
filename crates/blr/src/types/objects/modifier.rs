@@ -171,74 +171,74 @@ pub trait ModifierExt: Sized {
 
 impl ModifierExt for Modifier {
     fn as_cloth(&self, access: SessionAccess<'_, '_>) -> Result<ClothModifier> {
-        Ok(self.downcast::<ClothModifier>(access.raw_python())?)
+        Ok(self.downcast::<ClothModifier>(access.checked_python()?)?)
     }
 
     fn as_subsurf(&self, access: SessionAccess<'_, '_>) -> Result<SubsurfModifier> {
-        Ok(self.downcast::<SubsurfModifier>(access.raw_python())?)
+        Ok(self.downcast::<SubsurfModifier>(access.checked_python()?)?)
     }
 
     fn as_mirror(&self, access: SessionAccess<'_, '_>) -> Result<MirrorModifier> {
-        Ok(self.downcast::<MirrorModifier>(access.raw_python())?)
+        Ok(self.downcast::<MirrorModifier>(access.checked_python()?)?)
     }
 
     fn as_array(&self, access: SessionAccess<'_, '_>) -> Result<ArrayModifier> {
-        Ok(self.downcast::<ArrayModifier>(access.raw_python())?)
+        Ok(self.downcast::<ArrayModifier>(access.checked_python()?)?)
     }
 
     fn as_solidify(&self, access: SessionAccess<'_, '_>) -> Result<SolidifyModifier> {
-        Ok(self.downcast::<SolidifyModifier>(access.raw_python())?)
+        Ok(self.downcast::<SolidifyModifier>(access.checked_python()?)?)
     }
 
     fn as_bevel(&self, access: SessionAccess<'_, '_>) -> Result<BevelModifier> {
-        Ok(self.downcast::<BevelModifier>(access.raw_python())?)
+        Ok(self.downcast::<BevelModifier>(access.checked_python()?)?)
     }
 
     fn as_boolean(&self, access: SessionAccess<'_, '_>) -> Result<BooleanModifier> {
-        Ok(self.downcast::<BooleanModifier>(access.raw_python())?)
+        Ok(self.downcast::<BooleanModifier>(access.checked_python()?)?)
     }
 
     fn as_decimate(&self, access: SessionAccess<'_, '_>) -> Result<DecimateModifier> {
-        Ok(self.downcast::<DecimateModifier>(access.raw_python())?)
+        Ok(self.downcast::<DecimateModifier>(access.checked_python()?)?)
     }
 
     fn as_remesh(&self, access: SessionAccess<'_, '_>) -> Result<RemeshModifier> {
-        Ok(self.downcast::<RemeshModifier>(access.raw_python())?)
+        Ok(self.downcast::<RemeshModifier>(access.checked_python()?)?)
     }
 
     fn as_shrinkwrap(&self, access: SessionAccess<'_, '_>) -> Result<ShrinkwrapModifier> {
-        Ok(self.downcast::<ShrinkwrapModifier>(access.raw_python())?)
+        Ok(self.downcast::<ShrinkwrapModifier>(access.checked_python()?)?)
     }
 
     fn as_displace(&self, access: SessionAccess<'_, '_>) -> Result<DisplaceModifier> {
-        Ok(self.downcast::<DisplaceModifier>(access.raw_python())?)
+        Ok(self.downcast::<DisplaceModifier>(access.checked_python()?)?)
     }
 
     fn as_weld(&self, access: SessionAccess<'_, '_>) -> Result<WeldModifier> {
-        Ok(self.downcast::<WeldModifier>(access.raw_python())?)
+        Ok(self.downcast::<WeldModifier>(access.checked_python()?)?)
     }
 
     fn as_cast(&self, access: SessionAccess<'_, '_>) -> Result<CastModifier> {
-        Ok(self.downcast::<CastModifier>(access.raw_python())?)
+        Ok(self.downcast::<CastModifier>(access.checked_python()?)?)
     }
 
     fn as_wave(&self, access: SessionAccess<'_, '_>) -> Result<WaveModifier> {
-        Ok(self.downcast::<WaveModifier>(access.raw_python())?)
+        Ok(self.downcast::<WaveModifier>(access.checked_python()?)?)
     }
 
     fn as_wireframe(&self, access: SessionAccess<'_, '_>) -> Result<WireframeModifier> {
-        Ok(self.downcast::<WireframeModifier>(access.raw_python())?)
+        Ok(self.downcast::<WireframeModifier>(access.checked_python()?)?)
     }
 
     fn as_simple_deform(&self, access: SessionAccess<'_, '_>) -> Result<SimpleDeformModifier> {
-        Ok(self.downcast::<SimpleDeformModifier>(access.raw_python())?)
+        Ok(self.downcast::<SimpleDeformModifier>(access.checked_python()?)?)
     }
 
     fn as_fluid(&self, access: SessionAccess<'_, '_>) -> Result<FluidModifier> {
-        Ok(self.downcast::<FluidModifier>(access.raw_python())?)
+        Ok(self.downcast::<FluidModifier>(access.checked_python()?)?)
     }
 
     fn as_nodes(&self, access: SessionAccess<'_, '_>) -> Result<NodesModifier> {
-        Ok(self.downcast::<NodesModifier>(access.raw_python())?)
+        Ok(self.downcast::<NodesModifier>(access.checked_python()?)?)
     }
 }
