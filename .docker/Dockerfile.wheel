@@ -17,7 +17,7 @@ RUN sed -i \
       -o Acquire::AllowDowngradeToInsecureRepositories=false \
     && apt-get install --no-install-recommends -y \
       build-essential=12.9 ca-certificates=20250419~deb12u1 \
-      git=1:2.39.5-0+deb12u3 jq=1.6-2.1+deb12u3 \
+      git=1:2.39.5-0+deb12u3 \
       libx11-6=2:1.8.4-2+deb12u2 libxxf86vm1=1:1.1.4-1+b2 \
       libxcursor1=1:1.2.1-1 libxi6=2:1.8-1+b1 \
       libxrandr2=2:1.5.2-2+b1 libxinerama1=2:1.1.4-3 \

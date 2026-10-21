@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { crc32, deflateSync } from 'node:zlib';
-import { EXPECTED_PHASES, acceptanceExitCode, auditEvidence, parseArgs, parseGlb, pngStats } from './oracles.mjs';
+import { CONE_ERROR, RING_MESHES, coneRejectionOracle, deferredPreviewOracle, documentResetOracle, startupFailureOracle,
+  EXPECTED_PHASES, acceptanceExitCode, auditEvidence, parseArgs, parseGlb, pngStats } from './oracles.mjs';
 
 function chunk(type, data) {
   const head = Buffer.alloc(8); head.writeUInt32BE(data.length, 0); head.write(type, 4, 'ascii');
@@ -128,4 +129,116 @@ test('the evidence audit fails closed on unverified, incomplete or erroring traf
   assert.throws(() => auditEvidence(served, { ...clean(), console: [{ type: 'error', text: 'x' }] }), /console errors/);
   assert.throws(() => auditEvidence(served, { ...clean(), badResponses: [{ url: '/x', status: 500 }] }), /HTTP error/);
   assert.throws(() => auditEvidence(served, { ...clean(), requestFailures: [{ url: '/x', failure: 'net::ERR_FAILED' }] }), /other than by abort/);
+});
+
+const served = [{ status: 200, inventoryMatch: true, complete: true }];
+const cleanReport = () => ({ base: 'http://127.0.0.1:1234/blr/', console: [], pageErrors: [], badResponses: [], requestFailures: [] });
+const injected = { phase: 'gui-startup-503', url: 'http://127.0.0.1:1234/blr/runtime/gui/manifest.json', status: 503 };
+const resourceError = { ...injected, type: 'error', text: 'Failed to load resource: the server responded with a status of 503 (Service Unavailable)' };
+
+test('intentional 503 exemptions require exact URL, phase, status and Chromium console text', () => {
+  const report = { ...cleanReport(), phases: [{ name: 'gui-startup-503', ok: true }], badResponses: [injected], console: [resourceError] };
+  const audit = auditEvidence(served, report);
+  assert.deepEqual(audit.intentionalFailures, { http: [injected], console: [resourceError] });
+  for (const missing of [{ badResponses: [] }, { console: [] }, { badResponses: [], console: [] }]) {
+    assert.throws(() => auditEvidence(served, { ...report, ...missing }), /not recorded as one HTTP and one console event/);
+  }
+  for (const change of [
+    { url: injected.url + '?extra=1' }, { url: injected.url.replace(':1234', ':1235') },
+    { url: injected.url.replace('/gui/', '/headless/') }, { phase: 'editor-start' }, { phase: undefined },
+  ]) {
+    assert.throws(() => auditEvidence(served, { ...report, badResponses: [{ ...injected, ...change }] }), /HTTP error/);
+    assert.throws(() => auditEvidence(served, { ...report, console: [{ ...resourceError, ...change }] }), /console errors/);
+  }
+  assert.throws(() => auditEvidence(served, { ...report, badResponses: [{ ...injected, status: 500 }] }), /HTTP error/);
+  for (const text of [resourceError.text + '.', 'boom', resourceError.text.replace('503', '500')]) {
+    assert.throws(() => auditEvidence(served, { ...report, console: [{ ...resourceError, text }] }), /console errors/);
+  }
+  assert.throws(() => auditEvidence(served, { ...report, console: [resourceError, { type: 'error', text: 'boom', url: injected.url, phase: injected.phase }] }), /console errors/);
+  assert.throws(() => auditEvidence(served, { ...report, badResponses: [injected, { ...injected, url: injected.url + '/other' }] }), /HTTP error/);
+  assert.throws(() => auditEvidence(served, { ...report, badResponses: [injected, injected] }), /duplicate/);
+  assert.throws(() => auditEvidence(served, { ...report, console: [resourceError, resourceError] }), /duplicate/);
+  assert.throws(() => auditEvidence([{ ...served[0], ...injected }], report), /inventory verification/);
+  assert.throws(() => auditEvidence(served, { ...report, requestFailures: [{ ...injected, failure: 'net::ERR_FAILED' }] }), /other than by abort/);
+});
+
+const mesh = name => ({ name, vertices: 3, triangles: 1, min: [0, 0, 0], max: [1, 1, 1] });
+const tower = Array.from({ length: 9 }, (_, i) => mesh(`floor ${i}`));
+const ring = RING_MESHES.map(mesh);
+const startupObservation = () => ({ attempts: 1, done: { label: 'Complete · GLB fallback', state: 'ready' },
+  note: 'GUI runtime manifest request failed (503). Rust ran in the headless Blender fallback.',
+  diagnostics: '[fallback] Headless Blender GLB preview ready after GUI startup failed · rust.',
+  stats: { objects: '9' }, meshes: tower, frames: 0 });
+const raceObservation = () => ({ heldRequests: 1, firstPending: 'Preparing mesh preview', canceled: 'Canceled',
+  secondPending: 'Preparing mesh preview', heldBeforeRelease: true, done: { label: 'Complete', state: 'ready' },
+  stats: { objects: '10', vertices: '30', triangles: '10' }, meshes: ring,
+  viewerAlt: `Blender scene preview: ${ring.map(m => m.name).join(', ')}`,
+  status: 'Interactive Blender mesh preview ready. 10 objects, 10 triangles. Browser lighting.',
+  badge: 'Preview ready', diagnostics: '[preview] Interactive preview ready · 10 objects', stable: true });
+const coneObservation = () => {
+  const inventory = { objects: Array.from({ length: 12 }, (_, i) => ({ name: `object ${i}`, identity: i + 1, uid: i + 1 })),
+    meshes: Array.from({ length: 10 }, (_, i) => ({ name: `mesh ${i}`, identity: i + 20, uid: i + 20, vertices: [[0, 0, 0]] })) };
+  return { native: { entry: '_blr_browser_probe.create_gui_scene', returned: false, error: CONE_ERROR, errorType: 'RuntimeError',
+    commands: { schema: 'blr-scene-commands-v1', objects: [{ kind: 'cone', name: 'rejected cone', radius1: 1, radius2: 0.00001, depth: 2 }] },
+    before: structuredClone(inventory), after: structuredClone(inventory) },
+    baselineSha256: 'same', before: { meshes: tower, sha256: 'same' }, after: { meshes: tower, sha256: 'same' },
+    stats: { objects: '9' }, frames: 1, badge: 'Blender editor · scene ready', pageErrors: [] };
+};
+const resetObservation = () => ({ note: 'Cleared 9 generated objects. User-created Blender objects remain.',
+  diagnostic: '[Blender UI] Cleared generated objects · removed 9 · missing 0 · relinquished 0.',
+  beforeNames: tower.map(m => m.name), after: { objects: [{ name: 'Cube', type: 'MESH' }] },
+  snapshotDisabled: true, clearDisabled: true, frames: 1, badge: 'Generated objects cleared',
+  recovered: { label: 'Complete · editable Blender scene' } });
+
+for (const [name, oracle, make, mutations] of [
+  ['startup failure', startupFailureOracle, startupObservation, [
+    { attempts: 0 }, { done: { label: 'Run failed', state: 'error' } }, { note: 'ready' },
+    { diagnostics: '' }, { meshes: [] }, { frames: 1 },
+  ]],
+  ['deferred preview', deferredPreviewOracle, raceObservation, [
+    { heldRequests: 0 }, { heldBeforeRelease: false }, { stable: false }, { meshes: tower },
+    // Self-consistent substitutions: the label and totals still agree with the meshes.
+    ...[[ring[0], ...Array.from({ length: 9 }, (_, i) => mesh(`other ${i}`))], [ring[1], ring[0], ...ring.slice(2)]]
+      .map(meshes => ({ meshes, viewerAlt: `Blender scene preview: ${meshes.map(m => m.name).join(', ')}` })),
+    { viewerAlt: 'Blender scene preview: roof' }, { status: 'Interactive preview timed out while loading.' },
+    { diagnostics: '[preview] Interactive preview ready · 9 objects' }, { stats: { objects: '9' } },
+  ]],
+  ['cone rejection', coneRejectionOracle, coneObservation, [
+    ...[
+      { error: null, returned: true }, { error: CONE_ERROR.replace('Value error: ', '') },
+      { entry: 'frontend validator' }, { errorType: 'GuiRuntimeUncertainError' },
+      { commands: { schema: 'blr-scene-commands-v1', objects: [] } },
+      { after: { ...coneObservation().native.after, objects: [] } },
+    ].map(change => ({ native: { ...coneObservation().native, ...change } })),
+    { baselineSha256: 'different' }, { after: { meshes: [], sha256: 'changed' } },
+    { after: { meshes: tower, sha256: 'changed' } },
+    { after: { meshes: tower.map(m => ({ ...m, max: [2, 2, 2] })), sha256: 'same' } },
+    { pageErrors: [{ message: 'boom' }] }, { frames: 0 }, { badge: 'state uncertain' },
+  ]],
+  ['document reset', documentResetOracle, resetObservation, [
+    { note: 'Cleared 0 generated objects. User-created Blender objects remain.' }, { diagnostic: '' },
+    { after: { objects: [{ name: tower[0].name, type: 'MESH' }] } }, { snapshotDisabled: false },
+    { badge: 'state uncertain' }, { recovered: { label: 'Run failed' } },
+  ]],
+]) {
+  test(`${name} oracle rejects absent behavior`, () => {
+    oracle(make());
+    for (const mutation of mutations) assert.throws(() => oracle({ ...make(), ...mutation }), Error);
+  });
+}
+
+// Replay the actual physical-GPU observation when supplied; mutate one recorded fact at a time.
+// This makes the negative control depend on real scene identities and geometry, not a mock scene.
+test('recorded native cone rejects absent native error and changed scene', async t => {
+  if (!process.env.BLR_CONE_OBSERVATION) return t.skip('set BLR_CONE_OBSERVATION to cone-native-observation.json');
+  const { readFile } = await import('node:fs/promises');
+  const native = JSON.parse(await readFile(process.env.BLR_CONE_OBSERVATION, 'utf8'));
+  const observed = { ...coneObservation(), native };
+  coneRejectionOracle(observed);
+  const absent = structuredClone(observed); absent.native.error = null; absent.native.returned = true;
+  assert.throws(() => coneRejectionOracle(absent), /cone was not rejected/);
+  const identity = structuredClone(observed); identity.native.after.objects[0].identity += 1;
+  assert.throws(() => coneRejectionOracle(identity), /cone was not rejected/);
+  const geometry = structuredClone(observed); geometry.native.after.meshes[0].vertices[0][0] += 1;
+  assert.throws(() => coneRejectionOracle(geometry), /cone was not rejected/);
 });

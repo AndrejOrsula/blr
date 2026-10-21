@@ -904,6 +904,38 @@ fn wheel_snapshot_ignores_expiry_but_keeps_signature_checks() {
 }
 
 #[test]
+fn wheel_recipe_installs_no_unused_jq() {
+    let root = repo_root();
+    let Some(wheel_text) =
+        read_docker_recipe(&root.join(".docker/Dockerfile.wheel"), "Dockerfile.wheel")
+    else {
+        return;
+    };
+    let commands =
+        run_commands(&docker_instructions(&wheel_text).expect("wheel Dockerfile instructions"));
+    let installs: Vec<_> = commands
+        .iter()
+        .filter(|(_, command)| {
+            command_name(command) == Some("apt-get") && command_has(command, "install")
+        })
+        .collect();
+    assert_eq!(
+        installs.len(),
+        1,
+        "wheel recipe must have one apt package install"
+    );
+    // The crate publisher and the coverage summaries parse JSON with Python; nothing in the image
+    // runs jq. Compare package names without their `:arch` and `=version` qualifiers.
+    assert!(
+        !installs[0].1.iter().any(|token| {
+            let package = token.split('=').next().unwrap_or(token);
+            package.split(':').next() == Some("jq")
+        }),
+        "wheel recipe must not install the unused jq"
+    );
+}
+
+#[test]
 fn docker_supply_chain_rejects_tag_only_from_fixture() {
     let root = repo_root();
     let Some(source) = read_docker_recipe(&root.join("Dockerfile"), "Dockerfile") else {
