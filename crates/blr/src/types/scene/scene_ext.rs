@@ -628,8 +628,9 @@ pub trait SceneExt: Sized {
     ///
     /// # Errors
     ///
-    /// Propagates the Python error if `scene.frame_set` fails; evaluated-mesh reservations are
-    /// invalidated either way.
+    /// Propagates the Python error if `scene.frame_set` fails. Evaluated-mesh reservations are
+    /// invalidated before `frame_set` runs any frame-change handler and again after it returns,
+    /// on success and on error.
     fn set_frame(&self, access: SessionAccess<'_, '_>, frame: i32) -> Result<()>;
     /// Sets the scene's playback/render frame range (`frame_start`, `frame_end`).
     /// Descending ranges are rejected before mutation; coupled setter effects are checked against
@@ -893,9 +894,10 @@ impl SceneExt for Scene {
         // Bypass the generated `frame_set`: Blender 5.2 made `subframe` keyword-only, so the
         // generated 2-positional-arg call raises `TypeError`. Omitting it entirely lets Python
         // default it to `0.0` (the value this used to pass explicitly), so behavior is unchanged.
-        let result = self
-            .bind(py)
-            .call_method1(intern!(py, "frame_set"), (i64::from(frame),));
+        let result = crate::types::objects::mesh_geometry::invalidate_before_dispatch(|| {
+            self.bind(py)
+                .call_method1(intern!(py, "frame_set"), (i64::from(frame),))
+        });
         let result = crate::types::objects::mesh_geometry::invalidate_after_dispatch(result);
         finish_with_cleanup(
             result.map(|_| ()).map_err(BlError::from),

@@ -172,15 +172,24 @@ struct SurfaceModifierOwnerKey {
     object_session_uid: i64,
 }
 
-static SURFACE_MODIFIER_OWNERS: OnceLock<Mutex<HashMap<SurfaceModifierOwnerKey, usize>>> =
-    OnceLock::new();
+/// The Surface modifier a facade write created, by address and name. Blender can reuse a freed
+/// modifier's address, so a modifier removed outside the facade and replaced by a user's Surface
+/// modifier matches only when the replacement also has the recorded name.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct SurfaceModifierOwner {
+    pointer: usize,
+    name: String,
+}
 
-fn surface_modifier_owners() -> &'static Mutex<HashMap<SurfaceModifierOwnerKey, usize>> {
+type SurfaceModifierOwners = HashMap<SurfaceModifierOwnerKey, SurfaceModifierOwner>;
+
+static SURFACE_MODIFIER_OWNERS: OnceLock<Mutex<SurfaceModifierOwners>> = OnceLock::new();
+
+fn surface_modifier_owners() -> &'static Mutex<SurfaceModifierOwners> {
     SURFACE_MODIFIER_OWNERS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn lock_surface_modifier_owners()
--> std::sync::MutexGuard<'static, HashMap<SurfaceModifierOwnerKey, usize>> {
+fn lock_surface_modifier_owners() -> std::sync::MutexGuard<'static, SurfaceModifierOwners> {
     surface_modifier_owners()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -198,7 +207,9 @@ fn surface_modifier_owner_key(
 
 fn clear_surface_modifier_owner(key: SurfaceModifierOwnerKey, modifier_pointer: Option<usize>) {
     let mut owners = lock_surface_modifier_owners();
-    if modifier_pointer.is_some_and(|pointer| owners.get(&key) != Some(&pointer)) {
+    if modifier_pointer
+        .is_some_and(|pointer| owners.get(&key).map(|owner| owner.pointer) != Some(pointer))
+    {
         return;
     }
     owners.remove(&key);
@@ -232,9 +243,17 @@ pub(crate) fn document_cache_probe_for_test() -> impl FnOnce() {
         object_session_uid: 34,
     };
     let surface = BTreeSet::from([34_usize]);
-    lock_surface_modifier_owners().insert(key, 34);
+    lock_surface_modifier_owners().insert(
+        key,
+        SurfaceModifierOwner {
+            pointer: 34,
+            name: "Surface".to_owned(),
+        },
+    );
     let permits_removal = move || {
-        let owner = lock_surface_modifier_owners().get(&key).copied();
+        let owner = lock_surface_modifier_owners()
+            .get(&key)
+            .map(|owner| owner.pointer);
         surface_transition_is_safe(
             &surface,
             owner,
@@ -523,18 +542,38 @@ fn surface_modifier_state(object: &Object, py: pyo3::Python<'_>) -> Result<Vec<(
         .collect()
 }
 
-fn tracked_surface_modifier(
-    object: &Object,
+/// Names a Surface modifier by its address within one observed modifier state.
+fn surface_modifier_owner(
+    state: &[(usize, Modifier)],
+    pointer: usize,
     py: pyo3::Python<'_>,
-    surface_modifiers: &BTreeSet<usize>,
-) -> Result<Option<usize>> {
+) -> Result<Option<SurfaceModifierOwner>> {
+    state
+        .iter()
+        .find(|(candidate, _)| *candidate == pointer)
+        .map(|(_, modifier)| {
+            Ok(SurfaceModifierOwner {
+                pointer,
+                name: modifier.name(py)?,
+            })
+        })
+        .transpose()
+}
+
+/// Returns the recorded owner's address only while a Surface modifier with the same address and
+/// name is present; otherwise the record is retired, so a later destructive transition must
+/// treat every remaining Surface modifier as foreign.
+fn tracked_surface_modifier(object: &Object, py: pyo3::Python<'_>) -> Result<Option<usize>> {
     let key = surface_modifier_owner_key(object, py)?;
-    let pointer = lock_surface_modifier_owners().get(&key).copied();
-    if pointer.is_some_and(|pointer| !surface_modifiers.contains(&pointer)) {
-        clear_surface_modifier_owner(key, pointer);
+    let Some(recorded) = lock_surface_modifier_owners().get(&key).cloned() else {
         return Ok(None);
+    };
+    let state = surface_modifier_state(object, py)?;
+    if surface_modifier_owner(&state, recorded.pointer, py)?.as_ref() == Some(&recorded) {
+        return Ok(Some(recorded.pointer));
     }
-    Ok(pointer)
+    clear_surface_modifier_owner(key, Some(recorded.pointer));
+    Ok(None)
 }
 
 fn creates_surface_modifier(kind: FieldSettings_type, shape: FieldSettings_shape) -> bool {
@@ -558,21 +597,26 @@ fn record_surface_modifier_owner(
     let key = surface_modifier_owner_key(object, py)?;
     let after = surface_modifier_state(object, py)?;
     let after_pointers: BTreeSet<_> = after.iter().map(|(pointer, _)| *pointer).collect();
-    let tracked = lock_surface_modifier_owners().get(&key).copied();
+    let tracked = lock_surface_modifier_owners().get(&key).cloned();
 
     if !creates_surface_modifier(kind, shape) {
         clear_surface_modifier_owner(key, None);
         return Ok(());
     }
 
-    if tracked.is_some_and(|pointer| after_pointers.contains(&pointer)) {
+    if let Some(tracked) = tracked
+        && surface_modifier_owner(&after, tracked.pointer, py)?.as_ref() == Some(&tracked)
+    {
         return Ok(());
     }
 
     let created: Vec<_> = after_pointers.difference(before).copied().collect();
     match created.as_slice() {
         [pointer] => {
-            lock_surface_modifier_owners().insert(key, *pointer);
+            let owner = surface_modifier_owner(&after, *pointer, py)?.ok_or_else(|| {
+                BlError::ValueError("created Surface modifier vanished while recording".to_owned())
+            })?;
+            lock_surface_modifier_owners().insert(key, owner);
             Ok(())
         }
         [] => {
@@ -628,6 +672,10 @@ fn restore_surface_modifier_owner(
 
     let replacement =
         surface_rollback_replacement(expected_surface, previous_owner, &after_pointers, &created);
+    let replacement_owner = replacement
+        .map(|pointer| surface_modifier_owner(&after, pointer, access.checked_python()?))
+        .transpose()?
+        .flatten();
     let mut cleanup = Ok(());
     for (_, modifier) in after
         .into_iter()
@@ -644,9 +692,9 @@ fn restore_surface_modifier_owner(
     match cleanup {
         Ok(()) => {
             let mut owners = lock_surface_modifier_owners();
-            match replacement {
-                Some(pointer) => {
-                    owners.insert(key, pointer);
+            match replacement_owner {
+                Some(owner) => {
+                    owners.insert(key, owner);
                 }
                 None => {
                     owners.remove(&key);
@@ -785,7 +833,7 @@ pub(crate) fn set_force_field(
             .into_iter()
             .map(|(pointer, _)| pointer)
             .collect();
-        let owned_surface_modifier = tracked_surface_modifier(object, py, &surface_before)?;
+        let owned_surface_modifier = tracked_surface_modifier(object, py)?;
         reject_surface_transition(
             &surface_before,
             owned_surface_modifier,
@@ -908,7 +956,7 @@ pub(crate) fn clear_force_field(object: &Object, access: SessionAccess<'_, '_>) 
         .into_iter()
         .map(|(pointer, _)| pointer)
         .collect();
-    let owned_surface_modifier = tracked_surface_modifier(object, py, &surface_before)?;
+    let owned_surface_modifier = tracked_surface_modifier(object, py)?;
     reject_surface_transition(
         &surface_before,
         owned_surface_modifier,

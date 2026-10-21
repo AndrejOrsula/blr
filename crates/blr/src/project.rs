@@ -352,7 +352,10 @@ impl BlendProject {
     ///
     /// The candidate list does not prove Blender serialized every candidate. This method rejects
     /// an existing destination and validates the resulting fixed GLB header; its existence check
-    /// does not make writing atomic. Blender state and partial output are retained on failure.
+    /// does not make writing atomic. Blender writes by path, so the caller must keep the
+    /// destination free of other writers for the call: a file another process creates or replaces
+    /// there is observed as if Blender wrote it. Blender state and partial output are retained on
+    /// failure.
     ///
     /// # Errors
     ///
@@ -379,15 +382,22 @@ impl BlendProject {
     /// Object identity is compared only within this operation; reports contain no RNA pointers.
     /// Blender retains created objects and its resulting selection if conversion fails.
     ///
+    /// Blender reopens `filepath` by path after the header check. The file's length and content
+    /// hash are compared before and after the import, successful or not, so a replacement still
+    /// in place when the import returns is reported; a replacement undone before that comparison
+    /// is not, so the caller must keep the file free of other writers for the call.
+    ///
     /// # Errors
     ///
     /// Returns a [`GlbConversionError`] whose `stage` locates the primary failure:
     /// `GlbConversionStage::Preflight` when this project is stale or the session cannot be
-    /// entered, `filepath` is not a regular file with a `.glb` (or no) extension and a valid GLB
-    /// header, the importer options are invalid, or the scene scale or objects cannot be
-    /// observed; `Operation` when the import call fails; `Observation` when an observation after
-    /// a successful import fails; and `DocumentValidation` when this project becomes stale after
-    /// a successful import. The partial report and observation errors are kept when available.
+    /// entered, `filepath` is not a readable regular file with a `.glb` (or no) extension and a
+    /// valid GLB header, the importer options are invalid, or the scene scale or objects cannot
+    /// be observed; `Operation` when the import call fails; `Observation` when an observation after
+    /// a successful import fails or the source file changed during it; and `DocumentValidation`
+    /// when this project becomes stale after a successful import. The partial report and
+    /// observation errors, including a changed source after a failed import, are kept when
+    /// available.
     pub fn import_glb_observed(
         &self,
         importer: &GltfImporter,

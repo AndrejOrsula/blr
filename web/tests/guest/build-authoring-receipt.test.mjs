@@ -149,3 +149,14 @@ test("receipt check rejects drift in served compiler harness modules", async (t)
   assert.equal(decoderDrift.status, 1, decoderDrift.stdout + decoderDrift.stderr);
   assert.match(decoderDrift.stderr, /cached compiler input does not match its pinned digest/);
 });
+
+test("receipt check rejects a receipt without the harness identity", async (t) => {
+  const { root, cacheDir } = await fixture(t);
+  const receiptPath = path.join(root, "web/guest/libblr.build.json");
+  const receipt = JSON.parse(await readFile(receiptPath, "utf8"));
+  delete receipt.harness;
+  await writeFile(receiptPath, `${JSON.stringify(receipt, null, 2)}\n`);
+  const unbound = check(root, cacheDir);
+  assert.equal(unbound.status, 1, unbound.stdout + unbound.stderr);
+  assert.match(unbound.stderr, /receipt does not match current inputs and pinned compiler identity/);
+});

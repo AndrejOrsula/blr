@@ -182,7 +182,8 @@ pub trait GeometryNodeRepeatOutputExt {
     /// membership cannot be proven; a failed Python read before dispatch is returned as
     /// [`BlError::PyError`]. Once `repeat_items.new` is dispatched, a Blender error, a missing
     /// item, or a readback mismatch is returned as [`BlError::PartialMutation`], or as
-    /// [`BlError::PrimaryAndCleanup`] when removing the created item also fails.
+    /// [`BlError::PrimaryAndCleanup`] when removing the created item also fails. When `new` raises
+    /// or returns no item, nothing is removed: Blender may already have added the item.
     fn add_repeat_item(
         &self,
         access: SessionAccess<'_, '_>,

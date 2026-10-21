@@ -237,3 +237,114 @@ bpy.ops = types.SimpleNamespace(import_scene=types.SimpleNamespace(gltf=_blr_cre
             .expect("restore original import operator");
     });
 }
+
+/// A GLB replaced between the path check and Blender's read must not import as if it were
+/// the observed file. The replacement persists after the call, so the post-dispatch recheck sees
+/// it; the report still names what Blender imported.
+#[test]
+#[ignore = "requires the pinned live Blender runtime"]
+fn observed_glb_import_rejects_a_source_replaced_during_dispatch() {
+    Python::initialize();
+    Python::attach(|py| {
+        let session = BlenderSession::from_attached(py).expect("attached Blender session");
+        let project = BlendProject::empty(&session).expect("empty Blender project");
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let source = directory.path().join("source.glb");
+        let replacement = directory.path().join("replacement.glb");
+        let exporter = GlbPreset::StaticMeshInterchange.exporter();
+        let make_selected_triangle = |name: &str, x: f64| {
+            let script = format!(
+                "import bpy
+for obj in bpy.context.view_layer.objects:
+    obj.select_set(False)
+mesh = bpy.data.meshes.new('{name}Mesh')
+mesh.from_pydata([({x}, 0, 0), ({x} + 1, 0, 0), ({x}, 1, 0)], [], [(0, 1, 2)])
+mesh.update()
+obj = bpy.data.objects.new('{name}', mesh)
+bpy.context.collection.objects.link(obj)
+obj.select_set(True)
+bpy.context.view_layer.objects.active = obj
+"
+            );
+            let script = std::ffi::CString::new(script).expect("script has no NUL");
+            session
+                .with_python(|access| {
+                    access.raw_python().run(&script, None, None)?;
+                    Ok(())
+                })
+                .expect("create GLB fixture object");
+        };
+
+        make_selected_triangle("B70Original", 0.0);
+        project
+            .export_glb_observed(&exporter, &source)
+            .expect("export original GLB");
+        make_selected_triangle("B70Replacement", 4.0);
+        project
+            .export_glb_observed(&exporter, &replacement)
+            .expect("export replacement GLB");
+        assert_ne!(
+            std::fs::read(&source).expect("read original GLB"),
+            std::fs::read(&replacement).expect("read replacement GLB"),
+            "the two fixtures must differ"
+        );
+
+        let import_project = BlendProject::empty(&session).expect("fresh import document");
+        let replacement_path = replacement.to_str().expect("temporary path is UTF-8");
+        let patch = std::ffi::CString::new(format!(
+            "import bpy, os, types
+_blr_original_ops = bpy.ops
+_blr_original_gltf = bpy.ops.import_scene.gltf
+def _blr_replace_then_import(**kwargs):
+    bpy.ops = _blr_original_ops
+    os.replace({replacement_path:?}, kwargs['filepath'])
+    return _blr_original_gltf(**kwargs)
+bpy.ops = types.SimpleNamespace(
+    import_scene=types.SimpleNamespace(gltf=_blr_replace_then_import)
+)
+"
+        ))
+        .expect("patch has no NUL");
+        session
+            .with_python(|access| {
+                access.raw_python().run(&patch, None, None)?;
+                Ok(())
+            })
+            .expect("wrap the real import operator");
+        let imported = import_project.import_glb_observed(&GltfImporter::default(), &source);
+        session
+            .with_python(|access| {
+                access.raw_python().run(
+                    c"import bpy\nbpy.ops = _blr_original_ops\n",
+                    None,
+                    None,
+                )?;
+                Ok(())
+            })
+            .expect("restore original import operator");
+
+        let failure = imported.expect_err("a source replaced during dispatch must be reported");
+        assert_eq!(failure.stage, blr::gltf::GlbConversionStage::Observation);
+        assert!(
+            failure
+                .source
+                .to_string()
+                .contains("GLB import source changed during dispatch"),
+            "unexpected failure: {}",
+            failure.source
+        );
+        let report = failure.report.expect("import report retained");
+        let created: Vec<_> = report
+            .created_objects
+            .expect("created-object observation succeeded")
+            .into_iter()
+            .map(|object| object.name)
+            .collect();
+        assert!(
+            created
+                .iter()
+                .any(|name| name.starts_with("B70Replacement")),
+            "the report must name what Blender imported: {created:?}"
+        );
+    });
+}

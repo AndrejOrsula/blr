@@ -70,7 +70,8 @@ pub trait NodeCombineBundleExt {
     /// cannot be proven; a failed Python read before dispatch is returned as `BlError::PyError`.
     /// Once `bundle_items.new` is dispatched, a Blender error, a missing item, or a readback
     /// mismatch is returned as `BlError::PartialMutation`, or as `BlError::PrimaryAndCleanup` when
-    /// removing the created item also fails.
+    /// removing the created item also fails. When `new` raises or returns no item, nothing is
+    /// removed: Blender may already have added the item.
     fn add_bundle_item(
         &self,
         access: SessionAccess<'_, '_>,
@@ -233,7 +234,8 @@ pub trait NodeSeparateBundleExt {
     /// cannot be proven; a failed Python read before dispatch is returned as `BlError::PyError`.
     /// Once `bundle_items.new` is dispatched, a Blender error, a missing item, or a readback
     /// mismatch is returned as `BlError::PartialMutation`, or as `BlError::PrimaryAndCleanup` when
-    /// removing the created item also fails.
+    /// removing the created item also fails. When `new` raises or returns no item, nothing is
+    /// removed: Blender may already have added the item.
     fn add_bundle_item(
         &self,
         access: SessionAccess<'_, '_>,

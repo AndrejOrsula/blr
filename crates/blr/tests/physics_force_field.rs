@@ -780,3 +780,83 @@ fn force_field_operator_failure_preserves_selected_and_active_objects() {
     })
     .expect("injected force-field context regression must complete");
 }
+
+/// Ownership recorded for a facade-created Surface modifier must not transfer to a user's
+/// Surface modifier that Blender allocates at the same address after the owned one was removed
+/// outside the facade. Pointer reuse is up to Blender's allocator, so the probe retries a bounded
+/// number of times and prints `BLR_LIVE_INCONCLUSIVE` when it never sees reuse.
+#[test]
+#[ignore = "requires a Blender runtime"]
+fn force_field_rejects_reused_surface_modifier_pointer() {
+    Python::initialize();
+    Python::attach(|py| -> BlResult<()> {
+        let session = BlenderSession::from_attached(py)?;
+        let access = session.access(py)?;
+        let object =
+            Object::new_mesh_primitive_cube(access, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
+        let modifiers = object.modifiers(py)?;
+        for attempt in 0..32 {
+            object.set_force_field(
+                access,
+                &ForceFieldSpec::default().shape(FieldSettings_shape::Surface),
+            )?;
+            let [owned_pointer] = surface_modifier_pointers(&object, py)?[..] else {
+                return Err(BlError::ValueError(
+                    "expected exactly one facade-created Surface modifier".to_owned(),
+                ));
+            };
+            let owned = modifiers
+                .iter(py)?
+                .into_iter()
+                .find(|modifier| matches!(modifier.r#type(py), Ok(Modifier_type::Surface)))
+                .ok_or_else(|| BlError::ValueError("owned Surface modifier missing".to_owned()))?;
+            modifiers
+                .bind(py)
+                .call_method1(intern!(py, "remove"), (owned.bind(py),))?;
+            drop(owned);
+
+            let foreign_name = format!("UserSurface{attempt}");
+            let foreign: Modifier = modifiers
+                .bind(py)
+                .call_method1(intern!(py, "new"), (foreign_name.as_str(), "SURFACE"))?
+                .extract()?;
+            let foreign_pointer: usize = foreign
+                .bind(py)
+                .call_method0(intern!(py, "as_pointer"))?
+                .extract()?;
+            if foreign_pointer != owned_pointer {
+                modifiers
+                    .bind(py)
+                    .call_method1(intern!(py, "remove"), (foreign.bind(py),))?;
+                continue;
+            }
+
+            let transition = object.set_force_field(
+                access,
+                &ForceFieldSpec::default().kind(FieldSettings_type::Texture),
+            );
+            let preserved = surface_modifier_pointers(&object, py)?.contains(&foreign_pointer);
+            eprintln!(
+                "BLR_LIVE_REPRODUCED: pointer {owned_pointer:#x} reused on attempt {attempt}; \
+                 transition {transition:?}; user modifier preserved: {preserved}"
+            );
+            let error = transition.expect_err(
+                "a reused pointer must not authorize deleting the user's Surface modifier",
+            );
+            assert!(
+                error
+                    .to_string()
+                    .contains("foreign or ambiguous Surface modifier"),
+                "unexpected rejection: {error}"
+            );
+            assert!(
+                preserved,
+                "the rejected transition must keep the user's modifier"
+            );
+            return Ok(());
+        }
+        eprintln!("BLR_LIVE_INCONCLUSIVE: pointer reuse not observed in 32 attempts");
+        Ok(())
+    })
+    .expect("pointer-reuse probe");
+}

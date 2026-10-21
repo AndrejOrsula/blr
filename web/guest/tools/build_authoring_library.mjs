@@ -187,13 +187,6 @@ async function verifyReceipt(outDir, compilerCache) {
   const receipt = JSON.parse(await fs.readFile(receiptPath, "utf8"));
   const inputs = await currentInputs();
   const harness = await currentHarnessInputs(compilerCache);
-  const hasHarnessReceipt = receipt.harness !== undefined;
-  const receiptInputs = hasHarnessReceipt
-    ? receipt.inputs
-    : receipt.inputs?.filter((input) => input.path !== "web/guest/tools/build_authoring_library.mjs");
-  const currentReceiptInputs = hasHarnessReceipt
-    ? inputs
-    : inputs.filter((input) => input.path !== "web/guest/tools/build_authoring_library.mjs");
   if (receipt.schema !== receiptSchema
     || receipt.compiler?.version !== toolchainVersion || receipt.compiler?.target !== target
     || receipt.compiler?.rustcAssetSha256 !== pins.get("assets/rustc_opt.wasm.br")?.sha256
@@ -203,9 +196,9 @@ async function verifyReceipt(outDir, compilerCache) {
     || !Number.isSafeInteger(receipt.output?.bytes) || receipt.output.bytes <= 0
     || receipt.output.bytes > maxLibraryBytes
     || !/^[a-f0-9]{64}$/.test(receipt.output?.sha256 || "")
-    || !Array.isArray(receipt.inputs) || JSON.stringify(receiptInputs) !== JSON.stringify(currentReceiptInputs)
-    || (hasHarnessReceipt && receipt.sourceDigest !== sourceDigest(inputs))
-    || (hasHarnessReceipt && JSON.stringify(receipt.harness) !== JSON.stringify(harness))) {
+    || !Array.isArray(receipt.inputs) || JSON.stringify(receipt.inputs) !== JSON.stringify(inputs)
+    || receipt.sourceDigest !== sourceDigest(inputs)
+    || JSON.stringify(receipt.harness) !== JSON.stringify(harness)) {
     fail("authoring library receipt does not match current inputs and pinned compiler identity");
   }
   const libraryStat = await fs.stat(libraryPath);

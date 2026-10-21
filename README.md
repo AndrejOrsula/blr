@@ -576,7 +576,9 @@ mesh reads reject Edit Mode, whose separate edit mesh can contain unsynchronized
 Evaluated object snapshots update the supplied dependency graph before acquiring the temporary.
 Original world snapshots update the current view layer and use its evaluated object transform
 with the original mesh. These synchronization calls invalidate earlier evaluated-mesh reservations;
-local reads of an already scoped `EvaluatedMesh` do not synchronize again.
+local reads of an already scoped `EvaluatedMesh` do not synchronize again. Hand-layer `frame_set`,
+`view_layer.update` and `depsgraph.update` dispatches invalidate reservations before Blender can run
+frame-change or depsgraph handlers and again after the call returns.
 
 Snapshots preserve Blender's vertex, edge, polygon and loop order. They include edge endpoints,
 triangle vertex and loop indices, each triangle's polygon index, loop vertex/edge indices and
@@ -702,6 +704,9 @@ With the pinned exporter, Y-up maps `(x, y, z)` to `(x, z, -y)` and export ignor
 `scale_length`; import applies its inverse to convert glTF metres into scene units. Reports retain
 that scale and policy explicitly. The opt-in export method rejects existing destinations and
 non-GLB options before dispatch; collision checking is not an atomic no-overwrite guarantee.
+Blender opens both files by path, so keep them free of other writers during the call. Import
+compares the source's length and content hash before and after dispatch and reports a replacement
+still in place when the call returns, as an `Observation` failure or alongside an `Operation` one.
 Neither observed method promises rollback. Imports retain Blender's created objects and resulting
 selection; the wrappers do not deliberately alter visibility or selection around export. A typed
 failure retains the underlying error and a partial report of files, created objects and final

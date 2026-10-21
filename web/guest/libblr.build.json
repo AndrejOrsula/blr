@@ -34,11 +34,81 @@
     },
     {
       "path": "web/guest/tools/build_authoring_library.mjs",
-      "size": 29265,
-      "sha256": "e63958248523072fa378eead46c99ed2480a25a000253a9a2c39cf5996b3004f"
+      "size": 28825,
+      "sha256": "728c480683d006c9e79f8162cb7b68f0f2742959eb010e9ad33c613c95b222e1"
     }
   ],
-  "sourceDigest": "fcd92429626be765fd7a6665e26d7cefa4f94b9a84717a28457515b242cbdd6d",
+  "sourceDigest": "b5e2672f22b5b96d819271a88a6742841ffabbaf720990521c06c60a00834101",
+  "harness": {
+    "files": [
+      {
+        "path": "web/assets.lock.json",
+        "size": 73240,
+        "sha256": "fb9d42ca769d3c232d65c1d1cc9b1a72cdd5c52494b945214e5e5b5dacafe016"
+      },
+      {
+        "path": "web/site/compiler-inputs.js",
+        "size": 28784,
+        "sha256": "f6354fb490f618e7348a5a80d193f40185b80399cb2f7a0b6a8febfe1cc4d11a"
+      },
+      {
+        "path": "web/site/compiler/asset-loading.js",
+        "size": 5259,
+        "sha256": "cadb882081883582321aae8a1389e0fc20633ba2dc35eb6ea7085f84f2b25c19"
+      },
+      {
+        "path": "web/site/compiler/brotli-dec-wasm/pkg/brotli_dec_wasm.js",
+        "size": 18769,
+        "sha256": "5c51006e7bf046974a46f5da4f1dd4c81b2cace9ee93228a2207272bd7cee5f3"
+      },
+      {
+        "path": "web/site/compiler/browser-wasi-shim/dist/index.js",
+        "size": 316,
+        "sha256": "7e2fd52ee3f728bb0b1d6e449724e0f13e3d586bb25bde6e02a66366175b5605"
+      },
+      {
+        "path": "web/site/compiler/cache-manifest.json",
+        "size": 670,
+        "sha256": "e5ff1d6050b7181acef21c773a35ed85049354769a2c928548a1022423327494"
+      },
+      {
+        "path": "web/site/compiler/decode-worker.js",
+        "size": 3156,
+        "sha256": "846dd54ab67f8679de4a959e891472327bbb03064d4e499843f1a92adc290831"
+      },
+      {
+        "path": "web/site/compiler/direct-host/index.js",
+        "size": 27130,
+        "sha256": "f103b677eaa372b7504ab37186690127947da56ffc8e4527ed4c0379d73e90bc"
+      },
+      {
+        "path": "web/site/compiler/direct-host/worker.js",
+        "size": 5019,
+        "sha256": "12da1549e1b9a32e8fb81e842412366e2e5c715a86559d8dcc7d64b25799ae89"
+      },
+      {
+        "path": "web/site/compiler/guest/runner.js",
+        "size": 6254,
+        "sha256": "ab89559f71f0283aadab957e304f1ebf0478f994cd8b1c879a4a051db4b54e7a"
+      },
+      {
+        "path": "web/site/compiler/guest/wasm-policy.js",
+        "size": 5808,
+        "sha256": "b106f81fdeeea0df3fd58585a54a234243eb291aac750d70af16e6346e8a4273"
+      },
+      {
+        "path": "web/site/compiler/guest/worker.js",
+        "size": 5266,
+        "sha256": "21e37e64404ca233d0b6a42c711b8ee3eb7dbe9404ef94a7e475b5d4ff57f5e1"
+      }
+    ],
+    "decoderAsset": {
+      "path": "compiler/brotli-dec-wasm/pkg/brotli_dec_wasm_bg.wasm",
+      "size": 206243,
+      "sha256": "7cb4663fd0b11185b88177d0b3b3048136572faf49e81c4c78dccafe37bb68d7"
+    },
+    "playwrightVersion": "1.64.1"
+  },
   "compilerRawSha256": "bfa0423877e4f9821f728524aaa8c0eec252cf6aec7ce1fafaf281fc063a0f67",
   "args": [
     "rustc",

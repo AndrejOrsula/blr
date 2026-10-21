@@ -81,7 +81,9 @@ fn object_from_data<'py>(
             Ok(())
         })?;
         runner.irreversible_step(|| {
-            let result = view_layer.update(py).map_err(Into::into);
+            let result = crate::types::objects::mesh_geometry::invalidate_before_dispatch(|| {
+                view_layer.update(py).map_err(Into::into)
+            });
             crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)
         })?;
         Ok(object)

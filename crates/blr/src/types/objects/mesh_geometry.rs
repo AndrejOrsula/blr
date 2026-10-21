@@ -393,6 +393,15 @@ pub(crate) fn invalidate_all_evaluated_mesh_slots() {
     }
 }
 
+/// Poison evaluated-mesh reservations before a Python dispatch that can run Python handlers
+/// (`scene.frame_set`, `view_layer.update`, `depsgraph.update`), so a frame-change or
+/// depsgraph handler cannot read a reservation the call is about to make stale. Callers still
+/// invalidate after the dispatch, which also poisons a reservation a handler created during it.
+pub(crate) fn invalidate_before_dispatch<T>(dispatch: impl FnOnce() -> T) -> T {
+    invalidate_all_evaluated_mesh_slots();
+    dispatch()
+}
+
 /// Poison evaluated-mesh reservations after a Python dispatch that may have changed Blender's
 /// dependency graph. The dispatch result is returned unchanged so callers can invalidate before
 /// any post-dispatch readback on both success and error paths without holding a cache lock across
