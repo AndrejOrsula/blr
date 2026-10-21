@@ -5,7 +5,8 @@ import { test as nodeTest } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const appPath = fileURLToPath(new URL("../site/app.js", import.meta.url));
-const appSource = await readFile(appPath, "utf8");
+const highlightSource = await readFile(new URL("../site/syntax-highlight.js", import.meta.url), "utf8");
+const appSource = (await readFile(appPath, "utf8")).replace('"./syntax-highlight.js"', JSON.stringify(`data:text/javascript;base64,${Buffer.from(highlightSource).toString("base64")}`));
 let testId = 0;
 const fakeWindows = new Set();
 function clearFakeWindowTimers() {
@@ -38,6 +39,8 @@ class Element {
     this.selectionStart = 0;
     this.selectionEnd = 0;
   }
+  get textContent() { return this.children.length ? this.children.map(child => child.textContent).join("") : this._text ?? ""; }
+  set textContent(value) { this.children = []; this._text = String(value); }
   append(...children) { for (const child of children) this.add(child); }
   add(child) { child.parentNode = this; this.children.push(child); }
   replaceChildren(...children) { this.children = []; this.append(...children); }
@@ -63,6 +66,7 @@ function makeDocument(confirmResult = true) {
   const document = {
     focused: null,
     fullscreenElement: null,
+    createTextNode(text) { const node = new Element("#text", document); node.textContent = text; return node; },
     createElement(tagName) { return new Element(tagName, document); },
     querySelector(selector) {
       if (selector === "#preview-host model-viewer" || selector === "#glb-preview-host model-viewer") return null;
@@ -1080,6 +1084,10 @@ test("capability failures offer a fresh support check without importing Blender 
     assert.equal(document.querySelector("#mode-glb").getAttribute("aria-pressed"), "true");
     assert.equal(document.querySelector("#start-blender").disabled, false);
     assert.equal(document.querySelector("#start-blender").textContent, "Check Blender support again");
+    assert.equal(document.querySelector("#start-blender").hidden, false, "the support recheck stays reachable while Blender mode is unavailable");
+    for (const id of ["snapshot-glb", "clear-generated", "close-blender", "fullscreen-blender"]) {
+      assert.equal(document.querySelector(`#${id}`).hidden, true, `${id} stays with Blender mode`);
+    }
     assert.equal(globalThis.__guiTransportImports, 0);
     assert.match(document.querySelector("#mode-help").textContent, /GLB preview still works/);
     globalThis.__capability = { supported: true, code: "available", reason: "WebGPU is available." };
@@ -1087,6 +1095,9 @@ test("capability failures offer a fresh support check without importing Blender 
     assert.equal(globalThis.__guiTransportImports, 1, "transport loads only after the renewed positive probe");
     assert.equal(globalThis.__lastGui, null, "checking support does not start the Blender runtime");
     assert.equal(document.querySelector("#start-blender").textContent, "Start Blender");
+    assert.equal(document.querySelector("#mode-blender").disabled, false, "a renewed positive probe makes Blender mode selectable");
+    assert.equal(document.querySelector("#mode-blender").getAttribute("aria-pressed"), "true", "a positive recheck selects Blender mode");
+    assert.equal(document.querySelector("#start-blender").hidden, false, "Start Blender stays visible in Blender mode");
   }
 });
 
@@ -1539,7 +1550,11 @@ test("fatal transport keeps the editor owned and closable while preserving only 
   await app.startBlender();
   const gui = globalThis.__lastGui;
   await app.run();
+  assert.equal(document.querySelector("#phase").textContent, "Complete · editable Blender scene");
   gui.poison();
+  assert.equal(document.querySelector("#phase").textContent, "Last run complete · Blender scene state uncertain");
+  assert.equal(document.querySelector("#phase").dataset.state, "error");
+  assert.equal(document.querySelector("#scene-stats-label").textContent, "Last validated snapshot geometry");
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(document.querySelector("#blender-gui-host").hidden, false);
   assert.doesNotMatch(document.querySelector("#preview-badge").textContent, /scene ready/);
@@ -1561,4 +1576,266 @@ test("fatal transport keeps the editor owned and closable while preserving only 
   app.closeBlenderEditor();
   assert.equal(gui.state.disposed, true);
   assert.equal(document.querySelector("#glb-preview-host").hidden, false);
+});
+
+
+test("diagnostics group explicit classes in first appearance order and preserve capped text", async () => {
+  const { document, app } = await setup({ compile: async (source, options) => {
+    options.onOutput({ stream: "stderr", text: "first compiler" });
+    options.onStatus("Running compiled Rust guest");
+    options.onOutput({ stream: "stdout", text: "guest <script>text</script>" });
+    options.onOutput({ stream: "stderr", text: "last guest" });
+    return compiledResult();
+  } });
+  app.setPreviewMode("glb");
+  await app.run();
+  const output = document.querySelector("#diagnostics");
+  const groups = output.children;
+  assert.deepEqual(groups.map(group => group.children[0].textContent.split(" · ")[0]), ["Source", "Compiler", "Guest", "Blender", "Preview"]);
+  for (const group of groups) {
+    assert.equal(group.tagName, "details");
+    assert.equal(group.open, true);
+    assert.equal(group.children[0].tagName, "summary");
+    assert.equal(group.children[1].tagName, "pre");
+    assert.equal(group.children[1].children.length, 0, "output remains text-only");
+    const count = Number(group.children[0].textContent.split(" · ")[1]);
+    assert.ok(count > 0);
+  }
+  const guest = groups.find(group => group.children[0].textContent.startsWith("Guest"));
+  assert.ok(guest.textContent.indexOf("guest <script>text</script>") < guest.textContent.indexOf("last guest"));
+  assert.equal(guest.innerHTML, undefined);
+  assert.match(output.textContent, /\[stderr\] first compiler/);
+  // Saturate with complete output chunks: old entries go first, headers are outside the cap.
+  const saturated = await setup({ compile: async (source, options) => {
+    for (let index = 0; index < 40; index++) options.onOutput({ stream: "stderr", text: `${index}:` + "x".repeat(3990) });
+    return { ok: false, stage: "compile", exitCode: 1, stderr: "fallback should not repeat" };
+  } });
+  await saturated.app.run();
+  const panel = saturated.document.querySelector("#diagnostics");
+  const entries = panel.children.flatMap(group => group.children[1].textContent.trimEnd().split("\n"));
+  assert.ok(entries.join("\n").length <= 48 * 1024);
+  assert.ok(!panel.textContent.includes("[stderr] 0:"));
+  assert.match(panel.textContent, /\[stderr\] 39:/);
+  assert.ok(!panel.textContent.includes("fallback should not repeat"));
+});
+
+const foldsOf = group => group.children.filter(child => child.className === "diagnostic-fold");
+const groupNamed = (output, name) => output.children.find(group => group.children[0].textContent.startsWith(`${name} · `));
+const LINKER_START = 'Linking using LC_ALL="C" VSLANG="1033" "wasm-ld" "-flavor" "wasm" "--export" "__main_void" "/target/main.main.rcgu.o" "';
+const LINKER_REST = '/sysroot/lib/rustlib/wasm32-wasip1/lib/libstd-915de2a49f0ab168.rlib" "-o" "/target/main.wasm"';
+const BENIGN_STARTUP = [
+  ["stderr", "blf_load_font_default: 'fonts' data path not found for 'Inter.woff2', will not be able to display text\n"],
+  ["stderr", 'Font data directory "fonts/" could not be detected!\n'],
+  ["stderr", "Unable to find the Python binary, the multiprocessing module may not be functional!\n"],
+  ["stdout", "Freestyle: couldn't find 'scripts/freestyle/modules', Freestyle won't work properly.\n"],
+  ["stdout", "Internal error: /assets/5.2/scripts/addons_core was not found!\n"],
+  ["stdout", 'Add-on not loaded: "io_scene_fbx", cause: No module named \'io_scene_fbx\'\nAdd-on not loaded: "bl_pkg", cause: No module named \'bl_pkg\'\n'],
+];
+
+test("benign Blender startup notices and the linker command fold behind closed counted toggles", async () => {
+  const { document, app } = await setup({ compile: async (source, options) => {
+    options.onOutput({ stream: "stdout", text: LINKER_START });
+    options.onOutput({ stream: "stderr", text: "warning: unused variable: `x`\n" });
+    options.onOutput({ stream: "stdout", text: LINKER_REST });
+    options.onOutput({ stream: "stdout", text: "\n" });
+    options.onOutput({ stream: "stdout", text: "compiler stdout after the command\n" });
+    options.onOutput({ stream: "stderr", text: "error[E0425]: cannot find value `y` in this scope\n" });
+    options.onStatus("Running compiled Rust guest");
+    options.onOutput({ stream: "stdout", text: 'Linking using "wasm-ld" printed by the guest\n' });
+    options.onOutput({ stream: "stderr", text: 'Add-on not loaded: "guest", cause: printed by the guest\n' });
+    return compiledResult();
+  } });
+  const output = document.querySelector("#diagnostics");
+  let reopened;
+  globalThis.__headlessRun = async (commands, options) => {
+    options.onOutput({ stream: "stdout", text: "Blender 5.2.2 LTS (hash d13f752e3b9c built 2026-10-20 22:57:02)\n" });
+    for (const [stream, text] of BENIGN_STARTUP) options.onOutput({ stream, text });
+    // A toggle the user opens stays open while later output re-renders the panel.
+    reopened = foldsOf(groupNamed(output, "Blender"))[0];
+    reopened.open = true;
+    options.onOutput({ stream: "stdout", text: "\n" });
+    options.onOutput({ stream: "stdout", text: 'Add-on not loaded: "pose_library", cause: No module named \'pose_library\'\nTraceback (most recent call last):\n' });
+    options.onOutput({ stream: "stderr", text: 'Add-on not loaded: "io_anim_bvh", cause: [error] import failed\n' });
+    options.onOutput({ stream: "stderr", text: "error: Add-on not loaded\n" });
+    options.onOutput({ stream: "stdout", text: "Blender quit\n" });
+    return { scene, identity };
+  };
+  app.setPreviewMode("glb");
+  await app.run();
+
+  const compiler = groupNamed(output, "Compiler");
+  assert.equal(compiler.children[0].textContent, "Compiler · 7\n", "group counts include folded entries");
+  assert.deepEqual(compiler.children.map(child => child.className === "diagnostic-fold" ? `fold:${child.children[0].textContent}` : child.tagName), [
+    "summary", "fold:Linker command · 1\n", "pre", "fold:Linker command · 2\n", "pre",
+  ], "consecutive folded entries share one toggle without reordering the group");
+  const [linkerStart, linkerRest] = foldsOf(compiler);
+  assert.equal(linkerStart.children[1].textContent, `[stdout] ${LINKER_START}\n`);
+  assert.equal(linkerRest.children[1].textContent, `[stdout] ${LINKER_REST}\n[stdout] \n`);
+  assert.equal(compiler.children[2].textContent, "[stderr] warning: unused variable: `x`\n", "warnings between linker chunks stay visible");
+  assert.equal(compiler.children[4].textContent, "[stdout] compiler stdout after the command\n[stderr] error[E0425]: cannot find value `y` in this scope\n[compile] Success · test\n");
+
+  const blender = groupNamed(output, "Blender");
+  const [benign, ...otherBlenderFolds] = foldsOf(blender);
+  assert.deepEqual(otherBlenderFolds, []);
+  assert.equal(benign.children[0].textContent, "Benign Blender startup notices · 6\n");
+  assert.equal(benign.children[1].textContent, BENIGN_STARTUP.map(([stream, text]) => `[${stream}] ${text.trimEnd()}`).join("\n") + "\n");
+  assert.notEqual(benign, reopened, "the panel re-rendered after the toggle was opened");
+  assert.equal(benign.open, true, "a user-opened toggle survives re-rendering");
+  assert.equal(linkerStart.open, false);
+  assert.equal(linkerRest.open, false);
+  const visibleBlender = blender.children.filter(child => child.tagName === "pre").map(child => child.textContent).join("");
+  for (const line of ["[stdout] Blender 5.2.2 LTS", "[stdout] \n", "Traceback (most recent call last):", "[error] import failed", "[stderr] error: Add-on not loaded", "[stdout] Blender quit"]) {
+    assert.ok(visibleBlender.includes(line), `${line} stays visible`);
+  }
+
+  for (const name of ["Source", "Guest", "Preview"]) assert.deepEqual(foldsOf(groupNamed(output, name)), [], `${name} output never folds`);
+  const guestText = groupNamed(output, "Guest").textContent;
+  assert.match(guestText, /\[stdout\] Linking using "wasm-ld" printed by the guest/);
+  assert.match(guestText, /\[guest boundary\] /);
+  assert.match(guestText, /\[guest boundary summary\] /);
+  for (const pre of output.children.flatMap(group => [group, ...foldsOf(group)]).flatMap(node => node.children.filter(child => child.tagName === "pre"))) {
+    assert.equal(pre.children.length, 0, "output remains text-only");
+  }
+  const lines = output.textContent.split("\n");
+  for (const entry of [`[stdout] ${LINKER_START}`, `[stdout] ${LINKER_REST}`, "[stdout] Internal error: /assets/5.2/scripts/addons_core was not found!", "[compile] Success · test"]) {
+    assert.ok(lines.includes(entry), `textContent keeps ${entry} complete on its own line`);
+  }
+  assert.equal(output.innerHTML, undefined);
+});
+
+test("linker folding requires wasm-ld and ends at the command's newline or a diagnostic", async () => {
+  const { document, app } = await setup({ compile: async (source, options) => {
+    options.onOutput({ stream: "stdout", text: 'Linking using "cc" "/target/main.o"\n' });
+    options.onOutput({ stream: "stdout", text: 'Linking using "wasm-ld" "/target/main.o"\n' });
+    options.onOutput({ stream: "stdout", text: '"/target/after-newline.o"' });
+    options.onOutput({ stream: "stdout", text: 'Linking using "wasm-ld" "/target/main.o"\nnote: text after the command' });
+    options.onOutput({ stream: "stdout", text: 'Linking using "wasm-ld" "/target/main.o" "' });
+    options.onOutput({ stream: "stdout", text: "error: linker produced a diagnostic" });
+    options.onOutput({ stream: "stdout", text: '"/target/after-diagnostic.o"\n' });
+    return compiledResult();
+  } });
+  app.setPreviewMode("glb");
+  await app.run();
+  const compiler = groupNamed(document.querySelector("#diagnostics"), "Compiler");
+  assert.deepEqual(foldsOf(compiler).map(fold => fold.children[1].textContent), [
+    '[stdout] Linking using "wasm-ld" "/target/main.o"\n',
+    '[stdout] Linking using "wasm-ld" "/target/main.o" "\n',
+  ]);
+  const visible = compiler.children.filter(child => child.tagName === "pre").map(child => child.textContent).join("");
+  for (const text of ['Linking using "cc"', '"/target/after-newline.o"', "note: text after the command", "error: linker produced a diagnostic", '"/target/after-diagnostic.o"']) {
+    assert.ok(visible.includes(text), `${text} stays visible`);
+  }
+});
+
+test("the diagnostics cap counts folded entries while fold summaries stay outside it", async () => {
+  const { document, app } = await setup({ compile: async (source, options) => {
+    options.onOutput({ stream: "stdout", text: 'Linking using "wasm-ld" ' });
+    for (let index = 0; index < 20; index++) options.onOutput({ stream: "stdout", text: `"/sysroot/${index}.rlib" ` + "x".repeat(3970) });
+    options.onOutput({ stream: "stdout", text: "\n" });
+    return compiledResult();
+  } });
+  app.setPreviewMode("glb");
+  await app.run();
+  const output = document.querySelector("#diagnostics");
+  const compiler = groupNamed(output, "Compiler");
+  const [fold, ...others] = foldsOf(compiler);
+  assert.deepEqual(others, []);
+  assert.ok(!output.textContent.includes("Linking using"), "the oldest entry was evicted");
+  assert.ok(fold.children[1].textContent.startsWith('[stdout] "/sysroot/'), "continuations stay folded after their start is evicted");
+  assert.match(output.textContent, /\/sysroot\/19\.rlib/);
+  const entries = output.children.flatMap(group => [group, ...foldsOf(group)])
+    .flatMap(node => node.children.filter(child => child.tagName === "pre")).map(pre => pre.textContent.slice(0, -1));
+  assert.ok(entries.join("\n").length <= 48 * 1024, "serialized entry history stays within 48 Ki");
+  const count = Number(fold.children[0].textContent.match(/^Linker command · (\d+)\n$/)[1]);
+  assert.equal(count, fold.children[1].textContent.trimEnd().split("\n").length);
+  assert.ok(count < 22);
+});
+
+test("an opened fold stays open after the diagnostics cap evicts its first entry", async () => {
+  let output;
+  const { document, app } = await setup({ compile: async (source, options) => {
+    options.onOutput({ stream: "stdout", text: 'Linking using "wasm-ld" ' });
+    for (let index = 0; index < 3; index++) options.onOutput({ stream: "stdout", text: `"/sysroot/${index}.rlib" ` + "x".repeat(3970) });
+    foldsOf(groupNamed(output, "Compiler"))[0].open = true;
+    for (let index = 3; index < 20; index++) options.onOutput({ stream: "stdout", text: `"/sysroot/${index}.rlib" ` + "x".repeat(3970) });
+    options.onOutput({ stream: "stdout", text: "\n" });
+    return compiledResult();
+  } });
+  output = document.querySelector("#diagnostics");
+  app.setPreviewMode("glb");
+  await app.run();
+  assert.ok(!output.textContent.includes("Linking using"), "the fold's first entry was evicted");
+  const [fold, ...others] = foldsOf(groupNamed(output, "Compiler"));
+  assert.deepEqual(others, []);
+  assert.equal(fold.open, true);
+});
+
+test("the introduction lists the Rust-to-Blender pipeline and keeps the existing landmarks", async () => {
+  const html = await readFile(new URL("../site/index.html", import.meta.url), "utf8");
+  const intro = html.match(/<section class="intro" aria-labelledby="page-title">([\s\S]*?)<\/section>/)?.[1];
+  assert.ok(intro, "intro section");
+  assert.match(intro, /<h1 id="page-title">Write code\. Run Blender\.<\/h1>/);
+  assert.match(intro, /<p class="lede"><span class="lede-rust">Rust compiles in your browser to bounded scene commands\.<\/span> Python runs in Blender’s embedded Python\.[^<]*<\/p>/);
+  const pipeline = intro.match(/<ol class="pipeline" aria-label="Rust-to-Blender pipeline">([\s\S]*?)<\/ol>/)?.[1];
+  assert.ok(pipeline, "ordered pipeline list");
+  const steps = [...pipeline.matchAll(/<li>([\s\S]*?)<\/li>/g)].map(match => match[1].replace(/<[^>]+>/g, "").trim());
+  assert.deepEqual(steps, ["Rust", "wasm32-wasip1 guest", "Scene commands", "Blender 5.2", "GLB"]);
+  const metrics = html.match(/<dl class="run-metrics"[^>]*>([\s\S]*?)<\/dl>/)?.[1];
+  assert.deepEqual([...metrics.matchAll(/<dd id="([^"]+)">—<\/dd>/g)].map(match => match[1]),
+    ["metric-compile", "metric-guest", "metric-blender", "metric-preview", "metric-wasm", "metric-commands", "metric-glb"]);
+  const css = await readFile(new URL("../site/app.css", import.meta.url), "utf8");
+  const rules = css.split("\n").filter(line => /\.pipeline/.test(line));
+  assert.ok(rules.some(line => /^\.pipeline \{[^}]*flex-wrap: wrap/.test(line)), "the pipeline wraps on narrow viewports");
+  const narrow = css.slice(css.indexOf("@media (max-width: 560px)"));
+  assert.match(narrow.slice(0, narrow.indexOf("\n}\n")), /^  \.lede-rust \{ display: none; \}$/m,
+    "narrow viewports drop the Rust sentence the pipeline restates, keeping the preview above the fold");
+  for (const line of rules) assert.doesNotMatch(line, /#[0-9a-f]{3,8}\b|rgba?\(/i, "pipeline colors come from the demo-kit tokens");
+});
+
+test("toolbar mode hides inactive controls while retaining nodes and availability", async () => {
+  const { document, app } = await setup();
+  const camera = ["orbit-left", "orbit-right", "zoom-in", "zoom-out", "pan-left", "pan-right", "preview-reset"].map(id => document.querySelector(`#${id}`));
+  const blender = ["start-blender", "snapshot-glb", "clear-generated", "close-blender", "fullscreen-blender"].map(id => document.querySelector(`#${id}`));
+  for (const cell of camera) assert.equal(cell.hidden, true);
+  for (const cell of blender) assert.equal(cell.hidden, false);
+  app.setPreviewMode("glb");
+  for (const cell of camera) assert.equal(cell.hidden, false);
+  for (const cell of blender) assert.equal(cell.hidden, true);
+  await app.run();
+  const download = document.querySelector("#download-scene");
+  assert.equal(download.hidden, false);
+  assert.equal(download.disabled, false);
+  app.setPreviewMode("blender");
+  assert.equal(download.hidden, false, "GLB remains downloadable from Blender mode");
+  for (const cell of camera) assert.equal(cell.hidden, true);
+});
+
+
+test("highlight follows programmatic draft loads, language changes, input and scrolling", async () => {
+  const { document, app } = await setup();
+  const editor = document.querySelector("#source-editor");
+  const overlay = document.querySelector("#source-highlight");
+  const assertSource = () => assert.equal(overlay.textContent, editor.value + (editor.value.endsWith("\n") ? " " : ""));
+  assertSource();
+  const example = document.querySelector("#example-select");
+  example.value = "two";
+  example.dispatch("change");
+  assertSource();
+  const language = document.querySelector("#language-select");
+  language.value = "python";
+  language.dispatch("change");
+  assertSource();
+  assert.ok(overlay.children.some(node => node.className === "syntax-keyword"));
+  editor.value = "# draft\n\tprint(42)\n";
+  editor.dispatch("input");
+  assertSource();
+  editor.scrollTop = 100;
+  editor.scrollLeft = 200;
+  editor.dispatch("scroll");
+  assert.equal(overlay.scrollTop, 100);
+  assert.equal(overlay.scrollLeft, 200);
+  document.querySelector("#reset-button").click();
+  assertSource();
+  assert.ok(!overlay.textContent.includes("# draft"));
+  app.setPreviewMode("glb");
 });

@@ -6,7 +6,8 @@ import { fileURLToPath } from "node:url";
 
 const appPath = fileURLToPath(new URL("../site/app.js", import.meta.url));
 const viewerPath = fileURLToPath(new URL("../site/scene-viewer.js", import.meta.url));
-const appSource = await readFile(appPath, "utf8");
+const highlightSource = await readFile(new URL("../site/syntax-highlight.js", import.meta.url), "utf8");
+const appSource = (await readFile(appPath, "utf8")).replace('"./syntax-highlight.js"', JSON.stringify(`data:text/javascript;base64,${Buffer.from(highlightSource).toString("base64")}`));
 const viewerSource = await readFile(viewerPath, "utf8");
 const { createScenePreview } = await import(`data:text/javascript;base64,${Buffer.from(viewerSource).toString("base64")}`);
 let appTestId = 0;
@@ -29,6 +30,8 @@ class Element {
     this.selectionStart = 0;
     this.selectionEnd = 0;
   }
+  get textContent() { return this.children.length ? this.children.map(child => child.textContent).join("") : this._text ?? ""; }
+  set textContent(value) { this.children = []; this._text = String(value); }
   append(...children) { for (const child of children) this.add(child); }
   prepend(...children) { for (const child of [...children].reverse()) this.add(child, true); }
   add(child, first = false) {
@@ -83,6 +86,7 @@ function createDocument() {
     viewerOutcome: "pending",
     nodes: new Map(),
     defaultView: null,
+    createTextNode(text) { const node = new Element("#text", document); node.textContent = text; return node; },
     createElement(tagName) {
       const element = tagName === "model-viewer" ? new ModelViewer(document) : new Element(tagName, document);
       return element;
@@ -122,7 +126,7 @@ function findViewer(node) {
   return null;
 }
 
-async function setupApp({ outcome = "load", webgl = true, scene = { schema: "blr-scene-v1", objects: [{
+async function setupApp({ outcome = "load", webgl = true, compile, runtime, scene = { schema: "blr-scene-v1", objects: [{
   name: "Triangle", positions: [[0, 0, 0], [1, 0, 0], [0, 1, 0]], triangles: [[0, 1, 2]], color: [1, 0, 0, 1],
 }] } } = {}) {
   const { document, window } = createDocument();
@@ -143,7 +147,7 @@ async function setupApp({ outcome = "load", webgl = true, scene = { schema: "blr
       file: "libblr.rlib", bytes: library.byteLength, sha256: librarySha256, compilerVersion: "rustc 1.83.0-dev",
       target: "wasm32-wasip1", rustcAssetSha256: "b".repeat(64), sysrootAssetSha256: "c".repeat(64),
     },
-    examples: [{ id: "one", title: "One", rustEntryPoint: "scene", source: "pub fn scene() {}" }],
+    examples: [{ id: "one", title: "One", rustEntryPoint: "scene", source: "pub fn scene() {}", pythonSource: "import bpy", languages: ["rust", "python"] }],
   };
   globalThis.__uiInputs = { manifest, examples: manifest.examples, helper, helperText: "// test helper", helperSha256, library, librarySha256 };
 
@@ -153,15 +157,21 @@ async function setupApp({ outcome = "load", webgl = true, scene = { schema: "blr
   };
   globalThis.__uiRunOutput = { scene };
   const transformed = appSource
-    .replace('import("./compiler.js")', 'Promise.resolve({ compileRust: async () => ({ ok: true, exitCode: 0, stage: "run", compilerVersion: "test", stdout: "BLR_SCENE_COMMANDS {\\"schema\\":\\"blr-scene-commands-v1\\",\\"objects\\":[]}", guestBoundary: globalThis.__uiBoundary }) })')
-    .replace('import("./blender-runner.js")', 'Promise.resolve({ runBlenderScene: async () => globalThis.__uiRunOutput, runPythonScene: async () => globalThis.__uiRunOutput })')
+    .replace('import("./compiler.js")', 'Promise.resolve({ compileRust: (...args) => globalThis.__uiCompile(...args) })')
+    .replace('import("./blender-runner.js")', 'Promise.resolve({ runBlenderScene: (...args) => globalThis.__uiRuntime(...args), runPythonScene: (...args) => globalThis.__uiRuntime(...args) })')
     .replace('import("./scene-viewer.js")', 'Promise.resolve({ createScenePreview: (host) => globalThis.__uiCreatePreview(host) })')
     .replace('import("./compiler-inputs.js")', 'Promise.resolve({ loadExampleInputs: async () => globalThis.__uiInputs })')
     .replace('import("./gui-capability.js")', 'Promise.resolve({ checkBlenderCapability: async () => ({ supported: false, code: "webgpu_unavailable", reason: "none" }) })')
     .replace("void prepare();", "globalThis.__uiPrepare = prepare();")
     .replace("get ready() { return ready; },", "get ready() { return ready; }, run: runCurrentSource,");
+  globalThis.__uiCompile = compile ?? (async (source, options) => {
+    options.onStatus("Running compiled Rust guest");
+    return { ok: true, exitCode: 0, stage: "run", compilerVersion: "test",
+      stdout: 'BLR_SCENE_COMMANDS {"schema":"blr-scene-commands-v1","objects":[]}', guestBoundary: validBoundary };
+  });
+  globalThis.__uiRuntime = runtime ?? (async () => globalThis.__uiRunOutput);
   globalThis.__uiBoundary = validBoundary;
-  globalThis.__uiCreatePreview = (host) => createScenePreview(host, { loadViewer: async () => {} });
+  globalThis.__uiCreatePreview = (host) => (globalThis.__uiPreview = createScenePreview(host, { loadViewer: async () => {} }));
   await import(`data:text/javascript;base64,${Buffer.from(transformed).toString("base64")}#ui-${++appTestId}`);
   await globalThis.__uiPrepare;
   return { document, window, app: window.__blrPlayground };
@@ -209,7 +219,10 @@ test("cancel clears a pending generation and ignores its late load event", async
   assert.ok(staleViewer, "viewer was mounted before cancellation");
   document.querySelector("#cancel-button").click();
   await running;
+  const frozen = metrics(document);
   staleViewer.dispatch("load");
+  assert.deepEqual(metrics(document), frozen);
+  for (const value of frozen) assert.match(value, duration);
   assert.equal(document.querySelector("#phase").textContent, "Canceled");
   assert.equal(document.querySelector("#preview-badge").textContent, "Waiting for a run");
   assert.equal(document.querySelector("#download-scene").disabled, true);
@@ -281,4 +294,174 @@ test("an old module completion cannot settle the current preview generation", as
   await currentComplete;
   assert.equal(currentSettled, true);
   preview.dispose();
+});
+
+const metrics = document => ["compile", "guest", "blender", "preview"].map(name => document.querySelector(`#metric-${name}`).textContent);
+const duration = /^\d+\.\d{2} s$/;
+
+test("run metrics cover success and empty scenes, freeze, and skip Rust phases for Python", async () => {
+  for (const objects of [undefined, []]) {
+    const { document, app } = await setupApp(objects ? { scene: { schema: "blr-scene-v1", objects } } : {});
+    await app.run();
+    for (const value of metrics(document)) assert.match(value, duration);
+    const frozen = metrics(document);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(metrics(document), frozen);
+    const language = document.querySelector("#language-select");
+    language.value = "python";
+    language.dispatch("change");
+    await app.run();
+    assert.deepEqual(metrics(document).slice(0, 2), ["—", "—"]);
+    for (const value of metrics(document).slice(2)) assert.match(value, duration);
+  }
+});
+
+test("metrics reset only for accepted runs and freeze on failure and cancellation", async () => {
+  const { document, app } = await setupApp();
+  await app.run();
+  const complete = metrics(document);
+  const editor = document.querySelector("#source-editor");
+  editor.value = "x".repeat(256 * 1024 + 1);
+  await app.run();
+  assert.deepEqual(metrics(document), complete, "preflight failure preserves previous metrics");
+  editor.value = "pub fn scene() {}";
+  let release;
+  let lateStatus;
+  globalThis.__uiCompile = (source, options) => {
+    lateStatus = options.onStatus;
+    return new Promise(resolve => { release = resolve; });
+  };
+  const pending = app.run();
+  assert.deepEqual(metrics(document), ["—", "—", "—", "—"]);
+  document.querySelector("#cancel-button").click();
+  const canceled = metrics(document);
+  assert.match(canceled[0], duration);
+  assert.deepEqual(canceled.slice(1), ["—", "—", "—"]);
+  lateStatus("Running compiled Rust guest");
+  release({ ok: false, stage: "compile", exitCode: 1 });
+  await pending;
+  assert.deepEqual(metrics(document), canceled, "late callbacks cannot change frozen metrics");
+  globalThis.__uiCompile = async () => { throw new Error("compile failed"); };
+  await app.run();
+  assert.equal(document.querySelector("#phase").textContent, "Run failed");
+  assert.match(metrics(document)[0], duration);
+  assert.deepEqual(metrics(document).slice(1), ["—", "—", "—"]);
+  const failed = metrics(document);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(metrics(document), failed);
+});
+
+test("Blender and preview failures freeze only entered phase metrics", async () => {
+  const { document, app } = await setupApp({ runtime: async () => { throw new Error("Blender failed"); } });
+  await app.run();
+  assert.equal(document.querySelector("#phase").textContent, "Run failed");
+  for (const value of metrics(document).slice(0, 3)) assert.match(value, duration);
+  assert.equal(metrics(document)[3], "—");
+  const frozen = metrics(document);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(metrics(document), frozen);
+  const previewFailure = await setupApp();
+  // A malformed mesh fails in the actual preview builder.
+  globalThis.__uiRunOutput = { scene: { objects: [{ positions: null }] } };
+  await previewFailure.app.run();
+  assert.equal(previewFailure.document.querySelector("#phase").textContent, "Run failed");
+  for (const value of metrics(previewFailure.document)) assert.match(value, duration);
+});
+
+const sizes = document => ["wasm", "commands", "glb"].map(name => document.querySelector(`#metric-${name}`).textContent);
+const glbSize = () => {
+  const bytes = globalThis.__uiPreview.artifact().size;
+  return bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KiB`;
+};
+const commandsWith = name => `{"schema":"blr-scene-commands-v1","objects":[{"kind":"cube","name":${JSON.stringify(name)}}]}`;
+
+test("byte metrics show the run's guest Wasm, scene-command and GLB sizes", async () => {
+  const commands = commandsWith("é");
+  let wasmByteLength = 1536;
+  const { document, app } = await setupApp({ compile: async (source, options) => {
+    options.onStatus("Running compiled Rust guest");
+    return { ok: true, exitCode: 0, stage: "run", compilerVersion: "test", wasmByteLength,
+      stdout: `BLR_SCENE_COMMANDS ${commands}`, guestBoundary: globalThis.__uiBoundary };
+  } });
+  await app.run();
+  assert.equal(document.querySelector("#phase").textContent, "Complete");
+  // Scene-command bytes are the UTF-8 length of the validated JSON, not its UTF-16 length.
+  assert.equal(new TextEncoder().encode(commands).byteLength, commands.length + 1);
+  assert.deepEqual(sizes(document), ["1.5 KiB", `${commands.length + 1} B`, glbSize()]);
+  assert.match(sizes(document)[2], /^\d+(?: B|\.\d KiB)$/);
+  for (const [bytes, expected] of [[1023, "1023 B"], [1024, "1.0 KiB"], [1024 * 1024 - 1, "1.0 MiB"], [5 * 1024 * 1024 + 300 * 1024, "5.3 MiB"]]) {
+    wasmByteLength = bytes;
+    await app.run();
+    assert.equal(sizes(document)[0], expected);
+  }
+  const language = document.querySelector("#language-select");
+  language.value = "python";
+  language.dispatch("change");
+  await app.run();
+  assert.equal(document.querySelector("#phase").textContent, "Complete");
+  assert.deepEqual(sizes(document), ["—", "—", glbSize()], "Python runs have no guest module or scene commands");
+});
+
+test("byte metrics reset per run, freeze, and stay empty for values a run never produced", async () => {
+  const { document, app } = await setupApp();
+  await app.run();
+  const complete = sizes(document);
+  assert.match(complete[1], /^\d+ B$/);
+  assert.equal(complete[0], "—", "a result without a module size shows no guest Wasm bytes");
+  const editor = document.querySelector("#source-editor");
+  editor.value = "x".repeat(256 * 1024 + 1);
+  await app.run();
+  assert.deepEqual(sizes(document), complete, "preflight failure preserves previous sizes");
+  editor.value = "pub fn scene() {}";
+
+  let release;
+  globalThis.__uiCompile = () => new Promise(resolve => { release = resolve; });
+  const pending = app.run();
+  assert.deepEqual(sizes(document), ["—", "—", "—"], "a new run resets every size");
+  document.querySelector("#cancel-button").click();
+  release({ ok: true, exitCode: 0, stage: "run", compilerVersion: "test", wasmByteLength: 4096,
+    stdout: `BLR_SCENE_COMMANDS ${commandsWith("late")}`, guestBoundary: globalThis.__uiBoundary });
+  await pending;
+  assert.deepEqual(sizes(document), ["—", "—", "—"], "a canceled run's late result cannot write sizes");
+
+  globalThis.__uiCompile = async () => ({ ok: false, stage: "run", exitCode: 1, wasmByteLength: 2048, stdout: "", stderr: "panic", guestBoundary: { ...globalThis.__uiBoundary, termination: "error" } });
+  await app.run();
+  assert.equal(document.querySelector("#phase").textContent, "Run failed");
+  assert.deepEqual(sizes(document), ["2.0 KiB", "—", "—"], "a failed guest still reports its compiled module");
+
+  globalThis.__uiCompile = async () => ({ ok: true, exitCode: 0, stage: "run", compilerVersion: "test", wasmByteLength: 100,
+    stdout: `BLR_SCENE_COMMANDS ${commandsWith("rejected")}`, guestBoundary: globalThis.__uiBoundary });
+  let releaseRuntime;
+  globalThis.__uiRuntime = () => new Promise((resolve, reject) => { releaseRuntime = reject; });
+  const rejected = app.run();
+  await new Promise(resolve => setImmediate(resolve));
+  const validated = sizes(document);
+  assert.deepEqual(validated, ["100 B", `${commandsWith("rejected").length} B`, "—"]);
+  releaseRuntime(new Error("bridge rejected the commands"));
+  await rejected;
+  assert.equal(document.querySelector("#phase").textContent, "Run failed");
+  assert.deepEqual(sizes(document), validated, "sizes freeze when Blender fails");
+
+  globalThis.__uiRuntime = async () => ({ scene: { schema: "blr-scene-v1", objects: [] } });
+  await app.run();
+  assert.equal(document.querySelector("#phase").textContent, "Complete · empty scene");
+  assert.equal(sizes(document)[2], "—", "an empty scene has no GLB");
+});
+
+
+test("generic headless runtime output belongs to Blender diagnostics in both languages", async () => {
+  const { document, app } = await setupApp({ runtime: async (source, options) => {
+    options.onOutput({ stream: "stdout", text: "Blender startup output" });
+    return globalThis.__uiRunOutput;
+  } });
+  for (const language of ["rust", "python"]) {
+    const select = document.querySelector("#language-select");
+    select.value = language;
+    select.dispatch("change");
+    await app.run();
+    const groups = document.querySelector("#diagnostics").children;
+    const group = groups.find(group => group.children[1].textContent.includes("Blender startup output"));
+    assert.ok(group);
+    assert.match(group.children[0].textContent, /^Blender · /);
+  }
 });

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { webcrypto } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { clearExampleInputCacheForTest, loadExampleInputs } from "../../site/compiler-inputs.js";
 import { compileRust } from "../../site/compiler.js";
@@ -566,5 +567,51 @@ test("abort during the reload request emits one terminal cancellation and permit
   } finally {
     clearExampleInputCacheForTest();
     globalThis.fetch = previousFetch;
+  }
+});
+
+test("Rust compile results that reach the guest report the compiled module's byte length", async () => {
+  const compilerUrl = new URL("../../site/compiler.js", import.meta.url);
+  const inputsUrl = new URL("../../site/compiler-inputs.js", import.meta.url);
+  const replaced = (await readFile(compilerUrl, "utf8"))
+    .replace('import { runWasiTool } from "./compiler/direct-host/index.js";', "const runWasiTool = (options) => globalThis.__wasmSizeFakes.runWasiTool(options);")
+    .replace('import { runGuest } from "./compiler/guest/runner.js";', "const runGuest = (bytes, options) => globalThis.__wasmSizeFakes.runGuest(bytes, options);")
+    .replace('import { notifyProgress } from "./compiler/asset-loading.js";', "const notifyProgress = () => {};")
+    .replace('import { loadExampleInputs, loadPinnedInputs, PINNED_TOOLCHAIN } from "./compiler-inputs.js";',
+      `import { loadExampleInputs, PINNED_TOOLCHAIN } from ${JSON.stringify(inputsUrl.href)};\nconst loadPinnedInputs = () => globalThis.__wasmSizeFakes.loadPinnedInputs();`);
+  assert.doesNotMatch(replaced, /^import .* from "\.\//m, "every relative import is replaced by a fake");
+  const { compileRust: compileWithFakes, PINNED_TOOLCHAIN } = await import(`data:text/javascript;base64,${Buffer.from(replaced).toString("base64")}`);
+  const pinnedInputs = {
+    manifest: { authoringLibrary: {
+      compilerVersion: PINNED_TOOLCHAIN.compilerVersion, target: PINNED_TOOLCHAIN.target,
+      rustcAssetSha256: "rustc", sysrootAssetSha256: "sysroot",
+    } },
+    rustcAssetSha256: "rustc", sysrootAssetSha256: "sysroot",
+    sysrootFiles: {}, helper: new Uint8Array(), library: new Uint8Array(), rustcBytes: new Uint8Array(),
+  };
+  const boundary = { wasmImports: [], memoryMaxBytes: 1024, preopens: 0, workerTerminated: true, termination: "completed" };
+  let guest = async () => ({ exitCode: 0, stdout: "BLR_SCENE_COMMANDS {}", stderr: "", guestBoundary: boundary });
+  let compiler = async () => ({ exitCode: 0, stdout: "", stderr: "", files: { "/target/main.wasm": new Uint8Array(1234) } });
+  globalThis.__wasmSizeFakes = {
+    loadPinnedInputs: async () => pinnedInputs,
+    runWasiTool: (options) => compiler(options),
+    runGuest: (bytes, options) => guest(bytes, options),
+  };
+  try {
+    const completed = await compileWithFakes("fn main() {}");
+    assert.equal(completed.stage, "run");
+    assert.equal(completed.ok, true);
+    assert.equal(completed.wasmByteLength, 1234);
+    guest = async () => { throw new Error("guest rejected"); };
+    const failedGuest = await compileWithFakes("fn main() {}");
+    assert.equal(failedGuest.stage, "run");
+    assert.equal(failedGuest.ok, false);
+    assert.equal(failedGuest.wasmByteLength, 1234, "a failed guest still ran the compiled module");
+    compiler = async () => ({ exitCode: 1, stdout: "", stderr: "error: nope", files: {} });
+    const failedCompile = await compileWithFakes("fn main() {}");
+    assert.equal(failedCompile.stage, "compile");
+    assert.equal("wasmByteLength" in failedCompile, false, "no module, no size");
+  } finally {
+    delete globalThis.__wasmSizeFakes;
   }
 });

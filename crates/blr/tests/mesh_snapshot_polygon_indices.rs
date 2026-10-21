@@ -87,3 +87,25 @@ fn polygon_indices_rejects_malformed_ranges_before_returning_iterator() {
         ));
     }
 }
+
+/// Typed `Mesh` reads take the vertex collection from the generated `MeshMethods::vertices`
+/// accessor. The only dynamic `vertices` lookup left in `mesh_geometry.rs` is the per-polygon index
+/// read, which has no typed `Mesh` receiver.
+#[test]
+fn typed_mesh_vertex_reads_use_the_generated_accessor() {
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/types/objects/mesh_geometry.rs");
+    let source = std::fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()));
+    let dynamic: Vec<&str> = source
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.contains(r#".getattr(intern!(py, "vertices"))"#))
+        .collect();
+    assert!(
+        dynamic
+            .iter()
+            .all(|line| line.contains("polygon?.getattr(")),
+        "a typed mesh read looks up `vertices` dynamically instead of using `MeshMethods::vertices`: {dynamic:?}"
+    );
+}

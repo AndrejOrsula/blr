@@ -1,3 +1,5 @@
+import { renderSourceHighlight } from "./syntax-highlight.js";
+
 // BEGIN GENERATED: protocol limits from web/protocol/spec.json (web/build/protocol-limits.mjs)
 const MAX_COMMAND_BYTES = 262_144;
 // END GENERATED: protocol limits
@@ -114,11 +116,166 @@ function setPhase(label, state = "idle") {
   phase.dataset.state = state;
 }
 
-function appendDiagnostic(text) {
+// Classes are explicit at emission, independent of the contents of untrusted output.
+const DIAGNOSTIC_CLASSES = {
+  source: "Source", compiler: "Compiler", guest: "Guest", python: "Python",
+  blender: "Blender", preview: "Preview", error: "Errors", cancel: "Cancellation", fallback: "Fallback",
+};
+// Folding hides known noise behind a closed, counted toggle inside its class group. It is decided
+// once per entry, at emission, and only for streamed output chunks of two classes:
+// - benign: a Blender-class chunk ("[stdout] ", "[stderr] ", "[Blender UI stdout] " or
+//   "[Blender UI stderr] ") in which every non-empty line is one of the known headless-startup
+//   notices below, each anchored at the start of its line;
+// - linker: a Compiler-class "[stdout] " chunk that starts "Linking using " and names "wasm-ld"
+//   opens the linker command. Later Compiler-class "[stdout] " chunks continue it while that
+//   stdout line is unterminated; the chunk carrying its newline is the last continuation. A chunk
+//   with text after that newline is not folded and ends the command, as does any non-stream
+//   Compiler entry (such as "[compile] ..."); stderr chunks are a separate stream, leave it open
+//   and are never folded themselves.
+// Nothing else folds: no Source, Guest (including [guest boundary] and its summary), Python,
+// Preview, Errors, Cancellation or Fallback entry, no [compile] line, no non-stream output, and no
+// chunk with a line starting with a compiler-style "error:", "error[...]:", "warning:" or
+// "aborting due to", or containing "[error]". Consecutive entries with the same fold share one
+// toggle, so folding never reorders a group. Every entry's full text stays in the panel's
+// textContent; toggle summaries, like group headers, are outside the history cap.
+const DIAGNOSTIC_FOLDS = { benign: "Benign Blender startup notices", linker: "Linker command" };
+const BENIGN_BLENDER_NOTICES = [
+  /^Add-on not loaded: /,
+  /^Freestyle: couldn't find /,
+  /^(?:Internal error: )?\S*addons_core was not found!?$/,
+  /^Unable to find the Python binary\b/,
+  /^blf_load_font_default: 'fonts' data path not found\b/,
+  /^Font data directory "fonts\/" could not be detected!?$/,
+];
+const BLENDER_STREAM_PREFIX = /^\[(?:Blender UI )?(?:stdout|stderr)\] /;
+const NEVER_FOLD = /^\s*(?:(?:error|warning)(?:\[[A-Za-z0-9_-]+\])?:|aborting due to )/m;
+let diagnosticEntries = [];
+let linkerCommandOpen = false;
+let renderedFolds = [];
+
+function diagnosticFold(kind, text, stream) {
+  const neverFolds = message => NEVER_FOLD.test(message) || text.includes("[error]");
+  if (kind === "blender" && stream) {
+    const message = text.replace(BLENDER_STREAM_PREFIX, "");
+    if (message === text || neverFolds(message)) return null;
+    const lines = message.split(/\r?\n/).filter(line => line.trim());
+    return lines.length > 0 && lines.every(line => BENIGN_BLENDER_NOTICES.some(notice => notice.test(line))) ? "benign" : null;
+  }
+  if (kind !== "compiler") return null;
+  if (!stream) {
+    linkerCommandOpen = false;
+    return null;
+  }
+  if (!text.startsWith("[stdout] ")) return null;
+  const message = text.slice("[stdout] ".length);
+  const continues = linkerCommandOpen || /^Linking using .*"wasm-ld"/.test(message);
+  if (!continues || /[\r\n]/.test(message) || neverFolds(message)) {
+    linkerCommandOpen = false;
+    return null;
+  }
+  linkerCommandOpen = !stream.terminated;
+  return "linker";
+}
+
+function clearDiagnostics() {
+  diagnosticEntries = [];
+  linkerCommandOpen = false;
+  renderedFolds = [];
+  diagnostics.replaceChildren();
+}
+
+// `stream` is set only for streamed output chunks; `terminated` reports whether the raw chunk
+// contained a newline, which the stripped entry text no longer shows.
+function appendDiagnostic(kind, text, stream = null) {
   if (typeof text !== "string" || text.length === 0) return;
-  const next = `${diagnostics.textContent}${diagnostics.textContent ? "\n" : ""}${text}`;
-  diagnostics.textContent = next.length > MAX_DIAGNOSTIC_CHARS ? next.slice(-MAX_DIAGNOSTIC_CHARS) : next;
+  diagnosticEntries.push({ kind, text, fold: diagnosticFold(kind, text, stream) });
+  let length = diagnosticEntries.reduce((sum, entry) => sum + entry.text.length, diagnosticEntries.length - 1);
+  while (length > MAX_DIAGNOSTIC_CHARS && diagnosticEntries.length > 1) length -= diagnosticEntries.shift().text.length + 1;
+  if (length > MAX_DIAGNOSTIC_CHARS) diagnosticEntries[0].text = diagnosticEntries[0].text.slice(-MAX_DIAGNOSTIC_CHARS);
+  // A toggle the user opened stays open while later output re-renders the panel, also after the cap
+  // evicts its first entry.
+  const openEntries = new Set(renderedFolds.filter(fold => fold.element.open).flatMap(fold => fold.entries));
+  renderedFolds = [];
+  const groups = new Map();
+  for (const entry of diagnosticEntries) {
+    if (!groups.has(entry.kind)) groups.set(entry.kind, []);
+    groups.get(entry.kind).push(entry);
+  }
+  const nodes = [];
+  for (const [kind, entries] of groups) {
+    const group = document.createElement("details");
+    group.open = true;
+    const summary = document.createElement("summary");
+    summary.textContent = `${DIAGNOSTIC_CLASSES[kind]} · ${entries.length}\n`;
+    group.append(summary);
+    for (let start = 0; start < entries.length;) {
+      const fold = entries[start].fold;
+      let end = start + 1;
+      while (end < entries.length && entries[end].fold === fold) end += 1;
+      const content = document.createElement("pre");
+      content.textContent = entries.slice(start, end).map(entry => entry.text).join("\n") + "\n";
+      if (fold) {
+        const toggle = document.createElement("details");
+        toggle.className = "diagnostic-fold";
+        const members = entries.slice(start, end);
+        toggle.open = members.some(entry => openEntries.has(entry));
+        const label = document.createElement("summary");
+        label.textContent = `${DIAGNOSTIC_FOLDS[fold]} · ${end - start}\n`;
+        toggle.append(label, content);
+        group.append(toggle);
+        renderedFolds.push({ element: toggle, entries: members });
+      } else {
+        group.append(content);
+      }
+      start = end;
+    }
+    nodes.push(group);
+  }
+  diagnostics.replaceChildren(...nodes);
   diagnostics.scrollTop = diagnostics.scrollHeight;
+}
+
+const metricCells = {
+  compile: $("#metric-compile"), guest: $("#metric-guest"),
+  blender: $("#metric-blender"), preview: $("#metric-preview"),
+};
+// Byte sizes the run itself produced: the compiled guest module, the validated scene-command
+// JSON sent to Blender (UTF-8) and the preview GLB. Python runs produce neither of the first two.
+const sizeCells = { wasm: $("#metric-wasm"), commands: $("#metric-commands"), glb: $("#metric-glb") };
+function formatBytes(bytes) {
+  if (bytes < 1024) return `${bytes} B`;
+  const kib = (bytes / 1024).toFixed(1);
+  return Number(kib) < 1024 ? `${kib} KiB` : `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
+}
+function renderMetrics(run) {
+  if (activeRun !== run) return;
+  for (const [name, cell] of Object.entries(metricCells)) {
+    const duration = run.metrics[name];
+    cell.textContent = duration === null ? "—" : `${(duration / 1000).toFixed(2)} s`;
+  }
+  for (const [name, cell] of Object.entries(sizeCells)) {
+    const bytes = run.sizes[name];
+    cell.textContent = bytes === null ? "—" : formatBytes(bytes);
+  }
+}
+function recordSize(run, name, bytes) {
+  if (activeRun !== run || !Number.isSafeInteger(bytes) || bytes < 0) return;
+  run.sizes[name] = bytes;
+  renderMetrics(run);
+}
+function startMetric(run, name) {
+  if (activeRun !== run || run.metricStarts[name] !== undefined) return;
+  run.metricStarts[name] = performance.now();
+}
+function endMetric(run, name) {
+  if (activeRun !== run || run.metricStarts[name] === undefined) return;
+  run.metrics[name] = (run.metrics[name] ?? 0) + performance.now() - run.metricStarts[name];
+  delete run.metricStarts[name];
+  renderMetrics(run);
+}
+function freezeMetrics(run) {
+  for (const name of Object.keys(run.metricStarts)) endMetric(run, name);
+  renderMetrics(run);
 }
 
 function appendPythonDiagnostics(result) {
@@ -126,7 +283,7 @@ function appendPythonDiagnostics(result) {
     const output = result?.[field];
     if (typeof output !== "string" || output.length === 0) continue;
     const clipped = output.length > 12000 ? `${output.slice(0, 12000)} … [output truncated]` : output;
-    appendDiagnostic(`[${label}] ${clipped}`);
+    appendDiagnostic("python", `[${label}] ${clipped}`);
   }
 }
 
@@ -229,7 +386,17 @@ function sourceWithinLimit(source) {
   return new TextEncoder().encode(source).byteLength <= MAX_SOURCE_BYTES;
 }
 
+function refreshHighlight() {
+  const highlight = $("#source-highlight");
+  if (sourceWithinLimit(editor.value)) renderSourceHighlight(highlight, editor.value, activeLanguage);
+  else highlight.textContent = editor.value;
+  if (Number.isFinite(editor.clientWidth)) highlight.style.width = `${editor.clientWidth}px`;
+  if (Number.isFinite(editor.clientHeight)) highlight.style.height = `${editor.clientHeight}px`;
+  highlight.scrollTop = editor.scrollTop;
+  highlight.scrollLeft = editor.scrollLeft;
+}
 function updateGutter() {
+  refreshHighlight();
   if (!sourceWithinLimit(editor.value)) {
     gutter.textContent = "…";
     gutter.scrollTop = editor.scrollTop;
@@ -573,6 +740,7 @@ function enablePreviewControls(interactive, artifact = interactive) {
     $(`#${id}`).disabled = !interactive;
   }
   $("#download-scene").disabled = !artifact;
+  updateToolbarVisibility();
 }
 
 function summarizeIdentity(identity) {
@@ -595,7 +763,19 @@ function setSceneSummary(summary, identity) {
   viewportEmpty.hidden = true;
 }
 
+function updateToolbarVisibility() {
+  for (const id of ["start-blender", "snapshot-glb", "clear-generated", "close-blender", "fullscreen-blender"]) {
+    $(`#${id}`).hidden = previewMode !== "blender";
+  }
+  // Without WebGPU support Blender mode cannot be selected, so its support recheck stays in GLB mode.
+  if (!guiCapabilitySupported) startBlenderButton.hidden = false;
+  for (const id of ["orbit-left", "orbit-right", "zoom-in", "zoom-out", "pan-left", "pan-right", "preview-reset"]) {
+    $(`#${id}`).hidden = previewMode !== "glb";
+  }
+  $("#download-scene").hidden = previewMode === "blender" && $("#download-scene").disabled;
+}
 function updateGuiActions() {
+  updateToolbarVisibility();
   const mounted = Boolean(blenderGui);
   const guiReady = mounted && blenderGui.ready === true && guiFrameVisible && !guiDocumentInvalidated;
   startBlenderButton.disabled = !ready || guiFatal || guiDocumentInvalidated || guiStartupInProgress || Boolean(activeRun) || guiReady || Boolean(blenderGui?.busy);
@@ -708,13 +888,13 @@ function updateGuiState(state, { statusAllowed = true } = {}) {
       if (guiSnapshotPresent) previewBadge.textContent = "GLB snapshot · previous document";
       else if (previewMode === "blender") previewBadge.textContent = "Blender document changed · no generated scene";
       if (statusAllowed) runtimeNote.textContent = "Blender document changed. Waiting for the editor bridge to resume; the previous document’s GLB snapshot remains stale.";
-      appendDiagnostic("[Blender UI] Document changed; previous generated-scene lease cleared. Waiting for bridge recovery.");
+      appendDiagnostic("blender", "[Blender UI] Document changed; previous generated-scene lease cleared. Waiting for bridge recovery.");
     } else if ((state.state === "document-ready" || state.state === "ready") && state.ready === true && guiDocumentInvalidated && state.fatal !== true) {
       guiDocumentInvalidated = false;
       guiAvailable = true;
       guiFailure = "";
       if (statusAllowed) runtimeNote.textContent = "Blender editor bridge resumed after the document change. Run the current source to create a new generated scene.";
-      appendDiagnostic("[Blender UI] Editor bridge resumed after document load.");
+      appendDiagnostic("blender", "[Blender UI] Editor bridge resumed after document load.");
       if (state.lastSnapshot?.source === "create" && !state.lastSnapshotStale) syncActiveGuiScene(state.lastSnapshot);
     } else if (state.fatal === true || state.state === "fatal" || state.state === "poisoned" || state.state === "failed") {
       guiSnapshotGeneration += 1;
@@ -727,6 +907,9 @@ function updateGuiState(state, { statusAllowed = true } = {}) {
       if (state.visibleFrame === true || blenderGui?.visibleFrame === true) guiFrameVisible = true;
       guiLeaseToken = null;
       if (guiFatal) {
+        if (phase.textContent === "Complete · editable Blender scene") setPhase("Last run complete · Blender scene state uncertain", "error");
+        $("#scene-stats-label").textContent = "Last validated snapshot geometry";
+        $(".scene-stats").setAttribute("aria-label", "Last validated snapshot geometry");
         guiScenePresent = false;
         guiSummary = null;
         if (previewMode === "blender" && guiFrameVisible) previewBadge.textContent = "Blender scene state uncertain · editor retained";
@@ -736,7 +919,7 @@ function updateGuiState(state, { statusAllowed = true } = {}) {
       if (statusAllowed) runtimeNote.textContent = guiFatal
         ? `${guiFailure} Blender scene state is uncertain. The editor remains open; close it explicitly to discard its contents.${guiSnapshotPresent || state.lastSnapshot?.scene ? " The last validated GLB snapshot remains available and is stale." : " No GLB snapshot is available."}`
         : `${guiFailure} The Blender editor remains available for inspection; switch to GLB preview for the preserved headless path.`;
-      appendDiagnostic(`[Blender UI] ${guiFailure}`);
+      appendDiagnostic("blender", `[Blender UI] ${guiFailure}`);
     }
     if (state.state === "ready" && state.ready === true && state.leaseToken && state.lastSnapshot?.source === "create" && !state.lastSnapshotStale) {
       const afterCancel = state.requestId === guiCanceledCreateRequestId;
@@ -775,9 +958,9 @@ function syncActiveGuiScene(snapshot, { afterCancel = false, statusAllowed = tru
         ? `A ${activeLanguage === "python" ? "Python" : "Rust"} scene completed in Blender after its run was canceled. It is the active generated scene and can be replaced by another successful run.`
         : `The active ${activeLanguage === "python" ? "Python" : "Rust"} scene is ready in Blender. Another successful run replaces its generated objects.`;
     }
-    appendDiagnostic(`[Blender UI] Active generated scene confirmed from transport state · ${summary.objects} objects · ${summary.vertices} vertices · ${summary.triangles} triangles.`);
+    appendDiagnostic("blender", `[Blender UI] Active generated scene confirmed from transport state · ${summary.objects} objects · ${summary.vertices} vertices · ${summary.triangles} triangles.`);
   } catch (error) {
-    appendDiagnostic(`[Blender UI state error] ${errorText(error, "Could not summarize the active Blender scene.")}`);
+    appendDiagnostic("blender", `[Blender UI state error] ${errorText(error, "Could not summarize the active Blender scene.")}`);
   }
 }
 
@@ -799,7 +982,7 @@ async function showLastValidatedSnapshot(snapshot) {
     }
     updateGuiActions();
   } catch (error) {
-    appendDiagnostic(`[Blender UI snapshot fallback error] ${errorText(error, "Could not display the last validated snapshot.")}`);
+    appendDiagnostic("blender", `[Blender UI snapshot fallback error] ${errorText(error, "Could not display the last validated snapshot.")}`);
   }
 }
 
@@ -815,6 +998,8 @@ function summarizeScene(scene) {
 }
 
 function displayGeometrySummary(summary, identity) {
+  $("#scene-stats-label").textContent = guiFatal ? "Last validated snapshot geometry" : "Current scene geometry";
+  $(".scene-stats").setAttribute("aria-label", $("#scene-stats-label").textContent);
   if (!summary) return;
   stats.objects.textContent = String(summary.objects);
   stats.vertices.textContent = String(summary.vertices);
@@ -832,7 +1017,7 @@ function ensureBlenderGui(options = {}) {
     const failedInstance = attemptInstance;
     if (error?.name !== "AbortError" && failedInstance && blenderGui === failedInstance
       && failedInstance.visibleFrame !== true && !guiFrameVisible && !guiLeaseToken && !guiScenePresent) {
-      try { failedInstance.dispose(); } catch (disposeError) { appendDiagnostic(`[Blender UI cleanup error] ${errorText(disposeError, "Could not dispose the failed startup.")}`); }
+      try { failedInstance.dispose(); } catch (disposeError) { appendDiagnostic("blender", `[Blender UI cleanup error] ${errorText(disposeError, "Could not dispose the failed startup.")}`); }
       if (blenderGui === failedInstance) {
         blenderGui = null;
         guiFrameVisible = false;
@@ -868,7 +1053,7 @@ async function ensureBlenderGuiOnce({ signal, onProgress, isCurrent = () => true
       onOutput: (record) => {
         if (isCurrent() && record && typeof record.text === "string") {
           const stream = record.stream === "stderr" ? "stderr" : "stdout";
-          appendDiagnostic(`[Blender UI ${stream}] ${record.text.slice(0, 4000).replace(/[\r\n]+$/, "")}`);
+          appendDiagnostic("blender", `[Blender UI ${stream}] ${record.text.slice(0, 4000).replace(/[\r\n]+$/, "")}`, { terminated: /[\r\n]/.test(record.text) });
         }
       },
       onState: state => {
@@ -929,7 +1114,7 @@ async function refreshBlenderCapability() {
   if (!guiCapabilitySupported) {
     guiFailure = errorText(new Error(capability?.reason), guiCapabilityReason);
     guiAvailable = false;
-    appendDiagnostic(`[Blender UI capability] ${capability?.code || "unavailable"}: ${guiFailure}`);
+    appendDiagnostic("blender", `[Blender UI capability] ${capability?.code || "unavailable"}: ${guiFailure}`);
     updateGuiActions();
     return false;
   }
@@ -939,7 +1124,7 @@ async function refreshBlenderCapability() {
   } catch (error) {
     guiAvailable = false;
     guiFailure = errorText(error, "The Blender GUI transport could not be loaded.");
-    appendDiagnostic(`[Blender UI transport error] ${guiFailure}`);
+    appendDiagnostic("blender", `[Blender UI transport error] ${guiFailure}`);
   }
   updateGuiActions();
   return guiAvailable;
@@ -972,7 +1157,7 @@ async function startBlender() {
       setPreviewMode("glb");
       setPhase("Blender unavailable", "error");
       runtimeNote.textContent = `${guiFailure} GLB preview remains available. You can check support again later.`;
-      appendDiagnostic(`[Blender UI capability error] ${guiFailure}`);
+      appendDiagnostic("blender", `[Blender UI capability error] ${guiFailure}`);
       return;
     } finally {
       clearProgress(progressId);
@@ -989,7 +1174,7 @@ async function startBlender() {
       setPreviewMode("glb");
       setPhase("Blender unavailable", "error");
       runtimeNote.textContent = `${guiFailure} GLB preview remains available. Retry Blender when ready.`;
-      appendDiagnostic(`[Blender UI transport error] ${guiFailure}`);
+      appendDiagnostic("blender", `[Blender UI transport error] ${guiFailure}`);
       updateGuiActions();
       return;
     }
@@ -1005,16 +1190,16 @@ async function startBlender() {
     viewportEmpty.hidden = true;
     setPhase("Blender editor ready", "ready");
     runtimeNote.textContent = "Blender editor is ready. Run Rust or Python to create a generated scene; each successful run replaces the previous generated objects. Other Blender objects stay outside that lease. Python can also change any scene object. Snapshot / Update GLB captures the generated objects.";
-    appendDiagnostic("[Blender UI] Workspace initialized. No scene objects were changed.");
+    appendDiagnostic("blender", "[Blender UI] Workspace initialized. No scene objects were changed.");
   } catch (error) {
     guiFailure = errorText(error, "Blender editor initialization failed.");
     guiAvailable = typeof createBlenderGui === "function";
     guiCapabilityReason = "Blender support passed; the editor failed to start. GLB preview still works.";
-    appendDiagnostic(`[Blender UI startup error] ${guiFailure}`);
+    appendDiagnostic("blender", `[Blender UI startup error] ${guiFailure}`);
     setPreviewMode("glb");
     setPhase("Blender editor unavailable", "error");
     runtimeNote.textContent = `${guiFailure} Choose GLB preview to run through the preserved headless path.`;
-    appendDiagnostic(`[Blender UI error] ${guiFailure}`);
+    appendDiagnostic("blender", `[Blender UI error] ${guiFailure}`);
   } finally {
     clearProgress(progressId);
     updateGuiActions();
@@ -1049,7 +1234,7 @@ async function snapshotBlenderScene() {
     previewBadge.textContent = previewMode === "glb" ? "GLB snapshot · current" : "Scene · GLB snapshot updated";
     viewportEmpty.hidden = true;
     runtimeNote.textContent = `GLB snapshot updated from the generated scene objects. Other Blender objects are not included. ${summary.objects} objects, ${summary.vertices} vertices, ${summary.triangles} triangles.`;
-    appendDiagnostic(`[snapshot] Generated Blender scene objects copied to GLB preview · ${summary.objects} objects · ${summary.vertices} vertices · ${summary.triangles} triangles.`);
+    appendDiagnostic("preview", `[snapshot] Generated Blender scene objects copied to GLB preview · ${summary.objects} objects · ${summary.vertices} vertices · ${summary.triangles} triangles.`);
     updateGuiActions();
   } catch (error) {
     if (generation !== guiSnapshotGeneration || owner !== blenderGui || leaseToken !== guiLeaseToken || guiDocumentInvalidated || guiFatal) return;
@@ -1057,7 +1242,7 @@ async function snapshotBlenderScene() {
     runtimeNote.textContent = guiFatal
       ? `${reason} Blender scene state is uncertain; close the editor explicitly to discard it.`
       : `${reason} The Blender scene remains open and editable.`;
-    appendDiagnostic(`[snapshot error] ${reason}`);
+    appendDiagnostic("error", `[snapshot error] ${reason}`);
   } finally {
     updateGuiActions();
   }
@@ -1092,7 +1277,7 @@ async function clearGeneratedObjects() {
     previewBadge.textContent = guiSnapshotPresent ? "GLB snapshot · stale after reset" : "Generated objects cleared";
     const relinquished = result.relinquished ?? 0;
     runtimeNote.textContent = `Cleared ${result.removed ?? 0} generated object${result.removed === 1 ? "" : "s"}.${relinquishedNote(relinquished)} User-created Blender objects remain.`;
-    appendDiagnostic(`[Blender UI] Cleared generated objects · removed ${result.removed ?? 0} · missing ${result.missing ?? 0} · relinquished ${relinquished}.`);
+    appendDiagnostic("blender", `[Blender UI] Cleared generated objects · removed ${result.removed ?? 0} · missing ${result.missing ?? 0} · relinquished ${relinquished}.`);
     updateGuiActions();
   } catch (error) {
     if (generation !== guiSnapshotGeneration || owner !== blenderGui || guiDocumentInvalidated || guiFatal) return;
@@ -1100,7 +1285,7 @@ async function clearGeneratedObjects() {
     runtimeNote.textContent = guiFatal
       ? `${reason} Blender scene state is uncertain; the editor remains open until explicitly closed.`
       : `${reason} Existing Blender contents remain available for inspection.`;
-    appendDiagnostic(`[Blender UI reset error] ${reason}`);
+    appendDiagnostic("blender", `[Blender UI reset error] ${reason}`);
   } finally {
     updateGuiActions();
   }
@@ -1126,7 +1311,7 @@ function closeBlenderEditor() {
   guiDocumentInvalidated = false;
   previewBadge.textContent = guiSnapshotPresent ? "GLB snapshot · stale after editor closed" : "Blender editor closed";
   runtimeNote.textContent = "Blender editor closed. Its unsaved edits are gone; the GLB snapshot remains available if one exists.";
-  appendDiagnostic("[Blender UI] Editor closed after explicit confirmation.");
+  appendDiagnostic("blender", "[Blender UI] Editor closed after explicit confirmation.");
   updateGuiActions();
 }
 
@@ -1218,7 +1403,8 @@ function parseSceneCommands(stdout) {
   if (payloads.length !== 1) throw new Error("Expected exactly one BLR_SCENE_COMMANDS JSON line on Rust stdout.");
   const outputLines = lines.filter((line) => line.trim() && !line.startsWith(prefix));
   const json = payloads[0].slice(prefix.length);
-  if (new TextEncoder().encode(json).byteLength > MAX_COMMAND_BYTES) throw new Error("Scene commands exceed the 256 KiB protocol limit.");
+  const bytes = new TextEncoder().encode(json).byteLength;
+  if (bytes > MAX_COMMAND_BYTES) throw new Error("Scene commands exceed the 256 KiB protocol limit.");
   let commands;
   try {
     commands = JSON.parse(json);
@@ -1228,7 +1414,7 @@ function parseSceneCommands(stdout) {
   if (!commands || typeof commands !== "object" || Array.isArray(commands) || commands.schema !== "blr-scene-commands-v1" || !Array.isArray(commands.objects)) {
     throw new Error('Rust output must use the "blr-scene-commands-v1" schema.');
   }
-  return { json, outputLines };
+  return { json, bytes, outputLines };
 }
 
 function isCurrentRun(run) {
@@ -1241,13 +1427,18 @@ function onOutput(run, record) {
   run.streamedStreams.add(stream);
   if (run.guestStarted) run.guestStreamedStreams.add(stream);
   const clipped = record.text.length > 4000 ? `${record.text.slice(0, 4000)} … [output chunk truncated]` : record.text;
-  appendDiagnostic(`[${stream}] ${clipped.replace(/[\r\n]+$/, "")}`);
+  appendDiagnostic(run.outputClass, `[${stream}] ${clipped.replace(/[\r\n]+$/, "")}`, { terminated: /[\r\n]/.test(record.text) });
 }
 
 function onStatus(run, message) {
   if (!isCurrentRun(run)) return;
   const text = typeof message === "string" ? message : "Working…";
-  if (/Running compiled Rust guest/i.test(text)) run.guestStarted = true;
+  if (/Running compiled Rust guest/i.test(text)) {
+    run.guestStarted = true;
+    run.outputClass = "guest";
+    endMetric(run, "compile");
+    startMetric(run, "guest");
+  }
   runtimeNote.textContent = text.slice(0, 220);
   if (stages.blender.dataset.state === "running") {
     setPhase(/isolation/i.test(text) ? "Preparing browser isolation" : "Running Blender", "running");
@@ -1268,13 +1459,13 @@ async function runCurrentSource() {
   if (previewMode === "blender" && !guiAvailable) {
     setPhase("Blender editor unavailable", "error");
     runtimeNote.textContent = `${guiFailure || "The actual Blender editor is unavailable."} Choose GLB preview for the preserved headless Blender-to-GLB workflow.`;
-    appendDiagnostic(`[Blender UI unavailable] ${runtimeNote.textContent}`);
+    appendDiagnostic("blender", `[Blender UI unavailable] ${runtimeNote.textContent}`);
     return;
   }
   if (!sourceWithinLimit(editor.value)) {
     setPhase("Source too large", "error");
     runtimeNote.textContent = "Source exceeds the 256 KiB limit. Reduce it before running; your text remains in the editor.";
-    appendDiagnostic("[input error] Source exceeds the 256 KiB limit; no compiler or runtime started.");
+    appendDiagnostic("error", "[input error] Source exceeds the 256 KiB limit; no compiler or runtime started.");
     return;
   }
   saveDraft();
@@ -1288,17 +1479,22 @@ async function runCurrentSource() {
     streamedStreams: new Set(),
     guestStreamedStreams: new Set(),
     guestStarted: false,
+    outputClass: "compiler",
     pythonDispatched: false,
     runtimeDispatched: false,
     guiInstanceBeforeRun: blenderGui,
     statusActive: true,
   };
   activeRun = run;
+  run.metrics = { compile: null, guest: null, blender: null, preview: null };
+  run.metricStarts = {};
+  run.sizes = { wasm: null, commands: null, glb: null };
+  renderMetrics(run);
   entrypointSelect.disabled = true;
   run.progressId = beginProgress(`Starting ${run.language === "python" ? "Python" : "Rust"} run`);
   updateGuiActions();
   resetStages();
-  diagnostics.textContent = "";
+  clearDiagnostics();
   runPanel.setAttribute("aria-busy", "true");
   cancelButton.hidden = false;
   setRunButton("Running…", true);
@@ -1320,7 +1516,7 @@ async function runCurrentSource() {
   let parsedCommands = null;
 
   try {
-    appendDiagnostic(`[source] ${activeExample.title} · ${run.language} · ${run.source.length} characters`);
+    appendDiagnostic("source", `[source] ${activeExample.title} · ${run.language} · ${run.source.length} characters`);
     if (run.language === "rust" && previewMode === "blender" && guiCapabilitySupported) {
       const isCurrent = () => isCurrentRun(run);
       run.guiStartupPromise = ensureBlenderGui({
@@ -1336,15 +1532,19 @@ async function runCurrentSource() {
       });
     }
     if (run.language === "rust") {
+      startMetric(run, "compile");
       const compiled = await compileRust(run.source, { ...options, entryPoint: run.entryPoint });
       if (activeRun !== run || run.controller.signal.aborted) return;
+      endMetric(run, "compile");
+      endMetric(run, "guest");
+      if (compiled?.stage === "run" && compiled.wasmByteLength > 0) recordSize(run, "wasm", compiled.wasmByteLength);
       lastGuestBoundaryProof = formatGuestBoundary(compiled?.guestBoundary);
       if (lastGuestBoundaryProof) {
         const boundary = compiled?.guestBoundary;
-        appendDiagnostic(`[guest boundary] ${lastGuestBoundaryProof}`);
+        appendDiagnostic("guest", `[guest boundary] ${lastGuestBoundaryProof}`);
         if (validateGuestBoundary(boundary)) {
           const memoryMiB = boundary.memoryMaxBytes / (1024 * 1024);
-          appendDiagnostic(`[guest boundary summary] Guest Wasm imports: ${boundary.wasmImports.length} allowlisted wasi_snapshot_preview1 functions only; memory max: ${memoryMiB} MiB; preopens: 0; worker terminated: true.`);
+          appendDiagnostic("guest", `[guest boundary summary] Guest Wasm imports: ${boundary.wasmImports.length} allowlisted wasi_snapshot_preview1 functions only; memory max: ${memoryMiB} MiB; preopens: 0; worker terminated: true.`);
         }
       }
       if (!compiled || compiled.ok !== true || compiled.exitCode !== 0) {
@@ -1355,36 +1555,37 @@ async function runCurrentSource() {
           if (typeof compiled?.[stream] === "string" && compiled[stream] && !streamed.has(stream)) {
             const label = failedDuringGuestRun ? `guest ${stream}` : `compiler ${stream}`;
             const clipped = compiled[stream].length > 12000 ? `${compiled[stream].slice(0, 12000)} … [fallback output truncated]` : compiled[stream];
-            appendDiagnostic(`[${label}] ${clipped}`);
+            appendDiagnostic(failedDuringGuestRun ? "guest" : "compiler", `[${label}] ${clipped}`);
           }
         }
         throw new Error(`Rust ${failedDuringGuestRun ? "guest run" : "compilation"} failed with exit code ${compiled?.exitCode ?? "unknown"}. See diagnostics above.`);
       }
       setStage("compile", "complete", `Rust ${compiled.compilerVersion ?? "compiler"} succeeded`);
-      appendDiagnostic(`[compile] Success · ${compiled.compilerVersion ?? "Rust"}`);
+      appendDiagnostic("compiler", `[compile] Success · ${compiled.compilerVersion ?? "Rust"}`);
       if (compiled.stage !== "run") throw new Error("The compiler returned without running the compiled Rust guest.");
       if (!validateGuestBoundary(compiled.guestBoundary)) {
         throw new Error("The compiled Rust guest did not provide a valid bounded WASI isolation proof. Blender was not started.");
       }
-      appendDiagnostic(`[guest] Completed · exit ${compiled.exitCode ?? 0}.`);
+      appendDiagnostic("guest", `[guest] Completed · exit ${compiled.exitCode ?? 0}.`);
       try {
         parsedCommands = parseSceneCommands(compiled.stdout);
       } catch (error) {
         setStage("compile", "error", "Scene-command output was invalid");
         throw error;
       }
+      recordSize(run, "commands", parsedCommands.bytes);
       if (!run.guestStreamedStreams.has("stdout")) {
-        for (const line of parsedCommands.outputLines) appendDiagnostic(`[guest stdout] ${line.slice(0, 2000)}`);
+        for (const line of parsedCommands.outputLines) appendDiagnostic("guest", `[guest stdout] ${line.slice(0, 2000)}`);
       }
       if (compiled.stderr && !run.guestStreamedStreams.has("stderr")) {
         const clipped = compiled.stderr.length > 12000 ? `${compiled.stderr.slice(0, 12000)} … [fallback output truncated]` : compiled.stderr;
-        appendDiagnostic(`[guest stderr] ${clipped}`);
+        appendDiagnostic("guest", `[guest stderr] ${clipped}`);
       }
     } else {
       if (typeof run.source !== "string" || !run.source.trim()) throw new Error("Python source is empty.");
       setStage("compile", "complete", "Python source ready");
       setPhase("Starting Python run", "running");
-      appendDiagnostic("[python] Sending source to Blender's embedded Python runtime.");
+      appendDiagnostic("python", "[python] Sending source to Blender's embedded Python runtime.");
     }
 
     if (run.controller.signal.aborted || activeRun !== run) return;
@@ -1393,9 +1594,11 @@ async function runCurrentSource() {
     runtimeNote.textContent = previewMode === "blender"
       ? `${run.language === "python" ? "Python" : "Rust"} source ready. Sending it to the persistent Blender editor…`
       : `Starting headless Blender ${run.language === "python" ? "Python" : "Rust"} scene execution…`;
-    appendDiagnostic(previewMode === "blender"
+    appendDiagnostic("blender", previewMode === "blender"
       ? `[runtime] Running ${run.language} in the persistent Blender GUI.`
       : `[runtime] Running ${run.language} in isolated headless Blender.`);
+    run.outputClass = "blender";
+    startMetric(run, "blender");
     let result;
     if (previewMode === "blender") {
       let gui;
@@ -1426,6 +1629,7 @@ async function runCurrentSource() {
         : await runBlenderScene(parsedCommands.json, options);
     }
     if (activeRun !== run || run.controller.signal.aborted) return;
+    endMetric(run, "blender");
     if (run.language === "python") {
       appendPythonDiagnostics(result);
       if (result?.ok === false) {
@@ -1439,6 +1643,8 @@ async function runCurrentSource() {
       if (typeof result.leaseToken !== "string" || !result.leaseToken || !result.identity) {
         throw new Error("Blender GUI did not return its validated scene lease and runtime identity.");
       }
+      $("#scene-stats-label").textContent = "Current scene geometry";
+      $(".scene-stats").setAttribute("aria-label", "Current scene geometry");
       const summary = summarizeScene(result.scene);
       guiLeaseToken = result.leaseToken;
       guiIdentity = result.identity;
@@ -1456,13 +1662,14 @@ async function runCurrentSource() {
       setStage("preview", "complete", "Editable scene in the actual Blender workspace");
       setPhase("Complete · editable Blender scene", "ready");
       runtimeNote.textContent = `${run.language === "python" ? "Python" : "Generated"} scene is live in Blender 5.2 and remains editable. ${summary.objects} objects, ${summary.vertices} vertices, ${summary.triangles} triangles. Snapshot explicitly to update GLB.`;
-      appendDiagnostic(`[Blender UI] ${run.language === "python" ? "Python" : "Generated"} scene ready · ${summary.objects} objects · ${summary.vertices} vertices · ${summary.triangles} triangles · Blender ${summarizeIdentity(result.identity)}.`);
-      if (result.relinquished > 0) appendDiagnostic(`[Blender UI] Replaced scene:${relinquishedNote(result.relinquished)}`);
+      appendDiagnostic("blender", `[Blender UI] ${run.language === "python" ? "Python" : "Generated"} scene ready · ${summary.objects} objects · ${summary.vertices} vertices · ${summary.triangles} triangles · Blender ${summarizeIdentity(result.identity)}.`);
+      if (result.relinquished > 0) appendDiagnostic("blender", `[Blender UI] Replaced scene:${relinquishedNote(result.relinquished)}`);
       updateGuiActions();
       updateEditorLanguageLabels();
       return;
     }
-    appendDiagnostic("[runtime] Blender scene received. Preparing browser mesh preview.");
+    startMetric(run, "preview");
+    appendDiagnostic("blender", "[runtime] Blender scene received. Preparing browser mesh preview.");
     setPhase("Preparing mesh preview", "running");
     setStage("preview", "running", "Building interactive GLB preview");
     if (!Array.isArray(result.scene.objects) || result.scene.objects.length === 0) {
@@ -1478,19 +1685,20 @@ async function runCurrentSource() {
       setStage("preview", "complete", "Empty scene; no mesh preview to build");
       setPhase("Complete · empty scene", "ready");
       runtimeNote.textContent = "Run complete. Blender returned no mesh objects.";
-      appendDiagnostic("[preview] Empty scene · 0 objects · no GLB artifact.");
+      appendDiagnostic("preview", "[preview] Empty scene · 0 objects · no GLB artifact.");
       setRunButton("Run again");
       return;
     }
     const summary = await preview.show(result.scene);
     if (activeRun !== run || run.controller.signal.aborted) return;
+    recordSize(run, "glb", preview.artifact()?.size);
     setSceneSummary(summary, result.identity);
     setStage("preview", "complete", currentPreview ? "Interactive browser preview ready" : "Viewer unavailable; GLB download ready");
     setPhase(currentPreview ? "Complete" : "Complete · download available", "ready");
     runtimeNote.textContent = currentPreview
       ? `Run complete. ${run.language === "python" ? "Python executed" : "Rust compiled"} and Blender returned the displayed mesh.`
       : "Blender returned the mesh, but this browser could not show the interactive preview. The run-specific GLB is available to download.";
-    appendDiagnostic(`[preview] ${currentPreview ? "Interactive preview ready" : "Mesh ready; interactive preview unavailable"} · ${summary.objects} objects · ${summary.vertices} vertices · ${summary.triangles} triangles · Blender ${summarizeIdentity(result.identity)}.`);
+    appendDiagnostic("preview", `[preview] ${currentPreview ? "Interactive preview ready" : "Mesh ready; interactive preview unavailable"} · ${summary.objects} objects · ${summary.vertices} vertices · ${summary.triangles} triangles · Blender ${summarizeIdentity(result.identity)}.`);
     setRunButton("Run again");
   } catch (error) {
     if (activeRun !== run || run.controller.signal.aborted) return;
@@ -1506,11 +1714,11 @@ async function runCurrentSource() {
       guiFailure = reason;
       guiCapabilityReason = "Blender support passed; the editor became unavailable. GLB preview still works.";
       guiAvailable = false;
-      appendDiagnostic(`[Blender UI runtime error] ${reason}`);
+      appendDiagnostic("blender", `[Blender UI runtime error] ${reason}`);
       setPreviewMode("glb");
     }
     if (guiUnavailableAfterFailure && !run.runtimeDispatched && !run.guiInstanceBeforeRun && blenderGui && !guiLeaseToken && !guiScenePresent) {
-      try { blenderGui.dispose(); } catch (disposeError) { appendDiagnostic(`[Blender UI cleanup error] ${errorText(disposeError, "Could not dispose the failed startup.")}`); }
+      try { blenderGui.dispose(); } catch (disposeError) { appendDiagnostic("blender", `[Blender UI cleanup error] ${errorText(disposeError, "Could not dispose the failed startup.")}`); }
       blenderGui = null;
       guiFrameVisible = false;
       guiFrameWaiter = null;
@@ -1518,15 +1726,19 @@ async function runCurrentSource() {
     }
     if (guiUnavailableAfterFailure && !run.runtimeDispatched) {
       try {
+        endMetric(run, "blender");
+        startMetric(run, "blender");
         const fallback = run.language === "python"
           ? await runPythonScene(run.source, options)
           : await runBlenderScene(parsedCommands.json, options);
         if (activeRun !== run || run.controller.signal.aborted) return;
+        endMetric(run, "blender");
         if (run.language === "python") appendPythonDiagnostics(fallback);
         if (run.language === "python" && fallback?.ok === false) {
           throw new Error("Python execution failed in the headless Blender fallback.");
         }
         if (!fallback?.scene) throw new Error("Headless Blender returned no scene geometry.");
+        startMetric(run, "preview");
         if (!Array.isArray(fallback.scene.objects) || fallback.scene.objects.length === 0) {
           clearScene("Blender editor could not start. Headless Blender completed with an empty scene.");
           glbSummary = { objects: 0, vertices: 0, triangles: 0 };
@@ -1538,13 +1750,14 @@ async function runCurrentSource() {
         } else {
           const summary = await preview.show(fallback.scene);
           if (activeRun !== run || run.controller.signal.aborted) return;
+          recordSize(run, "glb", preview.artifact()?.size);
           setSceneSummary(summary, fallback.identity);
           setPhase("Complete · GLB fallback", "ready");
           setStage("blender", "complete", "Headless Blender fallback completed");
           setStage("preview", "complete", "GLB fallback preview ready");
         }
         runtimeNote.textContent = `Blender editor could not start (${reason}). ${run.language === "python" ? "Python ran in the headless Blender fallback." : "Rust ran in the headless Blender fallback."} The GLB preview is ready.`;
-        appendDiagnostic(`[fallback] Headless Blender GLB preview ready after GUI startup failed · ${run.language}.`);
+        appendDiagnostic("fallback", `[fallback] Headless Blender GLB preview ready after GUI startup failed · ${run.language}.`);
         updateGuiActions();
         updateEditorLanguageLabels();
         return;
@@ -1559,10 +1772,11 @@ async function runCurrentSource() {
         : previewMode === "blender" && guiLeaseToken
           ? `${reason} The previous generated Blender scene remains editable.`
         : reason;
-    appendDiagnostic(`[error] ${reason}`);
+    appendDiagnostic("error", `[error] ${reason}`);
     setRunButton("Retry run");
   } finally {
     if (activeRun === run) {
+      freezeMetrics(run);
       run.statusActive = false;
       activeRun = null;
       cancelButton.hidden = true;
@@ -1593,6 +1807,7 @@ function cancelRun() {
     guiSnapshotFresh = false;
   }
   if (guiPendingCreateRequestId !== null) guiCanceledCreateRequestId = guiPendingCreateRequestId;
+  freezeMetrics(run);
   run.statusActive = false;
   activeRun = null;
   run.controller.abort();
@@ -1602,7 +1817,7 @@ function cancelRun() {
   setStage("compile", "idle");
   setStage("blender", "idle");
   setStage("preview", "idle");
-  appendDiagnostic("[cancel] Run canceled. Any late output from this run is ignored.");
+  appendDiagnostic("cancel", "[cancel] Run canceled. Any late output from this run is ignored.");
   runtimeNote.textContent = run.pythonDispatched && previewMode === "blender"
     ? "Python stopped by closing Blender. Any unsaved editor changes were discarded; retry is available."
     : previewMode === "blender"
@@ -1720,7 +1935,7 @@ async function prepare() {
     await loadExamples(inputs);
     guiCapabilitySupported = capability.supported === true;
     guiCapabilityReason = capabilityMessage(capability);
-    if (capability.supported !== true) appendDiagnostic(`[Blender UI capability] ${capability.code || "unavailable"}: ${errorText(new Error(capability.reason), guiCapabilityReason)}`);
+    if (capability.supported !== true) appendDiagnostic("blender", `[Blender UI capability] ${capability.code || "unavailable"}: ${errorText(new Error(capability.reason), guiCapabilityReason)}`);
     checkBlenderCapability = capabilityModule.checkBlenderCapability;
     if (guiCapabilitySupported) {
       try {
@@ -1729,7 +1944,7 @@ async function prepare() {
         guiAvailable = false;
         guiFailure = errorText(error, "The Blender GUI transport could not be loaded.");
         guiCapabilityReason = "Blender support passed; the editor could not load. GLB preview still works.";
-        appendDiagnostic(`[Blender UI transport error] ${guiFailure}`);
+        appendDiagnostic("blender", `[Blender UI transport error] ${guiFailure}`);
       }
     } else {
       guiAvailable = false;
@@ -1751,7 +1966,7 @@ async function prepare() {
     setPhase("Unavailable", "error");
     runtimeNote.textContent = "The BLR demo is unavailable right now. Reload the page to retry.";
     setRunButton("Unavailable", true);
-    appendDiagnostic(`[setup error] ${errorText(error, "The BLR demo could not finish preparing.")}`);
+    appendDiagnostic("error", `[setup error] ${errorText(error, "The BLR demo could not finish preparing.")}`);
   } finally {
     clearProgress(initialProgress);
   }
@@ -1763,6 +1978,7 @@ editor.addEventListener("input", () => {
   const withinLimit = sourceWithinLimit(editor.value);
   if (withinLimit) updateGutter();
   else {
+    refreshHighlight();
     gutter.textContent = "…";
     runtimeNote.textContent = "Source exceeds the 256 KiB editor limit. Reduce it before running.";
   }
@@ -1779,7 +1995,14 @@ window.addEventListener("pagehide", () => {
   clearTimeout(draftTimer);
   saveDraft();
 });
-editor.addEventListener("scroll", () => { gutter.scrollTop = editor.scrollTop; });
+editor.addEventListener("scroll", () => {
+  gutter.scrollTop = editor.scrollTop;
+  const highlight = $("#source-highlight");
+  highlight.scrollTop = editor.scrollTop;
+  highlight.scrollLeft = editor.scrollLeft;
+});
+if (typeof ResizeObserver !== "undefined") new ResizeObserver(refreshHighlight).observe(editor);
+window.addEventListener("resize", refreshHighlight);
 editor.addEventListener("keydown", (event) => {
   if (event.key === "Tab" && event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
     event.preventDefault();

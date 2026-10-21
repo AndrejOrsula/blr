@@ -6,6 +6,14 @@ const MAX_TRIANGLES = 200_000;
 const MAX_COORDINATE = 1_000_000;
 // END GENERATED: protocol limits
 const INITIAL_ORBIT = "35deg 65deg 105%";
+// Lighting built into the pinned model-viewer bundle: its generated neutral studio environment,
+// a ground contact shadow and Khronos PBR Neutral tone mapping, which keeps base colors faithful.
+const VIEWER_LIGHTING = [
+  ["environment-image", "neutral"],
+  ["shadow-intensity", "1"],
+  ["tone-mapping", "neutral"],
+  ["exposure", "1"],
+];
 
 function invalid(message) {
   throw new TypeError(`Invalid ${SCHEMA} scene: ${message}`);
@@ -321,6 +329,7 @@ export function createScenePreview(host, { loadViewer = () => import(new URL("./
         element.setAttribute("interaction-prompt", "none");
         element.setAttribute("camera-orbit", INITIAL_ORBIT);
         element.setAttribute("camera-target", "auto auto auto");
+        for (const [name, value] of VIEWER_LIGHTING) element.setAttribute(name, value);
         element.setAttribute("alt", `Blender scene preview: ${summary.names.join(", ")}`);
         element.style.display = "block";
         element.style.width = "100%";
@@ -329,7 +338,7 @@ export function createScenePreview(host, { loadViewer = () => import(new URL("./
         element.style.flex = "1 1 auto";
         element.addEventListener("load", () => {
           if (!disposed && token === generation) {
-            status.textContent = `Interactive Blender mesh preview ready. ${summary.objects} objects, ${summary.triangles} triangles. Browser lighting.`;
+            status.textContent = `Interactive Blender mesh preview ready. ${summary.objects} objects, ${summary.triangles} triangles. Neutral environment lighting with contact shadows.`;
             settlePending("ready");
           }
         }, { once: true });

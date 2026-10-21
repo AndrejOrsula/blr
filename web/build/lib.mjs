@@ -489,20 +489,65 @@ export async function atomicDownload(url, destination, pin, fetchImpl = fetch, t
 //
 //   .<output>.assemble-<pid>-<random>/owner.json  owner record (schema, output, pid, liveness scope)
 //   .<output>.assemble-<pid>-<random>/artifact/   the complete staged tree
-//   .<output>.assemble-<pid>-<random>/claim       written just before the output claim
+//   .<output>.assemble-<pid>-<random>/claim       created empty just before the output claim, then
+//                                                 filled with the claim directory's identity
 //
 // Publication claims the output with mkdir(2), which fails with EEXIST for any existing entry,
-// then renames the staged tree over that empty claim. rename(2) of a directory replaces only an
-// empty directory, so the only state other than "absent" or "complete" an interruption can leave
-// at the output path is the empty claim. recoverStaleStages() removes staging directories whose
-// owner process is provably gone and releases an empty output claim that such a stage recorded.
+// records the new directory's identity in the claim file, then renames the staged tree over that
+// empty claim. The identity record is one JSON line {"schema":"blr-web-claim-v1","dev":D,"ino":I,
+// "birthtimeNs":B} whose D, I and B are the bigint lstat() fields as decimal strings. rename(2) of
+// a directory replaces only an empty directory, so the only state other than "absent" or
+// "complete" an interruption can leave at the output path is the empty claim. recoverStaleStages()
+// removes staging directories whose owner process is provably gone and releases an empty output
+// directory only when its current identity equals the one such a stage recorded. A claim file
+// that is empty (interrupted between mkdir(2) and the identity write, or made by an older builder)
+// or unparsable proves nothing, as does a recorded identity that differs: the empty output and
+// every stale stage that may have claimed it are retained and reported until the output is
+// removed by hand.
 // A PID is only meaningful within one host, boot, user and PID namespace, so a stage is stale only
 // when its record matches the current process in all four and kill(pid, 0) reports ESRCH; any
 // unreadable or differing scope field retains the stage.
+//
+// Residual race: Node has no renameat2(RENAME_NOREPLACE) and no handle-relative mkdir, rename or
+// rmdir, so the identity is read by path just after mkdir(2), and a process that swaps the claim
+// for its own empty directory between an identity check and the following rename(2) (or the
+// recovery rmdir(2)) loses that empty directory. Device, inode and birth time also cannot tell
+// apart a replacement that reuses the inode number within the same timestamp tick.
 const STAGE_SCHEMA = 'blr-web-stage-v1';
 const STAGE_OWNER = 'owner.json';
 const STAGE_ARTIFACT = 'artifact';
 const STAGE_CLAIM = 'claim';
+const CLAIM_SCHEMA = 'blr-web-claim-v1';
+const CLAIM_FIELDS = ['dev', 'ino', 'birthtimeNs'];
+
+function claimIdentity(info) {
+  return { dev: info.dev, ino: info.ino, birthtimeNs: info.birthtimeNs };
+}
+
+function claimRecord(identity) {
+  return `${JSON.stringify({ schema: CLAIM_SCHEMA, ...Object.fromEntries(CLAIM_FIELDS.map((field) => [field, String(identity[field])])) })}\n`;
+}
+
+// Returns { identity } from a claim file, or { problem } when the file proves nothing.
+function parseClaimRecord(text) {
+  if (text.length === 0) return { problem: 'its output claim identity is not recorded' };
+  let record;
+  try { record = JSON.parse(text); } catch { record = undefined; }
+  if (!record || record.schema !== CLAIM_SCHEMA
+    || !CLAIM_FIELDS.every((field) => typeof record[field] === 'string' && /^(?:0|[1-9][0-9]*)$/.test(record[field]))) {
+    return { problem: 'its output claim record is unreadable' };
+  }
+  return { identity: Object.fromEntries(CLAIM_FIELDS.map((field) => [field, BigInt(record[field])])) };
+}
+
+// dev+ino name a directory only while it exists: ext4 commonly reuses a freed inode number at once,
+// so the birth time tells a replacement apart. Where Node cannot read a birth time it reports 0n,
+// and only dev+ino are compared; where it substitutes the change time, any later change to the
+// directory makes the identities differ, which fails closed.
+function sameClaim(recorded, current) {
+  return recorded.dev === current.dev && recorded.ino === current.ino
+    && (recorded.birthtimeNs === 0n || recorded.birthtimeNs === current.birthtimeNs);
+}
 
 function stageNamePattern(output) {
   const base = path.basename(output).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -545,8 +590,10 @@ async function assertStagedTree(stage) {
 }
 
 // Publishes a complete staged directory at a new output path without replacing any existing
-// entry. The stage must be a real directory on the output's filesystem.
-export async function publishDirectoryNoReplace(stage, output) {
+// entry. The stage must be a real directory on the output's filesystem. onClaim, when given,
+// receives the bigint { dev, ino, birthtimeNs } of the empty claim directory before the stage is
+// renamed onto it; if it rejects, the claim is released and publication fails with its error.
+export async function publishDirectoryNoReplace(stage, output, { onClaim } = {}) {
   const [stageInfo, parentInfo] = await Promise.all([lstat(stage), stat(path.dirname(output))]);
   if (!stageInfo.isDirectory() || stageInfo.isSymbolicLink()) throw new Error(`staged output is not a real directory: ${stage}`);
   if (stageInfo.dev !== parentInfo.dev) throw new Error(`staged output is not on the output filesystem: ${stage}`);
@@ -554,13 +601,14 @@ export async function publishDirectoryNoReplace(stage, output) {
   await mkdir(output);
   let claim;
   try {
-    claim = await lstat(output);
+    claim = await lstat(output, { bigint: true });
+    if (onClaim) await onClaim(claimIdentity(claim));
     await rename(stage, output);
   } catch (error) {
     // Release only the still-empty claim made above; rmdir(2) cannot remove content.
     try {
-      const current = await lstat(output);
-      if (claim && current.dev === claim.dev && current.ino === claim.ino) await rmdir(output);
+      const current = await lstat(output, { bigint: true });
+      if (claim && sameClaim(claimIdentity(claim), claimIdentity(current))) await rmdir(output);
     } catch (cleanupError) {
       if (!['ENOENT', 'ENOTEMPTY', 'EEXIST'].includes(cleanupError.code)) error.cleanupError = cleanupError;
     }
@@ -586,8 +634,10 @@ export async function createOwnedStage(output) {
 export async function publishOwnedStage(stage, output) {
   const claim = path.join(stage.root, STAGE_CLAIM);
   await writeFile(claim, '', { flag: 'wx', mode: 0o644 });
+  // r+ fills the empty marker created above and never creates a replacement file.
+  const recordClaim = (identity) => writeFile(claim, claimRecord(identity), { flag: 'r+' });
   try {
-    await publishDirectoryNoReplace(stage.artifact, output);
+    await publishDirectoryNoReplace(stage.artifact, output, { onClaim: recordClaim });
   } catch (error) {
     // Without a claim of ours at the output, the record must not attribute that path to us.
     try { await unlink(claim); } catch (cleanupError) { error.cleanupError ??= cleanupError; }
@@ -621,7 +671,13 @@ async function classifyStage(root, pid, output, identity) {
   if (pid === process.pid) return { stale: false, claim, reason: `owner process ${pid} is running` };
   const state = ownerProcessState(pid);
   if (state !== 'gone') return { stale: false, claim, reason: `owner process ${pid} is ${state}` };
-  return { stale: true, claim };
+  if (!claim) return { stale: true, claim };
+  let record;
+  try { record = parseClaimRecord(await readFile(path.join(root, STAGE_CLAIM), 'utf8')); } catch (error) {
+    if (error.code === 'ENOENT') throw error;
+    record = { problem: 'its output claim record is unreadable' };
+  }
+  return { stale: true, claim, ...record };
 }
 
 // Read-only scan of the output parent for staging directories of this output.
@@ -639,24 +695,58 @@ async function inspectStages(output) {
       if (error.code === 'ENOENT') continue; // removed concurrently, for example by another recovery
       throw error;
     }
-    (verdict.stale ? stale : retained).push({ root, ...verdict });
+    (verdict.stale ? stale : retained).push({ root, pid: Number(match[1]), ...verdict });
   }
   return { stale, retained };
 }
 
 async function isEmptyRealDirectory(file) {
+  return (await emptyDirectoryIdentity(file)) !== null;
+}
+
+// Returns the bigint identity of an empty real directory at file, or null for anything else.
+async function emptyDirectoryIdentity(file) {
   let info;
-  try { info = await lstat(file); } catch (error) { if (error.code === 'ENOENT') return false; throw error; }
-  return info.isDirectory() && !info.isSymbolicLink() && (await readdir(file)).length === 0;
+  try { info = await lstat(file, { bigint: true }); } catch (error) { if (error.code === 'ENOENT') return null; throw error; }
+  if (!info.isDirectory() || info.isSymbolicLink() || (await readdir(file)).length !== 0) return null;
+  return claimIdentity(info);
+}
+
+// Read-only decision on whether the output is an empty directory that a stale stage provably
+// claimed. Without that proof, every stale stage holding a claim is kept with its reason, since it
+// may have made the empty output; once the output is gone or holds content, such stages are removable.
+async function inspectOutputClaim(output) {
+  const { stale, retained } = await inspectStages(output);
+  // Read after the scan, so the identity is as fresh as possible for the release that follows.
+  const current = await emptyDirectoryIdentity(output);
+  if (current === null) return { proven: false, removable: stale, retained, unproven: [] };
+  const claimants = stale.filter((stage) => stage.claim);
+  // A running, foreign or unverifiable owner holding a claim may be publishing over this directory.
+  const blocked = retained.some((stage) => stage.claim);
+  if (!blocked && claimants.some((stage) => stage.identity && sameClaim(stage.identity, current))) {
+    return { proven: true, removable: stale, retained, unproven: [] };
+  }
+  const unproven = claimants.map(({ root, pid, identity, problem }) => {
+    let detail = problem;
+    if (identity) detail = sameClaim(identity, current) ? 'another staging directory holds an output claim' : 'its recorded output claim differs from the empty output';
+    return { root, reason: `owner process ${pid} is gone, but ${detail}` };
+  });
+  return {
+    proven: false,
+    removable: stale.filter((stage) => !stage.claim),
+    retained: [...retained, ...unproven].sort((left, right) => (left.root < right.root ? -1 : left.root > right.root ? 1 : 0)),
+    unproven,
+  };
 }
 
 // Removes staging directories of this output whose owner process is gone and releases an empty
-// output directory that one of them claimed. Stages of running, foreign or unverifiable owners
-// are retained and returned for reporting.
+// output directory whose identity one of them recorded. Stages of running, foreign or unverifiable
+// owners, and stale stages that may have made an unproven empty output, are retained and returned
+// for reporting.
 export async function recoverStaleStages(output) {
-  const { stale, retained } = await inspectStages(output);
+  const { proven, removable, retained } = await inspectOutputClaim(output);
   let releasedClaim = false;
-  if (stale.some((stage) => stage.claim) && !retained.some((stage) => stage.claim) && await isEmptyRealDirectory(output)) {
+  if (proven) {
     try {
       await rmdir(output);
       releasedClaim = true;
@@ -664,12 +754,13 @@ export async function recoverStaleStages(output) {
       if (error.code !== 'ENOTEMPTY' && error.code !== 'EEXIST') throw error;
     }
   }
-  for (const stage of stale) await rm(stage.root, { recursive: true, force: true });
-  return { removed: stale.map((stage) => stage.root), releasedClaim, retained: retained.map(({ root, reason }) => ({ root, reason })) };
+  for (const stage of removable) await rm(stage.root, { recursive: true, force: true });
+  return { removed: removable.map((stage) => stage.root), releasedClaim, retained: retained.map(({ root, reason }) => ({ root, reason })) };
 }
 
 // Refuses any existing output. With allowInterruptedClaim, an empty directory is accepted only when
-// a stale staging directory of this output recorded the claim; recoverStaleStages() releases it.
+// its identity equals the claim a stale staging directory of this output recorded;
+// recoverStaleStages() releases it. A refused empty directory names each unproven stale claimant.
 export async function requireNewOutput(output, { allowInterruptedClaim = false } = {}) {
   try {
     await lstat(output);
@@ -677,9 +768,11 @@ export async function requireNewOutput(output, { allowInterruptedClaim = false }
     if (error.code === 'ENOENT') return;
     throw error;
   }
+  let detail = '';
   if (allowInterruptedClaim && await isEmptyRealDirectory(output)) {
-    const { stale, retained } = await inspectStages(output);
-    if (stale.some((stage) => stage.claim) && !retained.some((stage) => stage.claim)) return;
+    const { proven, unproven } = await inspectOutputClaim(output);
+    if (proven) return;
+    detail = unproven.map(({ root, reason }) => `; empty directory not proven to be the claim of ${root}: ${reason}`).join('');
   }
-  throw new Error(`refusing to overwrite existing output: ${output}`);
+  throw new Error(`refusing to overwrite existing output: ${output}${detail}`);
 }

@@ -1,7 +1,9 @@
 // Deterministic filesystem fault injection for assembly tests, loaded with `node --import`.
 // It patches the `node:fs/promises` bindings the builder imports, so tests can replace a pinned
 // source after the builder has hashed it, or SIGKILL the builder before a chosen filesystem
-// mutation. Every injected event is appended to BLR_FAULT_LOG for the test to assert on.
+// mutation: the BLR_FAULT_KILL_AT-th one, or the first named BLR_FAULT_KILL_BEFORE (for example
+// `rename`), counted once BLR_FAULT_ARM_SUFFIX is written. Every injected event is appended to
+// BLR_FAULT_LOG for the test to assert on.
 import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
@@ -13,9 +15,12 @@ const replacePath = process.env.BLR_FAULT_REPLACE_PATH && path.resolve(process.e
 const replacementPath = process.env.BLR_FAULT_REPLACEMENT_PATH && path.resolve(process.env.BLR_FAULT_REPLACEMENT_PATH);
 const armSuffix = process.env.BLR_FAULT_ARM_SUFFIX;
 const killAt = process.env.BLR_FAULT_KILL_AT === undefined ? undefined : Number(process.env.BLR_FAULT_KILL_AT);
+const killBefore = process.env.BLR_FAULT_KILL_BEFORE;
 if (!log) throw new Error('BLR_FAULT_LOG is required');
 if (Boolean(replacePath) !== Boolean(replacementPath)) throw new Error('replacement needs both paths');
+if (killAt !== undefined && killBefore !== undefined) throw new Error('choose one of BLR_FAULT_KILL_AT and BLR_FAULT_KILL_BEFORE');
 if (killAt !== undefined && (!Number.isSafeInteger(killAt) || killAt < 1 || !armSuffix)) throw new Error('kill needs a positive BLR_FAULT_KILL_AT and BLR_FAULT_ARM_SUFFIX');
+if (killBefore !== undefined && (!killBefore || !armSuffix)) throw new Error('kill needs a mutation name in BLR_FAULT_KILL_BEFORE and BLR_FAULT_ARM_SUFFIX');
 
 function record(line) {
   fs.appendFileSync(log, `${line}\n`);
@@ -37,10 +42,10 @@ function samePath(value, expected) {
 let armed = false;
 let mutations = 0;
 function beforeMutation(name, target) {
-  if (!armed || killAt === undefined) return;
+  if (!armed || (killAt === undefined && killBefore === undefined)) return;
   mutations += 1;
   record(`mutation ${mutations} ${name} ${String(target)}`);
-  if (mutations === killAt) {
+  if (mutations === killAt || name === killBefore) {
     record(`killed before mutation ${mutations}`);
     process.kill(process.pid, 'SIGKILL');
   }

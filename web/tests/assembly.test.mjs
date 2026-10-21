@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { lstat, mkdtemp, mkdir, readFile, readlink, readdir, rm, symlink, truncate, writeFile } from 'node:fs/promises';
+import { lstat, mkdtemp, mkdir, readFile, readlink, readdir, rm, rmdir, symlink, truncate, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -805,6 +805,29 @@ test('final publication refuses a concurrently created output without touching i
   assert.equal(await readFile(path.join(stage, 'artifact.txt'), 'utf8'), 'ours');
 });
 
+test('a failed publication keeps an empty directory that replaced its claim', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'blr-publish-fixture-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const stage = path.join(root, 'stage');
+  const output = path.join(root, 'out');
+  await mkdir(stage);
+  await writeFile(path.join(stage, 'artifact.txt'), 'ours');
+  let replacement;
+  const onClaim = async () => {
+    // ext4 commonly reuses the freed inode number at once; the pause moves the replacement's birth
+    // time past the coarse timestamp tick, so only birth time tells the two directories apart.
+    await rmdir(output);
+    await new Promise((resolve) => { setTimeout(resolve, 20); });
+    await mkdir(output);
+    replacement = await lstat(output, { bigint: true });
+    throw new Error('claim record failed');
+  };
+  await assert.rejects(publishDirectoryNoReplace(stage, output, { onClaim }), /claim record failed/);
+  const kept = await lstat(output, { bigint: true });
+  assert.deepEqual([kept.dev, kept.ino, kept.birthtimeNs], [replacement.dev, replacement.ino, replacement.birthtimeNs]);
+  assert.equal(await readFile(path.join(stage, 'artifact.txt'), 'utf8'), 'ours');
+});
+
 function runWithFaults(f, faults) {
   return spawnSync(process.execPath, ['--import', faultInjection, assemble, ...f.args], {
     encoding: 'utf8', env: { ...process.env, ...faults },
@@ -838,7 +861,7 @@ test('assembly publishes the bytes it hashed even when the source is replaced af
   assert.deepEqual({ size: record.size, sha256: record.sha256 }, { size: pinned.length, sha256: sha(pinned) });
 });
 
-test('assembly killed before any publication step leaves no partial output and the next run recovers', async (t) => {
+test('assembly killed before any publication step leaves no partial output and the next run recovers or refuses an unproven claim', async (t) => {
   const f = await fixture();
   t.after(() => rm(f.root, { recursive: true, force: true }));
   const reference = path.join(f.root, 'reference');
@@ -874,12 +897,31 @@ test('assembly killed before any publication step leaves no partial output and t
     if (interrupted !== null && interrupted.length !== 0 && !complete) {
       violations.push(`${step}: visible partial output with ${interrupted.length} of ${expected.length} entries`);
     }
-    const state = interrupted === null ? 'absent' : interrupted.length === 0 ? 'empty claim' : complete ? 'complete' : 'partial';
+    // An empty output is provably this run's claim only once its stage recorded the claim identity.
+    const interruptedStages = await leftovers();
+    const claimRecords = [];
+    for (const name of interruptedStages) {
+      try { claimRecords.push(await readFile(path.join(f.root, name, 'claim'), 'utf8')); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+    }
+    const recorded = claimRecords.some((record) => record.length !== 0);
+    const state = interrupted === null ? 'absent'
+      : interrupted.length === 0 ? (recorded ? 'empty claim' : 'unrecorded claim') : complete ? 'complete' : 'partial';
     observed.add(state);
     t.diagnostic(`${step.replaceAll(f.root, '<root>')}: ${state}`);
     let retry = f.run();
-    if (interrupted?.length === 0 && retry.status === 0 && !retry.stderr.includes(`released interrupted output claim: ${f.output}`)) {
+    if (state === 'empty claim' && retry.status === 0 && !retry.stderr.includes(`released interrupted output claim: ${f.output}`)) {
       violations.push(`${step}: next run did not report releasing the interrupted claim`);
+    }
+    if (state === 'unrecorded claim') {
+      // Killed between mkdir(2) and the identity write: nothing proves the empty output is this
+      // run's claim, so the next run refuses it and keeps the evidence until an operator removes it.
+      const reason = /^refusing to overwrite existing output: .*; empty directory not proven to be the claim of .*: owner process \d+ is gone, but its output claim identity is not recorded$/m;
+      if (retry.status === 0 || !reason.test(retry.stderr)) violations.push(`${step}: an unrecorded claim was not refused with its reason`);
+      if (!isDeepStrictEqual(await treeOrNull(f.output), []) || !isDeepStrictEqual(await leftovers(), interruptedStages)) {
+        violations.push(`${step}: the refused run did not keep the empty output and its stage`);
+      }
+      await rm(f.output, { recursive: true, force: true });
+      retry = f.run();
     }
     if (complete) {
       if (retry.status === 0 || !/refusing to overwrite existing output/.test(retry.stderr)) {
@@ -897,8 +939,9 @@ test('assembly killed before any publication step leaves no partial output and t
   }
   assert.deepEqual(violations, []);
   assert.ok(completedAt > 3, `publication was interrupted at only ${completedAt === undefined ? 'unbounded' : completedAt - 1} steps`);
-  // The interruptions cover every state publication passes through, including its empty claim.
-  assert.deepEqual([...observed].sort(), ['absent', 'complete', 'empty claim']);
+  // The interruptions cover every state publication passes through, including its empty claim
+  // before and after the claim identity is recorded.
+  assert.deepEqual([...observed].sort(), ['absent', 'complete', 'empty claim', 'unrecorded claim']);
 });
 
 test('pinned reads return exactly the hashed bytes and reject drift, growth and symlinks', async (t) => {
@@ -947,8 +990,9 @@ test('final publication never replaces a concurrently created empty directory an
   await assert.rejects(lstat(stage), { code: 'ENOENT' });
 });
 
-function killPublisher(output, killAt, faultLog) {
-  // A real owner: this child stages an artifact, publishes it, and is killed before mutation killAt.
+function killPublisher(output, kill, faultLog) {
+  // A real owner: this child stages an artifact, publishes it, and is killed before the kill-th
+  // mutation, or before the first mutation named kill (for example 'rename').
   const script = `
     import { writeFile } from 'node:fs/promises';
     import path from 'node:path';
@@ -960,7 +1004,10 @@ function killPublisher(output, killAt, faultLog) {
   `;
   const result = spawnSync(process.execPath, ['--import', faultInjection, '--input-type=module', '-e', script, output], {
     encoding: 'utf8',
-    env: { ...process.env, BLR_FAULT_LOG: faultLog, BLR_FAULT_ARM_SUFFIX: `${path.sep}artifact-manifest.json`, BLR_FAULT_KILL_AT: String(killAt) },
+    env: {
+      ...process.env, BLR_FAULT_LOG: faultLog, BLR_FAULT_ARM_SUFFIX: `${path.sep}artifact-manifest.json`,
+      ...(typeof kill === 'number' ? { BLR_FAULT_KILL_AT: String(kill) } : { BLR_FAULT_KILL_BEFORE: kill }),
+    },
   });
   assert.equal(result.signal, 'SIGKILL', result.stderr);
 }
@@ -970,8 +1017,8 @@ test('stale staging recovery removes only dead owned stages and releases only th
   t.after(() => rm(root, { recursive: true, force: true }));
   const output = path.join(root, 'out');
   const stages = async (base = 'out') => (await readdir(root)).filter((name) => name.startsWith(`.${base}.assemble-`)).sort();
-  // Killed before rename: a stage holding its claim, and an empty output directory.
-  killPublisher(output, 3, path.join(root, 'claimed.log'));
+  // Killed before rename: a stage holding its recorded claim, and an empty output directory.
+  killPublisher(output, 'rename', path.join(root, 'claimed.log'));
   const [claimed] = await stages();
   assert.deepEqual(await readdir(output), []);
   // Dead owners relabelled as another host, another PID namespace (for example a container sharing
@@ -1030,4 +1077,87 @@ test('stale staging recovery removes only dead owned stages and releases only th
   await assert.rejects(requireNewOutput(output, { allowInterruptedClaim: true }), /refusing to overwrite existing output/);
   assert.equal((await recoverStaleStages(output)).releasedClaim, false);
   assert.deepEqual(await readdir(output), []);
+});
+
+// A real owner killed just before rename(2): its stage recorded the claim, and the output is that
+// empty claim directory.
+async function interruptedClaim(t) {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'blr-claim-fixture-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const output = path.join(root, 'out');
+  const faultLog = path.join(root, 'fault.log');
+  killPublisher(output, 'rename', faultLog);
+  assert.match(await readFile(faultLog, 'utf8'), /^mutation (\d+) rename .*\nkilled before mutation \1$/m);
+  const [name, ...others] = (await readdir(root)).filter((entry) => entry.startsWith('.out.assemble-'));
+  assert.deepEqual(others, []);
+  const stage = path.join(root, name);
+  const { pid } = JSON.parse(await readFile(path.join(stage, 'owner.json'), 'utf8'));
+  assert.deepEqual(await readdir(output), []);
+  return { output, stage, pid, claimFile: path.join(stage, 'claim'), claimed: await lstat(output, { bigint: true }) };
+}
+
+const unprovenClaim = (output, stage, reason) => ({
+  message: `refusing to overwrite existing output: ${output}; empty directory not proven to be the claim of ${stage}: ${reason}`,
+});
+
+test('stale recovery releases an empty output whose identity its dead stage recorded', async (t) => {
+  const { output, stage, pid, claimFile, claimed } = await interruptedClaim(t);
+  assert.deepEqual(JSON.parse(await readFile(claimFile, 'utf8')), {
+    schema: 'blr-web-claim-v1', dev: String(claimed.dev), ino: String(claimed.ino), birthtimeNs: String(claimed.birthtimeNs),
+  });
+  // While a running owner also holds a claim it may be publishing, so even the proven claim is kept.
+  const live = await createOwnedStage(output);
+  await writeFile(path.join(live.root, 'claim'), '', { flag: 'wx' });
+  const blocked = `owner process ${pid} is gone, but another staging directory holds an output claim`;
+  await assert.rejects(requireNewOutput(output, { allowInterruptedClaim: true }), unprovenClaim(output, stage, blocked));
+  assert.deepEqual(await recoverStaleStages(output), {
+    removed: [], releasedClaim: false,
+    retained: [{ root: live.root, reason: `owner process ${process.pid} is running` }, { root: stage, reason: blocked }]
+      .sort((left, right) => (left.root < right.root ? -1 : 1)),
+  });
+  assert.deepEqual(await readdir(output), []);
+  await rm(live.root, { recursive: true });
+  await requireNewOutput(output, { allowInterruptedClaim: true });
+  assert.deepEqual(await recoverStaleStages(output), { removed: [stage], releasedClaim: true, retained: [] });
+  await assert.rejects(lstat(output), { code: 'ENOENT' });
+  await assert.rejects(lstat(stage), { code: 'ENOENT' });
+});
+
+test('stale recovery keeps an empty output that replaced the claim its dead stage recorded', async (t) => {
+  const { output, stage, pid, claimed } = await interruptedClaim(t);
+  // Another process removes the claim and creates its own empty directory at the output path.
+  await rmdir(output);
+  await mkdir(output);
+  const replaced = await lstat(output, { bigint: true });
+  if (['dev', 'ino', 'birthtimeNs'].every((field) => replaced[field] === claimed[field])) {
+    t.skip('the filesystem gave the replacement directory the claim\'s dev, ino and birth time, so no identity can tell them apart');
+    return;
+  }
+  t.diagnostic(replaced.ino === claimed.ino ? 'the replacement reused the claim inode number; only its birth time differs' : 'the replacement has a new inode number');
+  const reason = `owner process ${pid} is gone, but its recorded output claim differs from the empty output`;
+  await assert.rejects(requireNewOutput(output, { allowInterruptedClaim: true }), unprovenClaim(output, stage, reason));
+  assert.deepEqual(await recoverStaleStages(output), { removed: [], releasedClaim: false, retained: [{ root: stage, reason }] });
+  const kept = await lstat(output, { bigint: true });
+  assert.deepEqual([kept.dev, kept.ino, kept.birthtimeNs], [replaced.dev, replaced.ino, replaced.birthtimeNs]);
+  assert.deepEqual(await readdir(output), []);
+  await lstat(path.join(stage, 'artifact', 'artifact-manifest.json'));
+  // Once that directory is gone, the dead stage claims nothing and recovery removes it.
+  await rmdir(output);
+  assert.deepEqual(await recoverStaleStages(output), { removed: [stage], releasedClaim: false, retained: [] });
+});
+
+test('stale recovery keeps an empty output whose dead stage recorded no readable claim identity', async (t) => {
+  const { output, stage, pid, claimFile } = await interruptedClaim(t);
+  for (const [record, problem] of [
+    // Killed between mkdir(2) and the identity write, or staged by an older builder.
+    ['', 'its output claim identity is not recorded'],
+    ['{"schema":"blr-web-claim-v1","dev":"1"}\n', 'its output claim record is unreadable'],
+  ]) {
+    await writeFile(claimFile, record);
+    const reason = `owner process ${pid} is gone, but ${problem}`;
+    await assert.rejects(requireNewOutput(output, { allowInterruptedClaim: true }), unprovenClaim(output, stage, reason));
+    assert.deepEqual(await recoverStaleStages(output), { removed: [], releasedClaim: false, retained: [{ root: stage, reason }] });
+    assert.deepEqual(await readdir(output), []);
+    assert.equal(await readFile(claimFile, 'utf8'), record);
+  }
 });
