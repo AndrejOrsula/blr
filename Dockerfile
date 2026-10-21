@@ -28,17 +28,17 @@ RUN set -eux; \
     && update-ca-certificates \
     && rm -f /etc/apt/sources.list.d/blr-ubuntu-ca-bootstrap.list \
     && printf '%s\n' \
-      'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/20261019T000000Z noble main restricted universe multiverse' \
-      'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/20261019T000000Z noble-updates main restricted universe multiverse' \
-      'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/20261019T000000Z noble-security main restricted universe multiverse' \
+      'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/20261021T000000Z noble main restricted universe multiverse' \
+      'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/20261021T000000Z noble-updates main restricted universe multiverse' \
+      'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/20261021T000000Z noble-security main restricted universe multiverse' \
       > /etc/apt/sources.list.d/blr-ubuntu-snapshot.list \
     && apt-get update -o Acquire::AllowInsecureRepositories=false \
       -o Acquire::AllowDowngradeToInsecureRepositories=false \
     && apt-get install -y --no-install-recommends \
       gcc-14=14.2.0-4ubuntu2~24.04.1 g++-14=14.2.0-4ubuntu2~24.04.1 \
       build-essential=12.10ubuntu1 cmake=3.28.3-1build7 ninja-build=1.11.1-2 \
-      make=4.3-4.1build2 git=1:2.43.0-1ubuntu7.3 git-lfs=3.4.1-1ubuntu0.4 \
-      python3=3.12.3-0ubuntu2.1 ca-certificates=20260601~24.04.1 \
+      make=4.3-4.1build2 git=1:2.43.0-1ubuntu7.4 git-lfs=3.4.1-1ubuntu0.4 \
+      python3=3.12.3-0ubuntu2.1 ca-certificates=20260816ubuntu0.24.04.1 \
       openssl=3.0.13-0ubuntu3.16 \
       libx11-dev=2:1.8.7-1ubuntu0.1 libxxf86vm-dev=1:1.1.4-1build4 \
       libxcursor-dev=1:1.2.1-1build1 libxi-dev=2:1.8.1-1build1 \
@@ -49,6 +49,23 @@ RUN set -eux; \
       libegl-dev=1.7.0-1build1 libsm6=2:1.2.3-1build3 libice6=2:1.0.10-1build3 \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
+# The trust store must not carry `emSign ECC Root CA - G3`, distrusted after eight eMudhra
+# intermediate keys were compromised (LP #2171507, GHSA-6q48-6c7w-9gw2). Every bundled
+# certificate is checked by its SHA-256 fingerprint and subject.
+RUN set -eu; \
+    certs="$(mktemp -d)"; \
+    csplit --quiet --elide-empty-files --prefix="${certs}/" --suffix-format='%03d.pem' \
+      /etc/ssl/certs/ca-certificates.crt '/^-----BEGIN CERTIFICATE-----$/' '{*}'; \
+    for cert in "${certs}"/*.pem; do \
+      fingerprint="$(openssl x509 -in "${cert}" -outform DER | sha256sum)"; \
+      subject="$(openssl x509 -in "${cert}" -noout -subject)"; \
+      printf '%s %s\n' "${fingerprint%% *}" "${subject}"; \
+    done > "${certs}/index"; \
+    test "$(wc -l < "${certs}/index")" -gt 0; \
+    test "$(wc -l < "${certs}/index")" -eq "$(grep -c -x -e '-----BEGIN CERTIFICATE-----' /etc/ssl/certs/ca-certificates.crt)"; \
+    test "$(grep -c -F -e 86a1ecba089c4a8d3bbe2734c612ba341d813e043cf9e8a862cd5c57a36bbe6b -e 'emSign ECC Root CA - G3' "${certs}/index")" -eq 0 \
+      || { echo 'CA bundle still trusts emSign ECC Root CA - G3' >&2; exit 1; }; \
+    rm -rf "${certs}"
 ENV CC=gcc-14 CXX=g++-14
 
 # Pin the Blender source to the tag matching the RNA schema `blr_sys` is generated from
@@ -95,14 +112,14 @@ RUN set -eux; \
     && update-ca-certificates \
     && rm -f /etc/apt/sources.list.d/blr-ubuntu-ca-bootstrap.list \
     && printf '%s\n' \
-      'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/20261019T000000Z noble main restricted universe multiverse' \
-      'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/20261019T000000Z noble-updates main restricted universe multiverse' \
-      'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/20261019T000000Z noble-security main restricted universe multiverse' \
+      'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/20261021T000000Z noble main restricted universe multiverse' \
+      'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/20261021T000000Z noble-updates main restricted universe multiverse' \
+      'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/20261021T000000Z noble-security main restricted universe multiverse' \
       > /etc/apt/sources.list.d/blr-ubuntu-snapshot.list \
     && apt-get update -o Acquire::AllowInsecureRepositories=false \
       -o Acquire::AllowDowngradeToInsecureRepositories=false \
     && apt-get install -y --no-install-recommends \
-      build-essential=12.10ubuntu1 ca-certificates=20260601~24.04.1 \
+      build-essential=12.10ubuntu1 ca-certificates=20260816ubuntu0.24.04.1 \
       curl=8.5.0-2ubuntu10.16 openssl=3.0.13-0ubuntu3.16 \
       libx11-6=2:1.8.7-1ubuntu0.1 libxxf86vm1=1:1.1.4-1build4 \
       libxcursor1=1:1.2.1-1build1 libxi6=2:1.8.1-1build1 \
@@ -113,6 +130,23 @@ RUN set -eux; \
       libsm6=2:1.2.3-1build3 libice6=2:1.0.10-1build3 \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
+# The trust store must not carry `emSign ECC Root CA - G3`, distrusted after eight eMudhra
+# intermediate keys were compromised (LP #2171507, GHSA-6q48-6c7w-9gw2). Every bundled
+# certificate is checked by its SHA-256 fingerprint and subject.
+RUN set -eu; \
+    certs="$(mktemp -d)"; \
+    csplit --quiet --elide-empty-files --prefix="${certs}/" --suffix-format='%03d.pem' \
+      /etc/ssl/certs/ca-certificates.crt '/^-----BEGIN CERTIFICATE-----$/' '{*}'; \
+    for cert in "${certs}"/*.pem; do \
+      fingerprint="$(openssl x509 -in "${cert}" -outform DER | sha256sum)"; \
+      subject="$(openssl x509 -in "${cert}" -noout -subject)"; \
+      printf '%s %s\n' "${fingerprint%% *}" "${subject}"; \
+    done > "${certs}/index"; \
+    test "$(wc -l < "${certs}/index")" -gt 0; \
+    test "$(wc -l < "${certs}/index")" -eq "$(grep -c -x -e '-----BEGIN CERTIFICATE-----' /etc/ssl/certs/ca-certificates.crt)"; \
+    test "$(grep -c -F -e 86a1ecba089c4a8d3bbe2734c612ba341d813e043cf9e8a862cd5c57a36bbe6b -e 'emSign ECC Root CA - G3' "${certs}/index")" -eq 0 \
+      || { echo 'CA bundle still trusts emSign ECC Root CA - G3' >&2; exit 1; }; \
+    rm -rf "${certs}"
 
 # Rust toolchain pinned to the workspace MSRV. Keep the toolchain in a non-root-readable
 # shared prefix so the final image can run its tests as the fixed `blr` user. Download

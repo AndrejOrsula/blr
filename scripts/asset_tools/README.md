@@ -1,6 +1,6 @@
 # Asset verification
 
-Use Node.js 24.21.0 and the committed npm lockfile. This tool validates the standalone GLBs
+Use Node.js 24.22.1 and the committed npm lockfile. This tool validates the standalone GLBs
 produced by the Rust recipes; Rust native tests separately check geometry, material, texture and
 render semantics. It does not run Blender or certify visual equivalence between renderers.
 

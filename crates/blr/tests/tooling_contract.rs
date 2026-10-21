@@ -13,7 +13,7 @@ mod common;
 #[cfg(unix)]
 use common::install_executable;
 use common::{assert_fixture_passed, bash, repo_root};
-use std::{path::Path, process::Command};
+use std::{fmt::Write as _, path::Path, process::Command};
 
 #[cfg(unix)]
 use std::{ffi::OsString, fs};
@@ -541,7 +541,11 @@ fn base_image(dockerfile: &str, context: &str) -> String {
 
 const UBUNTU_IMAGE: &str =
     "ubuntu:24.04@sha256:68ee22004a9109b44973313b02ff7b1de250f1de0f5ecb628d73f579aaff33ac";
-const UBUNTU_SNAPSHOT: &str = "20261019T000000Z";
+const UBUNTU_SNAPSHOT: &str = "20261021T000000Z";
+/// Both Debian archives of the wheel image. An exact snapshot run rather than a round time: the
+/// CDN had cached `20261021T000000Z` while that run was still importing and served the
+/// `debian-security` index without `ca-certificates` `20250419~deb12u2`.
+const DEBIAN_SNAPSHOT: &str = "20261020T213255Z";
 const BLENDER_COMMIT: &str = "d13f752e3b9c4f8c261cda552b1021f8bcc0382c";
 const BLENDER_LIB_COMMIT: &str = "ecbd06cf6d2a4aa6b00a61ffb479fc81b17aba08";
 const RUSTUP_INIT_SHA256: &str = "dda7234360b7f578ca8b0ddcb80145646fa61a67c1720a5abc7051b35c9fcb71";
@@ -888,8 +892,11 @@ fn wheel_snapshot_ignores_expiry_but_keeps_signature_checks() {
         "wheel recipe must not enable insecure Debian repositories"
     );
     assert!(
-        wheel_text.contains("snapshot.debian.org/archive/debian/20261019T000000Z")
-            && wheel_text.contains("snapshot.debian.org/archive/debian-security/20261019T000000Z"),
+        wheel_text.contains(&format!(
+            "snapshot.debian.org/archive/debian/{DEBIAN_SNAPSHOT}"
+        )) && wheel_text.contains(&format!(
+            "snapshot.debian.org/archive/debian-security/{DEBIAN_SNAPSHOT}"
+        )),
         "wheel recipe must retain both pinned Debian snapshots"
     );
 }
@@ -1045,10 +1052,12 @@ fn docker_supply_chain_rejects_shell_decoys_and_unlocked_wrappers() {
         .filter(|line| !line.contains(APT_SNAPSHOT_PREFIX))
         .collect::<Vec<_>>()
         .join("\n");
-    without_snapshot.push_str(
-        "\nRUN echo 'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] \
-https://snapshot.ubuntu.com/ubuntu/20261019T000000Z noble main restricted universe multiverse'",
-    );
+    write!(
+        without_snapshot,
+        "\nRUN echo 'deb [{APT_KEYRING}] {APT_SNAPSHOT_PREFIX}{UBUNTU_SNAPSHOT} noble main \
+restricted universe multiverse'"
+    )
+    .expect("writing to a String cannot fail");
     assert!(
         docker_recipe_policy(&without_snapshot, true).is_err(),
         "snapshot URL in an echo decoy must not satisfy the apt-source policy"
@@ -1121,6 +1130,201 @@ fn docker_toolchain_recipes_stay_in_sync() {
              bpy-build stage — the mirrored toolchain recipes drifted apart (see the \
              cross-reference headers in both files)"
         );
+    }
+}
+
+/// SHA-256 of the DER `emSign ECC Root CA - G3` root. Ubuntu (`20260816ubuntu0.24.04.1`,
+/// LP #2171507) and Debian (`20250419~deb12u2`) removed it after eight eMudhra intermediate keys
+/// were compromised; certifi did so in 2026.10.18 (GHSA-6q48-6c7w-9gw2).
+const EMSIGN_ECC_G3_SHA256: &str =
+    "86a1ecba089c4a8d3bbe2734c612ba341d813e043cf9e8a862cd5c57a36bbe6b";
+const EMSIGN_ECC_G3_SUBJECT: &str = "emSign ECC Root CA - G3";
+const CA_BUNDLE: &str = "/etc/ssl/certs/ca-certificates.crt";
+
+/// One build stage: its `AS` name, the image or stage it starts from, and its instructions.
+struct DockerStage {
+    name: Option<String>,
+    base: String,
+    instructions: Vec<DockerInstruction>,
+}
+
+fn docker_stages(dockerfile: &str) -> Result<Vec<DockerStage>, String> {
+    let mut stages: Vec<DockerStage> = Vec::new();
+    for instruction in docker_instructions(dockerfile)? {
+        if instruction.keyword == "FROM" {
+            let fields: Vec<&str> = instruction
+                .body
+                .split_whitespace()
+                .filter(|field| !field.starts_with("--"))
+                .collect();
+            let name = match fields.as_slice() {
+                [_] => None,
+                [_, keyword, name] if keyword.eq_ignore_ascii_case("AS") => {
+                    Some((*name).to_owned())
+                }
+                _ => return Err(format!("unexpected FROM form: {}", instruction.body)),
+            };
+            stages.push(DockerStage {
+                name,
+                base: fields[0].to_owned(),
+                instructions: Vec::new(),
+            });
+        } else {
+            stages
+                .last_mut()
+                .ok_or_else(|| format!("{} precedes the first FROM", instruction.keyword))?
+                .instructions
+                .push(instruction);
+        }
+    }
+    if stages.is_empty() {
+        return Err("recipe has no FROM line".into());
+    }
+    Ok(stages)
+}
+
+/// Index of the stage's `RUN` instruction that, under `set -e`, splits the CA bundle into its
+/// certificates, fingerprints each DER encoding with `sha256sum`, proves that it examined every
+/// certificate, and fails on the G3 fingerprint or subject.
+fn distrusted_root_check(commands: &[(usize, Vec<String>)]) -> Option<usize> {
+    let token_has = |command: &[String], parts: &[&str]| {
+        command
+            .iter()
+            .any(|token| parts.iter().all(|part| token.contains(part)))
+    };
+    commands
+        .iter()
+        .filter(|(_, command)| {
+            command_name(command) == Some("csplit") && command_has(command, CA_BUNDLE)
+        })
+        .map(|(index, _)| *index)
+        .find(|index| {
+            let run: Vec<&[String]> = commands
+                .iter()
+                .filter(|(instruction, _)| instruction == index)
+                .map(|(_, command)| command.as_slice())
+                .collect();
+            let fail_fast = run.iter().any(|command| {
+                command_name(command) == Some("set")
+                    && command[1..]
+                        .iter()
+                        .any(|flag| flag.starts_with('-') && flag.contains('e'))
+            });
+            let fingerprinted = run
+                .iter()
+                .any(|command| token_has(command, &["openssl x509", "-outform DER | sha256sum"]));
+            let counted = run.iter().any(|command| {
+                command_name(command) == Some("test")
+                    && command_has(command, "-eq")
+                    && token_has(command, &["wc -l"])
+                    && token_has(
+                        command,
+                        &["grep -c", "-----BEGIN CERTIFICATE-----", CA_BUNDLE],
+                    )
+            });
+            let rejected = run.iter().any(|command| {
+                command_name(command) == Some("test")
+                    && command_has_pair(command, "-eq", "0")
+                    && token_has(
+                        command,
+                        &["grep -c", EMSIGN_ECC_G3_SHA256, EMSIGN_ECC_G3_SUBJECT],
+                    )
+            });
+            fail_fast && fingerprinted && counted && rejected
+        })
+}
+
+/// Every stage that installs `ca-certificates` must reject the distrusted root after its last
+/// install; every other stage must start from a stage that does, so each final image is covered.
+fn distrusted_root_policy(dockerfile: &str) -> Result<(), String> {
+    let stages = docker_stages(dockerfile)?;
+    let mut checked: Vec<&str> = Vec::new();
+    for (position, stage) in stages.iter().enumerate() {
+        let commands = run_commands(&stage.instructions);
+        let installed = commands
+            .iter()
+            .filter(|(_, command)| {
+                command_has(command, "apt-get")
+                    && command_has(command, "install")
+                    && command
+                        .iter()
+                        .any(|token| token.starts_with("ca-certificates="))
+            })
+            .map(|(index, _)| *index)
+            .max();
+        let covered = match installed {
+            Some(installed) => {
+                distrusted_root_check(&commands).is_some_and(|check| check > installed)
+            }
+            None => checked.contains(&stage.base.as_str()),
+        };
+        if !covered {
+            let label = stage.name.as_deref().unwrap_or("unnamed");
+            return Err(format!(
+                "stage {position} ({label}) neither rejects {EMSIGN_ECC_G3_SUBJECT} in \
+                 {CA_BUNDLE} after its last ca-certificates install nor starts from a stage \
+                 that does"
+            ));
+        }
+        if let Some(name) = &stage.name {
+            checked.push(name);
+        }
+    }
+    Ok(())
+}
+
+/// Each image's trust store, and the stage its final image derives from, must fail the
+/// build while it still carries the compromised emSign root.
+#[test]
+fn docker_images_reject_the_distrusted_emsign_root() {
+    let root = repo_root();
+    for (path, context) in [
+        ("Dockerfile", "Dockerfile"),
+        ("crates/blr_sys/tools/Dockerfile.blr", "Dockerfile.blr"),
+        (".docker/Dockerfile.wheel", "Dockerfile.wheel"),
+    ] {
+        let Some(text) = read_docker_recipe(&root.join(path), context) else {
+            continue;
+        };
+        distrusted_root_policy(&text).unwrap_or_else(|error| panic!("{context}: {error}"));
+
+        let check_start = text
+            .find("# The trust store must not carry")
+            .unwrap_or_else(|| panic!("{context}: fixture lost the check comment"));
+        let check_end = text[check_start..]
+            .find("    rm -rf \"${certs}\"\n")
+            .map_or_else(
+                || panic!("{context}: fixture lost the check RUN"),
+                |end| check_start + end + "    rm -rf \"${certs}\"\n".len(),
+            );
+        let fixtures = [
+            (
+                format!("{}{}", &text[..check_start], &text[check_end..]),
+                "without its first check",
+            ),
+            (
+                text.replace(EMSIGN_ECC_G3_SHA256, &"0".repeat(64)),
+                "with another fingerprint",
+            ),
+            (
+                text.replace("-eq \"$(grep -c -x", "-ge \"$(grep -c -x"),
+                "without proof that every certificate was examined",
+            ),
+            (
+                format!("{text}RUN apt-get install -y --no-install-recommends ca-certificates=0\n"),
+                "with a later ca-certificates install",
+            ),
+        ];
+        for (fixture, description) in fixtures {
+            assert_ne!(
+                fixture, text,
+                "{context}: fixture {description} is unchanged"
+            );
+            assert!(
+                distrusted_root_policy(&fixture).is_err(),
+                "{context}: the recipe {description} must fail the distrusted-root policy"
+            );
+        }
     }
 }
 
