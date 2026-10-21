@@ -47,6 +47,16 @@ COPY scripts/bpy_wheel_requirements.txt /opt/bpy_wheel_requirements.txt
 RUN python -m venv /opt/blr-python \
     && /opt/blr-python/bin/python -m pip install --no-cache-dir --only-binary=:all: \
       --require-hashes --requirement /opt/bpy_wheel_requirements.txt
+# Python's certifi bundles, pip's vendored copies included, are trust stores of their own, and
+# the base image's pip still vendors one that trusts `emSign ECC Root CA - G3`. Replace each with
+# the system bundle checked above.
+RUN set -eu; \
+    bundles="$(find /usr/local/lib/python3.13 /opt/blr-python -path '*/certifi/cacert.pem' -type f)"; \
+    test -n "${bundles}"; \
+    for bundle in ${bundles}; do \
+      install -m 0644 /etc/ssl/certs/ca-certificates.crt "${bundle}"; \
+      cmp -s /etc/ssl/certs/ca-certificates.crt "${bundle}"; \
+    done
 
 ENV CARGO_HOME=/opt/cargo RUSTUP_HOME=/opt/rustup PATH="/opt/cargo/bin:${PATH}"
 # Same checksum-verified installer and MSRV as the source-built reference image. Python's

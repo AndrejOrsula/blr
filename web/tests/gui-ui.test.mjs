@@ -214,6 +214,7 @@ function createFakeGuiFactory(options) {
         if (!options.deferFrame) fake.revealFrame();
       },
       finishStart() { state.finishStart?.(); },
+      emitOutput(record) { config.onOutput(record); },
       revealFrame() {
         state.visibleFrame = true;
         config.onState({ state: "frame-available", ready: true, visibleFrame: true, leaseToken: state.lease, busy: false });
@@ -1650,7 +1651,7 @@ test("benign Blender startup notices and the linker command fold behind closed c
   globalThis.__headlessRun = async (commands, options) => {
     options.onOutput({ stream: "stdout", text: "Blender 5.2.2 LTS (hash d13f752e3b9c built 2026-10-20 22:57:02)\n" });
     for (const [stream, text] of BENIGN_STARTUP) options.onOutput({ stream, text });
-    // A toggle the user opens stays open while later output re-renders the panel.
+    // A toggle the user opens stays open while later output updates the panel.
     reopened = foldsOf(groupNamed(output, "Blender"))[0];
     reopened.open = true;
     options.onOutput({ stream: "stdout", text: "\n" });
@@ -1679,8 +1680,8 @@ test("benign Blender startup notices and the linker command fold behind closed c
   assert.deepEqual(otherBlenderFolds, []);
   assert.equal(benign.children[0].textContent, "Benign Blender startup notices · 6\n");
   assert.equal(benign.children[1].textContent, BENIGN_STARTUP.map(([stream, text]) => `[${stream}] ${text.trimEnd()}`).join("\n") + "\n");
-  assert.notEqual(benign, reopened, "the panel re-rendered after the toggle was opened");
-  assert.equal(benign.open, true, "a user-opened toggle survives re-rendering");
+  assert.equal(benign, reopened, "later output updates the opened toggle in place");
+  assert.equal(benign.open, true, "a user-opened toggle stays open while output streams");
   assert.equal(linkerStart.open, false);
   assert.equal(linkerRest.open, false);
   const visibleBlender = blender.children.filter(child => child.tagName === "pre").map(child => child.textContent).join("");
@@ -1768,6 +1769,242 @@ test("an opened fold stays open after the diagnostics cap evicts its first entry
   const [fold, ...others] = foldsOf(groupNamed(output, "Compiler"));
   assert.deepEqual(others, []);
   assert.equal(fold.open, true);
+});
+
+test("streamed diagnostics append to the open run instead of rebuilding the panel", async () => {
+  let output;
+  const observed = {};
+  const { document, app } = await setup({ compile: async (source, options) => {
+    options.onOutput({ stream: "stdout", text: "first\n" });
+    const compiler = groupNamed(output, "Compiler");
+    const sourceGroup = groupNamed(output, "Source");
+    const pre = compiler.children[1];
+    const createElement = document.createElement;
+    let created = 0;
+    document.createElement = tag => { created += 1; return createElement.call(document, tag); };
+    for (let index = 0; index < 50; index++) options.onOutput({ stream: "stdout", text: `line ${index}\n` });
+    document.createElement = createElement;
+    Object.assign(observed, {
+      created,
+      compilerKept: groupNamed(output, "Compiler") === compiler,
+      sourceKept: groupNamed(output, "Source") === sourceGroup,
+      preKept: compiler.children[1] === pre,
+      summary: compiler.children[0].textContent,
+      text: pre.textContent,
+    });
+    return compiledResult();
+  } });
+  output = document.querySelector("#diagnostics");
+  app.setPreviewMode("glb");
+  await app.run();
+  assert.equal(observed.created, 0, "appending to the open run creates no elements");
+  assert.equal(observed.compilerKept, true, "the open group element is kept");
+  assert.equal(observed.sourceKept, true, "other groups are not rebuilt");
+  assert.equal(observed.preKept, true, "the open run element is kept");
+  assert.equal(observed.summary, "Compiler · 51\n");
+  assert.equal(observed.text, ["first", ...Array.from({ length: 50 }, (_, index) => `line ${index}`)].map(line => `[stdout] ${line}\n`).join(""));
+});
+
+// The panel rendering before streamed appends became incremental, kept as the oracle: every append
+// recounted the capped history and rebuilt every group, run and toggle from it.
+function referenceDiagnostics(document) {
+  const CLASSES = { source: "Source", compiler: "Compiler", guest: "Guest", blender: "Blender" };
+  const FOLDS = { benign: "Benign Blender startup notices", linker: "Linker command" };
+  const MAX = 48 * 1024;
+  const container = new Element("#reference", document);
+  let entries = [];
+  let renderedFolds = [];
+  return {
+    container,
+    get length() { return entries.reduce((sum, entry) => sum + entry.text.length, entries.length - 1); },
+    get entries() { return entries; },
+    append(kind, text, fold) {
+      entries.push({ kind, text, fold });
+      let length = entries.reduce((sum, entry) => sum + entry.text.length, entries.length - 1);
+      while (length > MAX && entries.length > 1) length -= entries.shift().text.length + 1;
+      if (length > MAX) entries[0].text = entries[0].text.slice(-MAX);
+      const openEntries = new Set(renderedFolds.filter(item => item.element.open).flatMap(item => item.entries));
+      renderedFolds = [];
+      const groups = new Map();
+      for (const entry of entries) {
+        if (!groups.has(entry.kind)) groups.set(entry.kind, []);
+        groups.get(entry.kind).push(entry);
+      }
+      const nodes = [];
+      for (const [groupKind, members] of groups) {
+        const group = new Element("details", document);
+        group.open = true;
+        const summary = new Element("summary", document);
+        summary.textContent = `${CLASSES[groupKind]} · ${members.length}\n`;
+        group.append(summary);
+        for (let start = 0; start < members.length;) {
+          const runFold = members[start].fold;
+          let end = start + 1;
+          while (end < members.length && members[end].fold === runFold) end += 1;
+          const content = new Element("pre", document);
+          content.textContent = members.slice(start, end).map(entry => entry.text).join("\n") + "\n";
+          if (runFold) {
+            const toggle = new Element("details", document);
+            toggle.className = "diagnostic-fold";
+            const run = members.slice(start, end);
+            toggle.open = run.some(entry => openEntries.has(entry));
+            const label = new Element("summary", document);
+            label.textContent = `${FOLDS[runFold]} · ${end - start}\n`;
+            toggle.append(label, content);
+            group.append(toggle);
+            renderedFolds.push({ element: toggle, entries: run });
+          } else {
+            group.append(content);
+          }
+          start = end;
+        }
+        nodes.push(group);
+      }
+      container.replaceChildren(...nodes);
+    },
+  };
+}
+
+function diagnosticTree(node) {
+  return {
+    tag: node.tagName, className: node.className ?? null, open: node.open ?? null,
+    text: node.children.length ? null : node.textContent, children: node.children.map(diagnosticTree),
+  };
+}
+
+function mulberry32(seed) {
+  return () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let value = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    value = (value + Math.imul(value ^ (value >>> 7), 61 | value)) ^ value;
+    return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+test("incremental diagnostics match a full re-render for a chunked stream with cap overflow and group transitions", async () => {
+  let output;
+  let failure = null;
+  const coverage = { evictions: 0, reorders: 0, folds: new Set(), groupsRemoved: 0, maxEntries: 0, userActions: 0 };
+  const { document, app } = await setup({ compile: async (source, options) => {
+    try {
+      const gui = globalThis.__lastGui;
+      const reference = referenceDiagnostics(document);
+      assert.equal(output.children.length, 1, "a run starts with only its source entry");
+      reference.append("source", groupNamed(output, "Source").children[1].textContent.slice(0, -1), null);
+      let outputClass = "compiler";
+      let linkerOpen = false;
+      let step = 0;
+      const compare = label => {
+        assert.deepEqual(output.children.map(diagnosticTree), reference.container.children.map(diagnosticTree), `${label} (step ${step})`);
+        assert.equal(output.textContent, reference.container.textContent);
+      };
+      compare("seed");
+      const order = () => output.children.map(group => group.children[0].textContent.split(" · ")[0]).join(",");
+      // Chunks are built so the expected fold follows the documented classification rules.
+      const emit = (sourceName, stream, text) => {
+        step += 1;
+        const before = reference.entries.length;
+        const beforeOrder = order();
+        const terminated = /[\r\n]/.test(text);
+        const body = text.replace(/[\r\n]+$/, "");
+        let kind, entry, fold = null;
+        if (sourceName === "gui") {
+          kind = "blender";
+          entry = `[Blender UI ${stream}] ${body}`;
+          if (body.startsWith("Add-on not loaded: ")) fold = "benign";
+          gui.emitOutput({ stream, text });
+        } else {
+          kind = outputClass;
+          entry = `[${stream}] ${body}`;
+          if (kind === "compiler" && stream === "stdout") {
+            if (linkerOpen || /^Linking using .*"wasm-ld"/.test(body)) {
+              fold = "linker";
+              linkerOpen = !terminated;
+            }
+          }
+          options.onOutput({ stream, text });
+        }
+        const beforeKinds = new Set(reference.entries.map(item => item.kind));
+        reference.append(kind, entry, fold);
+        if (fold) coverage.folds.add(fold);
+        const evicted = before + 1 - reference.entries.length;
+        coverage.evictions += evicted;
+        const afterKinds = new Set(reference.entries.map(item => item.kind));
+        coverage.groupsRemoved += [...beforeKinds].filter(item => !afterKinds.has(item)).length;
+        coverage.maxEntries = Math.max(coverage.maxEntries, reference.entries.length);
+        compare(`${sourceName} ${stream} ${JSON.stringify(text.slice(0, 40))}`);
+        if (evicted > 0 && beforeOrder !== order() && beforeKinds.size === afterKinds.size && beforeKinds.has(kind)) coverage.reorders += 1;
+      };
+      const pad = length => "x".repeat(length);
+      const folds = () => output.children.flatMap((group, groupIndex) => group.children
+        .map((child, childIndex) => [child, groupIndex, childIndex]).filter(([child]) => child.className === "diagnostic-fold"));
+      const toggleFold = (groupIndex, childIndex, open) => {
+        output.children[groupIndex].children[childIndex].open = open;
+        reference.container.children[groupIndex].children[childIndex].open = open;
+        coverage.userActions += 1;
+      };
+
+      // Scripted: the user opens a linker fold, then one continuation evicts both of the fold's
+      // earlier entries; a full re-render would show the remaining continuation in a closed toggle.
+      emit("compiler", "stdout", 'Linking using "wasm-ld" "a"');
+      emit("compiler", "stdout", '"b"');
+      const [[, groupIndex, childIndex]] = folds();
+      toggleFold(groupIndex, childIndex, true);
+      const [sourceEntry, first, second] = reference.entries.map(item => item.text.length);
+      const prefix = "[Blender UI stdout] ".length;
+      while (reference.length + 1 + prefix + 3000 < 48 * 1024 - 200) emit("gui", "stdout", `${pad(3000)}\n`);
+      emit("gui", "stdout", `${pad(48 * 1024 - reference.length - 1 - prefix)}\n`);
+      assert.equal(reference.length, 48 * 1024);
+      emit("compiler", "stdout", pad(sourceEntry + first + second + 2 - "[stdout] ".length));
+      const compiler = groupNamed(output, "Compiler");
+      assert.equal(compiler.children[1].children[0].textContent, "Linker command · 1\n");
+      assert.equal(compiler.children[1].open, false, "a toggle whose opened entries were all evicted renders closed");
+      assert.equal(order(), "Blender,Compiler", "evicting a group's first entries moves the group");
+
+      // Randomized: interleaved compiler, guest and editor chunks with user toggles and collapses.
+      const random = mulberry32(0x5eed66);
+      const size = () => (random() < 0.04 ? 1000 + Math.floor(random() * 2900) : Math.floor(random() * 80));
+      for (let index = 0; index < 1500; index++) {
+        if (index === 800) {
+          options.onStatus("Running compiled Rust guest");
+          outputClass = "guest";
+        }
+        const roll = random();
+        const end = random() < 0.5 ? "\n" : "";
+        if (roll < 0.06) {
+          const candidates = folds();
+          if (candidates.length) {
+            const [element, groupAt, childAt] = candidates[Math.floor(random() * candidates.length)];
+            toggleFold(groupAt, childAt, !element.open);
+          }
+        } else if (roll < 0.08 && output.children.length) {
+          const groupAt = Math.floor(random() * output.children.length);
+          output.children[groupAt].open = false;
+          reference.container.children[groupAt].open = false;
+          coverage.userActions += 1;
+        } else if (roll < 0.18) emit("compiler", "stdout", `Linking using "wasm-ld" "${pad(size())}"${end}`);
+        else if (roll < 0.38) emit("compiler", "stdout", `"${pad(size())}"${end}`);
+        else if (roll < 0.48) emit("compiler", "stdout", `plain ${pad(size())}${end}`);
+        else if (roll < 0.58) emit("compiler", "stderr", `note ${pad(size())}${end}`);
+        else if (roll < 0.78) emit("gui", random() < 0.5 ? "stdout" : "stderr", `Add-on not loaded: "${pad(size())}"${end}`);
+        else emit("gui", "stdout", `Blender says ${pad(size())}${end}`);
+      }
+    } catch (error) {
+      failure = error;
+    }
+    return compiledResult();
+  } });
+  output = document.querySelector("#diagnostics");
+  await app.startBlender();
+  app.setPreviewMode("glb");
+  await app.run();
+  if (failure) throw failure;
+  assert.deepEqual([...coverage.folds].sort(), ["benign", "linker"]);
+  assert.ok(coverage.evictions > 500, `evictions: ${coverage.evictions}`);
+  assert.ok(coverage.reorders > 20, `group reorders: ${coverage.reorders}`);
+  assert.ok(coverage.groupsRemoved >= 2, `groups removed: ${coverage.groupsRemoved}`);
+  assert.ok(coverage.maxEntries > 300, `peak entries: ${coverage.maxEntries}`);
+  assert.ok(coverage.userActions > 50, `user actions: ${coverage.userActions}`);
 });
 
 test("the introduction lists the Rust-to-Blender pipeline and keeps the existing landmarks", async () => {

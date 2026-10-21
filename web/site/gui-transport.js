@@ -751,6 +751,10 @@ export function createBlenderGui({ host, onStatus, onOutput, onProgress, onState
     clearTimeout(startupTimer);
     clearTimeout(pollTimer);
     globalThis.window?.removeEventListener('message', onMessage);
+    // A pending start() settles exactly once; fail() and the ready path clear these first.
+    startReject?.(guiError('runtime was disposed'));
+    startResolve = null;
+    startReject = null;
     rejectAll(abortError());
     frame.remove();
     ready = false;

@@ -1328,6 +1328,144 @@ fn docker_images_reject_the_distrusted_emsign_root() {
     }
 }
 
+/// Index of the stage's `RUN` instruction that, under `set -e`, finds every
+/// `certifi/cacert.pem`, proves it found one, overwrites each with the system bundle and
+/// compares the bytes afterwards.
+fn python_ca_bundle_replacement(commands: &[(usize, Vec<String>)]) -> Option<usize> {
+    commands
+        .iter()
+        .filter(|(_, command)| {
+            command
+                .iter()
+                .any(|token| token.contains("find ") && token.contains("*/certifi/cacert.pem"))
+        })
+        .map(|(index, _)| *index)
+        .find(|index| {
+            let run: Vec<&[String]> = commands
+                .iter()
+                .filter(|(instruction, _)| instruction == index)
+                .map(|(_, command)| command.as_slice())
+                .collect();
+            let fail_fast = run.iter().any(|command| {
+                command_name(command) == Some("set")
+                    && command[1..]
+                        .iter()
+                        .any(|flag| flag.starts_with('-') && flag.contains('e'))
+            });
+            let found = run
+                .iter()
+                .any(|command| command_name(command) == Some("test") && command_has(command, "-n"));
+            let replaced = run
+                .iter()
+                .any(|command| command_has(command, "install") && command_has(command, CA_BUNDLE));
+            let compared = run.iter().any(|command| {
+                command_name(command) == Some("cmp") && command_has(command, CA_BUNDLE)
+            });
+            fail_fast && found && replaced && compared
+        })
+}
+
+/// Every stage that starts from a Python image, copies in a Python tree or installs into one
+/// must replace its certifi bundles with the checked system bundle after the last such step.
+fn python_ca_bundle_policy(dockerfile: &str) -> Result<(), String> {
+    for (position, stage) in docker_stages(dockerfile)?.iter().enumerate() {
+        let provider = stage
+            .instructions
+            .iter()
+            .enumerate()
+            .filter(|(_, instruction)| {
+                (instruction.keyword == "COPY"
+                    && instruction
+                        .body
+                        .split_whitespace()
+                        .any(|field| field.ends_with("/python")))
+                    || (instruction.keyword == "RUN"
+                        && (instruction.body.contains("pip install")
+                            || instruction.body.contains("-m venv")))
+            })
+            .map(|(index, _)| index)
+            .max();
+        if provider.is_none() && !stage.base.starts_with("python:") {
+            continue;
+        }
+        let replacement = python_ca_bundle_replacement(&run_commands(&stage.instructions));
+        let covered =
+            replacement.is_some_and(|replacement| provider.is_none_or(|last| replacement > last));
+        if !covered {
+            let label = stage.name.as_deref().unwrap_or("unnamed");
+            return Err(format!(
+                "stage {position} ({label}) provides Python but does not replace its certifi \
+                 bundles with {CA_BUNDLE} afterwards"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The Python trust stores in each image, Blender's bundled certifi and pip's vendored
+/// copies included, must be the checked system bundle rather than one that still trusts the
+/// compromised emSign root.
+#[test]
+fn docker_images_replace_python_ca_bundles() {
+    let root = repo_root();
+    for (path, context, covered) in [
+        ("Dockerfile", "Dockerfile", true),
+        (
+            "crates/blr_sys/tools/Dockerfile.blr",
+            "Dockerfile.blr",
+            false,
+        ),
+        (".docker/Dockerfile.wheel", "Dockerfile.wheel", true),
+    ] {
+        let Some(text) = read_docker_recipe(&root.join(path), context) else {
+            continue;
+        };
+        python_ca_bundle_policy(&text).unwrap_or_else(|error| panic!("{context}: {error}"));
+        if !covered {
+            continue;
+        }
+        let start = text
+            .find("# Python's certifi bundles")
+            .unwrap_or_else(|| panic!("{context}: fixture lost the replacement comment"));
+        let end = text[start..].find("    done\n").map_or_else(
+            || panic!("{context}: fixture lost the replacement RUN"),
+            |end| start + end + "    done\n".len(),
+        );
+        let fixtures = [
+            (
+                format!("{}{}", &text[..start], &text[end..]),
+                "without the replacement",
+            ),
+            (
+                text.replacen("    test -n \"${bundles}\"; \\\n", "", 1),
+                "without proof that a bundle was found",
+            ),
+            (
+                text.replacen(
+                    "      cmp -s /etc/ssl/certs/ca-certificates.crt \"${bundle}\"; \\\n",
+                    "",
+                    1,
+                ),
+                "without the byte comparison",
+            ),
+            (
+                format!("{text}RUN python3 -m pip install --no-cache-dir example==1\n"),
+                "with a later pip install",
+            ),
+        ];
+        for (fixture, description) in fixtures {
+            assert_ne!(
+                fixture, text,
+                "{context}: fixture {description} is unchanged"
+            );
+            assert!(
+                python_ca_bundle_policy(&fixture).is_err(),
+                "{context}: the recipe {description} must fail the Python CA bundle policy"
+            );
+        }
+    }
+}
+
 /// SR-5a: both images install only their MSRV compiler, and the two development containers
 /// that mount the repository pin it through `RUSTUP_TOOLCHAIN`, which outranks the mounted
 /// `rust-toolchain.toml`; without the pin rustup would download the CI stable compiler.

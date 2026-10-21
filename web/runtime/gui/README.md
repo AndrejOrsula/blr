@@ -44,7 +44,10 @@ The input sequence is:
    checks byte-identical overlaps, copies the current `session_driver.py`, and writes a complete
    GUI additions manifest. GUI data includes the five pinned keyconfig presets and keymap modules
    under `scripts/presets/keyconfig`; configure and build run `verify-gui-assets.py` to reject
-   older stages or changed/missing files. The staged runtime embeds the verified headless tree and
+   older stages or changed/missing files. The verifier also rebuilds the headless manifest from
+   the pinned `web/runtime/runtime-assets.lock.tsv` (`--pins` and `--lock` override the repository
+   files) and checks the size and SHA-256 of every copied headless file, rejecting any missing,
+   extra or changed file and any symlink. The staged runtime embeds the verified headless tree and
    all selected GUI data under `/assets`.
 
 1. Generate the pending draft patch and receipt from the current GUI candidate, the explicit

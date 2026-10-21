@@ -209,17 +209,19 @@ PROBE_BIN="${CARGO_TARGET_DIR}/debug/blr_mem_probe"
 # ---- Measurement helpers -----------------------------------------------------------
 
 # Run one workload subprocess; log all output; print "count bytes" parsed from the
-# complete guarded-allocator report. A missing report means zero; a malformed or
-# repeated report fails with parser status 2.
+# complete guarded-allocator report. Success requires exit 0 and the workload's exact
+# completion marker (printed after its core operation). Only a completed run without a
+# report means zero; a run without the marker fails with parser status 3, and a
+# malformed or repeated report fails with parser status 2.
 run_once() {
-  local log="$1"; shift
+  local log="$1" marker="$2"; shift 2
   local rc=0
   "$@" >"${log}" 2>&1 || rc=$?
   if [[ ${rc} -ne 0 ]]; then
     echo "ERROR: workload failed (exit ${rc}): $* — see ${log}" >&2
     return "${rc}"
   fi
-  LC_ALL=C awk -f "${SCRIPT_DIR}/measure_unfreed_parse.awk" "${log}"
+  LC_ALL=C awk -v marker="${marker}" -f "${SCRIPT_DIR}/measure_unfreed_parse.awk" "${log}"
 }
 
 # Median of newline-separated integers on stdin (even N: mean of the two middles).
@@ -231,11 +233,14 @@ median() {
   }'
 }
 
-# Sets WORKLOAD (argv array) for a case; quoting-safe (never string-splatted).
+# Sets WORKLOAD (argv array) and WORKLOAD_MARKER (its exact completion line) for a case;
+# quoting-safe (never string-splatted). The probe prints the same marker after its loop.
 workload() {
   local case="$1" reps="$2"
+  WORKLOAD_MARKER="PROBE_OK mode=${case} reps=${reps}"
   case "${case}" in
-    bpy_floor) WORKLOAD=("${PYO3_PYTHON}" -c "import bpy") ;;
+    bpy_floor)
+      WORKLOAD=("${PYO3_PYTHON}" -c "import bpy; print('${WORKLOAD_MARKER}', flush=True)") ;;
     session | bmesh | evaluated) WORKLOAD=("${PROBE_BIN}" "${case}" "${reps}") ;;
     *) echo "ERROR: unknown case ${case}" >&2; exit 1 ;;
   esac
@@ -252,7 +257,7 @@ for case in "${CASES[@]}"; do
   bytes=()
   workload "${case}" 1
   for i in $(seq 1 "${RUNS}"); do
-    if metrics=$(run_once "${OUT}/${case}_run${i}.log" "${WORKLOAD[@]}"); then
+    if metrics=$(run_once "${OUT}/${case}_run${i}.log" "${WORKLOAD_MARKER}" "${WORKLOAD[@]}"); then
       read -r c b <<<"${metrics}"
     else
       exit "$?"
@@ -274,7 +279,7 @@ for case in session bmesh evaluated; do
   echo "MEM-01: growth ${case} (1x/10x/100x in one process)"
   for reps in 1 10 100; do
     workload "${case}" "${reps}"
-    if metrics=$(run_once "${OUT}/${case}_growth${reps}.log" "${WORKLOAD[@]}"); then
+    if metrics=$(run_once "${OUT}/${case}_growth${reps}.log" "${WORKLOAD_MARKER}" "${WORKLOAD[@]}"); then
       read -r c b <<<"${metrics}"
     else
       exit "$?"

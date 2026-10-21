@@ -717,7 +717,8 @@ worktree, not release benchmarks.
   and pose-bone transform access (`PoseBoneExt`).
 
 - Physics authoring (`ObjectPhysicsExt`): rigid bodies (with constraints and world),
-  force fields, cloth/collision/soft-body, fluid, and particle systems.
+  force fields, cloth/collision/soft-body, fluid, and particle systems. The live `physics_fluid`
+  test is quarantined on Blender 5.2.2 until its upstream Mantaflow reproduction passes.
 
 - Typed node-graph ergonomics: geometry/shader/compositor/texture trees, nested node
   groups, `NodesModifier` value/attribute inputs, interface attribute hints, and the
@@ -743,6 +744,31 @@ worktree, not release benchmarks.
 
 ### Fixed
 
+- The source-built, `blr_sys` toolchain and wheel images no longer trust the
+  `emSign ECC Root CA - G3` root, which Ubuntu and Debian distrusted on 2026-10-20 after eight
+  eMudhra intermediate keys were compromised (LP #2171507). The Ubuntu stages install
+  `ca-certificates` 20260816ubuntu0.24.04.1 and `git` 1:2.43.0-1ubuntu7.4 from snapshot
+  `20261021T000000Z`, the wheel image installs `20250419~deb12u2` from Debian snapshot
+  `20261020T213255Z`, and every stage that installs `ca-certificates` fails its build if the bundle
+  still contains that root. The wheel image's `certifi` moves from 2026.7.22 to 2026.10.19
+  (GHSA-6q48-6c7w-9gw2), and every Python `certifi` bundle in the source-built and wheel images,
+  including Blender's bundled `certifi` 2025.4.26 and pip's vendored copies, is replaced with the
+  checked system bundle.
+- A panic in a multi-step mutation plan, in one of its rollback actions, or in a tracing
+  subscriber during rollback no longer skips the remaining rollback. Every registered inverse still
+  runs in reverse order, a panicking inverse is reported as a failed rollback action, the runtime
+  is terminally invalidated once the outermost plan exits, and the original panic then resumes.
+  Returned errors are unchanged when nothing panics. A `panic = "abort"` build, or a second panic
+  escaping a destructor during the unwind, still aborts the process.
+- `BlendProject::append_*` and `link_*` convert the requested names before the project's
+  document check. A name conversion that replaced the document previously ran inside the entered
+  body, so the load went into the replacement document; the call now returns
+  `BlError::StaleDocument` and loads nothing. A panicking conversion now panics before any `blr`
+  check.
+- Rollback of a failed node creation (`add_node`, `add_node_by_name`, `add_group`) now retires
+  every item collection and key issued for the new node, as `remove_node` does, so a handle kept
+  from the failed call cannot address a node later created at the same address. The rollback
+  refuses the removal, and reports a cleanup failure, when it cannot capture the node's identity.
 - The source-built image and the `blr_sys` toolchain image bootstrap their CA bundle from
   Ubuntu's frozen `noble` release pocket (`ca-certificates` 20240203). They previously pinned a
   version in the mutable update pockets, which Ubuntu replaced on 2026-10-21, so every image build

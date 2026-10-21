@@ -91,6 +91,13 @@ class NoticeAliasTests(unittest.TestCase):
         self.assertEqual(first_missing, second_missing)
 
 
+CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index"
+VERIFIED_ORIGIN = "Cargo.lock checksum-verified archive"
+UNSELECTED = (
+    "omitted cached Cargo archive not selected by a checksum-verified Cargo.lock entry"
+)
+
+
 class CargoArchiveTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory()
@@ -103,14 +110,15 @@ class CargoArchiveTests(unittest.TestCase):
         inventory.WORKSPACE = self.workspace
         inventory.CARGO_ARCHIVE_ROOTS = (self.base / "cache",)
 
-    def write_lock(self, rows: list[tuple[str, str, str]]) -> None:
+    def write_lock(self, rows: list[tuple[str, ...]]) -> None:
         text = "version = 3\n\n"
-        for name, version, checksum in rows:
+        for name, version, checksum, *source in rows:
+            registry = source[0] if source else CRATES_IO
             text += (
                 "[[package]]\n"
                 f'name = "{name}"\n'
                 f'version = "{version}"\n'
-                'source = "registry+https://github.com/rust-lang/crates.io-index"\n'
+                f'source = "{registry}"\n'
             )
             if checksum:
                 text += f'checksum = "{checksum}"\n'
@@ -137,6 +145,34 @@ class CargoArchiveTests(unittest.TestCase):
                 "Cargo archive wrong 1.0.0: checksum-mismatch" in item
                 for item in missing
             )
+        )
+        self.assertIn(f"{UNSELECTED}: {wrong.resolve()}", missing)
+
+    def test_unreferenced_cached_archives_are_reported_and_omitted(self) -> None:
+        data = b"verified archive"
+        (self.cache / "present-1.0.0.crate").write_bytes(data)
+        stray = self.cache / "stray-9.9.9.crate"
+        stray.write_bytes(b"no lock entry")
+        later = self.base / "cache" / "zz-registry"
+        later.mkdir()
+        unvisited = later / "present-1.0.0.crate"
+        unvisited.write_bytes(b"second copy never compared")
+        self.write_lock([("present", "1.0.0", hashlib.sha256(data).hexdigest())])
+        candidates = {}
+        missing = []
+
+        coverage = inventory.cargo_archives(candidates, missing)
+
+        self.assertEqual([row["status"] for row in coverage], ["verified"])
+        self.assertEqual(
+            list(candidates), ["cargo-registry/cache/registry-hash/present-1.0.0.crate"]
+        )
+        self.assertEqual(
+            missing,
+            [
+                f"{UNSELECTED}: {stray.resolve()}",
+                f"{UNSELECTED}: {unvisited.resolve()}",
+            ],
         )
 
     def test_matching_hash_is_included_and_coverage_order_is_stable(self) -> None:
@@ -175,6 +211,126 @@ class CargoArchiveTests(unittest.TestCase):
             hashlib.sha256(archive.read_bytes()).hexdigest(),
         )
         self.assertIn("Cargo archive changed 1.0.0: checksum-mismatch", missing)
+
+    def test_same_file_name_from_two_sources_is_compared_with_its_own_row(
+        self,
+    ) -> None:
+        other = self.base / "cache" / "other-registry"
+        other.mkdir()
+        crates_io = b"crates.io archive"
+        mirror = b"other registry archive"
+        (self.cache / "dup-1.0.0.crate").write_bytes(crates_io)
+        (other / "dup-1.0.0.crate").write_bytes(mirror)
+        self.write_lock(
+            [
+                ("dup", "1.0.0", hashlib.sha256(crates_io).hexdigest()),
+                (
+                    "dup",
+                    "1.0.0",
+                    hashlib.sha256(mirror).hexdigest(),
+                    "registry+https://example.invalid/index",
+                ),
+            ]
+        )
+        candidates = {}
+        missing = []
+        coverage = inventory.cargo_archives(candidates, missing)
+        self.assertEqual([row["status"] for row in coverage], ["verified", "verified"])
+        self.assertEqual(len(candidates), 2)
+
+        records = inventory.inventory_records(candidates, coverage, missing)
+
+        self.assertEqual(
+            [(record["path"], record["sha256"]) for record in records],
+            [
+                (
+                    "cargo-registry/cache/other-registry/dup-1.0.0.crate",
+                    hashlib.sha256(mirror).hexdigest(),
+                ),
+                (
+                    "cargo-registry/cache/registry-hash/dup-1.0.0.crate",
+                    hashlib.sha256(crates_io).hexdigest(),
+                ),
+            ],
+        )
+        self.assertEqual([row["status"] for row in coverage], ["verified", "verified"])
+        self.assertEqual(len(candidates), 2)
+        self.assertEqual(missing, [])
+
+    def test_changed_archive_marks_only_the_row_it_was_selected_for(self) -> None:
+        other = self.base / "cache" / "other-registry"
+        other.mkdir()
+        crates_io = b"crates.io archive"
+        mirror = b"other registry archive"
+        changed = self.cache / "dup-1.0.0.crate"
+        changed.write_bytes(crates_io)
+        (other / "dup-1.0.0.crate").write_bytes(mirror)
+        self.write_lock(
+            [
+                ("dup", "1.0.0", hashlib.sha256(crates_io).hexdigest()),
+                (
+                    "dup",
+                    "1.0.0",
+                    hashlib.sha256(mirror).hexdigest(),
+                    "registry+https://example.invalid/index",
+                ),
+            ]
+        )
+        candidates = {}
+        missing = []
+        coverage = inventory.cargo_archives(candidates, missing)
+        changed.write_bytes(b"mutated after selection")
+
+        records = inventory.inventory_records(candidates, coverage, missing)
+
+        self.assertEqual(
+            [record["path"] for record in records],
+            ["cargo-registry/cache/other-registry/dup-1.0.0.crate"],
+        )
+        self.assertNotIn(
+            "cargo-registry/cache/registry-hash/dup-1.0.0.crate", candidates
+        )
+        by_source = {row["source"]: row for row in coverage}
+        self.assertEqual(by_source[CRATES_IO]["status"], "checksum-mismatch")
+        self.assertEqual(
+            by_source[CRATES_IO]["observed_sha256"],
+            hashlib.sha256(b"mutated after selection").hexdigest(),
+        )
+        self.assertEqual(
+            by_source["registry+https://example.invalid/index"]["status"], "verified"
+        )
+        self.assertEqual(missing, ["Cargo archive dup 1.0.0: checksum-mismatch"])
+
+    def test_verified_origin_archive_without_verified_row_is_omitted(self) -> None:
+        archive = self.cache / "orphan-1.0.0.crate"
+        archive.write_bytes(b"orphan archive")
+        name = "cargo-registry/cache/registry-hash/orphan-1.0.0.crate"
+        for coverage in (
+            [],
+            [
+                {
+                    "name": "orphan",
+                    "version": "1.0.0",
+                    "source": CRATES_IO,
+                    "status": "absent",
+                    "expected_sha256": hashlib.sha256(b"orphan archive").hexdigest(),
+                }
+            ],
+        ):
+            with self.subTest(rows=len(coverage)):
+                candidates = {name: (archive, "source", VERIFIED_ORIGIN, [])}
+                missing = []
+
+                records = inventory.inventory_records(candidates, coverage, missing)
+
+                self.assertEqual(records, [])
+                self.assertEqual(candidates, {})
+                self.assertEqual(
+                    missing,
+                    [
+                        f"Cargo archive {name}: no verified Cargo.lock row matches its name, version and checksum"
+                    ],
+                )
 
     def test_missing_lock_checksum_is_explicit(self) -> None:
         self.write_lock([("unchecked", "1.0.0", "")])

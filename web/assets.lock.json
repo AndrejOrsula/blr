@@ -189,8 +189,8 @@
     {
       "source": "site:app.js",
       "target": "app.js",
-      "size": 107558,
-      "sha256": "614c475168965680caea43118a203aba442c2187929efbdefda7f8dd07f55b71"
+      "size": 110458,
+      "sha256": "0a68a08af43e2e4a7b38c7f37ff164411703e9376ba569b3f8966e04c0b0b19d"
     },
     {
       "source": "site:blender-runner.js",
@@ -334,8 +334,8 @@
     {
       "source": "site:compiler.js",
       "target": "compiler.js",
-      "size": 8048,
-      "sha256": "1100b3423d242dc0214e7c0fb7c51da574d7156c6286d66cf54597aec4e733c8"
+      "size": 8502,
+      "sha256": "e0de87b77bdb5724f147ba5ad22f8e0c57b3c97d1801adf1c06fda4f8399bcd9"
     },
     {
       "source": "site:compiler/asset-loading.js",
@@ -463,8 +463,8 @@
     {
       "source": "site:compiler/direct-host/index.js",
       "target": "compiler/direct-host/index.js",
-      "size": 22293,
-      "sha256": "7bffd6cdaa2648db2d29ef0c20b9fd4c6eef98084ce968934eb517d91160a27c"
+      "size": 27130,
+      "sha256": "f103b677eaa372b7504ab37186690127947da56ffc8e4527ed4c0379d73e90bc"
     },
     {
       "source": "site:compiler/direct-host/worker.js",
@@ -561,8 +561,8 @@
     {
       "source": "site:gui-transport.js",
       "target": "gui-transport.js",
-      "size": 33250,
-      "sha256": "8740fde0ca23f7de06a838dc86551bd111f3e20ebbc53c91974a9d0ae5825b28"
+      "size": 33444,
+      "sha256": "3d3ae73f36914b5e1f9b6e7122a01b812ded8fa58a42902b0bbef7325f6268fb"
     },
     {
       "source": "site:index.html",

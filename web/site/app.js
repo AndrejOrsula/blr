@@ -149,9 +149,17 @@ const BENIGN_BLENDER_NOTICES = [
 ];
 const BLENDER_STREAM_PREFIX = /^\[(?:Blender UI )?(?:stdout|stderr)\] /;
 const NEVER_FOLD = /^\s*(?:(?:error|warning)(?:\[[A-Za-z0-9_-]+\])?:|aborting due to )/m;
+// The panel is updated in place. Entries are queued oldest first from `diagnosticHead`. A group
+// lists its runs, maximal sequences of consecutive entries in that group with the same fold, and
+// links its entries through `next`; a run keeps the exact text its <pre> shows. The cap evicts
+// the oldest entry, which is always the first entry of its group's first run.
 let diagnosticEntries = [];
+let diagnosticHead = 0;
+let diagnosticChars = 0;
+let diagnosticSerial = 0;
+let diagnosticGroups = new Map();
+let diagnosticGroupOrder = [];
 let linkerCommandOpen = false;
-let renderedFolds = [];
 
 function diagnosticFold(kind, text, stream) {
   const neverFolds = message => NEVER_FOLD.test(message) || text.includes("[error]");
@@ -179,59 +187,131 @@ function diagnosticFold(kind, text, stream) {
 
 function clearDiagnostics() {
   diagnosticEntries = [];
+  diagnosticHead = 0;
+  diagnosticChars = 0;
+  diagnosticGroups = new Map();
+  diagnosticGroupOrder = [];
   linkerCommandOpen = false;
-  renderedFolds = [];
   diagnostics.replaceChildren();
+}
+
+function diagnosticSummary(group) {
+  return `${DIAGNOSTIC_CLASSES[group.kind]} · ${group.count}\n`;
+}
+
+function diagnosticFoldLabel(run) {
+  return `${DIAGNOSTIC_FOLDS[run.fold]} · ${run.count}\n`;
+}
+
+// Removes the oldest entry and reports whether its group must move later: groups appear in the
+// order of their oldest remaining entry.
+function evictOldestDiagnostic(dirty) {
+  const entry = diagnosticEntries[diagnosticHead];
+  diagnosticEntries[diagnosticHead] = undefined;
+  diagnosticHead += 1;
+  if (diagnosticHead >= 1024 && diagnosticHead * 2 >= diagnosticEntries.length) {
+    diagnosticEntries.splice(0, diagnosticHead);
+    diagnosticHead = 0;
+  }
+  diagnosticChars -= entry.text.length + 1;
+  const group = diagnosticGroups.get(entry.kind);
+  const run = entry.run;
+  run.count -= 1;
+  group.count -= 1;
+  group.first = entry.next;
+  if (run.count === 0) {
+    run.element.remove();
+    group.runHead += 1;
+    if (group.runHead >= 64 && group.runHead * 2 >= group.runs.length) {
+      group.runs.splice(0, group.runHead);
+      group.runHead = 0;
+    }
+  } else {
+    run.text = run.text.slice(entry.text.length + 1);
+    dirty.runs.add(run);
+  }
+  if (group.count === 0) {
+    group.element.remove();
+    diagnosticGroups.delete(entry.kind);
+    diagnosticGroupOrder.splice(diagnosticGroupOrder.indexOf(group), 1);
+    return false;
+  }
+  dirty.groups.add(group);
+  const index = diagnosticGroupOrder.indexOf(group);
+  let target = index;
+  while (target + 1 < diagnosticGroupOrder.length && diagnosticGroupOrder[target + 1].first.serial < group.first.serial) target += 1;
+  if (target === index) return false;
+  diagnosticGroupOrder.splice(index, 1);
+  diagnosticGroupOrder.splice(target, 0, group);
+  return true;
 }
 
 // `stream` is set only for streamed output chunks; `terminated` reports whether the raw chunk
 // contained a newline, which the stripped entry text no longer shows.
 function appendDiagnostic(kind, text, stream = null) {
   if (typeof text !== "string" || text.length === 0) return;
-  diagnosticEntries.push({ kind, text, fold: diagnosticFold(kind, text, stream) });
-  let length = diagnosticEntries.reduce((sum, entry) => sum + entry.text.length, diagnosticEntries.length - 1);
-  while (length > MAX_DIAGNOSTIC_CHARS && diagnosticEntries.length > 1) length -= diagnosticEntries.shift().text.length + 1;
-  if (length > MAX_DIAGNOSTIC_CHARS) diagnosticEntries[0].text = diagnosticEntries[0].text.slice(-MAX_DIAGNOSTIC_CHARS);
-  // A toggle the user opened stays open while later output re-renders the panel, also after the cap
-  // evicts its first entry.
-  const openEntries = new Set(renderedFolds.filter(fold => fold.element.open).flatMap(fold => fold.entries));
-  renderedFolds = [];
-  const groups = new Map();
-  for (const entry of diagnosticEntries) {
-    if (!groups.has(entry.kind)) groups.set(entry.kind, []);
-    groups.get(entry.kind).push(entry);
+  const entry = { kind, text, fold: diagnosticFold(kind, text, stream), serial: diagnosticSerial++, run: null, next: null };
+  // The cap counts the new entry, but older entries leave before it joins the panel, so a toggle
+  // whose earlier entries are all evicted is replaced by a new, closed one.
+  const dirty = { runs: new Set(), groups: new Set() };
+  let reordered = false;
+  diagnosticChars += text.length + 1;
+  while (diagnosticChars - 1 > MAX_DIAGNOSTIC_CHARS && diagnosticHead < diagnosticEntries.length) {
+    if (evictOldestDiagnostic(dirty)) reordered = true;
   }
-  const nodes = [];
-  for (const [kind, entries] of groups) {
-    const group = document.createElement("details");
-    group.open = true;
+  if (diagnosticChars - 1 > MAX_DIAGNOSTIC_CHARS) {
+    entry.text = entry.text.slice(-MAX_DIAGNOSTIC_CHARS);
+    diagnosticChars = entry.text.length + 1;
+  }
+  let group = diagnosticGroups.get(kind);
+  if (!group) {
+    const element = document.createElement("details");
+    element.open = true;
     const summary = document.createElement("summary");
-    summary.textContent = `${DIAGNOSTIC_CLASSES[kind]} · ${entries.length}\n`;
-    group.append(summary);
-    for (let start = 0; start < entries.length;) {
-      const fold = entries[start].fold;
-      let end = start + 1;
-      while (end < entries.length && entries[end].fold === fold) end += 1;
-      const content = document.createElement("pre");
-      content.textContent = entries.slice(start, end).map(entry => entry.text).join("\n") + "\n";
-      if (fold) {
-        const toggle = document.createElement("details");
-        toggle.className = "diagnostic-fold";
-        const members = entries.slice(start, end);
-        toggle.open = members.some(entry => openEntries.has(entry));
-        const label = document.createElement("summary");
-        label.textContent = `${DIAGNOSTIC_FOLDS[fold]} · ${end - start}\n`;
-        toggle.append(label, content);
-        group.append(toggle);
-        renderedFolds.push({ element: toggle, entries: members });
-      } else {
-        group.append(content);
-      }
-      start = end;
-    }
-    nodes.push(group);
+    element.append(summary);
+    group = { kind, element, summary, runs: [], runHead: 0, count: 0, first: null, last: null };
+    diagnosticGroups.set(kind, group);
+    diagnosticGroupOrder.push(group);
+    diagnostics.append(element);
   }
-  diagnostics.replaceChildren(...nodes);
+  let run = group.runs.length > group.runHead ? group.runs[group.runs.length - 1] : null;
+  if (!run || run.fold !== entry.fold) {
+    const content = document.createElement("pre");
+    run = { fold: entry.fold, element: content, content, label: null, count: 0, text: "" };
+    if (entry.fold) {
+      const toggle = document.createElement("details");
+      toggle.className = "diagnostic-fold";
+      toggle.open = false;
+      const label = document.createElement("summary");
+      toggle.append(label, content);
+      run.element = toggle;
+      run.label = label;
+    }
+    group.runs.push(run);
+    group.element.append(run.element);
+  }
+  run.count += 1;
+  run.text += `${entry.text}\n`;
+  entry.run = run;
+  if (group.last) group.last.next = entry;
+  else group.first = entry;
+  group.last = entry;
+  group.count += 1;
+  diagnosticEntries.push(entry);
+  dirty.runs.add(run);
+  dirty.groups.add(group);
+  for (const changed of dirty.runs) {
+    if (changed.count === 0) continue;
+    changed.content.textContent = changed.text;
+    if (changed.label) changed.label.textContent = diagnosticFoldLabel(changed);
+  }
+  for (const changed of dirty.groups) {
+    if (changed.count > 0) changed.summary.textContent = diagnosticSummary(changed);
+  }
+  if (reordered) diagnostics.replaceChildren(...diagnosticGroupOrder.map(item => item.element));
+  // New output reopens every group, including one the user collapsed; a fold toggle keeps the
+  // state the user gave it for as long as any of its entries remains.
+  for (const item of diagnosticGroupOrder) if (!item.element.open) item.element.open = true;
   diagnostics.scrollTop = diagnostics.scrollHeight;
 }
 

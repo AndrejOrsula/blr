@@ -176,6 +176,16 @@ RUN set -eux; \
 # are the two lines to adjust.
 COPY --from=bpy-build /src/build_linux_bpy/bin /opt/bpy
 COPY --from=bpy-build /src/blender/lib/linux_x64/python /opt/python
+# Python's certifi bundles, pip's vendored copy included, are trust stores of their own, and
+# Blender's bundled certifi 2025.4.26 still trusts `emSign ECC Root CA - G3`. Replace each with
+# the system bundle checked above.
+RUN set -eu; \
+    bundles="$(find /opt/python -path '*/certifi/cacert.pem' -type f)"; \
+    test -n "${bundles}"; \
+    for bundle in ${bundles}; do \
+      install -m 0644 /etc/ssl/certs/ca-certificates.crt "${bundle}"; \
+      cmp -s /etc/ssl/certs/ca-certificates.crt "${bundle}"; \
+    done
 
 # Embedding contract (see crates/blr_sys/build.rs and crates/blr/build.rs): `blr` builds pyo3 as
 # `abi3-py310` without `auto-initialize`, so it can host Blender's bundled CPython 3.13
