@@ -317,7 +317,13 @@ pub(crate) fn collection_instance(
             checked_after_dispatch(access, document_epoch, result)
         })?;
         runner.irreversible_step(|| {
-            checked_after_dispatch(access, document_epoch, view_layer.update(py))
+            checked_after_dispatch(
+                access,
+                document_epoch,
+                crate::types::objects::mesh_geometry::invalidate_before_dispatch(|| {
+                    view_layer.update(py)
+                }),
+            )
         })?;
         Ok(object)
     })
@@ -394,7 +400,13 @@ pub(crate) fn armature_object(
         // A direct collection link leaves the active view layer's object collection stale until
         // explicitly synchronized. Context-scoped mode operations resolve receivers there.
         runner.irreversible_step(|| {
-            checked_after_dispatch(access, document_epoch, view_layer.update(py))
+            checked_after_dispatch(
+                access,
+                document_epoch,
+                crate::types::objects::mesh_geometry::invalidate_before_dispatch(|| {
+                    view_layer.update(py)
+                }),
+            )
         })?;
         Ok(object)
     })

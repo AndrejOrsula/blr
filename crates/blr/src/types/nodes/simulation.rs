@@ -177,9 +177,11 @@ pub trait GeometryNodeSimulationOutputExt {
     /// # Errors
     ///
     /// Returns the [`state_items`](Self::state_items) preflight errors without mutating. Once
-    /// `state_items.new` is dispatched, a Python error, a missing item or socket-type mismatch on
-    /// readback, or any other collection change is reported as [`BlError::PartialMutation`]; the
-    /// created item is removed again, and a failed removal is reported alongside the error.
+    /// `state_items.new` is dispatched, every failure is reported as [`BlError::PartialMutation`].
+    /// When `new` returns an item and a later readback (a missing item, a socket-type mismatch
+    /// or any other collection change) fails, that item is removed again and a failed removal is
+    /// reported alongside the error. When `new` raises or returns no item, nothing is removed:
+    /// Blender may already have added the item.
     fn add_state_item(
         &self,
         access: SessionAccess<'_, '_>,

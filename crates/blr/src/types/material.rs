@@ -112,9 +112,10 @@ pub trait MaterialExt: Sized {
     ///
     /// Returns [`BlError::PyError`] if `bpy.data.materials` cannot be reached. A failure of the
     /// creation, extraction, `use_nodes` setter, or readback step (a material left without
-    /// `use_nodes` is a [`BlError::ValueError`] source) is reported as [`BlError::PartialMutation`]
-    /// after the new material is removed; if removal also fails, [`BlError::PrimaryAndCleanup`]
-    /// retains both errors.
+    /// `use_nodes` is a [`BlError::ValueError`] source) is reported as
+    /// [`BlError::PartialMutation`]. After creation returned a material, that material is removed
+    /// first; if removal also fails, [`BlError::PrimaryAndCleanup`] retains both errors. When the
+    /// creation call itself raises, no material handle exists to remove.
     fn new(access: SessionAccess<'_, '_>, name: &str) -> Result<Self>;
     /// Returns this material's node tree typed as a [`ShaderNodeTree`] (materials are always
     /// shader-node-based), for driving it through the node core.

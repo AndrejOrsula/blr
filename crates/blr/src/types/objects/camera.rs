@@ -299,7 +299,9 @@ impl CameraCalibration {
                 .import(intern!(py, "bpy"))?
                 .getattr(intern!(py, "context"))?;
             let view_layer = context.getattr(intern!(py, "view_layer"))?;
-            view_layer.call_method0(intern!(py, "update"))
+            crate::types::objects::mesh_geometry::invalidate_before_dispatch(|| {
+                view_layer.call_method0(intern!(py, "update"))
+            })
         };
         crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
         let update = update.map_err(Into::into);

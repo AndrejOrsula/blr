@@ -1006,7 +1006,9 @@ fn sync_bakes(py: Python<'_>) -> Result<()> {
         .getattr(intern!(py, "context"))?
         .getattr(intern!(py, "view_layer"))?;
     let update = view_layer.getattr(intern!(py, "update"))?;
-    let result = update.call0().map(|_| ()).map_err(Into::into);
+    let result = crate::types::objects::mesh_geometry::invalidate_before_dispatch(|| {
+        update.call0().map(|_| ()).map_err(Into::into)
+    });
     crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)
 }
 

@@ -180,13 +180,16 @@ pub trait ObjectPhysicsExt {
     /// could remove a pre-existing `Surface` modifier is rejected before mutation. Existing
     /// settings, including a texture pointer and empty-display type, are restored on a failed
     /// reconfiguration where Blender permits restoration. A `Surface` shape creates a Blender
-    /// `Surface` modifier; the facade records that exact modifier by document epoch and object
-    /// `session_uid`, so clear/change may remove only a modifier this facade created. Foreign or
-    /// ambiguous `Surface` modifiers are rejected before mutation, and the ownership record is
-    /// invalidated on document, object deletion, and safe modifier removal. Direct generated or
-    /// Python writes to field settings or modifier collections bypass this record; after such a raw
-    /// mutation, re-enter only after a document transition and fresh attachment/recovery, or keep
-    /// the affected object in the raw tier. Same-epoch pointer reuse is outside the safe guarantee.
+    /// `Surface` modifier; the facade records that exact modifier's address and name by document
+    /// epoch and object `session_uid`, so clear/change may remove only a modifier this facade
+    /// created. Foreign or ambiguous `Surface` modifiers are rejected before mutation, and the
+    /// ownership record is invalidated on document, object deletion, and safe modifier removal.
+    /// Direct generated or Python writes to field settings or modifier collections bypass this
+    /// record; after such a raw mutation, re-enter only after a document transition and fresh
+    /// attachment/recovery, or keep the affected object in the raw tier. A `Surface` modifier
+    /// added after a raw removal that reuses the removed modifier's address is still rejected
+    /// when its name differs; one with the same address and name cannot be told apart and is
+    /// outside the safe guarantee.
     ///
     /// `ForceFieldSpec` with [`crate::types::FieldSettings_type::None`] is rejected before mutation; use
     /// [`ObjectPhysicsExt::clear_force_field`] to disable an existing field.

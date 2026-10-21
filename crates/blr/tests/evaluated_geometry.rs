@@ -853,4 +853,102 @@ mod tests {
             );
         });
     }
+
+    /// Holds a value inside a `PyCFunction` closure, which must be `Send + Sync`.
+    struct SameThread<T>(T);
+
+    // SAFETY: Blender runs frame-change handlers synchronously on the thread that calls
+    // `scene.frame_set`, which is the test's thread; the handlers are removed before the test
+    // returns, so the wrapped value is never touched from another thread.
+    unsafe impl<T> Send for SameThread<T> {}
+    // SAFETY: as for `Send`: every access happens on the test's thread.
+    unsafe impl<T> Sync for SameThread<T> {}
+
+    impl<T> SameThread<T> {
+        fn get(&self) -> &T {
+            &self.0
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy interpreter; run in the bpy container"]
+    fn frame_change_handlers_cannot_read_held_evaluated_mesh() {
+        use pyo3::types::{PyCFunction, PyDict, PyTuple};
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        Python::initialize();
+        Python::attach(|py| -> BlResult<()> {
+            let session = Rc::new(BlenderSession::from_attached(py)?);
+            let _blend = BlendProject::empty(&session)?;
+            let access = session.access(py)?;
+            let cube =
+                Object::new_mesh_primitive_cube(access, 2.0, true, [0.0; 3], [0.0; 3], [1.0; 3])?;
+            let graph = bpy::evaluated_depsgraph_get(py)?;
+            let held = Rc::new(RefCell::new(cube.evaluated_mesh(access, &graph)?));
+            assert_eq!(held.borrow().positions(access)?.len(), 8);
+            let observed: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+
+            let handlers = py.import("bpy")?.getattr("app")?.getattr("handlers")?;
+            let mut registered = Vec::new();
+            for list in ["frame_change_pre", "frame_change_post"] {
+                let state =
+                    SameThread((Rc::clone(&session), Rc::clone(&held), Rc::clone(&observed)));
+                let handler = PyCFunction::new_closure(
+                    py,
+                    None,
+                    None,
+                    move |args: &Bound<'_, PyTuple>,
+                          _kwargs: Option<&Bound<'_, PyDict>>|
+                          -> PyResult<()> {
+                        let (session, held, observed) = state.get();
+                        let outcome = match session.access(args.py()) {
+                            Ok(access) => match held.borrow().positions(access) {
+                                Ok(positions) => format!("{list}: read {}", positions.len()),
+                                Err(BlError::ValueError(message))
+                                    if message.contains("invalidated") =>
+                                {
+                                    format!("{list}: invalidated")
+                                }
+                                Err(error) => format!("{list}: {error:?}"),
+                            },
+                            Err(error) => format!("{list}: access {error:?}"),
+                        };
+                        observed.borrow_mut().push(outcome);
+                        Ok(())
+                    },
+                )?;
+                handlers
+                    .getattr(list)?
+                    .call_method1("append", (&handler,))?;
+                registered.push((list, handler));
+            }
+
+            let scene = bpy::context::scene(py)?.expect("active scene");
+            let frame = scene.set_frame(access, 2);
+            for (list, handler) in &registered {
+                handlers
+                    .getattr(*list)?
+                    .call_method1("remove", (handler,))?;
+            }
+            frame?;
+
+            assert_eq!(
+                *observed.borrow(),
+                [
+                    "frame_change_pre: invalidated",
+                    "frame_change_post: invalidated"
+                ],
+                "frame-change handlers must not read a reservation that frame_set is about to \
+                 stale"
+            );
+            assert!(matches!(
+                held.borrow().positions(access),
+                Err(BlError::ValueError(message)) if message.contains("invalidated")
+            ));
+            assert!(held.borrow_mut().close(access).is_err());
+            Ok(())
+        })
+        .expect("frame-change handler probe");
+    }
 }

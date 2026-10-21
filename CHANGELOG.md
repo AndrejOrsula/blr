@@ -608,9 +608,9 @@ worktree, not release benchmarks.
 - Dependabot also watches the `blr_sys` tool image and the pre-commit hooks; the root lockfile takes
   current patch releases, `deny.toml` allows `Unicode-3.0` for `unicode-ident` 1.0.27, and
   `docker/build-push-action` v7.4.0, `Swatinem/rust-cache` v2.9.3 and a reviewed
-  `dtolnay/rust-toolchain` commit replace their pins. A contract compares the crates shared by the
-  root and bridge lockfiles and records the 21 current differences until the next runtime rebuild
-  refreshes the bridge lock.
+  `dtolnay/rust-toolchain` commit replace their pins. A contract requires every crate shared by
+  the root and bridge lockfiles to resolve to the same versions; the bridge lock was refreshed to
+  match, with no recorded exceptions.
 
 ### Added
 
@@ -753,6 +753,22 @@ worktree, not release benchmarks.
 
 ### Fixed
 
+- `Scene::set_frame`, evaluated and original object snapshots, and the camera, curve, collection,
+  object-creation and bake-sync updates now invalidate evaluated-mesh reservations before
+  dispatching `frame_set`, `view_layer.update` or `depsgraph.update`, as well as after. A
+  frame-change or depsgraph handler that read a held `EvaluatedMesh` during the call previously
+  saw a reservation the call was about to make stale; it now gets the invalidation error.
+- `BlendProject::import_glb_observed` compares the source file's length and content hash before
+  and after the import, successful or not, and reports a replacement still in place as an
+  `Observation` failure, or keeps it alongside an `Operation` failure. Both observed GLB methods
+  now document that Blender opens the file by path and that callers must keep it free of other
+  writers for the call.
+- Surface force-field ownership records the modifier's address and name. A user-added Surface
+  modifier that Blender allocated at the address of a removed owned modifier, under another name,
+  is now rejected as foreign; a field-type transition previously adopted and deleted it.
+- The `new` methods of closure, simulation, bundle and repeat items and `MaterialExt::new` now
+  state that a failure after `new` returned an item removes it, and that nothing is removed when
+  `new` raises or returns no item, because Blender may already have added one.
 - The source-built, `blr_sys` toolchain and wheel images no longer trust the
   `emSign ECC Root CA - G3` root, which Ubuntu and Debian distrusted on 2026-10-20 after eight
   eMudhra intermediate keys were compromised (LP #2171507). The Ubuntu stages install
@@ -792,7 +808,9 @@ worktree, not release benchmarks.
   compiler cache manifest, the asset lock, the pinned decoder, the Playwright version and every
   module the served harness imports or starts as a worker. A changed harness input now fails
   `build_authoring_library.mjs --check`, which previously accepted a library rebuilt by a different
-  harness.
+  harness. The committed receipt is regenerated with these inputs (`libblr.rlib` is unchanged), and
+  `--check` no longer accepts a receipt without them, so the offline check catches a stale receipt
+  before the `guest-compiler` job's byte comparison does.
 - The source-built image and the `blr_sys` toolchain image bootstrap their CA bundle from
   Ubuntu's frozen `noble` release pocket (`ca-certificates` 20240203). They previously pinned a
   version in the mutable update pockets, which Ubuntu replaced on 2026-10-21, so every image build

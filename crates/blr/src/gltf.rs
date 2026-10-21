@@ -11,8 +11,10 @@ use crate::{
 };
 use pyo3::prelude::*;
 use std::{
+    collections::hash_map::DefaultHasher,
     fmt,
     fs::{self, File},
+    hash::Hasher,
     io::Read,
     path::{Path, PathBuf},
 };
@@ -411,6 +413,46 @@ fn observe_file(path: &Path) -> Result<GlbFileObservation> {
     })
 }
 
+/// Length and content hash of an import source, compared before and after dispatch so a
+/// replacement that is still in place when the import returns is reported. The hash only detects
+/// change within this call; it is not a cryptographic digest.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct SourceFingerprint {
+    length: u64,
+    hash: u64,
+}
+
+fn source_fingerprint(path: &Path) -> Result<SourceFingerprint> {
+    let mut file = File::open(path)?;
+    let mut hasher = DefaultHasher::new();
+    let mut buffer = vec![0_u8; 64 * 1024];
+    let mut length = 0_u64;
+    loop {
+        let count = file.read(&mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        hasher.write(&buffer[..count]);
+        length = length.saturating_add(count as u64);
+    }
+    Ok(SourceFingerprint {
+        length,
+        hash: hasher.finish(),
+    })
+}
+
+/// Re-reads an import source after dispatch; a changed or unreadable file is an observation
+/// error.
+fn observe_source_unchanged(path: &Path, before: SourceFingerprint) -> Result<()> {
+    if source_fingerprint(path)? == before {
+        return Ok(());
+    }
+    Err(BlError::ValueError(format!(
+        "GLB import source changed during dispatch: '{}'",
+        path.display()
+    )))
+}
+
 fn validate_export<E: BlendExport>(exporter: &E, filepath: &Path) -> Result<PathBuf> {
     // `operator_request` validates the exporter before checking the path.
     let request = exporter.operator_request(filepath)?;
@@ -594,6 +636,33 @@ fn identity(object: &Bound<'_, PyAny>) -> Result<ObjectIdentity> {
     })
 }
 
+/// Fills an import report's post-dispatch fields and returns every failed observation, including
+/// a source file that changed or became unreadable during the import.
+fn observe_import_outcome(
+    py: Python<'_>,
+    before: &[(ObjectIdentity, GlbObjectDescription)],
+    source: (&Path, SourceFingerprint),
+    report: &mut GlbImportReport,
+) -> Vec<BlError> {
+    let mut observation_errors = Vec::new();
+    match observe_scene_scale(py) {
+        Ok(scale) => report.scene_unit_scale_after = Some(scale),
+        Err(observation) => observation_errors.push(observation),
+    }
+    match observe_objects(py) {
+        Ok(after) => report.created_objects = Some(newly_observed_objects(before, after)),
+        Err(observation) => observation_errors.push(observation),
+    }
+    match observe_selection(py) {
+        Ok(selection) => report.final_selection = Some(selection),
+        Err(observation) => observation_errors.push(observation),
+    }
+    if let Err(observation) = observe_source_unchanged(source.0, source.1) {
+        observation_errors.push(observation);
+    }
+    observation_errors
+}
+
 fn newly_observed_objects(
     before: &[(ObjectIdentity, GlbObjectDescription)],
     after: Vec<(ObjectIdentity, GlbObjectDescription)>,
@@ -629,6 +698,8 @@ pub(crate) fn import_glb_observed(
     importer
         .validate()
         .map_err(|source| error(GlbConversionStage::Preflight, source))?;
+    let source_before =
+        source_fingerprint(&path).map_err(|source| error(GlbConversionStage::Preflight, source))?;
     let effective_options = import_options(importer);
     let py = access.checked_python().map_err(preflight_error)?;
     let expected_epoch = access.temp_override_epoch().map_err(preflight_error)?;
@@ -670,41 +741,15 @@ pub(crate) fn import_glb_observed(
         access.ensure_document_epoch(expected_epoch),
         report,
     )?;
+    let observation_errors =
+        observe_import_outcome(py, &before, (&path, source_before), &mut report);
     if let Err(source) = dispatch {
-        let mut observation_errors = Vec::new();
-        match observe_scene_scale(py) {
-            Ok(scale) => report.scene_unit_scale_after = Some(scale),
-            Err(observation) => observation_errors.push(observation),
-        }
-        match observe_objects(py) {
-            Ok(after) => {
-                report.created_objects = Some(newly_observed_objects(&before, after));
-            }
-            Err(observation) => observation_errors.push(observation),
-        }
-        match observe_selection(py) {
-            Ok(selection) => report.final_selection = Some(selection),
-            Err(observation) => observation_errors.push(observation),
-        }
         return Err(GlbConversionError {
             stage: GlbConversionStage::Operation,
             source,
             report: Some(Box::new(report)),
             observation_errors,
         });
-    }
-    let mut observation_errors = Vec::new();
-    match observe_scene_scale(py) {
-        Ok(scale) => report.scene_unit_scale_after = Some(scale),
-        Err(observation) => observation_errors.push(observation),
-    }
-    match observe_objects(py) {
-        Ok(after) => report.created_objects = Some(newly_observed_objects(&before, after)),
-        Err(observation) => observation_errors.push(observation),
-    }
-    match observe_selection(py) {
-        Ok(selection) => report.final_selection = Some(selection),
-        Err(observation) => observation_errors.push(observation),
     }
     if let Some(source) = observation_errors.first() {
         return Err(GlbConversionError {
@@ -889,6 +934,30 @@ mod tests {
             created_objects: None,
             final_selection: None,
         }
+    }
+
+    #[test]
+    fn import_source_recheck_reports_changed_and_unreadable_files() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let path = directory.path().join("source.glb");
+        fs::write(&path, MINIMAL_GLB).expect("write source");
+        let before = source_fingerprint(&path).expect("fingerprint source");
+        observe_source_unchanged(&path, before).expect("an unchanged source passes");
+
+        let mut same_length = MINIMAL_GLB.to_vec();
+        *same_length.last_mut().expect("non-empty fixture") ^= 1;
+        fs::write(&path, &same_length).expect("rewrite source in place");
+        assert!(matches!(
+            observe_source_unchanged(&path, before),
+            Err(BlError::ValueError(message))
+                if message.contains("GLB import source changed during dispatch")
+        ));
+
+        fs::remove_file(&path).expect("remove source");
+        assert!(
+            observe_source_unchanged(&path, before).is_err(),
+            "an unreadable source is an observation error"
+        );
     }
 
     #[test]

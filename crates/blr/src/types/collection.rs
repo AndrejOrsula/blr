@@ -299,8 +299,13 @@ impl CollectionExt for Collection {
             // this explicit sync. Only the active layer is relevant to the safe context/mode
             // APIs, and a background context may legitimately have no layer to update.
             if let Some(view_layer) = crate::bpy::context::view_layer(py)? {
-                runner
-                    .irreversible_step(|| view_layer.update(py).map(|_| ()).map_err(Into::into))?;
+                runner.irreversible_step(|| {
+                    let result =
+                        crate::types::objects::mesh_geometry::invalidate_before_dispatch(|| {
+                            view_layer.update(py).map(|_| ()).map_err(Into::into)
+                        });
+                    crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)
+                })?;
             }
             Ok(())
         })

@@ -174,9 +174,11 @@ pub trait NodeClosureOutputExt {
     /// # Errors
     ///
     /// Returns the [`input_items`](Self::input_items) preflight errors without mutating. Once
-    /// `input_items.new` is dispatched, a Python error, a missing item or socket-type mismatch on
-    /// readback, or any other collection change is reported as [`BlError::PartialMutation`]; the
-    /// created item is removed again, and a failed removal is reported alongside the error.
+    /// `input_items.new` is dispatched, every failure is reported as [`BlError::PartialMutation`].
+    /// When `new` returns an item and a later readback (a missing item, a socket-type mismatch
+    /// or any other collection change) fails, that item is removed again and a failed removal is
+    /// reported alongside the error. When `new` raises or returns no item, nothing is removed:
+    /// Blender may already have added the item.
     fn add_input_item(
         &self,
         access: SessionAccess<'_, '_>,
@@ -191,9 +193,11 @@ pub trait NodeClosureOutputExt {
     /// # Errors
     ///
     /// Returns the [`output_items`](Self::output_items) preflight errors without mutating. Once
-    /// `output_items.new` is dispatched, a Python error, a missing item or socket-type mismatch on
-    /// readback, or any other collection change is reported as [`BlError::PartialMutation`]; the
-    /// created item is removed again, and a failed removal is reported alongside the error.
+    /// `output_items.new` is dispatched, every failure is reported as [`BlError::PartialMutation`].
+    /// When `new` returns an item and a later readback (a missing item, a socket-type mismatch
+    /// or any other collection change) fails, that item is removed again and a failed removal is
+    /// reported alongside the error. When `new` raises or returns no item, nothing is removed:
+    /// Blender may already have added the item.
     fn add_output_item(
         &self,
         access: SessionAccess<'_, '_>,
@@ -475,9 +479,11 @@ pub trait NodeEvaluateClosureExt {
     /// # Errors
     ///
     /// Returns the [`input_items`](Self::input_items) preflight errors without mutating. Once
-    /// `input_items.new` is dispatched, a Python error, a missing item or socket-type mismatch on
-    /// readback, or any other collection change is reported as [`BlError::PartialMutation`]; the
-    /// created item is removed again, and a failed removal is reported alongside the error.
+    /// `input_items.new` is dispatched, every failure is reported as [`BlError::PartialMutation`].
+    /// When `new` returns an item and a later readback (a missing item, a socket-type mismatch
+    /// or any other collection change) fails, that item is removed again and a failed removal is
+    /// reported alongside the error. When `new` raises or returns no item, nothing is removed:
+    /// Blender may already have added the item.
     fn add_input_item(
         &self,
         access: SessionAccess<'_, '_>,
@@ -492,9 +498,11 @@ pub trait NodeEvaluateClosureExt {
     /// # Errors
     ///
     /// Returns the [`output_items`](Self::output_items) preflight errors without mutating. Once
-    /// `output_items.new` is dispatched, a Python error, a missing item or socket-type mismatch on
-    /// readback, or any other collection change is reported as [`BlError::PartialMutation`]; the
-    /// created item is removed again, and a failed removal is reported alongside the error.
+    /// `output_items.new` is dispatched, every failure is reported as [`BlError::PartialMutation`].
+    /// When `new` returns an item and a later readback (a missing item, a socket-type mismatch
+    /// or any other collection change) fails, that item is removed again and a failed removal is
+    /// reported alongside the error. When `new` raises or returns no item, nothing is removed:
+    /// Blender may already have added the item.
     fn add_output_item(
         &self,
         access: SessionAccess<'_, '_>,
@@ -769,9 +777,11 @@ pub trait GeometryNodeClosureToListExt {
     /// # Errors
     ///
     /// Returns the [`list_items`](Self::list_items) preflight errors without mutating. Once
-    /// `list_items.new` is dispatched, a Python error, a missing item or socket-type mismatch on
-    /// readback, or any other collection change is reported as [`BlError::PartialMutation`]; the
-    /// created item is removed again, and a failed removal is reported alongside the error.
+    /// `list_items.new` is dispatched, every failure is reported as [`BlError::PartialMutation`].
+    /// When `new` returns an item and a later readback (a missing item, a socket-type mismatch
+    /// or any other collection change) fails, that item is removed again and a failed removal is
+    /// reported alongside the error. When `new` raises or returns no item, nothing is removed:
+    /// Blender may already have added the item.
     fn add_list_item(
         &self,
         access: SessionAccess<'_, '_>,
