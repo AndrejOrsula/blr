@@ -1,8 +1,26 @@
-# Parse Blender's complete guarded-allocator report. A missing report means zero;
-# once its marker appears, the complete report must be unique and well-formed.
+# Parse Blender's complete guarded-allocator report from one workload log.
+#
+# Usage: awk -v marker='PROBE_OK mode=<case> reps=<n>' -f measure_unfreed_parse.awk LOG
+#
+# The workload prints `marker` as one exact line after its core operation, and Blender prints the
+# report on process exit only when blocks remain unfreed. A run without the marker did not
+# complete, so its missing report is not evidence of zero: it fails with status 3. A completed
+# run without a report means zero; once the report marker appears, the complete report must be
+# unique and well-formed (status 2 otherwise). Output is "count bytes".
 BEGIN {
   reports = 0
   invalid = 0
+  completed = 0
+  if (marker == "") {
+    print "ERROR: measure_unfreed_parse.awk requires -v marker=<completion marker>" > "/dev/stderr"
+    usage_error = 1
+    exit 2
+  }
+}
+
+$0 == marker {
+  completed = 1
+  next
 }
 
 {
@@ -35,6 +53,13 @@ BEGIN {
 }
 
 END {
+  # POSIX awk runs END after `exit` in BEGIN; keep the usage failure's status.
+  if (usage_error)
+    exit 2
+  if (!completed) {
+    print "ERROR: workload completion marker missing (" marker "); the run did not complete" > "/dev/stderr"
+    exit 3
+  }
   if (reports == 0) {
     print "0 0"
     exit 0

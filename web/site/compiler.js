@@ -8,6 +8,7 @@ const MAX_OUTPUT_CHARS = 512 * 1024;
 const COMPILER_TIMEOUT_MS = 180_000;
 const GUEST_TIMEOUT_MS = 10_000;
 const MAX_GUEST_MODULE_BYTES = 16 * 1024 * 1024;
+const GUEST_MODULE_PATH = "/target/main.wasm";
 
 function notifyStatus(onStatus, text) {
   try { onStatus?.(text); } catch {}
@@ -27,8 +28,12 @@ function abortError() {
 function assertSource(source, signal) {
   if (signal?.aborted) throw abortError();
   if (typeof source !== "string") throw new TypeError("Rust source must be a string.");
-  const size = new TextEncoder().encode(source).byteLength;
-  if (size > MAX_SOURCE_BYTES) throw new RangeError(`Rust source exceeds ${MAX_SOURCE_BYTES} bytes.`);
+  // UTF-8 needs at least one and at most three bytes per UTF-16 code unit, so only a source
+  // between a third of the limit and the limit in code units needs its bytes measured.
+  if (source.length > MAX_SOURCE_BYTES
+    || (source.length * 3 > MAX_SOURCE_BYTES && new TextEncoder().encode(source).byteLength > MAX_SOURCE_BYTES)) {
+    throw new RangeError(`Rust source exceeds ${MAX_SOURCE_BYTES} bytes.`);
+  }
 }
 
 function isRustDiagnostic(output) {
@@ -96,9 +101,11 @@ export async function compileRust(source, { entryPoint = "main", signal, onStatu
         "rustc", inputPath, "--sysroot", "/sysroot", "--target", PINNED_TOOLCHAIN.target,
         "--edition=2021",
         "--extern", "blr=/target/libblr.rlib",
-        "-Clinker=wasm-ld", "-C", "link-arg=--max-memory=268435456", "-o", "/target/main.wasm",
+        "-Clinker=wasm-ld", "-C", "link-arg=--max-memory=268435456", "-o", GUEST_MODULE_PATH,
       ],
       files,
+      // The host refuses to grow the guest module past its cap while the linker writes it.
+      fileLimits: { [GUEST_MODULE_PATH]: MAX_GUEST_MODULE_BYTES },
       signal,
       timeoutMs: COMPILER_TIMEOUT_MS,
       memory: { initialPages: 399, maximumPages: 16384 },
@@ -129,7 +136,7 @@ export async function compileRust(source, { entryPoint = "main", signal, onStatu
     notifyProgress(onProgress, { phase: "compile", asset: "user-source", state: "error", source: "work", error: null });
     return compilerFailure(built.stdout, built.stderr, built.exitCode);
   }
-  const wasmBytes = built.files["/target/main.wasm"];
+  const wasmBytes = built.files[GUEST_MODULE_PATH];
   if (!(wasmBytes instanceof Uint8Array) || wasmBytes.byteLength === 0) {
     notifyProgress(onProgress, { phase: "compile", asset: "user-source", state: "error", source: "work", error: "compiler produced no module" });
     return {

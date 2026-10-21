@@ -10,6 +10,7 @@ const MAX_MEMORY_PAGES = 16_384;
 const MAX_FILE_BYTES = 256 * 1024 * 1024;
 const MAX_TOTAL_BYTES = 512 * 1024 * 1024;
 const MAX_PATH_BYTES = 4096;
+const MAX_FILE_LIMITS = 16;
 const MAX_ARGS = 128;
 const MAX_OUTPUT_BYTES = 2 * 1024 * 1024;
 const encoder = new TextEncoder();
@@ -26,7 +27,28 @@ function safePath(path) {
   return parts;
 }
 
-function toFileMap(files) {
+// Optional caller caps, each at most MAX_FILE_BYTES, for the file at an exact virtual path. While
+// the tool runs they bound writes and resizes of that file and renames or links that would place an
+// oversized file there, including a directory moved over one of the path's ancestors.
+function toFileLimits(limits) {
+  if (limits === undefined) return [];
+  if (limits === null || typeof limits !== "object" || Array.isArray(limits)) fail("fileLimits must map virtual file paths to byte limits", TypeError);
+  const entries = limits instanceof Map ? [...limits] : Object.entries(limits);
+  if (entries.length > MAX_FILE_LIMITS) fail(`fileLimits must name at most ${MAX_FILE_LIMITS} paths`, RangeError);
+  const result = [];
+  for (const [path, bytes] of entries) {
+    const parts = safePath(path);
+    if (!Number.isSafeInteger(bytes) || bytes < 0 || bytes > MAX_FILE_BYTES) {
+      fail(`file limit for ${path} must be an integer from 0 to ${MAX_FILE_BYTES}`, RangeError);
+    }
+    const normalized = `/${parts.join("/")}`;
+    if (result.some((limit) => limit.path === normalized)) fail(`duplicate file limit: ${path}`, TypeError);
+    result.push({ path: normalized, parts, bytes, reported: false });
+  }
+  return result;
+}
+
+function toFileMap(files, limits) {
   const entries = files instanceof Map ? [...files] : Object.entries(files ?? {});
   const root = new Directory([]);
   const result = new Map();
@@ -35,6 +57,8 @@ function toFileMap(files) {
     const parts = safePath(path);
     if (!(bytes instanceof Uint8Array)) fail(`file ${path} must be Uint8Array`, TypeError);
     if (bytes.byteLength > MAX_FILE_BYTES) fail(`file ${path} exceeds ${MAX_FILE_BYTES} bytes`, RangeError);
+    const limit = limits.find((entry) => entry.path === `/${parts.join("/")}`);
+    if (limit && bytes.byteLength > limit.bytes) fail(`file ${path} exceeds its ${limit.bytes}-byte limit`, RangeError);
     total += bytes.byteLength;
     if (total > MAX_TOTAL_BYTES) fail(`input files exceed ${MAX_TOTAL_BYTES} bytes`, RangeError);
     let directory = root;
@@ -54,6 +78,16 @@ function toFileMap(files) {
     result.set(`/${parts.join("/")}`, file);
   }
   return { root, result };
+}
+
+function inodeAt(root, parts) {
+  let inode = root;
+  for (const part of parts) {
+    if (!(inode instanceof Directory)) return null;
+    inode = inode.contents.get(part);
+    if (!inode) return null;
+  }
+  return inode;
 }
 
 function collectFiles(root) {
@@ -96,7 +130,7 @@ function makeWorker() {
 }
 
 /** Run a standalone WASI command module in a disposable worker and in-memory filesystem. */
-export function runWasiTool({ moduleBytes, args, files, signal, onOutput, onTrace, onProgress, timeoutMs = DEFAULT_TIMEOUT_MS, memory } = {}) {
+export function runWasiTool({ moduleBytes, args, files, fileLimits, signal, onOutput, onTrace, onProgress, timeoutMs = DEFAULT_TIMEOUT_MS, memory } = {}) {
   if (!(moduleBytes instanceof Uint8Array) || moduleBytes.byteLength === 0) return Promise.reject(new TypeError("moduleBytes must be a non-empty Uint8Array"));
   if (moduleBytes.byteLength > MAX_MODULE_BYTES) return Promise.reject(new RangeError(`moduleBytes exceeds ${MAX_MODULE_BYTES} bytes`));
   if (!Array.isArray(args) || args.length > MAX_ARGS || args.some((arg) => typeof arg !== "string" || encoder.encode(arg).byteLength > 16 * 1024)) return Promise.reject(new TypeError(`args must contain at most ${MAX_ARGS} bounded strings`));
@@ -107,6 +141,8 @@ export function runWasiTool({ moduleBytes, args, files, signal, onOutput, onTrac
   if (!Number.isSafeInteger(initialPages) || !Number.isSafeInteger(maximumPages) || initialPages < 1 || maximumPages < initialPages || maximumPages > MAX_MEMORY_PAGES) {
     return Promise.reject(new RangeError(`memory pages must satisfy 1 <= initialPages <= maximumPages <= ${MAX_MEMORY_PAGES}`));
   }
+  let limits;
+  try { limits = toFileLimits(fileLimits); } catch (error) { return Promise.reject(error); }
   if (signal?.aborted) return Promise.reject(new DOMException("Compiler run aborted", "AbortError"));
   if (typeof SharedArrayBuffer !== "function" || !globalThis.crossOriginIsolated) return Promise.reject(new Error("WASI compiler requires cross-origin isolation and SharedArrayBuffer"));
   let activePhase = null;
@@ -124,7 +160,7 @@ export function runWasiTool({ moduleBytes, args, files, signal, onOutput, onTrac
     return Promise.reject(new DOMException("Compiler run aborted", "AbortError"));
   }
   let fs;
-  try { fs = toFileMap(files); } catch (error) {
+  try { fs = toFileMap(files, limits); } catch (error) {
     initializeProgress("error", error instanceof Error ? error.message : String(error));
     return Promise.reject(error);
   }
@@ -374,9 +410,19 @@ export function runWasiTool({ moduleBytes, args, files, signal, onOutput, onTrac
           const oflags = args[4];
           if (pathReadonly(path) && (oflags & (wasiDefs.OFLAGS_CREAT | wasiDefs.OFLAGS_EXCL | wasiDefs.OFLAGS_TRUNC))) return wasiDefs.ERRNO_ROFS;
         } else if (name === "path_link") {
-          if (pathReadonly(resolvePath(args[0], args[2], args[3])) || pathReadonly(resolvePath(args[4], args[5], args[6]))) return wasiDefs.ERRNO_ROFS;
+          const source = resolvePath(args[0], args[2], args[3]);
+          if (pathReadonly(source)) return wasiDefs.ERRNO_ROFS;
+          const target = resolvePath(args[4], args[5], args[6]);
+          if (pathReadonly(target)) return wasiDefs.ERRNO_ROFS;
+          const limit = movedFileLimit(args[0], args[2], args[3], args[4], args[5], args[6]);
+          if (limit) return rejectFileLimit(limit);
         } else if (name === "path_rename") {
-          if (pathReadonly(resolvePath(args[0], args[1], args[2])) || pathReadonly(resolvePath(args[3], args[4], args[5]))) return wasiDefs.ERRNO_ROFS;
+          const source = resolvePath(args[0], args[1], args[2]);
+          if (pathReadonly(source)) return wasiDefs.ERRNO_ROFS;
+          const target = resolvePath(args[3], args[4], args[5]);
+          if (pathReadonly(target)) return wasiDefs.ERRNO_ROFS;
+          const limit = movedFileLimit(args[0], args[1], args[2], args[3], args[4], args[5]);
+          if (limit) return rejectFileLimit(limit);
         } else if (["fd_write", "fd_pwrite", "fd_filestat_set_size", "fd_allocate"].includes(name)) {
           const descriptor = args[0];
           if (pathReadonly(fdPaths.get(descriptor) ?? "")) return wasiDefs.ERRNO_ROFS;
@@ -397,6 +443,9 @@ export function runWasiTool({ moduleBytes, args, files, signal, onOutput, onTrac
             end = Number(size > BigInt(current) ? size : BigInt(current));
           }
           if (!Number.isSafeInteger(end) || end > MAX_FILE_BYTES) return wasiDefs.ERRNO_FBIG;
+          // A limit follows the file currently at its path, whichever descriptor writes it.
+          const limit = limits.find((entry) => end > entry.bytes && inodeAt(fs.root, entry.parts) === file);
+          if (limit) return rejectFileLimit(limit);
           if (descriptor !== 1 && descriptor !== 2 && filesystemBytes(fs.root) - current + end > MAX_TOTAL_BYTES) return wasiDefs.ERRNO_NOSPC;
         }
         if (writeVector) writeSnapshot = {
@@ -408,6 +457,49 @@ export function runWasiTool({ moduleBytes, args, files, signal, onOutput, onTrac
         append("stderr", `[host] ${name} preflight failed: ${error instanceof Error ? error.message : String(error)}\n`);
         return wasiDefs.ERRNO_FAULT;
       }
+    }
+    // The shim's own resolution of a guest path: the directory entry it names, from the
+    // descriptor's current directory object rather than the path the descriptor was opened at.
+    function guestLocation(dirFd, pointer, length) {
+      const base = wasi.fds[dirFd];
+      if (!(base?.dir instanceof Directory)) return null;
+      const text = pathArgument(pointer, length);
+      if (text.startsWith("/") || text.includes("\0")) return null;
+      const parts = [];
+      for (const part of text.split("/")) {
+        if (!part || part === ".") continue;
+        if (part !== "..") parts.push(part);
+        else if (parts.pop() === undefined) return null;
+      }
+      const name = parts.pop();
+      const parent = name === undefined ? null : inodeAt(base.dir, parts);
+      return parent instanceof Directory ? { parent, name, directoryOnly: text.endsWith("/") } : null;
+    }
+    // Moving or linking a file onto a limited path, or a directory onto one of that path's
+    // directories, must not place an oversized file at the limited path.
+    function movedFileLimit(sourceFd, sourcePointer, sourceLength, targetFd, targetPointer, targetLength) {
+      if (!limits.length) return null;
+      const source = guestLocation(sourceFd, sourcePointer, sourceLength);
+      const target = guestLocation(targetFd, targetPointer, targetLength);
+      const moved = source?.parent.contents.get(source.name);
+      if (!moved || !target || target.directoryOnly) return null;
+      for (const limit of limits) {
+        for (let depth = 0; depth < limit.parts.length; depth++) {
+          if (limit.parts[depth] !== target.name) continue;
+          const parent = inodeAt(fs.root, limit.parts.slice(0, depth));
+          if (!(parent instanceof Directory) || parent.contents !== target.parent.contents) continue;
+          const placed = inodeAt(moved, limit.parts.slice(depth + 1));
+          if (placed instanceof File && placed.data.byteLength > limit.bytes) return limit;
+        }
+      }
+      return null;
+    }
+    function rejectFileLimit(limit) {
+      if (!limit.reported) {
+        limit.reported = true;
+        append("stderr", `[host] ${limit.path} exceeds its ${limit.bytes}-byte limit\n`);
+      }
+      return wasiDefs.ERRNO_FBIG;
     }
     function boundedFdWrite(original) {
       return (fd, iovsPointer, iovsCount, writtenPointer, snapshot) => {

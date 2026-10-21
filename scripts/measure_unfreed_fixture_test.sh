@@ -9,9 +9,12 @@ trap 'rm -rf -- "$FIXTURE_ROOT"' EXIT
 # shellcheck source=./scripts/measure_unfreed_output.lib.sh
 source "${SCRIPT_DIR}/measure_unfreed_output.lib.sh"
 
+# Every workload prints its exact completion marker after its core operation; a run without it
+# did not complete, so a missing guarded-allocator report is not evidence of zero.
+MARKER='PROBE_OK mode=fixture reps=1'
 expect_parse() {
   local name=$1 expected_status=$2 expected=$3 input=$4 actual status
-  if actual=$(printf '%s\n' "$input" | LC_ALL=C awk -f "${SCRIPT_DIR}/measure_unfreed_parse.awk" 2>"${FIXTURE_ROOT}/${name}.stderr"); then
+  if actual=$(printf '%s\n' "$input" | LC_ALL=C awk -v marker="$MARKER" -f "${SCRIPT_DIR}/measure_unfreed_parse.awk" 2>"${FIXTURE_ROOT}/${name}.stderr"); then
     status=0
   else
     status=$?
@@ -26,11 +29,37 @@ expect_parse() {
   }
 }
 
-expect_parse normal 0 '12 1572864' 'Not freed memory blocks: 12, total unfreed memory 1.50 MB'
-expect_parse error-prefix 0 '0 0' 'Error: Not freed memory blocks: 0, total unfreed memory 0 MB'
-expect_parse no-report 0 '0 0' 'ordinary process shutdown output'
-expect_parse truncated 2 '' 'Error: Not freed memory blocks:'
-expect_parse malformed 2 '' 'Not freed memory blocks: twelve, total unfreed memory 1.2 MB'
+expect_parse normal 0 '12 1572864' "$MARKER"$'\n''Not freed memory blocks: 12, total unfreed memory 1.50 MB'
+expect_parse error-prefix 0 '0 0' "$MARKER"$'\n''Error: Not freed memory blocks: 0, total unfreed memory 0 MB'
+expect_parse completed-no-report 0 '0 0' "$MARKER"$'\n''ordinary process shutdown output'
+expect_parse truncated 2 '' "$MARKER"$'\n''Error: Not freed memory blocks:'
+expect_parse malformed 2 '' "$MARKER"$'\n''Not freed memory blocks: twelve, total unfreed memory 1.2 MB'
+
+# A run that died before its completion marker has no report, which must not read as zero
+# leaks. A report without the marker, or a different workload's marker, is not a completed run.
+expect_died() {
+  local name=$1 input=$2
+  expect_parse "$name" 3 '' "$input"
+  grep -Fq 'ERROR: workload completion marker missing' "${FIXTURE_ROOT}/${name}.stderr" || {
+    printf '%s: parser did not report the missing completion marker\n' "$name" >&2
+    cat "${FIXTURE_ROOT}/${name}.stderr" >&2
+    return 1
+  }
+}
+expect_died died-before-completion 'partial workload output before a crash'
+expect_died died-empty-log ''
+expect_died report-without-marker 'Not freed memory blocks: 12, total unfreed memory 1.50 MB'
+expect_died other-workload-marker 'PROBE_OK mode=fixture reps=10'
+if actual=$(printf '%s\n' "$MARKER" | LC_ALL=C awk -f "${SCRIPT_DIR}/measure_unfreed_parse.awk" 2>"${FIXTURE_ROOT}/no-marker-argument.stderr"); then
+  printf 'parser without a completion marker argument unexpectedly succeeded: <%s>\n' "$actual" >&2
+  exit 1
+else
+  status=$?
+  [[ "$status" == 2 && -z "$actual" ]] || {
+    printf 'parser without a completion marker argument: expected status 2, got %s <%s>\n' "$status" "$actual" >&2
+    exit 1
+  }
+fi
 
 # mawk parses decimal strings using the active decimal separator. Exercise the C-locale pin under
 # a comma-decimal locale when both are installed, using mawk even if another awk is the default.
@@ -51,15 +80,15 @@ if [[ -n "$mawk_bin" && -n "$comma_locale" ]]; then
   ln -s -- "$mawk_bin" "${mawk_bin_dir}/awk"
   PATH="${mawk_bin_dir}:${PATH}" LC_ALL="$comma_locale" \
     expect_parse comma-decimal-locale 0 '12 1572864' \
-      'Not freed memory blocks: 12, total unfreed memory 1.50 MB'
+      "$MARKER"$'\n''Not freed memory blocks: 12, total unfreed memory 1.50 MB'
   printf 'measurement comma-decimal regression: PASS (%s via mawk)\n' "$comma_locale"
 else
   printf '%s\n' 'measurement comma-decimal regression: SKIP (no mawk and comma-decimal locale pair)'
 fi
 
-if printf '%s\n' 'Not freed memory blocks: 1, total unfreed memory 1 MB' \
+if printf '%s\n' "$MARKER" 'Not freed memory blocks: 1, total unfreed memory 1 MB' \
   'Not freed memory blocks: 1, total unfreed memory 1 MB' |
-  LC_ALL=C awk -f "${SCRIPT_DIR}/measure_unfreed_parse.awk" >"${FIXTURE_ROOT}/multiple.stdout" 2>"${FIXTURE_ROOT}/multiple.stderr"; then
+  LC_ALL=C awk -v marker="$MARKER" -f "${SCRIPT_DIR}/measure_unfreed_parse.awk" >"${FIXTURE_ROOT}/multiple.stdout" 2>"${FIXTURE_ROOT}/multiple.stderr"; then
   printf 'multiple reports unexpectedly parsed\n' >&2
   exit 1
 else

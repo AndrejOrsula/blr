@@ -360,6 +360,10 @@ def cargo_archives(
     ]
     coverage: list[dict[str, str]] = []
     archive_index: dict[str, list[Path]] = {}
+    # Every indexed archive is either selected by a checksum-verified lock entry or reported:
+    # cached bytes that no lock entry selects are omitted, never skipped silently.
+    indexed: set[Path] = set()
+    selected: set[Path] = set()
     for root in CARGO_ARCHIVE_ROOTS:
         if not root.is_dir():
             continue
@@ -381,6 +385,7 @@ def cargo_archives(
                     missing.append(f"could not resolve Cargo archive {path}: {error}")
                     continue
                 archive_index.setdefault(path.name, []).append(resolved_path)
+                indexed.add(resolved_path)
     for package in sorted(
         expected,
         key=lambda item: (
@@ -412,6 +417,7 @@ def cargo_archives(
                     break
             if matched is not None:
                 status = "verified"
+                selected.add(matched)
                 add_candidate(
                     candidates,
                     f"cargo-registry/cache/{matched.parent.name}/{filename}",
@@ -436,6 +442,10 @@ def cargo_archives(
         coverage.append(row)
         if status != "verified":
             missing.append(f"Cargo archive {name} {version}: {status}")
+    for path in sorted(indexed - selected):
+        missing.append(
+            f"omitted cached Cargo archive not selected by a checksum-verified Cargo.lock entry: {path}"
+        )
     return coverage
 
 
@@ -574,30 +584,39 @@ def inventory_records(
     archive_coverage: list[dict[str, str]],
     missing: list[str],
 ) -> list[dict[str, object]]:
-    """Hash selected files for the inventory and recheck Cargo archive lock hashes."""
-    coverage_by_filename: dict[str, list[dict[str, str]]] = {}
-    for row in archive_coverage:
-        if row.get("status") == "verified":
+    """Hash selected files for the inventory and recheck Cargo archive lock hashes.
+
+    Several lock sources can share one `<name>-<version>.crate` file name, so verified rows are
+    keyed by that file name and their lock checksum, never by the file name alone. A
+    checksum-verified archive is recorded only when its current digest equals the checksum of
+    such a row; rows from different sources that pin the same checksum are confirmed by the same
+    bytes. Otherwise the archive is omitted: verified rows of that file name that no recorded
+    archive confirms become `checksum-mismatch`, and an archive with no such row is reported
+    missing.
+    """
+    verified: dict[tuple[str, str], list[int]] = {}
+    for index, row in enumerate(archive_coverage):
+        checksum = row.get("expected_sha256", "")
+        if row.get("status") == "verified" and checksum:
             filename = f"{row['name']}-{row['version']}.crate"
-            coverage_by_filename.setdefault(filename, []).append(row)
+            verified.setdefault((filename, checksum), []).append(index)
 
     records: list[dict[str, object]] = []
     omitted: list[str] = []
+    confirmed: set[int] = set()
+    unmatched: dict[str, list[tuple[str, str]]] = {}
     for archive_name, (path, category, origin, notice_aliases) in sorted(
         candidates.items()
     ):
         digest, size = sha256_file(path)
         if origin == "Cargo.lock checksum-verified archive":
-            rows = coverage_by_filename.get(Path(archive_name).name, [])
-            row = next((item for item in rows if item["status"] == "verified"), None)
-            if row is not None and digest != row["expected_sha256"]:
-                row["status"] = "checksum-mismatch"
-                row["observed_sha256"] = digest
-                missing.append(
-                    f"Cargo archive {row['name']} {row['version']}: checksum-mismatch"
-                )
+            filename = Path(archive_name).name
+            rows = verified.get((filename, digest), [])
+            if not rows:
+                unmatched.setdefault(filename, []).append((archive_name, digest))
                 omitted.append(archive_name)
                 continue
+            confirmed.update(rows)
 
         record: dict[str, object] = {
             "path": archive_name,
@@ -611,6 +630,28 @@ def inventory_records(
                 notice_aliases, key=lambda item: (item["path"], item["target"])
             )
         records.append(record)
+    for filename, archives in sorted(unmatched.items()):
+        stale = sorted(
+            index
+            for (row_filename, _checksum), rows in verified.items()
+            if row_filename == filename
+            for index in rows
+            if index not in confirmed
+        )
+        if not stale:
+            for archive_name, _digest in archives:
+                missing.append(
+                    f"Cargo archive {archive_name}: no verified Cargo.lock row matches its name, version and checksum"
+                )
+            continue
+        observed = ",".join(sorted({digest for _archive_name, digest in archives}))
+        for index in stale:
+            row = archive_coverage[index]
+            row["status"] = "checksum-mismatch"
+            row["observed_sha256"] = observed
+            missing.append(
+                f"Cargo archive {row['name']} {row['version']}: checksum-mismatch"
+            )
     for archive_name in omitted:
         candidates.pop(archive_name)
     return records

@@ -615,3 +615,71 @@ test("Rust compile results that reach the guest report the compiled module's byt
     delete globalThis.__wasmSizeFakes;
   }
 });
+
+test("Rust source size check measures UTF-8 only when the UTF-16 length cannot decide it", async () => {
+  const MAX_SOURCE_BYTES = 256 * 1024;
+  const NativeTextEncoder = globalThis.TextEncoder;
+  const encoded = [];
+  globalThis.TextEncoder = class extends NativeTextEncoder {
+    encode(input) { encoded.push(String(input).length); return super.encode(input); }
+  };
+  const tooLarge = /^RangeError: Rust source exceeds 262144 bytes\.$/;
+  const passedSizeCheck = /entrypoint must be 'main' or 'scene'/;
+  try {
+    // More UTF-16 code units than the byte limit: UTF-8 can only be longer, so nothing is encoded.
+    await assert.rejects(compileRust("a".repeat(MAX_SOURCE_BYTES + 1), { entryPoint: "guess" }), (error) => tooLarge.test(String(error)));
+    assert.deepEqual(encoded, [], "an over-long source is rejected without encoding it");
+    // At most a third of the limit in code units always fits: at most three UTF-8 bytes each.
+    await assert.rejects(compileRust("€".repeat(MAX_SOURCE_BYTES / 4), { entryPoint: "guess" }), passedSizeCheck);
+    assert.deepEqual(encoded, [], "a short source is accepted without encoding it");
+    // In between, the exact UTF-8 byte count decides.
+    await assert.rejects(compileRust("é".repeat(MAX_SOURCE_BYTES / 2), { entryPoint: "guess" }), passedSizeCheck);
+    await assert.rejects(compileRust(`${"é".repeat(MAX_SOURCE_BYTES / 2 - 1)}€`, { entryPoint: "guess" }), (error) => tooLarge.test(String(error)));
+    await assert.rejects(compileRust("a".repeat(MAX_SOURCE_BYTES), { entryPoint: "guess" }), passedSizeCheck);
+    // A lone surrogate encodes as U+FFFD, three bytes for one code unit.
+    await assert.rejects(compileRust(`${"a".repeat(MAX_SOURCE_BYTES / 3)}\ud800`, { entryPoint: "guess" }), passedSizeCheck);
+    assert.deepEqual(encoded, [MAX_SOURCE_BYTES / 2, MAX_SOURCE_BYTES / 2, MAX_SOURCE_BYTES, Math.floor(MAX_SOURCE_BYTES / 3) + 1]);
+  } finally {
+    globalThis.TextEncoder = NativeTextEncoder;
+  }
+});
+
+test("Rust compile passes the guest module cap to the compiler host's output path", async () => {
+  const compilerUrl = new URL("../../site/compiler.js", import.meta.url);
+  const inputsUrl = new URL("../../site/compiler-inputs.js", import.meta.url);
+  const replaced = (await readFile(compilerUrl, "utf8"))
+    .replace('import { runWasiTool } from "./compiler/direct-host/index.js";', "const runWasiTool = (options) => globalThis.__moduleCapFakes.runWasiTool(options);")
+    .replace('import { runGuest } from "./compiler/guest/runner.js";', "const runGuest = () => { throw new Error('guest must not run'); };")
+    .replace('import { notifyProgress } from "./compiler/asset-loading.js";', "const notifyProgress = () => {};")
+    .replace('import { loadExampleInputs, loadPinnedInputs, PINNED_TOOLCHAIN } from "./compiler-inputs.js";',
+      `import { loadExampleInputs, PINNED_TOOLCHAIN } from ${JSON.stringify(inputsUrl.href)};\nconst loadPinnedInputs = () => globalThis.__moduleCapFakes.loadPinnedInputs();`);
+  assert.doesNotMatch(replaced, /^import .* from "\.\//m, "every relative import is replaced by a fake");
+  const { compileRust: compileWithFakes, PINNED_TOOLCHAIN } = await import(`data:text/javascript;base64,${Buffer.from(replaced).toString("base64")}`);
+  const pinnedInputs = {
+    manifest: { authoringLibrary: {
+      compilerVersion: PINNED_TOOLCHAIN.compilerVersion, target: PINNED_TOOLCHAIN.target,
+      rustcAssetSha256: "rustc", sysrootAssetSha256: "sysroot",
+    } },
+    rustcAssetSha256: "rustc", sysrootAssetSha256: "sysroot",
+    sysrootFiles: {}, helper: new Uint8Array(), library: new Uint8Array(), rustcBytes: new Uint8Array(),
+  };
+  const calls = [];
+  globalThis.__moduleCapFakes = {
+    loadPinnedInputs: async () => pinnedInputs,
+    runWasiTool: async (options) => {
+      calls.push(options);
+      return { exitCode: 1, stdout: "", stderr: "error: linking failed: File too large", files: {} };
+    },
+  };
+  try {
+    const result = await compileWithFakes("fn main() {}");
+    assert.equal(result.stage, "compile");
+    assert.equal(calls.length, 1);
+    const [options] = calls;
+    const output = options.args[options.args.indexOf("-o") + 1];
+    assert.equal(output, "/target/main.wasm");
+    assert.deepEqual(options.fileLimits, { [output]: 16 * 1024 * 1024 }, "the host bounds the guest module while it is written");
+  } finally {
+    delete globalThis.__moduleCapFakes;
+  }
+});

@@ -13,12 +13,18 @@
 //!   `Path::display()`/`to_string_lossy()` values are rejected everywhere;
 //! - `#[instrument]` stays forbidden (the `tracing` `attributes` feature is off), so this
 //!   file-level inventory stays complete;
-//! - every field key carries a cardinality class ([`FIELD_CLASSES`]); untrusted diagnostic text
-//!   is never emitted as a tracing field.
+//! - every field key carries a cardinality class ([`FIELD_CLASSES`]) and every field value has
+//!   an expression shape admitted by that class; untrusted diagnostic text is never emitted as a
+//!   tracing field;
+//! - category helpers used for category fields return `&'static str` from string-literal
+//!   branches only.
 //!
 //! Test code must not emit crate tracing: `#[cfg(test)]` modules are excluded from the
-//! inventory but a raw-text cross-check still counts macro tokens, so an event added in a
-//! test module fails the completeness check instead of hiding.
+//! inventory but a token-level cross-check still counts every qualified `tracing::<macro>!`
+//! invocation, including those in test modules and `macro_rules!` bodies, so an event added
+//! there fails the completeness check instead of hiding. The same scan rejects every other way
+//! to reach a tracing macro (imports, `as` aliases, glob imports, crate renames and paths built
+//! from macro metavariables), because an alias call is not textually a `tracing::` call.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -28,7 +34,8 @@ use std::{
 
 use syn::{
     Attribute, ItemMod, Macro,
-    parse::{Parse, ParseStream},
+    ext::IdentExt,
+    parse::{Parse, ParseStream, Parser},
     visit::{self, Visit},
 };
 
@@ -666,8 +673,8 @@ const CATEGORY_FIELD_KEYS: &[&str] = &[
 const FORBIDDEN_FIELD_KEYS: &[&str] = &["file_path", "filename", "filepath", "path"];
 
 /// Entirely `#[cfg(test)]`-gated files that host the capture harness; they contain tracing
-/// macro *tokens* in test code and are excluded from both the syn inventory and the raw-text
-/// completeness scan.
+/// macro *tokens* in test code and are excluded from both the syn inventory and the token-level
+/// completeness count. The token-level alias rules still apply to them.
 const TEST_ONLY_FILES: &[&str] = &["utils/test_tracing.rs"];
 
 // ---------------------------------------------------------------------------------------------
@@ -844,6 +851,8 @@ struct Inventory<'a> {
     relative_file: &'a Path,
     sites: Vec<Site>,
     violations: Vec<String>,
+    /// `(file, key, helper)` for every category field produced by a category helper call.
+    category_helpers: Vec<(String, String, String)>,
 }
 
 impl Inventory<'_> {
@@ -874,8 +883,8 @@ impl Inventory<'_> {
             return;
         }
         if segments.len() != 2 || segments[0] != "tracing" {
-            // Unqualified or re-exported tracing-shaped macros would evade the raw-text
-            // completeness scan; require the fully qualified form.
+            // Unqualified or re-exported tracing-shaped macros would evade the token-level
+            // completeness count; require the fully qualified form.
             self.violation(&format!(
                 "macro `{}!` looks like a tracing macro but is not written as `tracing::{last}!`",
                 segments.join("::"),
@@ -985,6 +994,7 @@ impl Inventory<'_> {
                             field.key,
                         ));
                     }
+                    self.check_value_class(field);
                     match &field.literal {
                         Some(literal) => fields.push(format!("{}={literal}", field.key)),
                         None => fields.push(field.key.clone()),
@@ -1019,10 +1029,73 @@ impl Inventory<'_> {
     }
 }
 
+impl Inventory<'_> {
+    /// Checks one field value against its key's cardinality class ([`FIELD_CLASSES`]). Values
+    /// are syntax, so each class admits only expression shapes that cannot carry unbounded text
+    /// or path data; a binding or field is trusted to hold what its key names.
+    fn check_value_class(&mut self, field: &ParsedField) {
+        let Some(class) = field_class(&field.key) else {
+            self.violation(&format!(
+                "field key `{}` has no cardinality class in FIELD_CLASSES",
+                field.key,
+            ));
+            return;
+        };
+        // A shorthand capture records the same-named binding; `file_name` shorthand is rejected
+        // by the redaction check.
+        let Some(value) = &field.value else {
+            return;
+        };
+        let mut scan = ValueExprScan::default();
+        scan.visit_expr(value);
+        if class != FieldClass::RedactedPath && scan.calls_redacted_path {
+            self.violation(&format!(
+                "field `{}` is {class:?} but carries a redacted path; path-derived values belong \
+                 only under `file_name`",
+                field.key,
+            ));
+        }
+        let expected = match class {
+            FieldClass::RedactedPath => (scan.calls_redacted_path && !is_redacted_path_call(value))
+                .then_some("exactly one `redacted_path(..)` call"),
+            FieldClass::BoundedCount => (!is_count_value(value)).then_some(
+                "an integer literal, a binding or field, or a `.len()`/`.count()` result",
+            ),
+            FieldClass::BoundedEnum => {
+                // The category check above owns the shape of category keys.
+                let category_key = CATEGORY_FIELD_KEYS.contains(&field.key.as_str());
+                let admitted = if category_key {
+                    is_bounded_category_value(value)
+                } else {
+                    is_bounded_enum_value(value)
+                };
+                // Category helpers are resolved against their definitions after the scan.
+                if admitted
+                    && let Some(helper) = category_helper_name(strip_value(value))
+                    && is_category_helper_name(&helper)
+                {
+                    self.category_helpers
+                        .push((self.file(), field.key.clone(), helper));
+                }
+                (!category_key && !admitted).then_some(
+                    "a string or Boolean literal, a binding or field, an accessor in \
+                     BOUNDED_ENUM_ACCESSORS, a category helper or a newtype wrapper over those",
+                )
+            }
+        };
+        if let Some(expected) = expected {
+            self.violation(&format!(
+                "field `{}` value is outside its {class:?} value class; expected {expected}",
+                field.key,
+            ));
+        }
+    }
+}
+
 impl<'ast> Visit<'ast> for Inventory<'_> {
     fn visit_item_mod(&mut self, node: &'ast ItemMod) {
-        // Test modules host capture assertions, never production emission; the raw-text scan
-        // in `tracing_surface_matches_contract` still fails if one starts emitting.
+        // Test modules host capture assertions, never production emission; the token-level
+        // scan in `scan_sources` still fails if one starts emitting.
         if !is_test_only(&node.attrs) {
             visit::visit_item_mod(self, node);
         }
@@ -1073,49 +1146,83 @@ fn rust_sources(root: &Path) -> Vec<PathBuf> {
 
 fn collect_sites() -> (Vec<Site>, Vec<String>) {
     let source_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let files = rust_sources(&source_root)
+        .into_iter()
+        .map(|source| {
+            let relative = source
+                .strip_prefix(&source_root)
+                .expect("source below root")
+                .to_string_lossy()
+                .replace('\\', "/");
+            let text = fs::read_to_string(&source)
+                .unwrap_or_else(|error| panic!("failed to read {}: {error}", source.display()));
+            (relative, text)
+        })
+        .collect::<Vec<_>>();
+    scan_sources(&files)
+}
+
+/// Inventories the tracing sites of `(path relative to src, source text)` pairs and reports
+/// every contract violation that does not need the contract table.
+fn scan_sources(files: &[(String, String)]) -> (Vec<Site>, Vec<String>) {
     let mut sites = Vec::new();
     let mut violations = Vec::new();
+    let mut helper_uses = Vec::new();
+    let mut helpers = CategoryHelperDefinitions::default();
 
-    for source in rust_sources(&source_root) {
-        let relative = source
-            .strip_prefix(&source_root)
-            .expect("source below root")
-            .to_path_buf();
-        let relative_name = relative.to_string_lossy().replace('\\', "/");
-        let text = fs::read_to_string(&source)
-            .unwrap_or_else(|error| panic!("failed to read {}: {error}", source.display()));
+    for (relative_name, text) in files {
+        // Token-level completeness cross-check over the whole file, test modules and
+        // `macro_rules!` bodies included. Comments are not tokens; doc text is a literal.
+        let tokens = (|input: ParseStream<'_>| {
+            let mut tokens = Vec::new();
+            flatten_tokens(input, &mut tokens)?;
+            Ok(tokens)
+        })
+        .parse_str(text)
+        .unwrap_or_else(|error| panic!("failed to tokenize {relative_name}: {error}"));
+        let (invocations, token_violations) = scan_tracing_tokens(&tokens);
+        violations.extend(
+            token_violations
+                .into_iter()
+                .map(|violation| format!("{relative_name}: {violation}")),
+        );
 
         if TEST_ONLY_FILES.contains(&relative_name.as_str()) {
             continue;
         }
 
-        let syntax = syn::parse_file(&text)
-            .unwrap_or_else(|error| panic!("failed to parse {}: {error}", source.display()));
+        let syntax = syn::parse_file(text)
+            .unwrap_or_else(|error| panic!("failed to parse {relative_name}: {error}"));
         let mut inventory = Inventory {
-            relative_file: &relative,
+            relative_file: Path::new(relative_name),
             sites: Vec::new(),
             violations: Vec::new(),
+            category_helpers: Vec::new(),
         };
         inventory.visit_file(&syntax);
+        helpers.visit_file(&syntax);
 
-        // Raw-text completeness cross-check: every textual tracing macro call must have been
-        // inventoried (protects against calls hidden in macro_rules bodies or test modules).
-        let textual: usize = ALL_TRACING_MACROS
-            .iter()
-            .map(|name| text.matches(&format!("tracing::{name}!")).count())
-            .sum();
         let parsed = inventory.sites.len();
-        if textual != parsed {
+        if invocations != parsed {
             violations.push(format!(
-                "{relative_name}: {textual} textual `tracing::<macro>!` occurrence(s) but \
-                 {parsed} inventoried site(s); tracing macros must appear only in production \
-                 code positions this test can parse (not in test modules or macro_rules \
-                 bodies)",
+                "{relative_name}: {invocations} `tracing::<macro>!` invocation(s) but {parsed} \
+                 inventoried site(s); tracing macros must appear only in production code \
+                 positions this test can parse (not in test modules or macro_rules bodies)",
             ));
         }
 
         sites.extend(inventory.sites);
         violations.extend(inventory.violations);
+        helper_uses.extend(inventory.category_helpers);
+    }
+
+    for (file, key, helper) in helper_uses {
+        for problem in helpers.problems(&helper) {
+            violations.push(format!(
+                "{file}: field `{key}` uses category helper `{helper}`: {problem}; category \
+                 values must come from a bounded set",
+            ));
+        }
     }
 
     (sites, violations)
@@ -1147,6 +1254,402 @@ fn is_bounded_category_value(value: &syn::Expr) -> bool {
         }
         _ => false,
     }
+}
+
+/// Zero-argument accessors whose results are bounded identifiers or status sets.
+const BOUNDED_ENUM_ACCESSORS: &[&str] = &["module", "name", "statuses"];
+
+fn field_class(key: &str) -> Option<FieldClass> {
+    FIELD_CLASSES
+        .iter()
+        .find(|(candidate, _)| *candidate == key)
+        .map(|(_, class)| *class)
+}
+
+fn strip_value(mut value: &syn::Expr) -> &syn::Expr {
+    loop {
+        value = match value {
+            syn::Expr::Paren(inner) => &inner.expr,
+            syn::Expr::Reference(inner) => &inner.expr,
+            syn::Expr::Group(inner) => &inner.expr,
+            _ => return value,
+        };
+    }
+}
+
+fn is_binding(value: &syn::Expr) -> bool {
+    match value {
+        syn::Expr::Path(path) => path.qself.is_none(),
+        syn::Expr::Field(_) => true,
+        _ => false,
+    }
+}
+
+fn is_count_value(value: &syn::Expr) -> bool {
+    match strip_value(value) {
+        syn::Expr::Lit(literal) => matches!(literal.lit, syn::Lit::Int(_)),
+        syn::Expr::MethodCall(call) => {
+            call.args.is_empty() && (call.method == "len" || call.method == "count")
+        }
+        value => is_binding(value),
+    }
+}
+
+fn is_bounded_enum_value(value: &syn::Expr) -> bool {
+    match strip_value(value) {
+        syn::Expr::Lit(literal) => matches!(literal.lit, syn::Lit::Str(_) | syn::Lit::Bool(_)),
+        syn::Expr::MethodCall(call) => {
+            call.args.is_empty()
+                && (call.method == "tracing_category"
+                    || BOUNDED_ENUM_ACCESSORS.contains(&call.method.to_string().as_str()))
+        }
+        syn::Expr::Call(call) => {
+            let syn::Expr::Path(path) = call.func.as_ref() else {
+                return false;
+            };
+            path.path.segments.last().is_some_and(|segment| {
+                let name = segment.ident.to_string();
+                name.ends_with("_category")
+                    || (name.starts_with(|first: char| first.is_ascii_uppercase())
+                        && call.args.iter().all(is_bounded_enum_value))
+            })
+        }
+        value => is_binding(value),
+    }
+}
+
+fn is_redacted_path_call(value: &syn::Expr) -> bool {
+    matches!(strip_value(value), syn::Expr::Call(call)
+        if matches!(call.func.as_ref(), syn::Expr::Path(path)
+            if path.path.segments.last().is_some_and(|segment| segment.ident == "redacted_path")))
+}
+
+/// The method or function a value calls, if any; [`is_category_helper_name`] selects helpers.
+fn category_helper_name(value: &syn::Expr) -> Option<String> {
+    match value {
+        syn::Expr::MethodCall(call) => Some(call.method.to_string()),
+        syn::Expr::Call(call) => match call.func.as_ref() {
+            syn::Expr::Path(path) => path
+                .path
+                .segments
+                .last()
+                .map(|segment| segment.ident.to_string()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn is_category_helper_name(name: &str) -> bool {
+    name == "tracing_category" || name.ends_with("_category")
+}
+
+/// One production definition of a category helper.
+struct CategoryHelperShape {
+    /// `None` if it returns `&'static str` from string-literal or delegating branches only,
+    /// otherwise what it does instead.
+    problem: Option<&'static str>,
+    /// Category helpers its branches delegate to.
+    delegates: Vec<String>,
+}
+
+/// Production definitions of category helpers (`tracing_category` or `*_category`).
+#[derive(Default)]
+struct CategoryHelperDefinitions {
+    found: BTreeMap<String, Vec<CategoryHelperShape>>,
+}
+
+impl CategoryHelperDefinitions {
+    fn record(&mut self, signature: &syn::Signature, block: &syn::Block) {
+        let name = signature.ident.to_string();
+        if !is_category_helper_name(&name) {
+            return;
+        }
+        let mut delegates = Vec::new();
+        let problem = if !returns_static_str(&signature.output) {
+            Some("does not return `&'static str`")
+        } else if !is_literal_only_block(block, &mut delegates) {
+            Some("does not produce its result only from string-literal branches")
+        } else {
+            None
+        };
+        self.found
+            .entry(name)
+            .or_default()
+            .push(CategoryHelperShape { problem, delegates });
+    }
+
+    /// Checks every definition reachable from `helper` through delegation; a name without a
+    /// definition or a definition with another result shape is reported.
+    fn problems(&self, helper: &str) -> Vec<String> {
+        let mut problems = Vec::new();
+        let mut pending = vec![helper.to_owned()];
+        let mut seen = BTreeSet::new();
+        while let Some(name) = pending.pop() {
+            if !seen.insert(name.clone()) {
+                continue;
+            }
+            let Some(definitions) = self.found.get(&name) else {
+                problems.push(format!("`{name}` has no definition outside test code"));
+                continue;
+            };
+            for definition in definitions {
+                if let Some(problem) = definition.problem {
+                    problems.push(format!("a definition of `{name}` {problem}"));
+                }
+                pending.extend(definition.delegates.iter().cloned());
+            }
+        }
+        problems
+    }
+}
+
+impl<'ast> Visit<'ast> for CategoryHelperDefinitions {
+    fn visit_item_mod(&mut self, node: &'ast ItemMod) {
+        if !is_test_only(&node.attrs) {
+            visit::visit_item_mod(self, node);
+        }
+    }
+
+    fn visit_item_fn(&mut self, node: &'ast syn::ItemFn) {
+        self.record(&node.sig, &node.block);
+        visit::visit_item_fn(self, node);
+    }
+
+    fn visit_impl_item_fn(&mut self, node: &'ast syn::ImplItemFn) {
+        self.record(&node.sig, &node.block);
+        visit::visit_impl_item_fn(self, node);
+    }
+}
+
+fn returns_static_str(output: &syn::ReturnType) -> bool {
+    let syn::ReturnType::Type(_, ty) = output else {
+        return false;
+    };
+    let syn::Type::Reference(reference) = ty.as_ref() else {
+        return false;
+    };
+    reference.mutability.is_none()
+        && reference
+            .lifetime
+            .as_ref()
+            .is_some_and(|lifetime| lifetime.ident == "static")
+        && matches!(reference.elem.as_ref(), syn::Type::Path(path)
+            if path.qself.is_none() && path.path.is_ident("str"))
+}
+
+fn is_literal_only_block(block: &syn::Block, delegates: &mut Vec<String>) -> bool {
+    matches!(block.stmts.as_slice(), [syn::Stmt::Expr(tail, None)]
+        if is_literal_only_expr(tail, delegates))
+}
+
+/// Whether every value `expression` can produce is a string literal: literals, delegations to
+/// another category helper (recorded in `delegates`), or `if`/`match` trees of those.
+fn is_literal_only_expr(expression: &syn::Expr, delegates: &mut Vec<String>) -> bool {
+    match expression {
+        syn::Expr::Lit(literal) => matches!(literal.lit, syn::Lit::Str(_)),
+        syn::Expr::Paren(inner) => is_literal_only_expr(&inner.expr, delegates),
+        syn::Expr::Block(inner) => is_literal_only_block(&inner.block, delegates),
+        syn::Expr::If(branch) => {
+            is_literal_only_block(&branch.then_branch, delegates)
+                && branch
+                    .else_branch
+                    .as_ref()
+                    .is_some_and(|(_, otherwise)| is_literal_only_expr(otherwise, delegates))
+        }
+        syn::Expr::Match(choice) => choice
+            .arms
+            .iter()
+            .all(|arm| is_literal_only_expr(&arm.body, delegates)),
+        syn::Expr::MethodCall(call)
+            if call.method == "tracing_category" && call.args.is_empty() =>
+        {
+            delegates.push(call.method.to_string());
+            true
+        }
+        syn::Expr::Call(_) => match category_helper_name(expression) {
+            Some(name) if is_category_helper_name(&name) => {
+                delegates.push(name);
+                true
+            }
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Token-level completeness and alias scan
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Debug, PartialEq, Eq)]
+enum Token {
+    Ident(String),
+    Punct(char),
+    /// Opens a group with the given delimiter (`{`, `(` or `[`).
+    Open(char),
+    Close,
+    /// A literal or lifetime.
+    Other,
+}
+
+fn flatten_tokens(input: ParseStream<'_>, output: &mut Vec<Token>) -> syn::Result<()> {
+    while !input.is_empty() {
+        let content;
+        let delimiter = if input.peek(syn::token::Brace) {
+            syn::braced!(content in input);
+            '{'
+        } else if input.peek(syn::token::Paren) {
+            syn::parenthesized!(content in input);
+            '('
+        } else if input.peek(syn::token::Bracket) {
+            syn::bracketed!(content in input);
+            '['
+        } else {
+            if input.peek(syn::Ident::peek_any) {
+                let ident = syn::Ident::parse_any(input)?.unraw();
+                output.push(Token::Ident(ident.to_string()));
+            } else if input.peek(syn::Lifetime) {
+                input.parse::<syn::Lifetime>()?;
+                output.push(Token::Other);
+            } else if input.peek(syn::Lit) {
+                input.parse::<syn::Lit>()?;
+                output.push(Token::Other);
+            } else {
+                let punct = input.step(|cursor| {
+                    cursor
+                        .punct()
+                        .ok_or_else(|| cursor.error("expected a punctuation token"))
+                })?;
+                output.push(Token::Punct(punct.as_char()));
+            }
+            continue;
+        };
+        output.push(Token::Open(delimiter));
+        flatten_tokens(&content, output)?;
+        output.push(Token::Close);
+    }
+    Ok(())
+}
+
+fn is_path_separator(tokens: &[Token], index: usize) -> bool {
+    matches!(
+        (tokens.get(index), tokens.get(index + 1)),
+        (Some(Token::Punct(':')), Some(Token::Punct(':')))
+    )
+}
+
+fn is_ident(token: Option<&Token>, expected: &str) -> bool {
+    matches!(token, Some(Token::Ident(ident)) if ident == expected)
+}
+
+fn is_tracing_macro(token: Option<&Token>) -> Option<&str> {
+    match token {
+        Some(Token::Ident(ident)) if ALL_TRACING_MACROS.contains(&ident.as_str()) => {
+            Some(ident.as_str())
+        }
+        _ => None,
+    }
+}
+
+/// Counts qualified `tracing::<macro>!` invocations in a whole file and reports every other way
+/// the file names a tracing macro or the `tracing` crate, since an alias call is invisible to a
+/// count of qualified invocations.
+fn scan_tracing_tokens(tokens: &[Token]) -> (usize, Vec<String>) {
+    let mut invocations = 0;
+    let mut violations = Vec::new();
+    for index in 0..tokens.len() {
+        if !is_ident(tokens.get(index), "tracing")
+            || (index > 0 && tokens[index - 1] == Token::Punct('.'))
+        {
+            continue;
+        }
+        if is_ident(tokens.get(index + 1), "as") {
+            violations.push(
+                "renames the `tracing` crate; alias paths escape the tracing inventory".to_owned(),
+            );
+            continue;
+        }
+        if !is_path_separator(tokens, index + 1) {
+            continue;
+        }
+        let item = index + 3;
+        if let Some(name) = is_tracing_macro(tokens.get(item)) {
+            if tokens.get(item + 1) == Some(&Token::Punct('!')) {
+                invocations += 1;
+            } else if !is_path_separator(tokens, item + 1) {
+                // `tracing::span::Id` is a module path; anything else imports the macro.
+                violations.push(format!(
+                    "names the tracing macro `tracing::{name}` without invoking it; imports and \
+                     aliases hide call sites from the tracing inventory",
+                ));
+            }
+            continue;
+        }
+        match tokens.get(item) {
+            Some(Token::Ident(_)) => {}
+            Some(Token::Open('{')) => violations.extend(scan_tracing_use_group(tokens, item)),
+            Some(Token::Punct('*')) => violations.push(
+                "glob-imports the tracing macros; unqualified calls escape the tracing inventory"
+                    .to_owned(),
+            ),
+            Some(Token::Punct('$')) => violations.push(
+                "builds a `tracing::` path from a macro_rules metavariable; the expanded call \
+                 escapes the tracing inventory"
+                    .to_owned(),
+            ),
+            _ => violations.push("uses an unrecognized `tracing::` path form".to_owned()),
+        }
+    }
+    (invocations, violations)
+}
+
+/// Checks the items directly inside the `tracing::{...}` use group opened at `open`.
+fn scan_tracing_use_group(tokens: &[Token], open: usize) -> Vec<String> {
+    let mut violations = Vec::new();
+    let mut depth = 0usize;
+    let mut item_start = true;
+    let mut index = open + 1;
+    while let Some(token) = tokens.get(index) {
+        let starts_item = depth == 0 && item_start;
+        item_start = false;
+        match token {
+            Token::Open(_) => {
+                if starts_item {
+                    violations.extend(scan_tracing_use_group(tokens, index));
+                }
+                depth += 1;
+            }
+            Token::Close if depth == 0 => break,
+            Token::Close => depth -= 1,
+            Token::Punct(',') if depth == 0 => item_start = true,
+            _ if !starts_item => {}
+            Token::Punct('*') => violations.push(
+                "glob-imports the tracing macros; unqualified calls escape the tracing inventory"
+                    .to_owned(),
+            ),
+            Token::Punct('$') => violations
+                .push("builds a `tracing::` use path from a macro_rules metavariable".to_owned()),
+            Token::Ident(ident) if ident == "self" && is_ident(tokens.get(index + 1), "as") => {
+                violations.push(
+                    "renames the `tracing` crate; alias paths escape the tracing inventory"
+                        .to_owned(),
+                );
+            }
+            Token::Ident(ident)
+                if ALL_TRACING_MACROS.contains(&ident.as_str())
+                    && !is_path_separator(tokens, index + 1) =>
+            {
+                violations.push(format!(
+                    "imports the tracing macro `{ident}` from a `tracing::{{..}}` group; imports \
+                     and aliases hide call sites from the tracing inventory",
+                ));
+            }
+            _ => {}
+        }
+        index += 1;
+    }
+    violations
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1243,6 +1746,220 @@ fn category_fields_reject_raw_values_and_accept_bounded_categories() {
     assert!(is_bounded_category_value(&category_value(
         "category = \"outcome\", \"operation failed\""
     )));
+}
+
+/// Violations that [`scan_sources`] reports for one fixture file.
+fn fixture_violations(source: &str) -> Vec<String> {
+    scan_sources(&[("fixture.rs".to_owned(), source.to_owned())]).1
+}
+
+fn assert_fixture_rejected(source: &str, expected: &str) {
+    let violations = fixture_violations(source);
+    assert!(
+        violations
+            .iter()
+            .any(|violation| violation.contains(expected)),
+        "fixture must be rejected with {expected:?}:\n{source}\ngot: {violations:#?}"
+    );
+}
+
+#[test]
+fn field_values_must_stay_in_their_cardinality_class() {
+    let accepted = r#"
+        impl BlError {
+            fn tracing_category(&self) -> &'static str {
+                match self {
+                    Self::Io(_) => "io",
+                    _ => "value",
+                }
+            }
+        }
+        fn emit(items: &[u8], operator: &Op, error: &BlError, path: &Path, generation: u64) {
+            let _span = tracing::info_span!(
+                "blr.fixture",
+                backend = "blender",
+                bpy_operator = operator.name(),
+                argument_count = items.len(),
+                returns_geometry = true,
+                generation,
+            );
+            tracing::warn!(
+                statuses = ?TracingStatuses(operator.statuses()),
+                category = error.tracing_category(),
+                file_name = %redacted_path(path),
+                rollback_action_index = 3,
+                "fixture failed"
+            );
+        }
+    "#;
+    assert_eq!(fixture_violations(accepted), Vec::<String>::new());
+
+    for (source, expected) in [
+        (
+            r#"fn f() { tracing::debug!(argument_count = "many", "m"); }"#,
+            "`argument_count` value is outside its BoundedCount value class",
+        ),
+        (
+            r#"fn f(e: &E) { tracing::debug!(generation = e.to_string(), "m"); }"#,
+            "`generation` value is outside its BoundedCount value class",
+        ),
+        (
+            r#"fn f(items: &[u8]) { tracing::debug!(backend = items.len(), "m"); }"#,
+            "`backend` value is outside its BoundedEnum value class",
+        ),
+        (
+            r#"fn f(name: &str) { tracing::debug!(bpy_operator = %format!("{name}"), "m"); }"#,
+            "`bpy_operator` value is outside its BoundedEnum value class",
+        ),
+        (
+            r#"fn f(e: &E) { tracing::debug!(status = %e.to_string(), "m"); }"#,
+            "`status` value is outside its BoundedEnum value class",
+        ),
+        (
+            r#"fn f(p: &Path) { tracing::debug!(operation = %redacted_path(p), "m"); }"#,
+            "`operation` is BoundedEnum but carries a redacted path",
+        ),
+        (
+            r#"fn f(p: &Path) { tracing::debug!(file_name = redacted_path(p).len(), "m"); }"#,
+            "`file_name` value is outside its RedactedPath value class",
+        ),
+        (
+            r#"fn f() { tracing::debug!(unclassified = 1, "m"); }"#,
+            "field key `unclassified` has no cardinality class",
+        ),
+    ] {
+        assert_fixture_rejected(source, expected);
+    }
+}
+
+#[test]
+fn category_helpers_must_return_static_literal_categories() {
+    let call = "fn f(e: &E) { tracing::warn!(category = error_category(e), \"m\"); }\n";
+    let accepted = format!(
+        "{call}fn error_category(e: &E) -> &'static str {{ if e.io() {{ \"io\" }} else {{ \
+         \"other\" }} }}"
+    );
+    assert_eq!(fixture_violations(&accepted), Vec::<String>::new());
+
+    let delegating = format!(
+        "{call}fn error_category(e: &E) -> &'static str {{ match e {{ E::Inner(inner) => \
+         inner.tracing_category(), E::Io => \"io\" }} }}\n"
+    );
+    assert_eq!(
+        fixture_violations(&format!(
+            "{delegating}impl Inner {{ fn tracing_category(&self) -> &'static str {{ \"inner\" }} }}"
+        )),
+        Vec::<String>::new()
+    );
+
+    assert_fixture_rejected(call, "`error_category` has no definition outside test code");
+    assert_fixture_rejected(
+        "fn f(e: &E) { tracing::debug!(status = status_category(e), \"m\"); }\n\
+         fn status_category(e: &E) -> String { e.to_string() }",
+        "a definition of `status_category` does not return `&'static str`",
+    );
+    assert_fixture_rejected(
+        &delegating,
+        "`tracing_category` has no definition outside test code",
+    );
+    assert_fixture_rejected(
+        &format!(
+            "{delegating}impl Inner {{ fn tracing_category(&self) -> String {{ self.0.clone() }} }}"
+        ),
+        "a definition of `tracing_category` does not return `&'static str`",
+    );
+    assert_fixture_rejected(
+        &format!(
+            "{call}#[cfg(test)]\nmod tests {{ fn error_category(_: &E) -> &'static str {{ \"io\" }} }}"
+        ),
+        "`error_category` has no definition outside test code",
+    );
+    assert_fixture_rejected(
+        &format!("{call}fn error_category(e: &E) -> String {{ e.to_string() }}"),
+        "does not return `&'static str`",
+    );
+    assert_fixture_rejected(
+        &format!(
+            "{call}fn error_category(e: &E) -> &'static str {{ \
+             Box::leak(e.to_string().into_boxed_str()) }}"
+        ),
+        "does not produce its result only from string-literal branches",
+    );
+    assert_fixture_rejected(
+        &format!(
+            "{call}fn error_category(e: &E) -> &'static str {{ match e {{ E::Io => \"io\", \
+             E::Other(text) => text }} }}"
+        ),
+        "does not produce its result only from string-literal branches",
+    );
+}
+
+#[test]
+fn tracing_macro_aliases_and_hidden_calls_are_rejected() {
+    let accepted = r#"
+        use tracing::Level;
+        use tracing::{Event, field::{Field, Visit}, span::{Attributes, Id}};
+        fn f() { tracing::debug!("visible"); }
+        #[cfg(test)]
+        mod tests {
+            use tracing::Level;
+            fn t(_: &tracing::span::Id, _: &tracing::Metadata<'_>) {}
+        }
+    "#;
+    assert_eq!(fixture_violations(accepted), Vec::<String>::new());
+
+    for (source, expected) in [
+        (
+            "use tracing::debug as dbg;\nfn f() { dbg!(\"hidden\"); }",
+            "names the tracing macro `tracing::debug` without invoking it",
+        ),
+        (
+            "use tracing::{Level, event as ev};\nfn f() { ev!(Level::DEBUG, \"hidden\"); }",
+            "imports the tracing macro `event`",
+        ),
+        (
+            "use tracing::{span};\nfn f() { let _s = span!(Level::INFO, \"blr.hidden\"); }",
+            "imports the tracing macro `span`",
+        ),
+        (
+            "fn f() { tracing::event!(tracing::Level::DEBUG, \"hidden\"); }",
+            "`tracing::event!` is forbidden",
+        ),
+        (
+            "#[cfg(test)]\nmod tests {\n    use tracing::debug;\n    fn t() { debug!(\"hidden\"); }\n}",
+            "names the tracing macro `tracing::debug` without invoking it",
+        ),
+        (
+            "use tracing::*;\nfn f() { info!(\"hidden\"); }",
+            "glob-imports the tracing macros",
+        ),
+        (
+            "use tracing as trace_crate;\nfn f() { trace_crate::info!(\"hidden\"); }",
+            "renames the `tracing` crate",
+        ),
+        (
+            "extern crate tracing as trace_crate;",
+            "renames the `tracing` crate",
+        ),
+        (
+            "use tracing::{self as trace_crate};",
+            "renames the `tracing` crate",
+        ),
+        (
+            "macro_rules! emit { ($level:ident) => { tracing::$level!(\"hidden\") }; }",
+            "from a macro_rules metavariable",
+        ),
+        (
+            "macro_rules! emit { () => { tracing::info!(\"hidden\") }; }",
+            "1 `tracing::<macro>!` invocation(s) but 0 inventoried site(s)",
+        ),
+        (
+            "#[cfg(test)]\nmod tests {\n    fn t() { tracing :: debug ! (\"hidden\"); }\n}",
+            "1 `tracing::<macro>!` invocation(s) but 0 inventoried site(s)",
+        ),
+    ] {
+        assert_fixture_rejected(source, expected);
+    }
 }
 
 #[test]

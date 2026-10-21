@@ -706,3 +706,58 @@ test('corrupt and oversized response bytes fail before JSON decoding', async t =
   await assert.rejects(controller.createScene('{"schema":"blr-scene-commands-v1","objects":[]}'), /exceeds its byte limit/);
   assert.equal(controller.ready, false);
 });
+
+async function settlement(promise, ms = 100) {
+  const outcome = promise.then(value => ({ value }), error => ({ error }));
+  return Promise.race([outcome, new Promise(resolve => setTimeout(() => resolve('pending'), ms))]);
+}
+
+test('dispose before the frame initializes rejects the pending start promise once', async t => {
+  const browser = installBrowser(t);
+  const { createBlenderGui } = await loadTransport();
+  const states = [];
+  const controller = createBlenderGui({ host: browser.host, onState: detail => states.push(detail.state) });
+  const startup = controller.start();
+  controller.dispose();
+  const settled = await settlement(startup);
+  assert.notEqual(settled, 'pending', 'start() must settle when the runtime is disposed during startup');
+  assert.equal(settled.error?.message, 'Blender GUI transport: runtime was disposed');
+  assert.equal(controller.start(), startup, 'a later start() returns the same settled promise');
+  assert.equal(browser.frame.removed, true);
+  assert.deepEqual(states, ['starting', 'disposed']);
+  controller.dispose();
+  assert.deepEqual(states, ['starting', 'disposed'], 'a repeated dispose is a no-op');
+});
+
+test('dispose while waiting for the startup record rejects start and stops polling', async t => {
+  const browser = installBrowser(t);
+  const { createBlenderGui } = await loadTransport();
+  let initialized = false;
+  const host = {
+    append(element) {
+      setTimeout(() => {
+        browser.window.dispatchMessage({
+          source: element.contentWindow,
+          origin: browser.location.origin,
+          data: { channel: 'blr-gui-transport-v1', runId: new URL(element.src).searchParams.get('run'), type: 'initialized' },
+        });
+        initialized = true;
+      }, 0);
+    },
+  };
+  const statuses = [];
+  const controller = createBlenderGui({ host, onStatus: text => statuses.push(text) });
+  const startup = controller.start();
+  await waitFor(() => initialized, 'frame did not report initialization');
+  assert.ok(statuses.includes('Blender GUI initialized; waiting for owner-thread transport'));
+  controller.dispose();
+  const settled = await settlement(startup);
+  assert.notEqual(settled, 'pending', 'start() must settle when the runtime is disposed before the ready record');
+  assert.equal(settled.error?.message, 'Blender GUI transport: runtime was disposed');
+  assert.equal(controller.ready, false);
+  // A late ready record after dispose is never read and cannot resolve the settled promise.
+  browser.fs.writeFile('/blr_gui/ready.json', JSON.stringify({ schema: 'blr-gui-transport-ready-v1', identity }));
+  await new Promise(resolve => setTimeout(resolve, 60));
+  assert.equal(controller.ready, false);
+  assert.equal(browser.fs.files.has('/blr_gui/ready.json'), true, 'polling stopped at dispose');
+});

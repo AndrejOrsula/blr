@@ -64,10 +64,18 @@ export function validateAuthoringLibraryPin(pin, label = 'libblr.rlib') {
 
 export async function readPinnedAuthoringLibrary(file, pin, label = file) {
   validateAuthoringLibraryPin(pin, label);
-  const handle = await open(file, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
+  let handle;
+  try {
+    // O_NONBLOCK keeps a substituted FIFO from blocking open(); the descriptor check below rejects it.
+    handle = await open(file, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0));
+  } catch (error) {
+    if (error.code === 'ELOOP') throw new Error(`not a regular file: ${label}`);
+    throw error;
+  }
   try {
     const before = await handle.stat();
-    if (!before.isFile() || before.size > MAX_AUTHORING_LIBRARY) {
+    if (!before.isFile()) throw new Error(`not a regular file: ${label}`);
+    if (before.size > MAX_AUTHORING_LIBRARY) {
       throw new Error(`authoring library exceeds ${MAX_AUTHORING_LIBRARY}-byte limit: ${label}`);
     }
     if (before.size !== pin.size) throw new Error(`pin mismatch: ${label}; expected ${pin.size} bytes, got ${before.size}`);

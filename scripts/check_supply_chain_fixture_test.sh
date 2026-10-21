@@ -6,7 +6,8 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PYTHON_BIN="${PYO3_PYTHON:-python3}"
-exec "${PYTHON_BIN}" - "${REPO_ROOT}/scripts/check_supply_chain_yaml.py" <<'PY'
+# The fixtures rely on assert statements, which optimisation strips.
+exec env -u PYTHONOPTIMIZE "${PYTHON_BIN}" - "${REPO_ROOT}/scripts/check_supply_chain_yaml.py" <<'PY'
 from __future__ import annotations
 
 import contextlib
@@ -18,6 +19,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+if sys.flags.optimize:
+    raise SystemExit("supply-chain fixtures need assert statements; run without -O")
 
 parser_path = Path(sys.argv[1]).resolve()
 spec = importlib.util.spec_from_file_location("blr_supply_chain_parser", parser_path)
