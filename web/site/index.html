@@ -29,7 +29,16 @@
         <p class="eyebrow"><span class="status-dot" aria-hidden="true"></span> Experimental · runs locally in your browser</p>
         <h1 id="page-title">Write code. Run Blender.</h1>
       </div>
-      <p class="lede">Edit a Rust or Python example, run it, then inspect the scene in Blender or the GLB preview.</p>
+      <div class="intro-detail">
+        <p class="lede"><span class="lede-rust">Rust compiles in your browser to bounded scene commands.</span> Python runs in Blender’s embedded Python. Open the resulting scene in the Blender editor or as a GLB preview.</p>
+        <ol class="pipeline" aria-label="Rust-to-Blender pipeline">
+          <li><span class="pipeline-step">Rust</span></li>
+          <li><span class="pipeline-step"><code>wasm32-wasip1</code> guest</span></li>
+          <li><span class="pipeline-step">Scene commands</span></li>
+          <li><span class="pipeline-step">Blender 5.2</span></li>
+          <li><span class="pipeline-step">GLB</span></li>
+        </ol>
+      </div>
     </section>
 
     <section class="playground" id="playground" aria-labelledby="playground-title">
@@ -49,7 +58,8 @@
           <div class="editor-shell">
             <pre class="line-numbers" id="line-numbers" aria-hidden="true">1</pre>
             <label class="visually-hidden" for="source-editor">Editable Rust source</label>
-            <textarea id="source-editor" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" wrap="off" aria-describedby="editor-help" disabled></textarea>
+            <div class="source-layers"><pre id="source-highlight" aria-hidden="true"></pre>
+            <textarea id="source-editor" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" wrap="off" aria-describedby="editor-help" disabled></textarea></div>
           </div>
           <p class="editor-help" id="editor-help">Choose Scene function for a scene-building function or Full program for a standalone program. Press <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>Enter</kbd> to run.</p>
           <div class="editor-actions" aria-label="Editor actions">
@@ -99,6 +109,7 @@
             <button type="button" id="preview-reset" disabled>Reset view</button>
             <button type="button" id="download-scene" disabled>Download GLB</button>
           </div>
+          <p class="scene-stats-label" id="scene-stats-label">Current scene geometry</p>
           <dl class="scene-stats" aria-label="Current scene geometry">
             <div><dt>Objects</dt><dd id="stat-objects">—</dd></div>
             <div><dt>Vertices</dt><dd id="stat-vertices">—</dd></div>
@@ -116,7 +127,8 @@
           <li id="stage-blender" data-state="idle"><span class="stage-index">2</span><span>Blender run</span></li>
           <li id="stage-preview" data-state="idle"><span class="stage-index">3</span><span>Mesh preview</span></li>
         </ol>
-        <pre class="diagnostics" id="diagnostics" tabindex="0" aria-label="Compiler and Blender output">Examples and runtime status will appear here.</pre>
+        <dl class="run-metrics" aria-label="Last run metrics"><div><dt>Rust compile</dt><dd id="metric-compile">—</dd></div><div><dt>Guest execution</dt><dd id="metric-guest">—</dd></div><div><dt>Blender execution</dt><dd id="metric-blender">—</dd></div><div><dt>Preview (GLB/snapshot)</dt><dd id="metric-preview">—</dd></div><div><dt>Guest Wasm</dt><dd id="metric-wasm">—</dd></div><div><dt>Scene commands</dt><dd id="metric-commands">—</dd></div><div><dt>GLB</dt><dd id="metric-glb">—</dd></div></dl>
+        <div class="diagnostics" id="diagnostics" tabindex="0" aria-label="Compiler and Blender output">Examples and runtime status will appear here.</div>
       </section>
 
       <details class="about-details">

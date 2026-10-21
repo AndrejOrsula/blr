@@ -10,7 +10,7 @@ import { pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { acceptanceExitCode, auditEvidence, coneRejectionOracle, deferredPreviewOracle, documentResetOracle,
-  startupFailureOracle, parseArgs, parseGlb, pngStats } from './oracles.mjs';
+  deviceLossOracle, startupFailureOracle, parseArgs, parseGlb, pngStats } from './oracles.mjs';
 
 const args = parseArgs(process.argv.slice(2));
 for (const name of ['base', 'evidence', 'profile', 'node-modules']) if (!args[name]) throw new Error(`missing --${name}`);
@@ -184,6 +184,7 @@ try {
     throw new Error(`${sel} stayed disabled`);
   }
   async function snapshotAndDownload(label) {
+    await toBlenderMode();
     await enabled('#snapshot-glb');
     await page.click('#snapshot-glb');
     const n = await waitNote(/^GLB snapshot updated from the generated scene objects/);
@@ -198,6 +199,9 @@ try {
   async function toBlenderMode() {
     if ((await page.locator('#mode-blender').getAttribute('aria-pressed')) !== 'true') await page.click('#mode-blender');
     await page.locator('#blender-gui-host').waitFor({ state: 'visible' });
+    for (const id of ['orbit-left', 'orbit-right', 'zoom-in', 'zoom-out', 'pan-left', 'pan-right', 'preview-reset']) {
+      if (await page.locator(`#${id}`).isVisible()) throw new Error(`inactive GLB control is visible: ${id}`);
+    }
     await sleep(1500);
   }
   async function runCurrent(re = /^Complete · editable Blender scene$/, timeout = 600_000) {
@@ -671,6 +675,7 @@ try {
     await page.click('#reset-button');
     await page.selectOption('#language-select', 'rust');
     await page.click('#reset-button');
+    await toBlenderMode();
     await enabled('#start-blender');
     await page.click('#start-blender');
     await waitPhase(/^Blender editor ready$/, { timeout: 600_000 });
@@ -695,6 +700,7 @@ try {
     await sleep(1000);
     const frames = await page.locator('#blender-gui-host iframe').count();
     if (frames !== 0) throw new Error(`editor iframe still present after Close (${frames})`);
+    await toBlenderMode();
     await enabled('#start-blender');
     await page.click('#start-blender');
     await waitPhase(/^Blender editor ready$/, { timeout: 600_000 });
@@ -715,13 +721,16 @@ try {
     process.kill(Number(pids[0]), 'SIGKILL');
     const fatal = await waitNote(/Blender scene state is uncertain\. The editor remains open; close it explicitly/, 120_000);
     if (!/WebGPU device was lost/.test(fatal)) throw new Error(`fatal note does not name device loss: ${fatal}`);
-    const guard = { snapshotDisabled: await page.locator('#snapshot-glb').isDisabled(), clearDisabled: await page.locator('#clear-generated').isDisabled(), startDisabled: await page.locator('#start-blender').isDisabled(), modeHelp: (await text('#mode-help'))?.trim(), badge: (await text('#preview-badge'))?.trim() };
+    const guard = { snapshotDisabled: await page.locator('#snapshot-glb').isDisabled(), clearDisabled: await page.locator('#clear-generated').isDisabled(), startDisabled: await page.locator('#start-blender').isDisabled(), modeHelp: (await text('#mode-help'))?.trim(), badge: (await text('#preview-badge'))?.trim(), phase: await text('#phase'), phaseState: await page.locator('#phase').getAttribute('data-state'), statsLabel: await text('#scene-stats-label'), statsAriaLabel: await page.locator('.scene-stats').getAttribute('aria-label') };
     if (!guard.snapshotDisabled || !guard.clearDisabled || !guard.startDisabled) throw new Error(`unavailable guard: ${JSON.stringify(guard)}`);
     if (/scene ready/i.test(guard.badge ?? '') || !/state uncertain/i.test(guard.badge ?? '')) throw new Error(`device-loss badge: ${JSON.stringify(guard.badge)}`);
+    deviceLossOracle(guard);
     const lostCapture = await capture('device-lost');
+    await toBlenderMode();
     page.once('dialog', d => d.accept());
     await page.click('#close-blender');
     await waitNote(/^Blender editor closed\./);
+    await toBlenderMode();
     await enabled('#start-blender');
     await page.click('#start-blender');
     await waitPhase(/^Blender editor ready$/, { timeout: 600_000 });

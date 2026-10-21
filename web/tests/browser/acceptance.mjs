@@ -594,7 +594,102 @@ async function selectHeadlessGlbMode() {
   assert.equal(await page.locator('#mode-blender').getAttribute('aria-pressed'), 'false');
   assert.match(await page.locator('#mode-help').innerText(), /headless preview/i, 'GLB mode must identify the supported headless preview path');
   assert.equal(await page.locator('#blender-gui-host iframe').count(), 0, 'headless acceptance must not start the Blender GUI');
-  report.phases.push({ name: 'explicit-headless-glb-mode', selected: 'glb', guiFrames: 0 });
+  // Without WebGPU support Blender mode is disabled, and only its support recheck stays in GLB mode.
+  const blenderSelectable = await page.locator('#mode-blender').isEnabled();
+  if (blenderSelectable) {
+    assert.equal(await page.locator('#start-blender').isHidden(), true, 'inactive Blender control start-blender must be hidden');
+  } else {
+    assert.equal(await page.locator('#start-blender').isVisible(), true, 'the Blender support recheck must stay reachable while Blender mode is unavailable');
+    assert.equal(await page.locator('#start-blender').innerText(), 'Check Blender support again');
+  }
+  for (const id of ['snapshot-glb', 'clear-generated', 'close-blender', 'fullscreen-blender']) {
+    assert.equal(await page.locator(`#${id}`).isHidden(), true, `inactive Blender control ${id} must be hidden`);
+  }
+  report.phases.push({ name: 'explicit-headless-glb-mode', selected: 'glb', guiFrames: 0, blenderSelectable });
+}
+
+async function captureRunPresentation(language) {
+  const original = await page.evaluate(() => ({ hash: location.hash, x: scrollX, y: scrollY }));
+  try {
+    for (const theme of ['light', 'dark']) {
+      await page.evaluate(theme => { location.hash = theme; }, theme);
+      await page.waitForFunction(theme => document.documentElement.dataset.theme === theme, theme);
+      // A preceding Playwright screenshot temporarily hides carets with an injected style.
+      // Wait for that style to be restored before reading the editor's real computed state.
+      await page.waitForFunction(() => getComputedStyle(document.querySelector('#source-editor')).caretColor !== 'rgba(0, 0, 0, 0)');
+      const observed = await page.evaluate(() => {
+        const editor = document.querySelector('#source-editor');
+        const overlay = document.querySelector('#source-highlight');
+        const style = element => {
+          const s = getComputedStyle(element);
+          return Object.fromEntries(['fontFamily', 'fontSize', 'lineHeight', 'padding', 'tabSize', 'whiteSpace', 'wordBreak', 'letterSpacing'].map(key => [key, s[key]]));
+        };
+        const before = { top: editor.scrollTop, left: editor.scrollLeft };
+        editor.scrollTop = 40; editor.scrollLeft = 80;
+        editor.dispatchEvent(new Event('scroll'));
+        const sync = editor.scrollTop === overlay.scrollTop && editor.scrollLeft === overlay.scrollLeft;
+        editor.scrollTop = before.top; editor.scrollLeft = before.left;
+        editor.dispatchEvent(new Event('scroll'));
+        return {
+          source: editor.value, highlighted: overlay.textContent,
+          spans: overlay.querySelectorAll('span').length,
+          ariaHidden: overlay.getAttribute('aria-hidden'), pointerEvents: getComputedStyle(overlay).pointerEvents,
+          caretColor: getComputedStyle(editor).caretColor, textColor: getComputedStyle(editor).color,
+          editorStyle: style(editor), overlayStyle: style(overlay), sync,
+          // Visible entries sit in a group's own <pre> children; folded ones in closed toggles.
+          groups: [...document.querySelectorAll('#diagnostics > details')].map(group => ({
+            open: group.open, summary: group.querySelector(':scope > summary').textContent,
+            entries: [...group.querySelectorAll(':scope > pre')].map(pre => pre.textContent).join(''),
+            folds: [...group.querySelectorAll(':scope > details.diagnostic-fold')].map(fold => ({
+              open: fold.open, summary: fold.querySelector(':scope > summary').textContent,
+              entries: fold.querySelector(':scope > pre').textContent,
+            })),
+          })),
+          text: document.querySelector('#diagnostics').textContent,
+          innerText: document.querySelector('#diagnostics').innerText,
+          metrics: Object.fromEntries([...document.querySelectorAll('.run-metrics dd')].map(cell => [cell.id, cell.textContent])),
+        };
+      });
+      assert.equal(observed.highlighted, observed.source + (observed.source.endsWith('\n') ? ' ' : ''));
+      assert.ok(observed.spans > 0, `${language} source must have highlighted tokens`);
+      assert.deepEqual(observed.editorStyle, observed.overlayStyle);
+      assert.equal(observed.ariaHidden, 'true');
+      assert.equal(observed.pointerEvents, 'none');
+      assert.notEqual(observed.caretColor, 'rgba(0, 0, 0, 0)');
+      assert.equal(observed.textColor, 'rgba(0, 0, 0, 0)');
+      assert.ok(observed.sync, 'overlay must track both scroll axes');
+      assert.ok(observed.groups.length > 0 && observed.groups.every(group => group.open));
+      for (const group of observed.groups) {
+        for (const entry of group.entries.trimEnd().split('\n')) {
+          assert.ok(observed.text.includes(entry) && observed.innerText.includes(entry));
+        }
+        // Folded entries stay complete in textContent; innerText of closed toggles is not relied on.
+        for (const fold of group.folds) {
+          assert.equal(fold.open, false, `${fold.summary} must start closed`);
+          assert.match(fold.summary, /^(?:Benign Blender startup notices|Linker command) · \d+\n$/);
+          for (const entry of fold.entries.trimEnd().split('\n')) assert.ok(observed.text.includes(entry));
+        }
+      }
+      const foldSummaries = observed.groups.flatMap(group => group.folds.map(fold => `${group.summary.split(' · ')[0]}: ${fold.summary.trim()}`));
+      assert.ok(foldSummaries.some(summary => summary.startsWith('Blender: Benign Blender startup notices · ')), `${language}: headless startup notices must fold`);
+      if (language === 'rust') assert.ok(foldSummaries.some(summary => summary.startsWith('Compiler: Linker command · ')), 'the linker command must fold');
+      const durationIds = ['metric-compile', 'metric-guest', 'metric-blender', 'metric-preview'];
+      const sizeIds = ['metric-wasm', 'metric-commands', 'metric-glb'];
+      assert.deepEqual(Object.keys(observed.metrics), [...durationIds, ...sizeIds]);
+      // Python runs have no Rust phases, guest module or scene commands.
+      const notProduced = language === 'python' ? ['metric-compile', 'metric-guest', 'metric-wasm', 'metric-commands'] : [];
+      for (const [id, value] of Object.entries(observed.metrics)) {
+        if (notProduced.includes(id)) assert.equal(value, '—', `${language}: ${id}`);
+        else assert.match(value, durationIds.includes(id) ? /^\d+\.\d{2} s$/ : /^(?:\d+ B|\d+\.\d (?:KiB|MiB))$/, `${language}: ${id}`);
+      }
+      await page.evaluate(() => window.scrollTo(0, 0));
+      const file = `highlight-${language}-${theme}.png`;
+      await page.screenshot({ path: path.join(out, file), fullPage: true, caret: 'initial' });
+      (report.runPresentation ??= []).push({ language, theme, file, metrics: observed.metrics, groups: observed.groups.map(group => group.summary), folds: foldSummaries, scrollSync: observed.sync });
+    }
+  } finally {
+    await page.evaluate(original => { location.hash = original.hash; window.scrollTo(original.x, original.y); }, original);
+  }
 }
 
 async function runToTerminal(timeout = 300000) {
@@ -980,6 +1075,7 @@ try {
       }
       const label = `example-${exampleId}-${language}-round-${roundIndex + 1}`;
       await runCurrentSource(label, 'Complete', 300000, undefined, language);
+    if (!(report.runPresentation ?? []).some(item => item.language === language)) await captureRunPresentation(language);
       await page.waitForSelector('#glb-preview-host model-viewer', { timeout: 30000 });
       const result = await sceneSummary(exampleId, language, roundIndex + 1);
       runsByExample[exampleId][language].push(result);

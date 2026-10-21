@@ -178,6 +178,9 @@ test('transforms the complete source-pinned application graph', async () => {
     inputs.set(entry.target, { bytes, pin: { size: entry.size, sha256: entry.sha256 }, source: entry.source });
   }
   const result = transformApplicationGraph(inputs);
+  assert.ok(result.nodes.some(node => node.path === 'syntax-highlight.js'));
+  assert.ok(result.edges.some(edge => edge.from === 'app.js' && edge.to === 'syntax-highlight.js' && edge.kind === 'module'));
+  assert.ok(result.files.get('app.js').toString().includes(`./syntax-highlight.js?blr_app=${result.revision}`));
   assert.ok(result.nodes.some((node) => node.path === 'protocol/validate.js'));
   assert.ok(result.nodes.some((node) => node.path.startsWith('compiler/browser-wasi-shim/dist/')));
   assert.ok(result.nodes.some((node) => node.path === 'compiler/brotli-dec-wasm/pkg/brotli_dec_wasm.js'));

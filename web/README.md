@@ -134,11 +134,26 @@ workflow. Each of the four examples has both languages, with separate per-exampl
 executes real `bpy` code on Blender's owner thread in a fresh `playground.py` namespace. Source is
 limited to 256 KiB; stdout, stderr and traceback are each capped at 64 KiB of UTF-8 by the bridge.
 The page's diagnostics panel separately keeps only the newest 48 Ki (49,152) characters of its
-combined history, counted as JavaScript UTF-16 code units rather than bytes. Headless runs return
-the `blr-python-scene-v1` envelope; editor runs return `blr-python-scene-v2`, which adds the retired
-lease's `relinquished` count. Headless Python runs discard their isolated frame after snapshotting.
-Python is trusted code with access to the current Blender process, not a sandbox; source and output
-limits do not constrain arbitrary Blender, filesystem or process side effects.
+serialized entry history, counted as JavaScript UTF-16 code units rather than bytes. Oldest entries
+are removed first. Open disclosure groups use explicit emission classes; their headers are outside
+that history cap. Within a group, known headless Blender startup notices (unloaded add-ons,
+Freestyle, `addons_core`, the Python binary and font data paths) and the `wasm-ld` linker command
+fold behind closed, counted toggles whose labels are also outside the cap. Errors, warnings, guest
+boundary lines and compiler diagnostics never fold, and the panel's text content keeps every entry.
+Run durations use the page's monotonic clock and freeze on completion, failure or cancellation. Rust
+compile includes compiler preparation. Blender execution starts after compilation and includes only
+the runtime startup still pending then, so an editor that finished starting during a long compile
+adds nothing. Preview measures the GLB preparation performed by that run. Phases not entered show
+“—”; a later manual editor snapshot does not change a completed run's durations. The strip also
+shows the run's compiled guest Wasm, its validated scene-command JSON (UTF-8) and its preview GLB in
+bytes; Python runs produce no guest module or scene commands, and editor runs no GLB, so those cells
+show “—”. The editor keeps its textarea as the source of truth beneath an inert local syntax
+overlay; token-dense drafts limit styled tokens to bound DOM work, leaving the remaining source
+visible as plain text. Headless runs return the `blr-python-scene-v1` envelope; editor runs return
+`blr-python-scene-v2`, which adds the retired lease's `relinquished` count. Headless Python runs
+discard their isolated frame after snapshotting. Python is trusted code with access to the current
+Blender process, not a sandbox; source and output limits do not constrain arbitrary Blender,
+filesystem or process side effects.
 
 Download draft exports the current source as a `blr-playground-draft-v1` JSON record with its
 example, language and, for Rust, entrypoint. Load draft file validates the complete record and
@@ -272,13 +287,17 @@ contains exactly `blender.js`, `blender.wasm`, `blender.wasm.gz` and `runtime-in
 runtime build records its pinned compressor and checks repeated output; assembly verifies the
 supplied gzip decompresses to the pinned raw Wasm. Each pinned source is read once, and the hashed
 bytes are the bytes written. The output path must be new. Assembly stages in an owned
-`.<output>.assemble-<pid>-<random>` directory beside the output, claims the output with `mkdir` and
-renames the complete stage onto that empty claim, so an interrupted run leaves the output absent,
-empty or complete. The next run for the same output removes a staging directory only when its owner
-record matches the current process's hostname, boot ID, user ID and PID namespace and
-`kill(pid, 0)` reports that the recorded PID does not exist; it then also releases an empty output
-claim that the stage recorded. Any other matching directory, including one whose scope fields are
-missing or unreadable, is retained and reported. For example, after preparing those inputs:
+`.<output>.assemble-<pid>-<random>` directory beside the output, claims the output with `mkdir`,
+records that empty claim's device, inode and birth time in the stage, and renames the complete
+stage onto the claim, so an interrupted run leaves the output absent, empty or complete. The next
+run for the same output removes a staging directory only when its owner record matches the current
+process's hostname, boot ID, user ID and PID namespace and `kill(pid, 0)` reports that the recorded
+PID does not exist; it then also releases an empty output directory whose device, inode and birth
+time equal the claim identity that stage recorded. An empty output that a stale stage cannot prove
+is its claim, because the run stopped before recording the identity or the directory was replaced,
+is refused with the reason and kept with that stage until the output is removed by hand. Any other
+matching directory, including one whose scope fields are missing or unreadable, is retained and
+reported. For example, after preparing those inputs:
 
 ```bash
 node web/build/assemble.mjs \
@@ -292,8 +311,9 @@ node web/build/assemble.mjs \
   --out /absolute/path/to/new-web-artifact
 ```
 
-The runnable GLB preview still uses the pinned local model-viewer module; its bundled dependencies
-and notices remain part of the artifact.
+The runnable GLB preview still uses the pinned local model-viewer module, with its built-in neutral
+environment lighting, PBR Neutral tone mapping and a contact shadow; its bundled dependencies and
+notices remain part of the artifact.
 
 The artifact allowlist intentionally includes readable frontend/helper sources and notices. It
 excludes the private native crate, Cargo/build files, build scripts, repository metadata and source

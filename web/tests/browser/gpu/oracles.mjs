@@ -112,7 +112,7 @@ export function deferredPreviewOracle(o) {
     && o.stats.objects === '10' && o.meshes.length === RING_MESHES.length
     && o.meshes.every((m, i) => m.name === RING_MESHES[i])
     && o.viewerAlt === `Blender scene preview: ${o.meshes.map(m => m.name).join(', ')}`
-    && o.status === `Interactive Blender mesh preview ready. 10 objects, ${o.stats.triangles} triangles. Browser lighting.`
+    && o.status === `Interactive Blender mesh preview ready. 10 objects, ${o.stats.triangles} triangles. Neutral environment lighting with contact shadows.`
     && o.meshes.reduce((sum, m) => sum + m.triangles, 0) === Number(o.stats.triangles)
     && o.meshes.reduce((sum, m) => sum + m.vertices, 0) === Number(o.stats.vertices)
     && o.badge === 'Preview ready' && o.diagnostics.includes('[preview] Interactive preview ready · 10 objects')
@@ -148,6 +148,15 @@ export function documentResetOracle(o) {
     && o.snapshotDisabled && o.clearDisabled && o.frames === 1
     && !/uncertain|fatal/i.test(o.badge) && o.recovered.label === 'Complete · editable Blender scene',
   'post-document reset did not remove generated objects and leave a usable editor');
+}
+
+export function deviceLossOracle(o) {
+  requireOracle(o.snapshotDisabled && o.clearDisabled && o.startDisabled
+    && !/scene ready/i.test(o.badge ?? '') && /state uncertain/i.test(o.badge ?? '')
+    && o.phase === 'Last run complete · Blender scene state uncertain' && o.phaseState === 'error'
+    && o.statsLabel === 'Last validated snapshot geometry'
+    && o.statsAriaLabel === 'Last validated snapshot geometry',
+  'device-loss still claims a current editable scene or current geometry');
 }
 
 // The only intentional HTTP failure is a single route-fulfilled GUI manifest 503. Bind both

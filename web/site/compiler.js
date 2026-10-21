@@ -56,7 +56,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 `;
 
-/** Compile editable Rust locally to wasm32-wasip1, then run it in the separate bounded guest worker. */
+/**
+ * Compile editable Rust locally to wasm32-wasip1, then run it in the separate bounded guest worker.
+ * Results that reached the guest ("run" stage) report the compiled module's size as `wasmByteLength`.
+ */
 export async function compileRust(source, { entryPoint = "main", signal, onStatus, onProgress, onOutput, exampleInputs } = {}) {
   assertSource(source, signal);
   if (entryPoint !== "main" && entryPoint !== "scene") {
@@ -151,6 +154,7 @@ export async function compileRust(source, { entryPoint = "main", signal, onStatu
   }
   notifyProgress(onProgress, { phase: "compile", asset: "user-source", state: "complete", source: "work" });
   if (signal?.aborted) throw abortError();
+  const wasmByteLength = wasmBytes.byteLength;
 
   const guestCapture = { stdout: "", stderr: "" };
   notifyStatus(onStatus, "Running compiled Rust guest");
@@ -170,6 +174,7 @@ export async function compileRust(source, { entryPoint = "main", signal, onStatu
       stderr: guest.stderr,
       compilerVersion: PINNED_TOOLCHAIN.compilerVersion,
       guestBoundary: guest.guestBoundary,
+      wasmByteLength,
     };
   } catch (error) {
     const aborted = signal?.aborted || error?.name === "AbortError";
@@ -185,6 +190,7 @@ export async function compileRust(source, { entryPoint = "main", signal, onStatu
       stdout: guestCapture.stdout,
       stderr: `${guestCapture.stderr}${guestCapture.stderr ? "\n" : ""}${String(error?.message || error).slice(0, 2048)}`,
       compilerVersion: PINNED_TOOLCHAIN.compilerVersion,
+      wasmByteLength,
       ...(error?.guestBoundary ? { guestBoundary: error.guestBoundary } : {}),
     };
   }

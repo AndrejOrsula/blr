@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { crc32, deflateSync } from 'node:zlib';
 import { CONE_ERROR, RING_MESHES, coneRejectionOracle, deferredPreviewOracle, documentResetOracle, startupFailureOracle,
-  EXPECTED_PHASES, acceptanceExitCode, auditEvidence, parseArgs, parseGlb, pngStats } from './oracles.mjs';
+  deviceLossOracle, EXPECTED_PHASES, acceptanceExitCode, auditEvidence, parseArgs, parseGlb, pngStats } from './oracles.mjs';
 
 function chunk(type, data) {
   const head = Buffer.alloc(8); head.writeUInt32BE(data.length, 0); head.write(type, 4, 'ascii');
@@ -173,7 +173,7 @@ const raceObservation = () => ({ heldRequests: 1, firstPending: 'Preparing mesh 
   secondPending: 'Preparing mesh preview', heldBeforeRelease: true, done: { label: 'Complete', state: 'ready' },
   stats: { objects: '10', vertices: '30', triangles: '10' }, meshes: ring,
   viewerAlt: `Blender scene preview: ${ring.map(m => m.name).join(', ')}`,
-  status: 'Interactive Blender mesh preview ready. 10 objects, 10 triangles. Browser lighting.',
+  status: 'Interactive Blender mesh preview ready. 10 objects, 10 triangles. Neutral environment lighting with contact shadows.',
   badge: 'Preview ready', diagnostics: '[preview] Interactive preview ready · 10 objects', stable: true });
 const coneObservation = () => {
   const inventory = { objects: Array.from({ length: 12 }, (_, i) => ({ name: `object ${i}`, identity: i + 1, uid: i + 1 })),
@@ -241,4 +241,19 @@ test('recorded native cone rejects absent native error and changed scene', async
   assert.throws(() => coneRejectionOracle(identity), /cone was not rejected/);
   const geometry = structuredClone(observed); geometry.native.after.meshes[0].vertices[0][0] += 1;
   assert.throws(() => coneRejectionOracle(geometry), /cone was not rejected/);
+});
+
+
+test('device loss requires uncertain phase and last validated snapshot labels', () => {
+  const observation = { snapshotDisabled: true, clearDisabled: true, startDisabled: true,
+    badge: 'Blender scene state uncertain · editor retained',
+    phase: 'Last run complete · Blender scene state uncertain', phaseState: 'error',
+    statsLabel: 'Last validated snapshot geometry', statsAriaLabel: 'Last validated snapshot geometry' };
+  assert.doesNotThrow(() => deviceLossOracle(observation));
+  for (const change of [
+    { phase: 'Complete · editable Blender scene' }, { phaseState: 'ready' },
+    { statsLabel: 'Current scene geometry' }, { statsAriaLabel: 'Current scene geometry' },
+    { badge: 'Blender editor · scene ready' }, { snapshotDisabled: false },
+    { clearDisabled: false }, { startDisabled: false },
+  ]) assert.throws(() => deviceLossOracle({ ...observation, ...change }), /current editable scene/);
 });

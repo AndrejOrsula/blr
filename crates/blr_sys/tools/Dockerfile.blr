@@ -16,20 +16,20 @@
 FROM --platform=linux/amd64 ubuntu:24.04@sha256:68ee22004a9109b44973313b02ff7b1de250f1de0f5ecb628d73f579aaff33ac
 ENV DEBIAN_FRONTEND=noninteractive
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
-# The pinned Ubuntu base has no CA bundle. Bootstrap only the pinned CA package from Ubuntu's
-# signed HTTP archives, then use the fixed HTTPS snapshot for every remaining package fetch.
+# The pinned Ubuntu base has no CA bundle. Bootstrap the CA package from the signed HTTP archive's
+# `noble` release pocket, whose versions never change, so only the TLS connection to the fixed
+# HTTPS snapshot relies on it; apt's keyring check protects package integrity. The snapshot then
+# serves every remaining package fetch and upgrades both bootstrap packages to its pinned versions.
 RUN set -eux; \
     test "$(dpkg --print-architecture)" = amd64; \
     rm -f /etc/apt/sources.list /etc/apt/sources.list.d/*.sources; \
     printf '%s\n' \
       'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] http://archive.ubuntu.com/ubuntu noble main restricted universe multiverse' \
-      'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] http://archive.ubuntu.com/ubuntu noble-updates main restricted universe multiverse' \
-      'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] http://security.ubuntu.com/ubuntu noble-security main restricted universe multiverse' \
       > /etc/apt/sources.list.d/blr-ubuntu-ca-bootstrap.list \
     && apt-get update -o Acquire::AllowInsecureRepositories=false \
       -o Acquire::AllowDowngradeToInsecureRepositories=false \
     && apt-get install -y --no-install-recommends \
-      ca-certificates=20260601~24.04.1 \
+      ca-certificates=20240203 \
     && update-ca-certificates \
     && rm -f /etc/apt/sources.list.d/blr-ubuntu-ca-bootstrap.list \
     && printf '%s\n' \
@@ -44,6 +44,7 @@ RUN set -eux; \
       build-essential=12.10ubuntu1 cmake=3.28.3-1build7 ninja-build=1.11.1-2 \
       make=4.3-4.1build2 git=1:2.43.0-1ubuntu7.3 git-lfs=3.4.1-1ubuntu0.4 \
       python3=3.12.3-0ubuntu2.1 ca-certificates=20260601~24.04.1 \
+      openssl=3.0.13-0ubuntu3.16 \
       libx11-dev=2:1.8.7-1ubuntu0.1 libxxf86vm-dev=1:1.1.4-1build4 \
       libxcursor-dev=1:1.2.1-1build1 libxi-dev=2:1.8.1-1build1 \
       libxrandr-dev=2:1.5.2-2build1 libxinerama-dev=2:1.1.4-3build1 \

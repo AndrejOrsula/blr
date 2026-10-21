@@ -523,15 +523,6 @@ fn apt_install_blocks(dockerfile: &str, context: &str) -> Result<Vec<Vec<String>
     Ok(blocks)
 }
 
-/// Package tokens of the first executable `apt-get install` block in a Dockerfile section.
-fn apt_install_packages(dockerfile: &str, context: &str) -> Vec<String> {
-    apt_install_blocks(dockerfile, context)
-        .unwrap_or_else(|error| panic!("{context}: {error}"))
-        .into_iter()
-        .next()
-        .expect("apt_install_blocks returned no first block")
-}
-
 /// First `FROM` image reference of a Dockerfile.
 fn base_image(dockerfile: &str, context: &str) -> String {
     docker_instructions(dockerfile)
@@ -1104,20 +1095,28 @@ fn docker_toolchain_recipes_stay_in_sync() {
     }
 
     // Anchor the scan at the bpy-build stage so a stage added earlier in the file
-    // cannot silently repoint the comparison.
+    // cannot silently repoint the comparison, and end it at the next stage so the runtime
+    // stage's packages stay out of it. Every apt block is compared: the first one is only the
+    // CA bootstrap, and the toolchain packages follow it.
     let bpy_build_at = root_text
         .find("AS bpy-build")
         .expect("Dockerfile must contain the `AS bpy-build` stage");
-    let root_packages =
-        apt_install_packages(&root_text[bpy_build_at..], "Dockerfile (bpy-build stage)");
-    let tool_packages = apt_install_packages(&tool_text, "Dockerfile.blr");
+    let bpy_build = &root_text[bpy_build_at..];
+    let bpy_build = bpy_build
+        .find("\nFROM ")
+        .map_or(bpy_build, |end| &bpy_build[..=end]);
+    let root_blocks = apt_install_blocks(bpy_build, "Dockerfile (bpy-build stage)")
+        .unwrap_or_else(|error| panic!("{error}"));
+    let tool_blocks =
+        apt_install_blocks(&tool_text, "Dockerfile.blr").unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(
-        root_packages, tool_packages,
+        root_blocks, tool_blocks,
         "Dockerfile.blr and the root bpy-build stage must pin identical direct packages"
     );
-    for package in &tool_packages {
+    let root_packages: Vec<&String> = root_blocks.iter().flatten().collect();
+    for package in tool_blocks.iter().flatten() {
         assert!(
-            root_packages.contains(package),
+            root_packages.contains(&package),
             "Dockerfile.blr package `{package}` is missing from the root Dockerfile's \
              bpy-build stage — the mirrored toolchain recipes drifted apart (see the \
              cross-reference headers in both files)"

@@ -94,6 +94,17 @@ change increments the minor version.
   and Rust entrypoint. Imports validate before mutation and preserve other drafts. Keyboard
   reverse navigation follows editor controls, and streaming diagnostics no longer form a live
   announcement region.
+- The browser playground groups its diagnostics by message class in open, text-only sections under
+  the same 48 Ki history limit, folding known headless Blender startup notices and the linker
+  command behind closed, counted toggles. A metrics strip shows each run's compile, guest, Blender
+  and preview durations and its guest Wasm, scene-command and GLB sizes. The preview toolbar shows
+  only the selected mode's controls; without WebGPU support the Blender support recheck stays in GLB
+  mode. Rust and Python source is highlighted beneath the unchanged editor, and the introduction
+  shows the Rust, `wasm32-wasip1` guest, scene-command, Blender 5.2 and GLB pipeline, which stands
+  in for the lede's Rust sentence on narrow screens. The GLB preview uses the pinned model-viewer's
+  neutral environment lighting, PBR Neutral tone mapping and a contact shadow. After a lost WebGPU
+  device the run phase reads "Last run complete · Blender scene state uncertain" instead of claiming
+  an editable scene.
 - The private bridge and the browser Rust helper include a cone's positive top radius in their
   minimum world-feature checks, retaining zero-radius tips.
 - Node-group assignment walks nested groups with explicit iterator frames, so a deeply nested
@@ -719,6 +730,11 @@ worktree, not release benchmarks.
 
 ### Fixed
 
+- The source-built image and the `blr_sys` toolchain image bootstrap their CA bundle from
+  Ubuntu's frozen `noble` release pocket (`ca-certificates` 20240203). They previously pinned a
+  version in the mutable update pockets, which Ubuntu replaced on 2026-10-21, so every image build
+  failed. The fixed apt snapshot still installs `ca-certificates` 20260601~24.04.1 and now also
+  pins `openssl`, so the bootstrap's release `openssl` does not stay in the image.
 - `BMesh::new` and `BMesh::from_mesh` now return `BlError::ValueError` once the process-wide
   BMesh identity space is exhausted, before creating a Blender BMesh. The 64-bit counter
   previously wrapped, so a later BMesh could reuse the identity a live `BmGeom` or `BmVert` from

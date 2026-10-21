@@ -5,7 +5,7 @@ import { test } from "node:test";
 
 const modulePath = fileURLToPath(new URL("../site/scene-viewer.js", import.meta.url));
 const source = await readFile(modulePath, "utf8");
-const { createSceneGlb } = await import(`data:text/javascript;base64,${Buffer.from(source).toString("base64")}`);
+const { createSceneGlb, createScenePreview } = await import(`data:text/javascript;base64,${Buffer.from(source).toString("base64")}`);
 
 const scene = {
   schema: "blr-scene-v1",
@@ -141,4 +141,66 @@ test("mirrored world-space snapshots preserve the bridge-corrected triangle wind
   assert.deepEqual(accessorValues(glb, 0), [0, 0, 0, -1, 0, 0, 0, 0, -1]);
   assert.deepEqual(accessorValues(glb, 2), [0, 2, 1]);
   assert.deepEqual(accessorValues(glb, 1), [0, 1, 0, 0, 1, 0, 0, 1, 0]);
+});
+
+// Minimal DOM for createScenePreview: every listener it registers is `once`.
+class FakeElement {
+  constructor(tagName, ownerDocument) {
+    Object.assign(this, { tagName, ownerDocument, children: [], attributes: new Map(), listeners: new Map(), style: {}, hidden: false, textContent: "" });
+  }
+  append(...children) { for (const child of children) { child.parentNode = this; this.children.push(child); } }
+  prepend(...children) { for (const child of [...children].reverse()) { child.parentNode = this; this.children.unshift(child); } }
+  remove() {
+    if (this.parentNode) this.parentNode.children = this.parentNode.children.filter((child) => child !== this);
+    this.parentNode = undefined;
+  }
+  setAttribute(name, value) { this.attributes.set(name, String(value)); }
+  removeAttribute(name) { this.attributes.delete(name); }
+  addEventListener(name, listener) { this.listeners.set(name, [...(this.listeners.get(name) ?? []), listener]); }
+  dispatch(name) {
+    const listeners = this.listeners.get(name) ?? [];
+    this.listeners.delete(name);
+    for (const listener of listeners) listener({ type: name });
+  }
+  getContext(kind) { return kind === "webgl2" ? {} : null; }
+  jumpCameraToGoal() {}
+}
+
+function fakePreviewHost() {
+  const document = { createElement: (tagName) => new FakeElement(tagName, document) };
+  document.defaultView = {
+    document, URL, setTimeout, clearTimeout,
+    customElements: { get: (name) => name === "model-viewer" ? FakeElement : undefined },
+    addEventListener() {}, removeEventListener() {},
+  };
+  return new FakeElement("div", document);
+}
+
+const LIGHTING = ["environment-image", "shadow-intensity", "tone-mapping", "exposure"];
+
+test("interactive preview uses the pinned bundle's neutral environment lighting and contact shadows", async () => {
+  const host = fakePreviewHost();
+  const preview = createScenePreview(host, { loadViewer: async () => {} });
+  try {
+    const shown = preview.show(scene);
+    const shell = host.children[0];
+    let viewer;
+    for (let attempt = 0; attempt < 20 && !(viewer = shell.children.find(({ tagName }) => tagName === "model-viewer")); attempt += 1) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    assert.ok(viewer, "model-viewer was mounted");
+    const lighting = () => Object.fromEntries(LIGHTING.map((name) => [name, viewer.attributes.get(name)]));
+    assert.deepEqual(lighting(), { "environment-image": "neutral", "shadow-intensity": "1", "tone-mapping": "neutral", exposure: "1" });
+    for (const [name, value] of [["loading", "eager"], ["camera-controls", ""], ["interaction-prompt", "none"], ["camera-orbit", "35deg 65deg 105%"], ["camera-target", "auto auto auto"]]) {
+      assert.equal(viewer.attributes.get(name), value, `${name} is unchanged`);
+    }
+    viewer.dispatch("load");
+    assert.deepEqual(await shown, createSceneGlb(scene).summary);
+    const status = shell.children.find(({ className }) => className === "blr-scene-preview-status");
+    assert.equal(status.textContent, "Interactive Blender mesh preview ready. 2 objects, 3 triangles. Neutral environment lighting with contact shadows.");
+    preview.reset();
+    assert.deepEqual(lighting(), { "environment-image": "neutral", "shadow-intensity": "1", "tone-mapping": "neutral", exposure: "1" }, "camera reset keeps the lighting");
+  } finally {
+    preview.dispose();
+  }
 });
