@@ -8,8 +8,8 @@
   },
   "output": {
     "file": "libblr.rlib",
-    "bytes": 542100,
-    "sha256": "6031b8b3ad4f7357eba362ffb23e78cac534647a86e7108b7b7464e0017cab53"
+    "bytes": 549088,
+    "sha256": "ccea498ca8af01a1424826bff8f1dd2ad181d873cb318e9b6c851e44010c6f4e"
   },
   "inputs": [
     {
@@ -29,8 +29,8 @@
     },
     {
       "path": "web/guest/blr_demo.rs",
-      "size": 16071,
-      "sha256": "13dd9ebec367584f8cd177ccf31a9bfe941bed9dd04b1360d90693c86d13ce47"
+      "size": 16462,
+      "sha256": "5314d50bf1d6b25e35aa91e46d427d8edcc82feab46e97ccc3b4dfbcf8952157"
     },
     {
       "path": "web/guest/tools/build_authoring_library.mjs",
@@ -38,13 +38,13 @@
       "sha256": "728c480683d006c9e79f8162cb7b68f0f2742959eb010e9ad33c613c95b222e1"
     }
   ],
-  "sourceDigest": "b5e2672f22b5b96d819271a88a6742841ffabbaf720990521c06c60a00834101",
+  "sourceDigest": "39e5aafa771d37c4774ede4181291410281f7e307b8fca322a7976cfd9de269d",
   "harness": {
     "files": [
       {
         "path": "web/assets.lock.json",
         "size": 73240,
-        "sha256": "fb9d42ca769d3c232d65c1d1cc9b1a72cdd5c52494b945214e5e5b5dacafe016"
+        "sha256": "acc29d42a7b8cda6af1829dc65cd8acf77893f964f0a8a9e0b11745b74412353"
       },
       {
         "path": "web/site/compiler-inputs.js",
