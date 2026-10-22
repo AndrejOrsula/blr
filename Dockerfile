@@ -1,6 +1,22 @@
 # syntax=docker/dockerfile:1@sha256:ecfaec9ed6d810b56388c508f4121597bfbba70d41a6dfeee4d8cad5f295fc32
 # check=skip=FromPlatformFlagConstDisallowed
 # Blender's linux_x64 library is amd64-only; keep the explicit platform pin.
+#
+# Re-pinning the apt snapshots. The Ubuntu snapshot date and its exact apt versions are shared by
+# this file and `crates/blr_sys/tools/Dockerfile.blr`; the Debian snapshot and its versions live in
+# `.docker/Dockerfile.wheel`; `crates/blr/tests/tooling_contract.rs` pins all of them
+# (`UBUNTU_SNAPSHOT`, `DEBIAN_SNAPSHOT` and the package strings). Dependabot moves only the base
+# image digests, so a security upload reaches the images only through the advisory
+# `snapshot-security` job, which fails when a newer `-security` pocket supersedes a pinned
+# version. To adopt one:
+#   1. Pick a snapshot that serves the fixed versions in every pocket the stages use; prefer an
+#      exact import time over a round one, since the CDN can serve a run that is still importing.
+#   2. Move the date and every superseded exact pin together in all three Dockerfiles, resolving
+#      each stage's full pinned set with `apt-get install -s` at that snapshot.
+#   3. Update the constants and package strings in `tooling_contract.rs`; run
+#      `cargo test -p blr --test tooling_contract`.
+#   4. Build every stage. Each final stage fails if the CA bundle still trusts a distrusted root
+#      (the G3 check below), and the images overwrite every `certifi/cacert.pem` with that bundle.
 
 ### Stage 1: build the Blender 5.2 `bpy` Python module from source.
 # Compile the module from the same pinned source tag as the RNA schema, independent of

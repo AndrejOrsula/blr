@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { assertRequestFailure, assertSuccessfulRunToolchainEvidence, assertRustFixtureDiagnostics, buildCompletedDecoderWorkerProof, buildCompletedPinnedInputProof, buildCompletedPrepareInputProof, buildCompletedRuntimeAssetProof, closeRuntimeCancellationIntent, consumeInjectedFailureToken, createRuntimeCancellationIntent, expectAbortedRequest, expectCompletedDecoderWorkerAbort, expectCompletedPinnedInputAbort, expectCompletedPrepareInputAbort, expectCompletedRuntimeAssetAbort, expectRuntimeCancellationRequest, recordRequestLifecycle, waitForInjectedFailureRunCapture } from './acceptance-oracles.mjs';
+import { assertRequestFailure, assertSuccessfulRunToolchainEvidence, assertRustFixtureDiagnostics, buildCanceledRunRuntimeManifestProof, buildCompletedDecoderWorkerProof, buildCompletedPinnedInputProof, buildCompletedPrepareInputProof, buildCompletedRuntimeAssetProof, closeRuntimeCancellationIntent, consumeInjectedFailureToken, createRuntimeCancellationIntent, expectAbortedRequest, expectCanceledRunRuntimeManifestAbort, expectCompletedDecoderWorkerAbort, expectCompletedPinnedInputAbort, expectCompletedPrepareInputAbort, expectCompletedRuntimeAssetAbort, expectRuntimeCancellationRequest, recordRequestLifecycle, waitForInjectedFailureRunCapture } from './acceptance-oracles.mjs';
 
 const compileFailure = '[stderr] error: this file contains an unclosed delimiter\n[error] Rust compilation failed with exit code 1. See diagnostics above.';
 const guestFailure = '[compile] Success · rustc 1.83.0-dev\n[guest boundary] {"termination":"error"}\n[error] Rust guest run failed with exit code 1. See diagnostics above.';
@@ -467,4 +467,57 @@ test('runtime asset proof binds one iframe request to verified same-run Blender 
   assert.equal(buildCompletedRuntimeAssetProof(manifestAbort, { ...evidence, readerEvents: readerEvents.map(event => event.fetchId === 3 ? { ...event, runtimeRunId: 'other-run' } : event) }), null);
   rejects(value => ({ ...value, phases: [{ runtimeEvents: phase.runtimeEvents.map(event => event.type === 'result' ? { ...event, identity: { ...event.identity, inventory_unchanged: false } } : event) }] }));
   rejects(value => ({ ...value, phases: [{ runtimeEvents: phase.runtimeEvents.map(event => ({ ...event, __acceptanceSourceUrl: 'http://local/other-frame' })) }] }));
+});
+
+test('canceled-run manifest proof binds a pinned EOF read to the recorded cancellation', () => {
+  const frame = 'http://local/blr/runtime-frame.html?run=runtime-1';
+  const runtimeRunId = 'runtime-1';
+  const assets = {
+    'manifest.json': { url: 'http://local/blr/runtime/manifest.json', size: 428, sha256: '4'.repeat(64) },
+    'blender.js': { url: 'http://local/blr/runtime/blender.js?v=1111111111111111111111111111111111111111111111111111111111111111', size: 224813, sha256: '1'.repeat(64) },
+    'blender.wasm.gz': { url: 'http://local/blr/runtime/blender.wasm.gz?v=2222222222222222222222222222222222222222222222222222222222222222', size: 33039789, sha256: '2'.repeat(64) },
+    'blender.wasm': { size: 100000000, sha256: '3'.repeat(64) },
+  };
+  const record = { requestId: 71, url: assets['manifest.json'].url, method: 'GET', resourceType: 'fetch', frame, frameId: 2, runtimeRunId, responseStatus: 200, fromServiceWorker: true, failure: 'net::ERR_ABORTED' };
+  const loader = { ...record, requestId: 72, url: assets['blender.js'].url, expectedAbort: { kind: 'run-cancel', requestId: 72, frameId: 2, runId: 9, runtimeRunId } };
+  const evidence = {
+    requests: [record, loader],
+    fetchEvents: [
+      { event: 'start', fetchId: 1, url: record.url, frameId: 2, runtimeRunId },
+      { event: 'response', fetchId: 1, url: record.url, frameId: 2, runtimeRunId, status: 200, signalAborted: false },
+      { event: 'start', fetchId: 2, url: loader.url, frameId: 2, runtimeRunId },
+    ],
+    readerEvents: [{ event: 'read-complete', fetchId: 1, url: record.url, frameId: 2, runtimeRunId, bytesRead: 428, sha256: '4'.repeat(64), signalAborted: false }],
+    expectedRuntimeAssets: assets,
+    cancellation: { runId: runtimeRunId, appRunId: 9, frameId: 2, status: 'Canceled', frameRemoved: true },
+  };
+  const proof = buildCanceledRunRuntimeManifestProof(record, evidence);
+  assert.equal(proof?.kind, 'canceled-run-runtime-manifest');
+  const classified = { ...record };
+  expectCanceledRunRuntimeManifestAbort(classified, proof);
+  assert.doesNotThrow(() => assertRequestFailure(classified));
+  assert.throws(() => assertRequestFailure({ ...classified, expectedAbort: { ...classified.expectedAbort, cancelStatus: 'Ready' } }));
+  assert.throws(() => expectCanceledRunRuntimeManifestAbort({ ...loader }, proof));
+  const rejects = change => assert.equal(buildCanceledRunRuntimeManifestProof(record, change(evidence)), null);
+  rejects(value => ({ ...value, cancellation: undefined }));
+  rejects(value => ({ ...value, cancellation: { ...value.cancellation, runId: 'other-run' } }));
+  rejects(value => ({ ...value, cancellation: { ...value.cancellation, frameId: 4 } }));
+  rejects(value => ({ ...value, cancellation: { ...value.cancellation, frameRemoved: false } }));
+  rejects(value => ({ ...value, readerEvents: [{ ...value.readerEvents[0], sha256: '5'.repeat(64) }] }));
+  rejects(value => ({ ...value, readerEvents: [{ ...value.readerEvents[0], bytesRead: 427 }] }));
+  rejects(value => ({ ...value, readerEvents: [] }));
+  rejects(value => ({ ...value, readerEvents: [...value.readerEvents, { ...value.readerEvents[0], event: 'reader-cancel' }] }));
+  rejects(value => ({ ...value, fetchEvents: [...value.fetchEvents, { ...value.fetchEvents[0], event: 'rejected' }] }));
+  rejects(value => ({ ...value, requests: [...value.requests, { ...record, requestId: 73 }] }));
+  assert.equal(buildCanceledRunRuntimeManifestProof(loader, evidence), null);
+  rejects(value => ({ ...value, cancellation: { ...value.cancellation, status: 'Ready' } }));
+  rejects(value => ({ ...value, readerEvents: [{ ...value.readerEvents[0], signalAborted: true }] }));
+  rejects(value => ({ ...value, fetchEvents: value.fetchEvents.map(event => event.fetchId === 1 ? { ...event, frameId: 4 } : event) }));
+  rejects(value => ({ ...value, readerEvents: [{ ...value.readerEvents[0], runtimeRunId: 'other-run' }] }));
+  const versioned = { ...record, url: `${record.url}?v=${'4'.repeat(64)}` };
+  assert.equal(buildCanceledRunRuntimeManifestProof(versioned, { ...evidence, expectedRuntimeAssets: { ...assets, 'manifest.json': { ...assets['manifest.json'], url: versioned.url } }, requests: [versioned, loader] }), null);
+  assert.throws(() => expectCanceledRunRuntimeManifestAbort({ ...record }, { ...proof, url: loader.url }));
+  assert.throws(() => expectCanceledRunRuntimeManifestAbort({ ...record }, { ...proof, requestId: 72 }));
+  assert.equal(buildCanceledRunRuntimeManifestProof({ ...record, fromServiceWorker: false }, evidence), null);
+  assert.equal(buildCanceledRunRuntimeManifestProof({ ...record, failure: 'net::ERR_FAILED' }, evidence), null);
 });

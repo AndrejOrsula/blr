@@ -135,8 +135,8 @@ llvm_nm="$emsdk/upstream/bin/llvm-nm"
 [[ -x "$llvm_nm" ]] || { echo "llvm-nm is missing: $llvm_nm" >&2; exit 1; }
 symbols="$cache_root/bridge-staticlib-symbols$suffix.txt"
 "$llvm_nm" --defined-only "$archive" > "$symbols"
-rg -q ' T blr_browser_probe_register$' "$symbols"
-rg -q ' T PyInit__blr_browser_probe$' "$symbols"
+grep -Eq ' T blr_browser_probe_register$' "$symbols"
+grep -Eq ' T PyInit__blr_browser_probe$' "$symbols"
 python3 - "$archive" "$manifest" "$cache_root/bridge-staticlib-receipt$suffix.json" "$SCRIPT_DIR/pins.json" "$rust_root" <<'PY'
 import hashlib
 import json

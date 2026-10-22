@@ -53,6 +53,38 @@ mod tests {
         .expect("document-transition mesh lifecycle");
     }
 
+    #[test]
+    #[ignore = "requires a live bpy interpreter; run in the bpy container"]
+    fn raw_depsgraph_evaluation_invalidates_held_evaluated_mesh() {
+        Python::initialize();
+        Python::attach(|py| -> BlResult<()> {
+            let session = BlenderSession::from_attached(py)?;
+            let _blend = BlendProject::empty(&session)?;
+            let access = session.access(py)?;
+            // Evaluating the graph can free evaluated data and run depsgraph handlers, so a
+            // temporary held across `blr::bpy::evaluated_depsgraph_get` must be refused.
+            let (graph, invalidated) =
+                held_mesh_invalidated_by(py, access, 0.0, || bpy::evaluated_depsgraph_get(py));
+            let graph = graph?;
+            assert!(
+                invalidated,
+                "a held evaluated mesh must be invalidated by raw depsgraph evaluation"
+            );
+            let cube = Object::new_mesh_primitive_cube(
+                access,
+                2.0,
+                true,
+                [3.0, 0.0, 0.0],
+                [0.0; 3],
+                [1.0; 3],
+            )?;
+            let mut fresh = cube.evaluated_mesh(access, &graph)?;
+            assert_eq!(fresh.positions(access)?.len(), 8);
+            fresh.close(access)
+        })
+        .expect("raw depsgraph evaluation invalidates held evaluated meshes");
+    }
+
     /// Holds an evaluated temporary for a fresh cube at `x`, runs `mutate`, and reports whether
     /// both readback and cleanup of the held temporary refuse the invalidated slot afterwards.
     fn held_mesh_invalidated_by<T>(

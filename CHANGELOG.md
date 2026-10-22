@@ -740,6 +740,11 @@ worktree, not release benchmarks.
 
 ### Fixed
 
+- `blr::bpy::evaluated_depsgraph_get` now invalidates held evaluated-mesh reservations before and
+  after it evaluates the graph, as the hand-layer `frame_set`, `view_layer.update` and
+  `depsgraph.update` dispatches do. Evaluating a dirty graph can free evaluated data and run
+  depsgraph handlers, so a temporary held across the call previously kept reading a reservation
+  the evaluation could have invalidated. Acquire evaluated meshes after obtaining the graph.
 - The browser authoring helper (`web/guest/blr_demo.rs`) and the example checker now bound colour
   channels after float32 rounding, as the protocol spec, the browser validator and the bridge do,
   so a channel such as `1.00000001`, which rounds to `1.0`, is accepted everywhere and

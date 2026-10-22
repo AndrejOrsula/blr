@@ -12,6 +12,7 @@
 # image. Keep them in sync when editing either; the host test
 # `crates/blr/tests/tooling_contract.rs::docker_toolchain_recipes_stay_in_sync`
 # enforces the shared base/compiler/package subset.
+# Re-pin its apt snapshot only with the procedure at the top of the root `Dockerfile`.
 # hadolint ignore=DL3029
 FROM --platform=linux/amd64 ubuntu:24.04@sha256:68ee22004a9109b44973313b02ff7b1de250f1de0f5ecb628d73f579aaff33ac
 ENV DEBIAN_FRONTEND=noninteractive

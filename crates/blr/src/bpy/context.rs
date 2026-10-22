@@ -78,12 +78,21 @@ tier1!(mode, Context_mode);
 
 /// Evaluates and returns the current dependency graph.
 ///
+/// Evaluating a dirty graph can free evaluated data and run depsgraph handlers, so this
+/// invalidates every held evaluated-mesh temporary before and after the call, as the safe
+/// operations that update the graph do. Acquire evaluated meshes after obtaining the graph.
+///
 /// # Errors
 ///
 /// Propagates Python exceptions from reading `bpy.context` or from calling
 /// `bpy.context.evaluated_depsgraph_get()`.
 pub fn evaluated_depsgraph_get(py: Python<'_>) -> Result<Depsgraph> {
-    Ok(blr_sys::bpy::context(py)?.evaluated_depsgraph_get(py)?)
+    use crate::types::objects::mesh_geometry::{
+        invalidate_after_dispatch, invalidate_before_dispatch,
+    };
+    let context = blr_sys::bpy::context(py)?;
+    let depsgraph = invalidate_before_dispatch(|| context.evaluated_depsgraph_get(py));
+    Ok(invalidate_after_dispatch(depsgraph)?)
 }
 
 /// Returns the bound `bpy.context.temp_override` callable (a Python method, not an RNA property).
