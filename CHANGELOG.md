@@ -740,6 +740,11 @@ worktree, not release benchmarks.
 
 ### Fixed
 
+- The browser authoring helper (`web/guest/blr_demo.rs`) and the example checker now bound colour
+  channels after float32 rounding, as the protocol spec, the browser validator and the bridge do,
+  so a channel such as `1.00000001`, which rounds to `1.0`, is accepted everywhere and
+  `1.0000001` is rejected everywhere. Shared protocol fixtures cover both sides of the bound, and
+  the authoring library, its receipt and the examples manifest are rebuilt.
 - `Scene::set_frame`, evaluated and original object snapshots, and the camera, curve, collection,
   object-creation and bake-sync updates now invalidate evaluated-mesh reservations before
   dispatching `frame_set`, `view_layer.update` or `depsgraph.update`, as well as after. A

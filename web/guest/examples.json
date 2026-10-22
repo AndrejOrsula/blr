@@ -5,12 +5,12 @@
     "python"
   ],
   "helperModule": "blr_demo.rs",
-  "helperSha256": "13dd9ebec367584f8cd177ccf31a9bfe941bed9dd04b1360d90693c86d13ce47",
+  "helperSha256": "5314d50bf1d6b25e35aa91e46d427d8edcc82feab46e97ccc3b4dfbcf8952157",
   "compilerTarget": "wasm32-wasip1",
   "authoringLibrary": {
     "file": "libblr.rlib",
-    "bytes": 542100,
-    "sha256": "6031b8b3ad4f7357eba362ffb23e78cac534647a86e7108b7b7464e0017cab53",
+    "bytes": 549088,
+    "sha256": "ccea498ca8af01a1424826bff8f1dd2ad181d873cb318e9b6c851e44010c6f4e",
     "compilerVersion": "rustc 1.83.0-dev",
     "target": "wasm32-wasip1",
     "rustcAssetSha256": "10f06919521c61f177b432ae7fd08cc3d4547efc3b13c2f547560fb53cf05ca6",

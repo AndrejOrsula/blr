@@ -179,11 +179,17 @@ impl Object {
         if self.scale.iter().any(|v| *v == 0.0) {
             return Err(Error::Invalid("scale components must be nonzero"));
         }
-        if self
-            .color
-            .iter()
-            .any(|v| !v.is_finite() || !(0.0..=1.0).contains(v))
-        {
+        // The protocol rounds each channel to float32 before its bounds check, as the browser
+        // and bridge validators do (`web/protocol/spec.json` `bounds.color.rounding`).
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "the protocol bound applies to the float32-rounded channel"
+        )]
+        let float32 = |v: f64| v as f32;
+        if self.color.iter().any(|v| {
+            let v = float32(*v);
+            !v.is_finite() || !(0.0..=1.0).contains(&v)
+        }) {
             return Err(Error::Invalid(
                 "linear RGBA channels must be finite and within 0..=1",
             ));

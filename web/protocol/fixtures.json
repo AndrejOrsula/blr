@@ -388,6 +388,26 @@
       }
     },
     {
+      "id": "valid-color-float32-rounding",
+      "bridgeAccept": true,
+      "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[{\"kind\":\"cube\",\"name\":\"Rounded\",\"color\":[1.00000001,0,-1e-46,1]}]}",
+      "helper": {
+        "constructible": true,
+        "expression": "Object::cube(\"Rounded\", 1.0).colored([1.00000001, 0.0, -1e-46, 1.0])",
+        "addAccept": true
+      }
+    },
+    {
+      "id": "invalid-color-float32-above-one",
+      "bridgeAccept": false,
+      "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[{\"kind\":\"cube\",\"name\":\"Over\",\"color\":[1.0000001,1,1,1]}]}",
+      "helper": {
+        "constructible": true,
+        "expression": "Object::cube(\"Over\", 1.0).colored([1.0000001, 1.0, 1.0, 1.0])",
+        "addAccept": false
+      }
+    },
+    {
       "id": "invalid-color-length",
       "bridgeAccept": false,
       "commandText": "{\"schema\":\"blr-scene-commands-v1\",\"objects\":[{\"kind\":\"cube\",\"name\":\"Rgb\",\"color\":[1,1,1]}]}",

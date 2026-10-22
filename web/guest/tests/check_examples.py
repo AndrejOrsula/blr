@@ -10,6 +10,7 @@ import os
 import re
 import shlex
 import shutil
+import struct
 import subprocess
 import tempfile
 from pathlib import Path
@@ -42,6 +43,14 @@ def finite_number(value):
         and not isinstance(value, bool)
         and math.isfinite(value)
     )
+
+
+def float32(value):
+    """Round like `Math.fround` and the bridge's `f32` fields; overflow becomes infinity."""
+    try:
+        return struct.unpack("<f", struct.pack("<f", value))[0]
+    except OverflowError:
+        return math.copysign(math.inf, value)
 
 
 def count_in(value, low, high):
@@ -113,7 +122,7 @@ def validate_command(command, label):
             for value in obj["location"] + obj["rotation"] + obj["scale"]
         )
         assert all(value != 0 for value in obj["scale"])
-        assert all(0 <= value <= 1 for value in obj["color"])
+        assert all(0 <= float32(value) <= 1 for value in obj["color"])
         for field in allowed[obj["kind"]] - {
             "segments",
             "ring_count",
