@@ -448,7 +448,7 @@ export function expectCompletedDecoderWorkerAbort(record, proof) {
   record.expectedAbort = { ...proof };
 }
 
-export function buildCompletedRuntimeAssetProof(record, { requests, fetchEvents, readerEvents, phases, expectedRuntimeAssets }) {
+function completedRuntimeAssetRead(record, { requests, fetchEvents, readerEvents, expectedRuntimeAssets }) {
   if (record?.failure !== 'net::ERR_ABORTED' || !record.runtimeRunId
     || !['manifest.json', 'blender.js', 'blender.wasm.gz'].some(name => record.url === expectedRuntimeAssets?.[name]?.url)) return null;
   const verifiedAsset = new URL(record.url).pathname.split('/').at(-1);
@@ -467,6 +467,14 @@ export function buildCompletedRuntimeAssetProof(record, { requests, fetchEvents,
     || eof[0].bytesRead !== assetMetadata.size || eof[0].signalAborted !== false
     || readers.some(item => item.event === 'read-error' || item.event === 'reader-cancel')) return null;
   if (verifiedAsset === 'manifest.json' && eof[0].sha256 !== assetMetadata.sha256) return null;
+  return { verifiedAsset, assetMetadata, fetchId, eof: eof[0] };
+}
+
+export function buildCompletedRuntimeAssetProof(record, { requests, fetchEvents, readerEvents, phases, expectedRuntimeAssets }) {
+  const read = completedRuntimeAssetRead(record, { requests, fetchEvents, readerEvents, expectedRuntimeAssets });
+  if (!read) return null;
+  const { verifiedAsset, assetMetadata, fetchId } = read;
+  const eof = [read.eof];
   const runtimeEvents = phases.flatMap(phase => phase.runtimeEvents || []).filter(event => event.runId === record.runtimeRunId
     && event.__acceptanceSourceUrl === record.frame);
   const progress = runtimeEvents.filter(event => event.type === 'progress').map(event => event.progress);
@@ -510,6 +518,35 @@ export function buildCompletedRuntimeAssetProof(record, { requests, fetchEvents,
     unpackVerified: true, expectedWasmBytes: expectedRuntimeAssets['blender.wasm'].size,
     expectedWasmSha256: expectedRuntimeAssets['blender.wasm'].sha256,
     runtimeExitStatus: exits[0].status, resultOk: true };
+}
+
+// Chromium can report a service-worker fetch as ERR_ABORTED after its body reached EOF. A canceled
+// Blender run cannot supply the same-run exit and result that buildCompletedRuntimeAssetProof
+// requires, so its runtime manifest is classified only when the exact iframe fetch read the
+// artifact-pinned manifest bytes and hash and the recorded cancellation owns that run and frame.
+export function buildCanceledRunRuntimeManifestProof(record, { requests, fetchEvents, readerEvents, expectedRuntimeAssets, cancellation }) {
+  if (record?.url !== expectedRuntimeAssets?.['manifest.json']?.url || new URL(record.url).searchParams.has('v')) return null;
+  if (cancellation?.status !== 'Canceled' || cancellation.frameRemoved !== true || !Number.isSafeInteger(cancellation.frameId)
+    || record.runtimeRunId !== cancellation.runId || record.frameId !== cancellation.frameId) return null;
+  const read = completedRuntimeAssetRead(record, { requests, fetchEvents, readerEvents, expectedRuntimeAssets });
+  if (!read || !/^[a-f0-9]{64}$/.test(read.eof.sha256 || '')) return null;
+  return { kind: 'canceled-run-runtime-manifest', requestId: record.requestId, url: record.url, frameId: record.frameId,
+    runtimeRunId: record.runtimeRunId, fetchId: read.fetchId, bytesRead: read.eof.bytesRead,
+    expectedBytes: read.assetMetadata.size, expectedSha256: read.assetMetadata.sha256, responseStatus: 200,
+    manifestBytesVerified: read.eof.sha256 === read.assetMetadata.sha256, cancelStatus: cancellation.status };
+}
+
+export function expectCanceledRunRuntimeManifestAbort(record, proof) {
+  assert.equal(record.failure, 'net::ERR_ABORTED', 'canceled-run manifest classification applies only to an observed abort');
+  assert.equal(record.expectedAbort, undefined, 'canceled-run manifest proof cannot replace a separately recorded cause');
+  assert.equal(proof?.kind, 'canceled-run-runtime-manifest', 'canceled-run manifest proof must carry its kind');
+  assert.equal(proof?.requestId, record.requestId, 'canceled-run manifest proof must bind the exact page Request');
+  assert.equal(proof?.url, record.url, 'canceled-run manifest proof must bind the exact manifest URL');
+  assert.equal(proof?.frameId, record.frameId, 'canceled-run manifest proof must bind the exact iframe');
+  assert.equal(proof?.runtimeRunId, record.runtimeRunId, 'canceled-run manifest proof must bind the exact runtime run');
+  assert.equal(proof?.bytesRead, proof?.expectedBytes, 'canceled-run manifest must reach its pinned EOF');
+  assert.equal(proof?.manifestBytesVerified, true, 'canceled-run manifest body must match its artifact SHA-256');
+  record.expectedAbort = { ...proof };
 }
 
 export function expectCompletedRuntimeAssetAbort(record, proof) {
@@ -585,6 +622,14 @@ export function assertRequestFailure(record) {
       && cause.pageRequestIds.length === 2 && Array.isArray(cause.workerConsumers) && cause.workerConsumers.length === 2,
     `request ${record.requestId} lacks the complete decoder request/consumer group`);
     assert.equal(cause.consumerComplete, true, `request ${record.requestId} lacks completed decoder consumption`);
+  } else if (cause.kind === 'canceled-run-runtime-manifest') {
+    assert.equal(record.url, cause.url, `request ${record.requestId} has another runtime manifest URL`);
+    assert.equal(record.runtimeRunId, cause.runtimeRunId, `request ${record.requestId} belongs to another runtime run`);
+    assert.equal(record.responseStatus, 200, `request ${record.requestId} lacks its successful manifest response`);
+    assert.equal(record.fromServiceWorker, true, `request ${record.requestId} lacks its exact service-worker response`);
+    assert.equal(cause.bytesRead, cause.expectedBytes, `request ${record.requestId} lacks its full pinned manifest body`);
+    assert.equal(cause.manifestBytesVerified, true, `request ${record.requestId} lacks exact runtime manifest byte hash verification`);
+    assert.equal(cause.cancelStatus, 'Canceled', `request ${record.requestId} lacks its recorded run cancellation`);
   } else if (cause.kind === 'completed-runtime-asset') {
     assert.equal(record.url, cause.url, `request ${record.requestId} has another runtime asset URL`);
     assert.equal(record.frameId, cause.frameId, `request ${record.requestId} belongs to another runtime iframe`);

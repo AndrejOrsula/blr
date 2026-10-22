@@ -601,7 +601,9 @@ Original world snapshots update the current view layer and use its evaluated obj
 with the original mesh. These synchronization calls invalidate earlier evaluated-mesh reservations;
 local reads of an already scoped `EvaluatedMesh` do not synchronize again. Hand-layer `frame_set`,
 `view_layer.update` and `depsgraph.update` dispatches invalidate reservations before Blender can run
-frame-change or depsgraph handlers and again after the call returns.
+frame-change or depsgraph handlers and again after the call returns. The raw-tier
+`blr::bpy::evaluated_depsgraph_get` does the same, because evaluating a dirty graph can free
+evaluated data, so acquire evaluated meshes after obtaining the graph.
 
 Snapshots preserve Blender's vertex, edge, polygon and loop order. They include edge endpoints,
 triangle vertex and loop indices, each triangle's polygon index, loop vertex/edge indices and

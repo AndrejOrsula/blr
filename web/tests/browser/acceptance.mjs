@@ -12,7 +12,7 @@ import {
   selectPreviewModuleResponsesForPhase,
 } from './preview-module.mjs';
 import { assertSettledPreviewTheme, runLayoutAcceptance, runPortableDraftAcceptance } from './layout-acceptance.mjs';
-import { assertRequestFailure, assertSuccessfulRunToolchainEvidence, assertRustFixtureDiagnostics, buildCompletedDecoderWorkerProof, buildCompletedPinnedInputProof, buildCompletedPrepareInputProof, buildCompletedRuntimeAssetProof, closeRuntimeCancellationIntent, consumeInjectedFailureToken, createRuntimeCancellationIntent, expectAbortedRequest, expectCompletedDecoderWorkerAbort, expectCompletedPinnedInputAbort, expectCompletedPrepareInputAbort, expectCompletedRuntimeAssetAbort, expectRuntimeCancellationRequest, recordRequestLifecycle, waitForInjectedFailureRunCapture } from './acceptance-oracles.mjs';
+import { assertRequestFailure, assertRustFixtureDiagnostics, assertSuccessfulRunToolchainEvidence, buildCanceledRunRuntimeManifestProof, buildCompletedDecoderWorkerProof, buildCompletedPinnedInputProof, buildCompletedPrepareInputProof, buildCompletedRuntimeAssetProof, closeRuntimeCancellationIntent, consumeInjectedFailureToken, createRuntimeCancellationIntent, expectAbortedRequest, expectCanceledRunRuntimeManifestAbort, expectCompletedDecoderWorkerAbort, expectCompletedPinnedInputAbort, expectCompletedPrepareInputAbort, expectCompletedRuntimeAssetAbort, expectRuntimeCancellationRequest, recordRequestLifecycle, waitForInjectedFailureRunCapture } from './acceptance-oracles.mjs';
 
 const base = process.env.ACCEPTANCE_BASE_URL || 'http://127.0.0.1:4173/blr/';
 const livePages = process.env.ACCEPTANCE_SCRIPT === 'live-pages';
@@ -1276,7 +1276,7 @@ try {
   assert.equal(await page.locator('iframe[src*="runtime-frame.html"]').count(), 0, 'canceled Blender frame must be removed');
   finishRuntimeCancellationIntent(cancellationIntent);
   assert.equal(await page.evaluate(runId => window.__blrRuntimeEvents.some(event => event.runId === runId && event.type === 'result'), canceledRuntimeId), false, 'canceled Blender run must not publish a late result');
-  report.blenderCancellation = { runId: canceledRuntimeId, appRunId: blenderAppRunId, elapsedMs: blenderCancelMs, status: 'Canceled', frameRemoved: true };
+  report.blenderCancellation = { runId: canceledRuntimeId, appRunId: blenderAppRunId, frameId: canceledRuntimeFrameId, elapsedMs: blenderCancelMs, status: 'Canceled', frameRemoved: true };
   await page.locator('#reset-button').click();
   await runCurrentSource('retry-after-blender-cancel');
 
@@ -1535,12 +1535,19 @@ try {
         if (proof) expectCompletedRuntimeAssetAbort(request, proof);
       }
     }
+    if (!request.expectedAbort && request.failure === 'net::ERR_ABORTED') {
+      const proof = buildCanceledRunRuntimeManifestProof(request, {
+        requests: report.requests, fetchEvents: report.fetchSignalEvents, readerEvents: report.readerCancelEvents,
+        expectedRuntimeAssets: runtimePinnedAssets, cancellation: report.blenderCancellation,
+      });
+      if (proof) expectCanceledRunRuntimeManifestAbort(request, proof);
+    }
   }
   const abortedRequests = report.requests.filter(item => item.failure === 'net::ERR_ABORTED');
   assert.deepEqual(report.requestOracleErrors || [], [], 'every request failure must retain its exact Request identity');
   for (const request of report.requests) assertRequestFailure(request);
   report.expectedAbortedRequests = {
-    causes: ['run-cancel', 'runtime-frame-detached', 'document-replaced', 'injected-http-failure', 'completed-prepare-input', 'completed-pinned-input', 'completed-decoder-worker', 'completed-runtime-asset'],
+    causes: ['run-cancel', 'runtime-frame-detached', 'document-replaced', 'injected-http-failure', 'completed-prepare-input', 'completed-pinned-input', 'completed-decoder-worker', 'completed-runtime-asset', 'canceled-run-runtime-manifest'],
     observed: abortedRequests.map(({ requestId, url, method, frame, frameId, documentGeneration, runId, runtimeRunId, captureStartRequestId, responseStatus, fromServiceWorker, failure, expectedAbort }) => ({
       requestId, url, method, frame, frameId, documentGeneration, runId, runtimeRunId, captureStartRequestId,
       responseStatus, fromServiceWorker, failure, cause: expectedAbort,

@@ -1,6 +1,7 @@
 # syntax=docker/dockerfile:1@sha256:ecfaec9ed6d810b56388c508f4121597bfbba70d41a6dfeee4d8cad5f295fc32
 # check=skip=FromPlatformFlagConstDisallowed
 # The lock contains only the qualified CPython 3.13 Linux/amd64 wheels.
+# Re-pin its apt snapshot only with the procedure at the top of the root `Dockerfile`.
 # hadolint ignore=DL3029
 FROM --platform=linux/amd64 python:3.13.16-slim-bookworm@sha256:a1165e272e578941b84abc79e4ab38a0305cd12803a5c4247979ac7655f4d641 AS runtime
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]

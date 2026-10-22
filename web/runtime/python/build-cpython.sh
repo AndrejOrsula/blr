@@ -304,13 +304,13 @@ objects=("$fold_root"/*.o)
 emar r "$sysroot/lib/libpython3.13.a" "${objects[@]}"
 
 [[ -f "$sysroot/include/python3.13/pyconfig.h" && -f "$sysroot/lib/libpython3.13.a" ]] || { echo 'CPython install is incomplete' >&2; exit 1; }
-if ! rg -q '^#define SIZEOF_VOID_P 4$' "$sysroot/include/python3.13/pyconfig.h"; then
+if ! grep -Eq '^#define SIZEOF_VOID_P 4$' "$sysroot/include/python3.13/pyconfig.h"; then
   echo 'CPython target is not 32-bit' >&2
   exit 1
 fi
 members="$python_root/python-archive-members.txt"
 "$emsdk/upstream/bin/llvm-ar" t "$sysroot/lib/libpython3.13.a" > "$members"
-if rg -q '^(xmlparse|xmltok|xmlrole|pymod_xml)' "$members"; then
+if grep -Eq '^(xmlparse|xmltok|xmlrole|pymod_xml)' "$members"; then
   echo 'system-Expat CPython archive contains bundled Expat objects' >&2
   exit 1
 fi

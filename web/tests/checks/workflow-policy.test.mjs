@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
@@ -33,6 +33,26 @@ test('scripts the web source checks run do not depend on ripgrep', async () => {
   for (const script of new Set(scripts)) {
     const text = await readFile(path.join(repoRoot, script), 'utf8');
     assert.doesNotMatch(text, /(?:^|[\s;&|(!])rg\s/m, `${script} calls rg`);
+  }
+});
+
+// The production runtime recipes guard their outputs the same way: with no `rg`, an
+// `if rg -q …; then fail` guard such as the bundled-Expat check would pass silently.
+test('runtime build recipes do not depend on ripgrep', async () => {
+  const pending = [path.join(repoRoot, 'web/runtime')];
+  const scripts = [];
+  while (pending.length > 0) {
+    const dir = pending.pop();
+    for (const entry of await readdir(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) pending.push(full);
+      else if (entry.isFile() && entry.name.endsWith('.sh')) scripts.push(full);
+    }
+  }
+  assert.ok(scripts.length >= 10, `${scripts.length} runtime scripts`);
+  for (const script of scripts) {
+    const text = await readFile(script, 'utf8');
+    assert.doesNotMatch(text, /(?:^|[\s;&|(!])rg\s/m, `${path.relative(repoRoot, script)} calls rg`);
   }
 });
 
