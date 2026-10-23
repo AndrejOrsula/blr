@@ -24,11 +24,13 @@ while (($#)); do
 done
 [[ -n "$build_dir" && -n "$output_dir" && -n "$emsdk" ]] || { echo 'build-dir, output-dir, and emsdk are required' >&2; exit 2; }
 [[ "$build_dir" = /* && "$emsdk" = /* ]] || { echo 'build-dir and emsdk must be absolute' >&2; exit 2; }
+[[ "$output_dir" = /* ]] || { echo 'output-dir must be absolute' >&2; exit 2; }
+requested_output_dir="$output_dir"
 build_dir="$(realpath -e -- "$build_dir")"
 emsdk="$(realpath -e -- "$emsdk")"
 build_dir="$(blr_runtime_require_outside_checkout "$build_dir" build-dir "$REPO_ROOT")"
 output_dir="$(blr_runtime_require_outside_checkout "$output_dir" output-dir "$REPO_ROOT")"
-[[ ! -e "$output_dir" ]] || { echo 'output-dir must not already exist' >&2; exit 2; }
+[[ ! -e "$requested_output_dir" && ! -L "$requested_output_dir" ]] || { echo 'output-dir must not already exist' >&2; exit 2; }
 blr_runtime_require_not_within "$output_dir" output-dir "$build_dir" >/dev/null
 [[ "$jobs" =~ ^[1-4]$ ]] || { echo 'jobs must be between 1 and 4' >&2; exit 2; }
 [[ -f "$build_dir/Makefile" && -f "$build_dir/CMakeCache.txt" ]] || { echo 'build-dir is not a configured CMake tree' >&2; exit 2; }
@@ -118,7 +120,7 @@ blr_activate_emsdk "$emsdk" "$em_cache"
 output_id="$(basename -- "$output_dir")"
 [[ "$output_id" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ ]] || { echo 'output-dir basename must be a simple identifier' >&2; exit 2; }
 prebuild_receipt="$cache_root/runtime-dependency-verification-prebuild-$output_id.json"
-[[ ! -e "$prebuild_receipt" ]] || { echo "pre-build verification receipt already exists: $prebuild_receipt" >&2; exit 2; }
+[[ ! -e "$prebuild_receipt" && ! -L "$prebuild_receipt" ]] || { echo "pre-build verification receipt already exists: $prebuild_receipt" >&2; exit 2; }
 "$SCRIPT_DIR/verify-dependencies.sh" \
   --cache-root "$cache_root" --emsdk "$emsdk" --rust-root "$rust_root" \
   --sysroot "$sysroot" --python-native "$python_native" \
@@ -126,20 +128,37 @@ prebuild_receipt="$cache_root/runtime-dependency-verification-prebuild-$output_i
   --blender-source "$source_root" --rust-staticlib "$rust_staticlib" \
   --bridge-receipt "$bridge_receipt" --host-shader-tool "$host_shader_tool" \
   --host-shader-receipt "$host_shader_tool.receipt.json" --receipt "$prebuild_receipt"
-mkdir -p "$(dirname "$output_dir")"
-log="$(dirname "$output_dir")/build.log"
-if cmake --build "$build_dir" --target blender --parallel "$jobs" > "$log" 2>&1; then
+postbuild_receipt="$cache_root/runtime-dependency-verification-postbuild-$output_id.json"
+[[ ! -e "$postbuild_receipt" && ! -L "$postbuild_receipt" ]] || { echo "post-build verification receipt already exists: $postbuild_receipt" >&2; exit 2; }
+log="$cache_root/blender-build-$output_id.log"
+[[ ! -e "$log" && ! -L "$log" ]] || { echo "build log already exists: $log" >&2; exit 2; }
+set -o noclobber
+exec {log_fd}> "$log"
+set +o noclobber
+if cmake --build "$build_dir" --target blender --parallel "$jobs" >&"$log_fd" 2>&1; then
   :
 else
   rc=$?
   tail -n 100 "$log" >&2
   exit "$rc"
 fi
+"$SCRIPT_DIR/verify-dependencies.sh" \
+  --cache-root "$cache_root" --emsdk "$emsdk" --rust-root "$rust_root" \
+  --sysroot "$sysroot" --python-native "$python_native" \
+  --python-native-receipt "$python_receipt" --runtime-assets "$runtime_assets" \
+  --blender-source "$source_root" --rust-staticlib "$rust_staticlib" \
+  --bridge-receipt "$bridge_receipt" --host-shader-tool "$host_shader_tool" \
+  --host-shader-receipt "$host_shader_tool.receipt.json" --receipt "$postbuild_receipt"
+cmp -s "$prebuild_receipt" "$postbuild_receipt" || {
+  echo 'runtime dependency receipt changed during Blender build' >&2
+  exit 1
+}
 [[ -s "$build_dir/bin/blender.js" && -s "$build_dir/bin/blender.wasm" ]] || {
   echo 'Blender build returned without both expected artifacts' >&2
   exit 1
 }
-mkdir -p "$output_dir"
+mkdir -p -- "$(dirname "$output_dir")"
+mkdir "$output_dir"
 cp -- "$build_dir/bin/blender.js" "$output_dir/blender.js"
 cp -- "$build_dir/bin/blender.wasm" "$output_dir/blender.wasm"
 compression_json="$("$node" - "$output_dir/blender.wasm" "$output_dir/blender.wasm.gz" <<'NODE'

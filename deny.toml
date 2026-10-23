@@ -7,6 +7,8 @@ targets = [
     { triple = "aarch64-unknown-linux-gnu" },
     { triple = "x86_64-unknown-linux-gnu" },
     { triple = "x86_64-unknown-linux-musl" },
+    # The browser bridge (`web/bridge`, checked with `--manifest-path`) targets Emscripten.
+    { triple = "wasm32-unknown-emscripten" },
 ]
 
 # Considered when running `cargo deny check advisories`
@@ -34,7 +36,6 @@ allow = [
     "BSD-3-Clause",                   # https://spdx.org/licenses/BSD-3-Clause.html; exr and lebe
     "MIT",                            # https://spdx.org/licenses/MIT.html
     "Unicode-3.0",                    # https://spdx.org/licenses/Unicode-3.0.html
-    "Unicode-DFS-2016",               # https://spdx.org/licenses/Unicode-DFS-2016.html
 ]
 exceptions = []
 private = { ignore = true }

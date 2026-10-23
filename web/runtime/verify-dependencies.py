@@ -165,6 +165,41 @@ def rust_toolchain_tree_sha256(rust: Path) -> tuple[str, str]:
     return lib, rustlib
 
 
+def observed_bridge_toolchain(emsdk: Path, rust: Path) -> dict[str, str]:
+    """Return the identities of the exact SDK and Rust trees consumed by the bridge recipe."""
+    rust_lib_tree, rustlib_tree = rust_toolchain_tree_sha256(rust)
+    return {
+        "emsdk_path": str(emsdk.resolve(strict=True)),
+        "emsdk_upstream_tree_sha256": tree_sha256(
+            emsdk / "upstream", distribution=True
+        ),
+        "emsdk_node_tree_sha256": tree_sha256(
+            emsdk / "node/22.16.0_64bit", distribution=True
+        ),
+        "rust_lib_tree_sha256": rust_lib_tree,
+        "rustlib_tree_sha256": rustlib_tree,
+    }
+
+
+def verify_observed_bridge_toolchain(
+    receipt: dict[str, object], emsdk: Path, rust: Path
+) -> None:
+    toolchain = receipt.get("toolchain")
+    if not isinstance(toolchain, dict):
+        fail("bridge staticlib receipt toolchain identity mismatch")
+    if toolchain.get("emsdk_path") != str(emsdk.resolve(strict=True)):
+        fail("bridge staticlib receipt emsdk path mismatch")
+    observed = observed_bridge_toolchain(emsdk, rust)
+    for key in (
+        "emsdk_upstream_tree_sha256",
+        "emsdk_node_tree_sha256",
+        "rust_lib_tree_sha256",
+        "rustlib_tree_sha256",
+    ):
+        if toolchain.get(key) != observed[key]:
+            fail(f"bridge staticlib receipt {key} mismatch")
+
+
 def require_tree_pin(actual: str, expected: str, label: str) -> None:
     if actual != expected:
         fail(f"{label} distribution tree mismatch: {actual}")
@@ -623,6 +658,7 @@ def main() -> None:
             else cache / "bridge-staticlib-receipt.json"
         )
         receipt = verify_receipt(receipt_path, "blr-bridge-staticlib-v1", archive, pins)
+        verify_observed_bridge_toolchain(receipt, emsdk, rust)
         expected_inputs = {
             "build_script_sha256": sha256(SCRIPT_DIR / "build-bridge-staticlib.sh"),
             "bridge_cargo_toml_sha256": sha256(REPO_ROOT / "web/bridge/Cargo.toml"),
@@ -644,7 +680,9 @@ def main() -> None:
             "rust_lib_tree_sha256": rust_pin["rust_lib_tree_sha256"],
             "rustlib_tree_sha256": rust_pin["rustlib_tree_sha256"],
         }
-        if tool != expected_toolchain:
+        if not isinstance(tool, dict) or any(
+            tool.get(key) != value for key, value in expected_toolchain.items()
+        ):
             fail("bridge staticlib receipt toolchain identity mismatch")
         output = run(
             str(emsdk / "upstream/bin/llvm-readobj"), "--file-headers", str(archive)
