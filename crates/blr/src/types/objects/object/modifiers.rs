@@ -1062,7 +1062,7 @@ mod tests {
                 let nested = object.evaluated_mesh(access, &depsgraph);
                 assert!(matches!(
                     nested,
-                    Err(BlError::ValueError(message)) if message.contains("uncertain after cleanup failure")
+                    Err(BlError::ValueError(message)) if message.contains("invalidated by a dependency-graph change")
                 ));
                 assert_eq!(stat(&stats, "to_mesh")?, 1);
                 assert_eq!(stat(&stats, "replaced")?, 0);
@@ -1218,7 +1218,7 @@ mod tests {
                 assert!(matches!(
                     nested,
                     Err(BlError::ValueError(message))
-                        if message.contains("uncertain after cleanup failure")
+                        if message.contains("invalidated by a dependency-graph change")
                 ));
                 assert_eq!(stat(&stats, "to_mesh")?, 1);
                 assert_eq!(stat(&stats, "replaced")?, 0);

@@ -518,61 +518,6 @@ fn rollback_library_delta(
     }
 }
 
-/// Converts a Rust-owned body failure into the Python exception object passed to `__exit__`.
-///
-/// A `PyError` keeps its original type, value, and traceback. Rust-side validation failures use
-/// the same exception classes as [`From<BlError> for PyErr`](crate::BlError), so a context manager
-/// sees the exception that the public operation would expose to Python callers.
-fn py_error_for_exit(py: Python<'_>, error: &BlError) -> PyErr {
-    match error {
-        BlError::BuilderUninitializedFieldError(error) => {
-            pyo3::exceptions::PyValueError::new_err(error.to_string())
-        }
-        BlError::DependencyError(error) => pyo3::exceptions::PyImportError::new_err(error.clone()),
-        BlError::IoError(error) => pyo3::exceptions::PyIOError::new_err(error.to_string()),
-        BlError::PyError(error) => error.clone_ref(py),
-        BlError::TypeError(error) => pyo3::exceptions::PyTypeError::new_err(error.clone()),
-        BlError::ResourceClosed { resource } => pyo3::exceptions::PyRuntimeError::new_err(format!(
-            "Resource `{resource}` is already closed"
-        )),
-        BlError::WrongOwner {
-            resource,
-            owner,
-            current,
-        } => pyo3::exceptions::PyRuntimeError::new_err(format!(
-            "Resource `{resource}` belongs to thread {owner:?}, but the current thread is {current:?}"
-        )),
-        BlError::StaleDocument {
-            expected_epoch,
-            actual_epoch,
-        } => pyo3::exceptions::PyRuntimeError::new_err(format!(
-            "stale Blender document handle: expected epoch {expected_epoch}, current epoch {actual_epoch:?}"
-        )),
-        BlError::PrimaryAndCleanup { primary, cleanup } => {
-            pyo3::exceptions::PyRuntimeError::new_err(format!(
-                "primary operation failed: {primary}; cleanup also failed: {cleanup}"
-            ))
-        }
-        BlError::PrimaryAndValidation {
-            primary,
-            validation,
-        } => pyo3::exceptions::PyRuntimeError::new_err(format!(
-            "operation failed: {primary}; state validation failed: {validation}"
-        )),
-        BlError::PartialMutation {
-            operation,
-            completed_steps,
-            source,
-        } => pyo3::exceptions::PyRuntimeError::new_err(format!(
-            "{operation} failed after {completed_steps} completed mutation step(s): {source}"
-        )),
-        BlError::OperatorOutcome(error) => {
-            pyo3::exceptions::PyValueError::new_err(error.to_string())
-        }
-        BlError::ValueError(error) => pyo3::exceptions::PyValueError::new_err(error.clone()),
-    }
-}
-
 /// Calls a Python context manager's `__exit__` with the active body exception, if any.
 ///
 /// This is called only after `__enter__` has succeeded. Python ignores the `__exit__` return value
@@ -594,7 +539,8 @@ fn call_library_exit<'py, T>(
             Ok(())
         }
         Err(error) => {
-            let python_error = py_error_for_exit(py, error);
+            // The exception the public operation would raise for this failure.
+            let python_error = error.to_py_err();
             let exit_result = context.call_method1(
                 intern!(py, "__exit__"),
                 (

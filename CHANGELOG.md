@@ -45,6 +45,13 @@ change increments the minor version.
   the workspace, the browser bridge and the binding generator. The requirement stays `0.29`.
   PyO3 0.29.3 keeps the supported Python range; its only removals are two FFI definitions that no
   supported Python version has (`PyExc_RecursionErrorInst`, `Py_UseClassExceptionsFlag`).
+- **Breaking:** `BlError::DependencyError`, including terminal runtime invalidation, maps to
+  Python `RuntimeError` (was `ImportError`). Paired cleanup and partial-mutation errors chain the
+  primary failure's Python exception as `__cause__`; a cleanup failure stays in the message. The
+  exception a Rust-owned context-manager body passes to `__exit__` uses the same mapping.
+  Evaluated-mesh reservation errors distinguish dependency-graph invalidation from uncertain
+  cleanup; graph invalidation may leave a Blender-owned temporary leaked until the next document
+  replacement.
 - Grid primitive creation (`new_mesh_primitive_grid`, `add_primitive_grid` and grid recipes)
   rejects a grid whose vertex count `(x_subdivisions + 1) * (y_subdivisions + 1)` exceeds the
   documented 10,000,000-vertex grid budget, with `BlError::ValueError` before any Blender state
@@ -273,6 +280,16 @@ change increments the minor version.
   transport, GUI driver and native parity tools require Blender 5.2.2 and build hash
   `d13f752e3b9c`, and `web/assets.lock.json` pins the rebuilt runtimes. Headless configure reads
   the expected native CPython version from `web/runtime/pins.json`.
+- The headless and GUI browser runtimes are rebuilt with Emscripten 6.0.13 (Clang 24.0.0git
+  `83ee0779`, bundled Node v24.19.0), Rust `nightly-2026-10-21` and cross-built CPython 3.13.17;
+  the docs.rs and runtime workflow jobs use the same nightly. The runtime no longer ships
+  `ensurepip` and its bundled pip wheel. `web/runtime/pins.json` is the only record of the SDK
+  identity: the GUI pins keep only their port, shader and compression pins, and both GUI verifiers
+  read the headless SDK pins. Each runtime link declares the `Module` keys its frame supplies with
+  `-sINCOMING_MODULE_JS_API`, because Emscripten 6.0.13 no longer reads `wasmBinary` by default;
+  the GUI link also passes `-sDEFAULT_TO_CXX`, which the emdawnwebgpu port now requires. The GUI
+  bridge attestation compares the receipt's observed toolchain fields with the pins instead of
+  requiring an exact key set.
 - Browser protocol limits are generated from `web/protocol/spec.json`. `web/build/protocol-limits.mjs`
   writes the marked limit regions in the validator, site, runtime frame, scene viewer, bridge, Rust
   helper, example checker and GUI driver, and `web/check.mjs` fails when a region is stale.
@@ -786,9 +803,17 @@ worktree, not release benchmarks.
   `Observation` failure, or keeps it alongside an `Operation` failure. Both observed GLB methods
   now document that Blender opens the file by path and that callers must keep it free of other
   writers for the call.
-- Surface force-field ownership records the modifier's address and name. A user-added Surface
-  modifier that Blender allocated at the address of a removed owned modifier, under another name,
-  is now rejected as foreign; a field-type transition previously adopted and deleted it.
+- `Object::parent_to` rejects a parent that is the object itself or one of its descendants
+  before mutation (Blender silently cleared it), reports a parent Blender did not keep as
+  `PartialMutation`, and with `keep_transform` evaluates the view layer before copying and before
+  restoring the world matrix, so a child or parent moved without an evaluation keeps its world
+  placement (it previously jumped by the unevaluated move).
+- Surface force-field ownership records the modifier's address and name, and the facade names
+  the Surface modifier it creates `Surface (blr)` (was Blender's default `Surface`). A user-added
+  Surface modifier that Blender allocated at the address of a removed owned modifier, including
+  one under the default name, is now rejected as foreign; a field-type transition previously
+  adopted and deleted it. A replacement deliberately given the reserved name at a reused address
+  cannot be told apart, because Blender exposes no other per-modifier mark.
 - The `new` methods of closure, simulation, bundle and repeat items and `MaterialExt::new` now
   state that a failure after `new` returned an item removes it, and that nothing is removed when
   `new` raises or returns no item, because Blender may already have added one.

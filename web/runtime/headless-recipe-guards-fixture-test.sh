@@ -33,7 +33,7 @@ set -euo pipefail
   printf 'emcc saw SDK cache: %s\n' "$EM_CACHE" >&2
   exit 1
 }
-printf '%s\n' 'emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) 6.0.1 (25e4e8d6550d392ba9e0c2936bce7cf41ee47cc0)'
+printf '%s\n' 'emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) 6.0.13 (e13ee988ce3d87a738dd8f3661d02223308c412a)'
 SH
 chmod +x "$bin/em-config" "$bin/emcc"
 export BLR_FIXTURE_SDK_CACHE="$sdk_cache"
@@ -74,6 +74,15 @@ if grep -Fq 'log="$(dirname "$output_dir")/build.log"' "$SCRIPT_DIR/build-blende
   exit 1
 fi
 printf 'BLENDER_BUILD_OUTPUT_AND_RECEIPT_GUARDS_PRESENT\n'
+# The bundled Node path and expected compression version come from the same
+# exact SDK pins that the runtime verifier checks.
+if ! grep -Fq 'node_version' "$SCRIPT_DIR/build-blender.sh" || \
+  ! grep -Fq 'removeprefix(chr(118))' "$SCRIPT_DIR/build-blender.sh" || \
+  grep -Eq 'node/22\.16\.0_64bit|v22\.16\.0' "$SCRIPT_DIR/build-blender.sh"; then
+  printf 'Blender builder does not derive Node from the exact SDK pins\n' >&2
+  exit 1
+fi
+printf 'BLENDER_NODE_VERSION_AND_PATH_READ_FROM_PINS\n'
 fake_blender_build="$tmp/fake-blender-build"
 dangling_output="$tmp/dangling-blender-output"
 mkdir -p "$fake_blender_build"
@@ -224,13 +233,13 @@ mkdir -p "$bridge_sysroot/include/python3.13" "$bridge_sysroot/lib" \
 : > "$bridge_cache/.blr-runtime-cache-v1"
 cat > "$bridge_rust/bin/rustc" <<'SH'
 #!/usr/bin/env bash
-printf '%s\n' 'rustc 1.99.0-nightly (008fa22ce 2026-07-25)'
+printf '%s\n' 'rustc 1.101.0-nightly (19833af72 2026-10-20)'
 SH
 cat > "$bridge_rust/bin/cargo" <<'SH'
 #!/usr/bin/env bash
 set -euo pipefail
 if [[ "${1:-}" = --version ]]; then
-  printf '%s\n' 'cargo 1.99.0-nightly (3efb1f477 2026-07-17)'
+  printf '%s\n' 'cargo 1.101.0-nightly (3960fa69b 2026-10-12)'
 else
   printf '%s\n' "${EM_CACHE:?}" >> "${BLR_FIXTURE_CARGO_CACHE_LOG:?}"
   if [[ "${1:-}" = build ]]; then

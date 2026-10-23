@@ -535,7 +535,7 @@ mod tests {
 
     #[test]
     #[ignore = "requires a live bpy interpreter; run in the bpy container"]
-    fn keep_transform_reparent_restores_exact_world_matrix() -> BlResult<()> {
+    fn keep_transform_reparent_restores_world_matrix() -> BlResult<()> {
         Python::initialize();
         Python::try_attach(|py| -> BlResult<()> {
             let session = BlenderSession::from_attached(py)?;
@@ -553,14 +553,81 @@ mod tests {
 
             assert_eq!(before.len(), 16);
             assert_eq!(after.len(), 16);
+            // `parent_to` evaluates the view layer, so both matrices are recomposed from Blender's
+            // single-precision location, rotation and scale.
             for (index, (before, after)) in before.iter().zip(&after).enumerate() {
                 assert!(
-                    (before - after).abs() < 1.0e-9,
+                    (before - after).abs() < 1.0e-6,
                     "world matrix element {index} changed: {before} -> {after}"
                 );
             }
             let actual_parent = child.parent(py)?.expect("child parent");
             assert!(actual_parent.bind(py).is(second_parent.bind(py).as_any()));
+            Ok(())
+        })
+        .expect("initialized test interpreter should be attachable")
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy interpreter; run in the bpy container"]
+    fn keep_transform_reparent_after_unevaluated_parent_translation_preserves_world_matrix()
+    -> BlResult<()> {
+        Python::initialize();
+        Python::try_attach(|py| -> BlResult<()> {
+            let session = BlenderSession::from_attached(py)?;
+            let _blend = BlendProject::empty(&session)?;
+            let access = session.access(py)?;
+            let parent = Object::new_empty(access, [1.0, 2.0, 3.0], [0.1, -0.2, 0.3])?;
+            let child = Object::new_empty(access, [-2.0, 1.5, 0.5], [-0.3, 0.2, 0.4])?;
+            child.set_scale(py, &[1.5, 0.75, 2.0])?;
+            // Evaluate the scene first, so that only the parent's move below is unevaluated and
+            // the baseline already contains the child's scale.
+            py.import("bpy")?
+                .getattr("context")?
+                .getattr("view_layer")?
+                .call_method0("update")?;
+            let before = world_matrix(py, &child)?;
+
+            // Deliberately do not update the view layer between moving the parent and parenting.
+            parent.translate(access, [4.0, -3.0, 2.0])?;
+            child.parent_to(access, &parent, true)?;
+            py.import("bpy")?
+                .getattr("context")?
+                .getattr("view_layer")?
+                .call_method0("update")?;
+            let after = world_matrix(py, &child)?;
+
+            for (index, (before, after)) in before.iter().zip(&after).enumerate() {
+                assert!(
+                    (before - after).abs() < 1.0e-6,
+                    "world matrix element {index} changed: {before} -> {after}"
+                );
+            }
+            Ok(())
+        })
+        .expect("initialized test interpreter should be attachable")
+    }
+
+    #[test]
+    #[ignore = "requires a live bpy interpreter; run in the bpy container"]
+    fn parenting_to_descendant_is_rejected_without_changing_parents() -> BlResult<()> {
+        Python::initialize();
+        Python::try_attach(|py| -> BlResult<()> {
+            let session = BlenderSession::from_attached(py)?;
+            let _blend = BlendProject::empty(&session)?;
+            let access = session.access(py)?;
+            let a = Object::new_empty(access, [0.0; 3], [0.0; 3])?;
+            let a_child = Object::new_empty(access, [1.0; 3], [0.0; 3])?;
+            a_child.parent_to(access, &a, true)?;
+            let a_parent_before = a.parent(py)?;
+            let child_parent_before = a_child.parent(py)?;
+
+            assert!(a.parent_to(access, &a_child, true).is_err());
+
+            assert_eq!(a.parent(py)?.is_some(), a_parent_before.is_some());
+            assert_eq!(a_child.parent(py)?.is_some(), child_parent_before.is_some());
+            let actual_child_parent = a_child.parent(py)?.expect("child parent");
+            assert!(actual_child_parent.bind(py).is(a.bind(py).as_any()));
             Ok(())
         })
         .expect("initialized test interpreter should be attachable")

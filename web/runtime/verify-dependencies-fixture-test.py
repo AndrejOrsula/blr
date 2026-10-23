@@ -10,6 +10,8 @@ import tempfile
 from pathlib import Path
 
 MODULE_PATH = Path(__file__).with_name("verify-dependencies.py")
+PINS_PATH = Path(__file__).with_name("pins.json")
+PINS = json.loads(PINS_PATH.read_text(encoding="utf-8"))
 SPEC = importlib.util.spec_from_file_location("runtime_verifier", MODULE_PATH)
 if not (SPEC and SPEC.loader):
     raise AssertionError("runtime verifier module spec or loader is missing")
@@ -45,7 +47,8 @@ with tempfile.TemporaryDirectory(prefix="blr-runtime-verifier-fixture-") as temp
     base = Path(temporary)
 
     expected_emcc = (
-        "emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) 6.0.1"
+        "emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) "
+        + PINS["emscripten"]["emcc_version"]
     )
     fake_emcc = base / "emcc"
     selected_config = base / ".emscripten"
@@ -56,7 +59,9 @@ with tempfile.TemporaryDirectory(prefix="blr-runtime-verifier-fixture-") as temp
     write_fake_emcc(fake_emcc, expected_emcc + "\n")
     os.environ["BLR_FIXTURE_EMCC_ENV"] = str(observed_environment)
     os.environ["EM_CONFIG"] = str(base / "wrong-config")
-    verifier.require_emcc_version(fake_emcc, "6.0.1", selected_config)
+    verifier.require_emcc_version(
+        fake_emcc, PINS["emscripten"]["emcc_version"], selected_config
+    )
     if json.loads(observed_environment.read_text(encoding="utf-8")) != {
         "EM_CONFIG": str(selected_config)
     }:
@@ -65,17 +70,23 @@ with tempfile.TemporaryDirectory(prefix="blr-runtime-verifier-fixture-") as temp
         raise AssertionError("require_emcc_version changed the caller's EM_CONFIG")
     write_fake_emcc(fake_emcc, "emcc (wrong version)\n")
     rejected(
-        lambda: verifier.require_emcc_version(fake_emcc, "6.0.1", selected_config),
+        lambda: verifier.require_emcc_version(
+            fake_emcc, PINS["emscripten"]["emcc_version"], selected_config
+        ),
         "Emscripten compiler version mismatch",
     )
     write_fake_emcc(fake_emcc, "")
     rejected(
-        lambda: verifier.require_emcc_version(fake_emcc, "6.0.1", selected_config),
+        lambda: verifier.require_emcc_version(
+            fake_emcc, PINS["emscripten"]["emcc_version"], selected_config
+        ),
         "Emscripten compiler version mismatch",
     )
     write_fake_emcc(fake_emcc, expected_emcc + "\n", exit_code=7)
     rejected(
-        lambda: verifier.require_emcc_version(fake_emcc, "6.0.1", selected_config),
+        lambda: verifier.require_emcc_version(
+            fake_emcc, PINS["emscripten"]["emcc_version"], selected_config
+        ),
         "command failed",
     )
     if previous_config is None:
@@ -204,9 +215,11 @@ with tempfile.TemporaryDirectory(prefix="blr-runtime-verifier-fixture-") as temp
     # caches `emcc` has written, but content, executability and world-writable entries count.
     sdk = base / "sdk"
     (sdk / "upstream").mkdir(parents=True)
-    (sdk / "node/22.16.0_64bit").mkdir(parents=True)
+    node_root = verifier.emsdk_node_root(sdk, PINS)
+    node_root.mkdir(parents=True)
     (sdk / "upstream/fixture").write_text("emsdk\n", encoding="utf-8")
-    (sdk / "node/22.16.0_64bit/node").write_text("node\n", encoding="utf-8")
+    (node_root / "bin/node").parent.mkdir(parents=True)
+    (node_root / "bin/node").write_text("node\n", encoding="utf-8")
     (sdk / "tools").mkdir(parents=True)
     (sdk / "tools/shared.py").write_text("x = 1\n", encoding="utf-8")
     (sdk / "tools/clang").write_bytes(b"binary")
@@ -216,22 +229,24 @@ with tempfile.TemporaryDirectory(prefix="blr-runtime-verifier-fixture-") as temp
     pristine = verifier.tree_sha256(sdk, distribution=True)
     foreign_sdk = base / "foreign-sdk"
     (foreign_sdk / "upstream").mkdir(parents=True)
-    (foreign_sdk / "node/22.16.0_64bit").mkdir(parents=True)
+    foreign_node_root = verifier.emsdk_node_root(foreign_sdk, PINS)
+    foreign_node_root.mkdir(parents=True)
     (foreign_sdk / "upstream/fixture").write_text("foreign\n", encoding="utf-8")
-    (foreign_sdk / "node/22.16.0_64bit/node").write_text(
-        "foreign node\n", encoding="utf-8"
-    )
+    (foreign_node_root / "bin/node").parent.mkdir(parents=True)
+    (foreign_node_root / "bin/node").write_text("foreign node\n", encoding="utf-8")
     observed_rust = base / "observed-rust"
     (observed_rust / "lib/rustlib/src/rust/library").mkdir(parents=True)
     (observed_rust / "lib/fixture").write_text("rust\n", encoding="utf-8")
     (observed_rust / "lib/rustlib/fixture").write_text("rustlib\n", encoding="utf-8")
     identity_receipt = {
-        "toolchain": verifier.observed_bridge_toolchain(sdk, observed_rust)
+        "toolchain": verifier.observed_bridge_toolchain(sdk, observed_rust, PINS)
     }
-    verifier.verify_observed_bridge_toolchain(identity_receipt, sdk, observed_rust)
+    verifier.verify_observed_bridge_toolchain(
+        identity_receipt, sdk, observed_rust, PINS
+    )
     rejected(
         lambda: verifier.verify_observed_bridge_toolchain(
-            identity_receipt, foreign_sdk, observed_rust
+            identity_receipt, foreign_sdk, observed_rust, PINS
         ),
         "bridge staticlib receipt emsdk path mismatch",
     )

@@ -31,9 +31,10 @@ blr_runtime_require_disjoint "$EMSDK" emsdk "$EM_CACHE" em-cache
 source "$RUNTIME_SCRIPT_DIR/activate-emsdk.sh"
 blr_activate_emsdk "$EMSDK" "$EM_CACHE" >/dev/null
 EMCC_VERSION="$(emcc --version | sed -n '1p')"
-[[ "$EMCC_VERSION" = 'emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) 6.0.1 (25e4e8d6550d392ba9e0c2936bce7cf41ee47cc0)' ]] || {
+EXPECTED_EMCC_VERSION="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["emscripten"]["emcc_version"])' "$RUNTIME_SCRIPT_DIR/pins.json")"
+[[ "$EMCC_VERSION" = "emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) $EXPECTED_EMCC_VERSION" ]] || {
   emcc --version >&2
-  echo 'expected Emscripten SDK 6.0.1' >&2
+  printf 'expected pinned Emscripten SDK %s\n' "$EXPECTED_EMCC_VERSION" >&2
   exit 1
 }
 if [[ ! -e "$ROOT/.blr-runtime-cache-v1" ]]; then

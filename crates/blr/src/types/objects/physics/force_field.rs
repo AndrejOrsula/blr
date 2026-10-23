@@ -172,9 +172,16 @@ struct SurfaceModifierOwnerKey {
     object_session_uid: i64,
 }
 
+/// The name the facade gives a Surface modifier it creates, so ownership never depends on
+/// Blender's default name "Surface".
+const OWNED_SURFACE_MODIFIER_NAME: &str = "Surface (blr)";
+
 /// The Surface modifier a facade write created, by address and name. Blender can reuse a freed
-/// modifier's address, so a modifier removed outside the facade and replaced by a user's Surface
-/// modifier matches only when the replacement also has the recorded name.
+/// modifier's address, and a user's replacement created under Blender's default name "Surface"
+/// matched both while the facade kept that default, so the facade renames the modifier it
+/// creates to [`OWNED_SURFACE_MODIFIER_NAME`]. Blender exposes no other per-modifier mark:
+/// `persistent_uid` is drawn from a fixed sequence and repeats for each replacement, so a
+/// replacement deliberately given the reserved name at a reused address is indistinguishable.
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct SurfaceModifierOwner {
     pointer: usize,
@@ -560,6 +567,23 @@ fn surface_modifier_owner(
         .transpose()
 }
 
+/// Gives the facade-created Surface modifier at `pointer` the reserved name, unless it already
+/// has it, and returns its ownership record with the name Blender kept (Blender appends a suffix
+/// when another modifier of the object already uses the name).
+fn claim_surface_modifier(
+    state: &[(usize, Modifier)],
+    pointer: usize,
+    py: pyo3::Python<'_>,
+) -> Result<Option<SurfaceModifierOwner>> {
+    let Some((_, modifier)) = state.iter().find(|(candidate, _)| *candidate == pointer) else {
+        return Ok(None);
+    };
+    if !modifier.name(py)?.starts_with(OWNED_SURFACE_MODIFIER_NAME) {
+        modifier.set_name(py, OWNED_SURFACE_MODIFIER_NAME)?;
+    }
+    surface_modifier_owner(state, pointer, py)
+}
+
 /// Returns the recorded owner's address only while a Surface modifier with the same address and
 /// name is present; otherwise the record is retired, so a later destructive transition must
 /// treat every remaining Surface modifier as foreign.
@@ -613,7 +637,7 @@ fn record_surface_modifier_owner(
     let created: Vec<_> = after_pointers.difference(before).copied().collect();
     match created.as_slice() {
         [pointer] => {
-            let owner = surface_modifier_owner(&after, *pointer, py)?.ok_or_else(|| {
+            let owner = claim_surface_modifier(&after, *pointer, py)?.ok_or_else(|| {
                 BlError::ValueError("created Surface modifier vanished while recording".to_owned())
             })?;
             lock_surface_modifier_owners().insert(key, owner);
@@ -673,7 +697,7 @@ fn restore_surface_modifier_owner(
     let replacement =
         surface_rollback_replacement(expected_surface, previous_owner, &after_pointers, &created);
     let replacement_owner = replacement
-        .map(|pointer| surface_modifier_owner(&after, pointer, access.checked_python()?))
+        .map(|pointer| claim_surface_modifier(&after, pointer, access.checked_python()?))
         .transpose()?
         .flatten();
     let mut cleanup = Ok(());

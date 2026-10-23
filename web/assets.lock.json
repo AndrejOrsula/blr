@@ -4,54 +4,54 @@
   "inputs": {
     "runtime": {
       "blender.js": {
-        "size": 224813,
-        "sha256": "a6396985bebe06f1e1b12cab401f8d0f91e6d531be0ca69a3b0451c33b861abd"
+        "size": 225339,
+        "sha256": "082fec49a3b030524916fd69ae861b6b0b72ef940129500f4e66d934244ae8ec"
       },
       "blender.wasm": {
-        "size": 111491863,
-        "sha256": "db55d980e88949124b636c6f7976581c8ec09b1d3de99eeda480595cf35f5830"
+        "size": 109754064,
+        "sha256": "e647af2aee435d2015fd605261ce8fbed370471a1609973e87d59ac9b54affeb"
       },
       "blender.wasm.gz": {
-        "size": 33122209,
-        "sha256": "47572f400d1718fc69f4c808e9ae676fe2a869166369690825cd0425e81d1134"
+        "size": 31385290,
+        "sha256": "0012f8ce040b3f653641a7bbc4257be12e9bdbdbef05f1c5fd3150d3fb3e7885"
       },
       "compression": {
         "tool": "node",
-        "node_version": "v22.16.0",
-        "zlib_version": "1.3.0.1-motley-780819f",
+        "node_version": "v24.19.0",
+        "zlib_version": "1.3.2.1-motley-3246f1b",
         "level": 9,
         "mtime": 0,
         "command": "node zlib.gzipSync(level=9,mtime=0)",
-        "raw_sha256": "db55d980e88949124b636c6f7976581c8ec09b1d3de99eeda480595cf35f5830",
-        "gzip_sha256": "47572f400d1718fc69f4c808e9ae676fe2a869166369690825cd0425e81d1134"
+        "raw_sha256": "e647af2aee435d2015fd605261ce8fbed370471a1609973e87d59ac9b54affeb",
+        "gzip_sha256": "0012f8ce040b3f653641a7bbc4257be12e9bdbdbef05f1c5fd3150d3fb3e7885"
       }
     },
     "guiRuntime": {
       "blender.js": {
-        "sha256": "84eec230f0f7d053cea15cfe24f3f9d6c1f06301353cd60817cd712285fae5cf",
-        "size": 317487
+        "sha256": "7be2b7fcfad0739d52b7abe6ca850b6302358d3642cd40e8bc926bc71e3c383b",
+        "size": 313812
       },
       "blender.wasm": {
-        "sha256": "7c05ead119f296b0a78e7dcd9d46ae1c29a26d52c87deb3cbe6dcd0df625781b",
-        "size": 147365742
+        "sha256": "976c7174bd7489602e14f440e9d429a9dd2d6657702ff569805948571100e1fc",
+        "size": 145626260
       },
       "blender.wasm.gz": {
-        "sha256": "9e62a42ed2404a079f22ed9706a8284f9c4bdceaaed2c1677c04ff319b70df05",
-        "size": 60354945
+        "sha256": "3820f4b7d2b937f56bcca5abb1ecf2d1ada248d6495b2623aaac96c1d04276d2",
+        "size": 58615661
       },
       "compression": {
         "command": "node zlib.gzipSync(level=9,mtime=0)",
-        "gzip_sha256": "9e62a42ed2404a079f22ed9706a8284f9c4bdceaaed2c1677c04ff319b70df05",
+        "gzip_sha256": "3820f4b7d2b937f56bcca5abb1ecf2d1ada248d6495b2623aaac96c1d04276d2",
         "level": 9,
         "mtime": 0,
-        "node_version": "v22.16.0",
-        "raw_sha256": "7c05ead119f296b0a78e7dcd9d46ae1c29a26d52c87deb3cbe6dcd0df625781b",
+        "node_version": "v24.19.0",
+        "raw_sha256": "976c7174bd7489602e14f440e9d429a9dd2d6657702ff569805948571100e1fc",
         "tool": "node",
-        "zlib_version": "1.3.0.1-motley-780819f"
+        "zlib_version": "1.3.2.1-motley-3246f1b"
       },
       "buildReceipt": {
-        "size": 19713,
-        "sha256": "7d57a17a5008b73e52c7ac94b4ea0e7542eae4cf6d7890f643987aaaa4150994"
+        "size": 19901,
+        "sha256": "004baa2814543d718113d84ac16ad488ec9d30998ef9232214a27cacd38c1105"
       }
     },
     "demoKit": {
@@ -625,8 +625,8 @@
       "sha256": "7c0bceba5d7abaa63ead2e9af971468b5b26f4cb753aeb2a5e706625555885a6"
     },
     {
-      "source": "notices:runtime-licenses/cpython-3.13.16-LICENSE.txt",
-      "target": "runtime-licenses/cpython-3.13.16-LICENSE.txt",
+      "source": "notices:runtime-licenses/cpython-3.13.17-LICENSE.txt",
+      "target": "runtime-licenses/cpython-3.13.17-LICENSE.txt",
       "size": 13809,
       "sha256": "78b12c3a81360b357002334f0e70ea0e92eebf7a9b358805c03c48484945f3bb"
     },
@@ -723,8 +723,8 @@
     {
       "source": "notices:runtime-licenses/rust/index.html",
       "target": "runtime-licenses/rust/index.html",
-      "size": 21551,
-      "sha256": "91cf59cd223c070e4efb4bf41ea093b5191b7d74d73834101de0af9c9ef738bf"
+      "size": 21553,
+      "sha256": "56242e80d9ebca57e9c0691a0050e76eb8400ac0fec975774ec72b0b0760242b"
     },
     {
       "source": "notices:runtime-licenses/rust/packages/adler2-2.0.1/LICENSE-0BSD",
@@ -1573,16 +1573,16 @@
       "sha256": "ab6eec6caf0fa5775e411c7a8bc6a45c4ef2956b0980b157ab74fc5cd62a928b"
     },
     {
-      "source": "notices:runtime-licenses/rust/toolchain/emscripten-6.0.1-LICENSE.txt",
-      "target": "runtime-licenses/rust/toolchain/emscripten-6.0.1-LICENSE.txt",
+      "source": "notices:runtime-licenses/rust/toolchain/emscripten-6.0.13-LICENSE.txt",
+      "target": "runtime-licenses/rust/toolchain/emscripten-6.0.13-LICENSE.txt",
       "size": 5093,
       "sha256": "620a78084fc7ca97c0b5dea9abf891f3ffcadfdbf305276f099c9c4e12fc1d86"
     },
     {
       "source": "notices:runtime-licenses/rust/toolchain/rust-stdlib-COPYRIGHT-library.html",
       "target": "runtime-licenses/rust/toolchain/rust-stdlib-COPYRIGHT-library.html",
-      "size": 1512496,
-      "sha256": "e566cc47cde2529b6ae2a71d92c3b153bf124b9455e5850dca791c4a018cfef4"
+      "size": 1507519,
+      "sha256": "7e1b6241733fc55608abd9e0404457537ee3717b1c808bbcdd0b6ce42583fa67"
     },
     {
       "source": "notices:runtime-licenses/Unicode-DFS-2016.txt",
@@ -1600,7 +1600,7 @@
       "source": "notices:runtime-notices.html",
       "target": "runtime-notices.html",
       "size": 4976,
-      "sha256": "8262f3c48022ef99a7cf10365f824d139923f517a3759d76b63ad953ed1073ab"
+      "sha256": "3815af5ac1df6853c2bb645b2d56b446b9f66eb02ec7909106d1eef01827a602"
     },
     {
       "source": "site:scene-viewer.js",

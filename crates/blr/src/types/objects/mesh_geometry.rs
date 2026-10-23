@@ -216,7 +216,8 @@ struct EvaluatedMeshSlotKey {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum EvaluatedMeshSlotState {
     Reserved(u64),
-    Poisoned,
+    PoisonedByGraphChange,
+    PoisonedAfterCleanupFailure,
 }
 
 static EVALUATED_MESH_SLOTS: OnceLock<
@@ -263,7 +264,10 @@ impl EvaluatedMeshReservation {
                 EvaluatedMeshSlotState::Reserved(_) => {
                     "evaluated object already has an outstanding mesh temporary"
                 }
-                EvaluatedMeshSlotState::Poisoned => {
+                EvaluatedMeshSlotState::PoisonedByGraphChange => {
+                    "evaluated mesh reservation was invalidated by a dependency-graph change"
+                }
+                EvaluatedMeshSlotState::PoisonedAfterCleanupFailure => {
                     "evaluated mesh temporary slot is uncertain after cleanup failure"
                 }
             };
@@ -298,7 +302,7 @@ impl EvaluatedMeshReservation {
         )
     }
 
-    fn finish(&mut self, poison: bool) {
+    fn finish(&mut self, cleanup_uncertain: bool) {
         if self.completed {
             return;
         }
@@ -308,8 +312,11 @@ impl EvaluatedMeshReservation {
             Some(EvaluatedMeshSlotState::Reserved(token)) if *token == self.token
         );
         if owned {
-            if poison {
-                slots.insert(self.key, EvaluatedMeshSlotState::Poisoned);
+            if cleanup_uncertain {
+                slots.insert(
+                    self.key,
+                    EvaluatedMeshSlotState::PoisonedAfterCleanupFailure,
+                );
             } else {
                 slots.remove(&self.key);
             }
@@ -321,7 +328,7 @@ impl EvaluatedMeshReservation {
         self.finish(false);
     }
 
-    fn poison(mut self) {
+    fn poison_after_cleanup_failure(mut self) {
         self.finish(true);
     }
 }
@@ -387,7 +394,7 @@ fn invalidate_all_evaluated_mesh_slots() {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         for state in slots.values_mut() {
             if matches!(state, EvaluatedMeshSlotState::Reserved(_)) {
-                *state = EvaluatedMeshSlotState::Poisoned;
+                *state = EvaluatedMeshSlotState::PoisonedByGraphChange;
             }
         }
     }
@@ -565,7 +572,7 @@ impl EvaluatedMesh {
             }
             Err(_) => {
                 if let Some(reservation) = reservation {
-                    reservation.poison();
+                    reservation.poison_after_cleanup_failure();
                 }
             }
         }
@@ -604,7 +611,7 @@ impl EvaluatedMesh {
         }
         self.cleanup_attempted = true;
         if let Some(reservation) = self.reservation.take() {
-            reservation.poison();
+            reservation.poison_after_cleanup_failure();
         }
     }
 
@@ -743,13 +750,13 @@ impl Drop for EvaluatedMesh {
                 }
                 Some(Err(error)) => {
                     if let Some(reservation) = reservation {
-                        reservation.poison();
+                        reservation.poison_after_cleanup_failure();
                     }
                     log_evaluated_mesh_drop_cleanup_failure(&error);
                 }
                 None => {
                     if let Some(reservation) = reservation {
-                        reservation.poison();
+                        reservation.poison_after_cleanup_failure();
                     }
                     tracing::warn!(
                         resource = "evaluated_mesh",
@@ -2189,6 +2196,30 @@ mod tests {
             !created.is_active(),
             "an unwinding call must not skip the trailing fence"
         );
+    }
+
+    #[test]
+    fn graph_change_and_cleanup_failure_have_distinct_reservation_messages() {
+        let _python = crate::utils::test_tracing::python_test_lock();
+        let epoch = 0x5e09_0000_0000_0008;
+        let graph_change = EvaluatedMeshReservation::reserve(epoch, 0x5e0f, usize::MAX - 8)
+            .expect("graph-change reservation");
+        invalidate_all_evaluated_mesh_slots();
+        let cleanup_failure = EvaluatedMeshReservation::reserve(epoch, 0x5e10, usize::MAX - 9)
+            .expect("cleanup-failure reservation");
+        drop(cleanup_failure);
+
+        assert!(matches!(
+            EvaluatedMeshReservation::reserve(epoch, 0x5e0f, usize::MAX - 8),
+            Err(BlError::ValueError(message))
+                if message == "evaluated mesh reservation was invalidated by a dependency-graph change"
+        ));
+        assert!(matches!(
+            EvaluatedMeshReservation::reserve(epoch, 0x5e10, usize::MAX - 9),
+            Err(BlError::ValueError(message))
+                if message == "evaluated mesh temporary slot is uncertain after cleanup failure"
+        ));
+        drop(graph_change);
     }
 
     #[test]

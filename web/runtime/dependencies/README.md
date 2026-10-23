@@ -6,11 +6,11 @@ covering the dependency source, build, and sysroot paths while preserving recipe
 The root is quoted for CMake's command-line parsing, including cache paths containing spaces.
 No unverified SDK or external path is mapped.
 
-With the pinned Emscripten 6.0.1 SDK, run the fast source/macro fixture. It creates and removes
+With the pinned Emscripten 6.0.13 SDK, run the fast source/macro fixture. It creates and removes
 its own external cache and isolated `EM_CACHE`:
 
 ```sh
-env EMSDK=/absolute/path/to/pinned-emsdk-6.0.1 \
+env EMSDK=/absolute/path/to/pinned-emsdk-6.0.13 \
   bash web/runtime/dependencies/path-remap-fixture-test.sh
 ```
 
@@ -23,7 +23,7 @@ current runtime. Keep its original tree immutable.
 ```sh
 CACHE=/absolute/path/to/new-private-dependency-cache
 ACCEPTED_SYSROOT=/absolute/path/to/verified-wasm-sysroot
-EMSDK=/absolute/path/to/pinned-emsdk-6.0.1
+EMSDK=/absolute/path/to/pinned-emsdk-6.0.13
 EM_CACHE=/absolute/path/to/existing-private-em-cache
 mkdir -m 700 "$CACHE"
 touch "$CACHE/.blr-runtime-cache-v1"

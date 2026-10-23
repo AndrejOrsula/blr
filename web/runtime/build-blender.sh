@@ -91,7 +91,7 @@ expect_cache_value CMAKE_CXX_FLAGS '-pthread -fexceptions -msimd128 -msse4.2'
 expect_cache_value CMAKE_C_FLAGS_RELEASE '-O2 -DNDEBUG'
 expect_cache_value CMAKE_CXX_FLAGS_RELEASE '-O2 -DNDEBUG'
 expect_cache_value CMAKE_EXE_LINKER_FLAGS_RELEASE ''
-expect_cache_value CMAKE_EXE_LINKER_FLAGS '-pthread -fexceptions -sERROR_ON_UNDEFINED_SYMBOLS=1 -sEXIT_RUNTIME=1'
+expect_cache_value CMAKE_EXE_LINKER_FLAGS '-pthread -fexceptions -sERROR_ON_UNDEFINED_SYMBOLS=1 -sEXIT_RUNTIME=1 -sINCOMING_MODULE_JS_API=arguments,locateFile,onAbort,onExit,onRuntimeInitialized,preRun,print,printErr,wasmBinary'
 expect_cache_value CMAKE_GENERATOR 'Unix Makefiles'
 expect_cache_value PYTHON_VERSION 3.13
 expect_cache_value BLR_RUNTIME_EM_CACHE "$em_cache"
@@ -110,10 +110,12 @@ done
 for input in "$source_root" "$sysroot" "$toolchain" "$emsdk" "$cache_root" "$rust_root" "$bridge_receipt" "$python_receipt" "$python_native" "$runtime_assets" "$host_shader_tool" "$rust_staticlib" "$em_cache"; do
   blr_runtime_require_disjoint "$output_dir" output-dir "$input" input-root
 done
-node="$emsdk/node/22.16.0_64bit/bin/node"
+node_version="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["emscripten"]["node_version"])' "$SCRIPT_DIR/pins.json")"
+node_install_path="$(python3 -c 'import json,sys; version=json.load(open(sys.argv[1]))["emscripten"]["node_version"]; print("node/" + version.removeprefix(chr(118)) + "_64bit")' "$SCRIPT_DIR/pins.json")"
+node="$emsdk/$node_install_path/bin/node"
 expected_node_sha="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["emscripten"]["tool_sha256"]["node"])' "$SCRIPT_DIR/pins.json")"
 printf '%s  %s\n' "$expected_node_sha" "$node" | sha256sum -c -
-[[ "$("$node" --version)" = v22.16.0 ]] || { echo 'expected pinned Node v22.16.0' >&2; exit 1; }
+[[ "$("$node" --version)" = "$node_version" ]] || { printf 'expected pinned Node %s\n' "$node_version" >&2; exit 1; }
 [[ -f "$cache_root/.blr-runtime-cache-v1" ]] || { echo 'cache root lacks its private ownership marker' >&2; exit 2; }
 blr_activate_emsdk "$emsdk" "$em_cache"
 [[ "$BLR_EFFECTIVE_EM_CACHE" = "$em_cache" ]] || { echo 'effective Emscripten cache differs from configured CMake cache' >&2; exit 1; }
@@ -179,7 +181,7 @@ process.stdout.write(JSON.stringify({
 }) + '\n');
 NODE
 )"
-python3 - "$output_dir" "$compression_json" <<'PY'
+python3 - "$output_dir" "$compression_json" "$node_version" <<'PY'
 import hashlib
 import json
 import pathlib
@@ -187,6 +189,7 @@ import sys
 
 root = pathlib.Path(sys.argv[1])
 compression = json.loads(sys.argv[2])
+expected_node = sys.argv[3]
 files = {}
 for name in ("blender.js", "blender.wasm", "blender.wasm.gz"):
     data = (root / name).read_bytes()
@@ -197,7 +200,7 @@ if compression["raw_sha256"] != files["blender.wasm"]["sha256"]:
     raise SystemExit("gzip attestation raw Wasm hash mismatch")
 if compression["gzip_sha256"] != files["blender.wasm.gz"]["sha256"]:
     raise SystemExit("gzip attestation compressed Wasm hash mismatch")
-if compression["node_version"] != "v22.16.0":
+if compression["node_version"] != expected_node:
     raise SystemExit(f"unexpected gzip Node version: {compression['node_version']}")
 payload = {"schema": "blr-runtime-input-v1", "files": files, "compression": compression}
 with (root / "runtime-input.json").open("x", encoding="utf-8") as stream:

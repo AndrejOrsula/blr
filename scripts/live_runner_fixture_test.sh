@@ -38,6 +38,11 @@ test_name="${all_args##* --exact }"
 test_name="${test_name%% *}"
 # Attributable per-test output: the runner must keep this line with its own test.
 printf 'fake test output for %s\n' "${test_name}"
+# Like libtest, a passing test's own output reaches the runner only under --nocapture.
+if [[ "${FAKE_INCONCLUSIVE:-}" == 1 && " $* " == *" --nocapture "* ]]; then
+  printf 'fixture: before the marker\n'
+  printf 'BLR_LIVE_INCONCLUSIVE: fixture evidence unavailable\n'
+fi
 if [[ -n "${FAKE_TMPDIR_LOG:-}" ]]; then
   printf '%s %s\n' "${test_name}" "${TMPDIR:-}" >>"${FAKE_TMPDIR_LOG}"
   [[ -d "${TMPDIR:-}" ]] || exit 61
@@ -105,6 +110,7 @@ run_runner_args() {
       FAKE_COMPILE_STATUS="${FAKE_COMPILE_STATUS:-0}" \
       FAKE_LIST_STATUS="${FAKE_LIST_STATUS:-29}" \
       FAKE_TEST_STATUS="${FAKE_TEST_STATUS:-0}" \
+      FAKE_INCONCLUSIVE="${FAKE_INCONCLUSIVE:-}" \
       FAKE_FAIL_NAME="${FAKE_FAIL_NAME:-}" \
       FAKE_FAIL_DELAY="${FAKE_FAIL_DELAY:-}" \
       FAKE_FAIL_STATUS="${FAKE_FAIL_STATUS:-}" \
@@ -231,18 +237,18 @@ for jobs in 1 3; do
       "test --locked -p blr --features python --lib -- --ignored --list" \
       "test --locked -p blr_sys --features python --test runtime_bpy -- --ignored --list" \
       "test --locked -p blr_sys --features python --lib -- --ignored --list" \
-      "test --locked -p blr --features python --test smoke -- --ignored --exact tests::first" \
-      "test --locked -p blr --features python --test smoke -- --ignored --exact tests::second" \
-      "test --locked -p blr --features python --test smoke -- --ignored --exact tests::third" \
-      "test --locked -p blr --features python --lib -- --ignored --exact tests::first" \
-      "test --locked -p blr --features python --lib -- --ignored --exact tests::second" \
-      "test --locked -p blr --features python --lib -- --ignored --exact tests::third" \
-      "test --locked -p blr_sys --features python --test runtime_bpy -- --ignored --exact tests::first" \
-      "test --locked -p blr_sys --features python --test runtime_bpy -- --ignored --exact tests::second" \
-      "test --locked -p blr_sys --features python --test runtime_bpy -- --ignored --exact tests::third" \
-      "test --locked -p blr_sys --features python --lib -- --ignored --exact tests::first" \
-      "test --locked -p blr_sys --features python --lib -- --ignored --exact tests::second" \
-      "test --locked -p blr_sys --features python --lib -- --ignored --exact tests::third"; do
+      "test --locked -p blr --features python --test smoke -- --ignored --exact tests::first --nocapture" \
+      "test --locked -p blr --features python --test smoke -- --ignored --exact tests::second --nocapture" \
+      "test --locked -p blr --features python --test smoke -- --ignored --exact tests::third --nocapture" \
+      "test --locked -p blr --features python --lib -- --ignored --exact tests::first --nocapture" \
+      "test --locked -p blr --features python --lib -- --ignored --exact tests::second --nocapture" \
+      "test --locked -p blr --features python --lib -- --ignored --exact tests::third --nocapture" \
+      "test --locked -p blr_sys --features python --test runtime_bpy -- --ignored --exact tests::first --nocapture" \
+      "test --locked -p blr_sys --features python --test runtime_bpy -- --ignored --exact tests::second --nocapture" \
+      "test --locked -p blr_sys --features python --test runtime_bpy -- --ignored --exact tests::third --nocapture" \
+      "test --locked -p blr_sys --features python --lib -- --ignored --exact tests::first --nocapture" \
+      "test --locked -p blr_sys --features python --lib -- --ignored --exact tests::second --nocapture" \
+      "test --locked -p blr_sys --features python --lib -- --ignored --exact tests::third --nocapture"; do
       assert_call_once "${unfiltered_log}" "${call}"
     done
     # Every compile, enumeration and single-test process happens exactly once.
@@ -314,6 +320,21 @@ rss_output="$(FAKE_PYO3_PYTHON='' run_runner run_live_tests.sh one 37)"
   || fixture_fail "failed result line missing"
 FAKE_TEST_STATUS=0
 
+# A live test that explicitly reports inconclusive evidence fails closed even with exit 0, and
+# its whole output survives in both the direct and the parallel (job log) paths.
+FAKE_INCONCLUSIVE=1
+for jobs in 1 2; do
+  for runner in run_live_tests.sh collect_live_tests.sh; do
+    inconclusive_output="$(FAKE_JOBS="${jobs}" run_runner "${runner}" one 1)"
+    [[ "${inconclusive_output}" == *'fixture: before the marker'* \
+      && "${inconclusive_output}" == *'BLR_LIVE_INCONCLUSIVE: fixture evidence unavailable'* ]] \
+      || fixture_fail "${runner} BLR_LIVE_TEST_JOBS=${jobs}: inconclusive test output was lost"$'\n'"${inconclusive_output}"
+    [[ "${inconclusive_output}" == *'outcome=inconclusive status=1'* ]] \
+      || fixture_fail "${runner} BLR_LIVE_TEST_JOBS=${jobs}: inconclusive test result did not fail closed"$'\n'"${inconclusive_output}"
+  done
+done
+unset FAKE_INCONCLUSIVE
+
 # One private TMPDIR per test process, under the runner's TMPDIR, removed afterwards.
 for jobs in 1 3; do
   for runner in run_live_tests.sh collect_live_tests.sh; do
@@ -373,8 +394,8 @@ FAKE_SLEEP_NAME=tests::second
 FAKE_SLEEP_SECONDS=3
 failfast_output="$(FAKE_JOBS=2 FAKE_CALL_LOG="${failfast_log}" run_runner run_live_tests.sh three 37)"
 unset FAKE_FAIL_NAME FAKE_FAIL_DELAY FAKE_FAIL_STATUS FAKE_SLEEP_NAME FAKE_SLEEP_SECONDS
-assert_call_once "${failfast_log}" "test --locked -p blr --features python --test smoke -- --ignored --exact tests::first"
-assert_call_once "${failfast_log}" "test --locked -p blr --features python --test smoke -- --ignored --exact tests::second"
+assert_call_once "${failfast_log}" "test --locked -p blr --features python --test smoke -- --ignored --exact tests::first --nocapture"
+assert_call_once "${failfast_log}" "test --locked -p blr --features python --test smoke -- --ignored --exact tests::second --nocapture"
 if grep -Fq -- '--exact tests::third' "${failfast_log}"; then
   fixture_fail "fail-fast started a test after the first failure"
 fi

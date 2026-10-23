@@ -7,11 +7,6 @@
     "gui_source_patch": "generated external input; do not freeze until GPU and runtime owners finish"
   },
   "emscripten": {
-    "emsdk_tag": "6.0.1",
-    "emsdk_source_commit": "1518bec61a0430aa5cfda576f5ce3191004c84d9",
-    "resolved_sdk_commit": "4857659ec65fbcf1f3e43c88499925475957b238",
-    "emcc_version": "6.0.1 (25e4e8d6550d392ba9e0c2936bce7cf41ee47cc0)",
-    "node_version": "v22.16.0",
     "emdawnwebgpu": {
       "version": "v20260423.175430",
       "package_sha512": "42784f70b67197c614322f9fabb0f1dc64228a0de10e88f99941fa9d29bee9ad6683f4651d4eefd5a7a9fbd1f976eb522b190b683219ed1793e9b531c602ffa6",
@@ -29,5 +24,5 @@
     "link_group_count": 1,
     "combined_shaderc_archive": false
   },
-  "compression": {"node_version": "v22.16.0", "zlib_level": 9, "mtime": 0}
+  "compression": {"node_version": "v24.19.0", "zlib_level": 9, "mtime": 0}
 }

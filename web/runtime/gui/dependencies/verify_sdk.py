@@ -10,7 +10,6 @@ from pathlib import Path
 
 GUI_ROOT = Path(__file__).resolve().parents[1]
 RUNTIME_ROOT = GUI_ROOT.parent
-GUI_PINS = json.loads((GUI_ROOT / "pins.json").read_text(encoding="utf-8"))
 COMMON_PINS = json.loads((RUNTIME_ROOT / "pins.json").read_text(encoding="utf-8"))
 TOOLS = runpy.run_path(str(RUNTIME_ROOT / "verify-dependencies.py"))
 
@@ -31,15 +30,7 @@ def main():
         fail("emsdk path must be absolute")
     emsdk = args.emsdk.resolve(strict=True)
     expected = COMMON_PINS["emscripten"]
-    gui_expected = GUI_PINS["emscripten"]
-    for name in (
-        "emsdk_source_commit",
-        "resolved_sdk_commit",
-        "emcc_version",
-        "node_version",
-    ):
-        if gui_expected[name] != expected[name]:
-            fail(f"GUI and headless Emscripten pins disagree: {name}")
+    node_dir = f"node/{expected['node_version'].removeprefix('v')}_64bit"
     if (
         subprocess.check_output(
             ["git", "-C", str(emsdk), "rev-parse", "HEAD"], text=True
@@ -56,11 +47,11 @@ def main():
         ("upstream/emscripten/emcc.py", "emcc_py"),
         ("upstream/bin/clang", "clang"),
         ("upstream/bin/wasm-ld", "wasm_ld"),
-        ("node/22.16.0_64bit/bin/node", "node"),
+        (f"{node_dir}/bin/node", "node"),
     ):
         if sha(emsdk / relative) != expected["tool_sha256"][key]:
             fail(f"Emscripten tool differs from exact pin: {relative}")
-    for relative in ("upstream", "node/22.16.0_64bit"):
+    for relative in ("upstream", node_dir):
         actual = TOOLS["tree_sha256"](emsdk / relative, distribution=True)
         if (
             actual

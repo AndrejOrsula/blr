@@ -540,7 +540,7 @@ fake_bpy.ops.test.failed = failed\n",
             assert!(matches!(
                 poisoned,
                 Err(BlError::ValueError(message))
-                    if message.contains("slot is uncertain")
+                    if message.contains("invalidated by a dependency-graph change")
             ));
             let malformed = ops_call(py, "test", "malformed", &kwargs)
                 .expect_err("malformed status must fail");

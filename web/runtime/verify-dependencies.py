@@ -165,7 +165,16 @@ def rust_toolchain_tree_sha256(rust: Path) -> tuple[str, str]:
     return lib, rustlib
 
 
-def observed_bridge_toolchain(emsdk: Path, rust: Path) -> dict[str, str]:
+def emsdk_node_root(emsdk: Path, pins: dict) -> Path:
+    """Return the pinned Node installation root within the Emscripten SDK."""
+    version = pins["emscripten"]["node_version"].removeprefix("v")
+    relative = PurePosixPath(f"node/{version}_64bit")
+    if "/" in version or version in {"", ".", ".."}:
+        fail("Emscripten Node version pin is not a valid installation path")
+    return emsdk.joinpath(*relative.parts)
+
+
+def observed_bridge_toolchain(emsdk: Path, rust: Path, pins: dict) -> dict[str, str]:
     """Return the identities of the exact SDK and Rust trees consumed by the bridge recipe."""
     rust_lib_tree, rustlib_tree = rust_toolchain_tree_sha256(rust)
     return {
@@ -174,7 +183,7 @@ def observed_bridge_toolchain(emsdk: Path, rust: Path) -> dict[str, str]:
             emsdk / "upstream", distribution=True
         ),
         "emsdk_node_tree_sha256": tree_sha256(
-            emsdk / "node/22.16.0_64bit", distribution=True
+            emsdk_node_root(emsdk, pins), distribution=True
         ),
         "rust_lib_tree_sha256": rust_lib_tree,
         "rustlib_tree_sha256": rustlib_tree,
@@ -182,14 +191,14 @@ def observed_bridge_toolchain(emsdk: Path, rust: Path) -> dict[str, str]:
 
 
 def verify_observed_bridge_toolchain(
-    receipt: dict[str, object], emsdk: Path, rust: Path
+    receipt: dict[str, object], emsdk: Path, rust: Path, pins: dict
 ) -> None:
     toolchain = receipt.get("toolchain")
     if not isinstance(toolchain, dict):
         fail("bridge staticlib receipt toolchain identity mismatch")
     if toolchain.get("emsdk_path") != str(emsdk.resolve(strict=True)):
         fail("bridge staticlib receipt emsdk path mismatch")
-    observed = observed_bridge_toolchain(emsdk, rust)
+    observed = observed_bridge_toolchain(emsdk, rust, pins)
     for key in (
         "emsdk_upstream_tree_sha256",
         "emsdk_node_tree_sha256",
@@ -506,6 +515,7 @@ def main() -> None:
     blender = canonical(args.blender_source, "blender-source", directory=True)
 
     em = pins["emscripten"]
+    node_root = emsdk_node_root(emsdk, pins)
     if run("git", "-C", str(emsdk), "rev-parse", "HEAD") != em["emsdk_source_commit"]:
         fail("emsdk source revision mismatch")
     if run("git", "-C", str(emsdk), "diff", "--quiet", "HEAD", "--") != "":
@@ -516,16 +526,13 @@ def main() -> None:
         "emcc_py": emsdk / "upstream/emscripten/emcc.py",
         "clang": emsdk / "upstream/bin/clang",
         "wasm_ld": emsdk / "upstream/bin/wasm-ld",
-        "node": emsdk / "node/22.16.0_64bit/bin/node",
+        "node": node_root / "bin/node",
     }.items():
         if sha256(path) != em["tool_sha256"][key]:
             fail(f"Emscripten {key} SHA-256 mismatch")
     if sha256(emsdk / ".emscripten") != em["activation_config_sha256"]:
         fail("Emscripten activation configuration SHA-256 mismatch")
-    if (
-        run(str(emsdk / "node/22.16.0_64bit/bin/node"), "--version")
-        != em["node_version"]
-    ):
+    if run(str(node_root / "bin/node"), "--version") != em["node_version"]:
         fail("Emscripten Node version mismatch")
     require_emcc_version(
         emsdk / "upstream/emscripten/emcc",
@@ -547,7 +554,7 @@ def main() -> None:
         fail("Emscripten resolved SDK release identity mismatch")
     for key, root in (
         ("upstream", emsdk / "upstream"),
-        ("node", emsdk / "node/22.16.0_64bit"),
+        ("node", node_root),
     ):
         actual = tree_sha256(root, distribution=True)
         require_tree_pin(
@@ -658,7 +665,7 @@ def main() -> None:
             else cache / "bridge-staticlib-receipt.json"
         )
         receipt = verify_receipt(receipt_path, "blr-bridge-staticlib-v1", archive, pins)
-        verify_observed_bridge_toolchain(receipt, emsdk, rust)
+        verify_observed_bridge_toolchain(receipt, emsdk, rust, pins)
         expected_inputs = {
             "build_script_sha256": sha256(SCRIPT_DIR / "build-bridge-staticlib.sh"),
             "bridge_cargo_toml_sha256": sha256(REPO_ROOT / "web/bridge/Cargo.toml"),

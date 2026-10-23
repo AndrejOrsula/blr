@@ -314,7 +314,7 @@ socket = FakeSocket()
             );
             assert!(matches!(
                 EvaluatedMeshReservation::reserve(u64::MAX - 2, i64::MAX, usize::MAX - 2),
-                Err(BlError::ValueError(message)) if message.contains("uncertain after cleanup failure")
+                Err(BlError::ValueError(message)) if message.contains("invalidated by a dependency-graph change")
             ));
             drop(reservation);
         });

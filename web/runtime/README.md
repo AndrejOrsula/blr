@@ -1,6 +1,12 @@
 # Exact-pin Blender WebAssembly runtime build
 
-This directory contains the source-build recipe for the headless Blender WebAssembly runtime used by `web/bridge`. It targets Blender 5.2.2 at `d13f752e3b9c4f8c261cda552b1021f8bcc0382c`, Emscripten 6.0.1, CPython 3.13.16, and Rust `nightly-2026-07-26`. The reviewed Blender patch and source/toolchain identities live in `pins.json`, the only place that names the Blender revision, the patch file and the CPython version: the headless and GUI scripts read them from it. The dependency archive hashes and staged runtime asset lock are checked before configure.
+This directory contains the source-build recipe for the headless Blender WebAssembly
+runtime used by `web/bridge`. It targets Blender 5.2.2 at
+`d13f752e3b9c4f8c261cda552b1021f8bcc0382c`, Emscripten 6.0.13, CPython 3.13.17, Rust
+`nightly-2026-10-21`, and Node v24.19.0. The reviewed Blender patch and source/toolchain
+identities live in `pins.json`, the only place that names the Blender revision, the patch file
+and the CPython version: the headless and GUI scripts read them from it. The dependency archive
+hashes and staged runtime asset lock are checked before configure.
 
 ## GUI request transport
 
@@ -43,18 +49,19 @@ deadline. A later reset remains
 an explicit owner-thread operation. Ordinary UI mode changes retain the GUI frame and edits; only
 explicit exit or unrecoverable corruption disposes the runtime.
 
-The exact Emscripten 6.0.1 threading premise passed a minimal actual-Chrome probe: browser-main-thread
-`Module.FS.writeFile` plus rename was observed by a `PROXY_TO_PTHREAD` C thread, and its file write
-plus rename was read back on the browser main thread. The probe used `-pthread`,
-`-sPROXY_TO_PTHREAD=1`, and `-sFORCE_FILESYSTEM=1`, with an isolated `EM_CACHE`; it does not qualify
-the Blender GUI runtime. Preserve `FS`, `ccall`, and `cwrap` exports and the GUI build's filesystem
-settings. The browser GUI loader and owner-thread driver are maintained separately at
+The exact Emscripten 6.0.1 threading premise passed a minimal actual-Chrome probe:
+browser-main-thread `Module.FS.writeFile` plus rename was observed by a `PROXY_TO_PTHREAD` C thread,
+and its file write plus rename was read back on the browser main thread. The probe used `-pthread`,
+`-sPROXY_TO_PTHREAD=1`, and `-sFORCE_FILESYSTEM=1`, with an isolated `EM_CACHE`; it does not
+qualify the Blender GUI runtime. Preserve `FS`, `ccall`, and `cwrap` exports and the GUI build's
+filesystem settings. The browser GUI loader and owner-thread driver are maintained separately at
 `web/site/gui-frame.js` and `web/runtime/gui/session_driver.py`.
 
 The GUI loader checks that `navigator.gpu` is available before loading the runtime. Native startup
 requests the adapter and device in Blender's proxied owner pthread, assigns that realm's
-`Module.preinitializedWebGPUDevice`, then resumes Blender initialization. Emdawn 6.0.1's
-`emscripten_webgpu_get_device()` imports this local property; it does not request a device, and a
+`Module.preinitializedWebGPUDevice`, then resumes Blender initialization. In the 6.0.1 build,
+Emdawn's `emscripten_webgpu_get_device()` imports this local property; it does not request a device,
+and a
 parent-realm `GPUDevice` cannot be passed through pthread structured cloning. This gate avoids
 creating devices for unused pool workers and must report acquisition failure and later device loss
 through the runtime's fatal callback. The browser frame keeps the editor mounted after that error
@@ -64,7 +71,21 @@ All source, cache, sysroot, build, receipt, and output roots are explicit. Keep 
 
 ## Build order
 
-Set absolute roots for the source checkout, private cache, emsdk checkout, Rust toolchain, staged asset root, and isolated Emscripten cache. `SOURCE`, `CACHE`, `RUST`, `EM_CACHE`, and the pinned SDK must resolve to disjoint external paths. `EM_CACHE` must already be an existing writable directory. The dependency, full CPython, bridge, configure, and Blender build entrypoints use that same `EM_CACHE` environment value; SDK activation may rewrite `EM_CACHE`, so each compiler entry reselects it and verifies `em-config CACHE` before compiler work. CPython `--native-only` does not invoke Emscripten or require this cache. The SDK and its accepted content hashes remain read-only. The pinned emsdk and Rust toolchain must already be available at their exact recorded revisions. Install the Rust toolchain with `rustup toolchain install nightly-2026-07-26 --profile minimal --component rust-src --component llvm-tools` and set `RUST` to its toolchain directory (`$RUSTUP_HOME/toolchains/nightly-2026-07-26-x86_64-unknown-linux-gnu`); adding components that install only executables, such as `clippy`, `rustfmt` or `miri`, keeps the pins. The `lib/` and `lib/rustlib/` tree pins exclude rustup's installation records (`components`, `manifest-*`, `multirust-channel-manifest.toml`, `multirust-config.toml`, `rust-installer-version`), which list the installed components in install order and are read by no build, and they hash modes independently of the installing umask. A fresh install with that command reproduces both pins.
+Set absolute roots for the source checkout, private cache, emsdk checkout, Rust toolchain, staged
+asset root, and isolated Emscripten cache. `SOURCE`, `CACHE`, `RUST`, `EM_CACHE`, and the pinned
+SDK must resolve to disjoint external paths. `EM_CACHE` must already be an existing writable
+directory. The dependency, full CPython, bridge, configure, and Blender build entrypoints use that
+same `EM_CACHE` environment value; SDK activation may rewrite `EM_CACHE`, so each compiler entry
+reselects it and verifies `em-config CACHE` before compiler work. CPython `--native-only` does not
+invoke Emscripten or require this cache. The SDK and its accepted content hashes remain read-only.
+The pinned emsdk and Rust toolchain must already be available at their exact recorded revisions.
+Install the Rust toolchain with `rustup toolchain install nightly-2026-10-21 --profile minimal --component rust-src --component llvm-tools` and set `RUST` to its toolchain directory
+(`$RUSTUP_HOME/toolchains/nightly-2026-10-21-x86_64-unknown-linux-gnu`); adding components that
+install only executables, such as `clippy`, `rustfmt` or `miri`, keeps the pins. The `lib/` and
+`lib/rustlib/` tree pins exclude rustup's installation records (`components`, `manifest-*`,
+`multirust-channel-manifest.toml`, `multirust-config.toml`, `rust-installer-version`), which list
+the installed components in install order and are read by no build, and they hash modes
+independently of the installing umask. A fresh install with that command reproduces both pins.
 
 The upstream emsdk procedure reproduces the pinned SDK in a new external directory: its release
 identity, tool hashes and activation file match `pins.json`. The `upstream/` and `node/` tree pins
@@ -81,9 +102,9 @@ the dependency verifier remains the acceptance check.
 
 ```sh
 git clone https://github.com/emscripten-core/emsdk.git "$EMSDK"
-git -C "$EMSDK" checkout 1518bec61a0430aa5cfda576f5ce3191004c84d9
-EM_CACHE="$EM_CACHE" "$EMSDK/emsdk" install 6.0.1
-EM_CACHE="$EM_CACHE" "$EMSDK/emsdk" activate 6.0.1
+git -C "$EMSDK" checkout 35659964bc2762fffec0d257997fb61475f765b7
+EM_CACHE="$EM_CACHE" "$EMSDK/emsdk" install 6.0.13
+EM_CACHE="$EM_CACHE" "$EMSDK/emsdk" activate 6.0.13
 ```
 
 Acquire and patch a clean Blender checkout. The acquisition script checks the commit, patch bytes, exact tracked diff hash, exact changed-path set, and reverse applicability. The tracked-diff digest is computed from `git diff --binary --full-index HEAD`, so object-name abbreviation settings and the checkout's object inventory cannot change the digest. It hydrates only `release/datafiles/startup.blend`, which Blender CMake requires, and the Git LFS files below `release/datafiles/colormanagement/`, whose four ICC profiles are runtime assets, into the private cache, checks each payload against its pointer and lists them in the receipt; unrelated test LFS objects are not needed.
@@ -159,6 +180,8 @@ EM_CACHE="$EM_CACHE" web/runtime/build-bridge-staticlib.sh \
 
 `verify-dependencies.sh` verifies the exact Blender patch state, emsdk and LLVM trees, Rust toolchain and rustlib tree (rustup's installation records excluded), CPython build receipt, wasm32 sysroot archives, staged asset bytes and full enumeration, bridge archive and source receipt, and host shader tool receipt. Configure runs this verifier before generating a CMake build tree. The headless preset forces every preset-owned cache option on both new configure and reconfigure; the build gate checks those cached values again before compilation.
 
+Configure's linker flags pass `-sINCOMING_MODULE_JS_API` with exactly the `Module` keys `web/site/runtime-frame.js` supplies, `wasmBinary` among them, which Emscripten 6.0.13 no longer reads by default; `build-blender.sh` checks the cached value and `web/tests/runtime-module-api.test.mjs` keeps the frame and the recipe in step.
+
 Use `--reconfigure` only when refreshing an existing private CMake tree created for the same Blender source checkout; it reruns the verifier first and rejects a tree configured for a different source path. When the requested sysroot differs from the root the cache records in `CMAKE_PREFIX_PATH` and `CMAKE_FIND_ROOT_PATH`, `reconfigure-sysroot-cache.py` then removes every cache entry whose value names a path under the old root, such as found package directories, archives and compiler or linker flags, so CMake finds them again under the new root; a cache that records no root is rejected.
 
 Pass an existing writable isolated Emscripten cache with `--em-cache` or set `EM_CACHE`. One must be present before configure activates the SDK; there is no SDK-default fallback. The recipe rejects a missing cache or one that overlaps the SDK cache before SDK activation, avoiding writes to the pinned SDK cache. Configure activates the exact SDK, explicitly selects that SDK's `.emscripten` through `EM_CONFIG`, restores the selected cache, and requires `em-config CACHE` to resolve to it before invoking a compiler or CMake. The strict dependency verifier's compiler probe uses the same selected configuration. The selected cache is recorded in CMake metadata and reused by `build-blender.sh`, which reactivates the exact SDK, reselects its `.emscripten`, and repeats the cache assertion. Keep the private cache separate from the SDK's own cache and every other build input; the pinned SDK remains read-only.
@@ -174,7 +197,17 @@ web/runtime/configure-blender.sh \
   --host-shader-tool "$HOST_SHADER_TOOL"
 ```
 
-Build at most four jobs. The output directory must be absent and external. The builder reads the selected Emscripten cache from CMake metadata, activates the pinned SDK, restores and verifies that cache before compiler work, then reruns the strict dependency verifier against the source, CMake roots, bridge archive and receipt, host shader tool, native Python receipt, runtime assets, emsdk, Rust toolchain, sysroot, and selected cache. The builder checks for nonempty JavaScript and Wasm outputs, compresses the Wasm with pinned emsdk Node 22.16.0 and zlib (level 9, `mtime=0`), and compresses twice to assert byte identity. `runtime-input.json` records exact byte counts and SHA-256 values for all three runtime files plus the Node/zlib versions, options, command, and raw/compressed Wasm hashes. A sibling `$RUNTIME_INPUT.build-receipt.json` binds those outputs, the builder script hash, Blender revision, patch diff, bridge archive, selected Emscripten cache path, and pre-build verification receipt.
+Build at most four jobs. The output directory must be absent and external. The builder reads the
+selected Emscripten cache from CMake metadata, activates the pinned SDK, restores and verifies
+that cache before compiler work, then reruns the strict dependency verifier against the source,
+CMake roots, bridge archive and receipt, host shader tool, native Python receipt, runtime assets,
+emsdk, Rust toolchain, sysroot, and selected cache. The builder checks for nonempty JavaScript
+and Wasm outputs, compresses the Wasm with pinned emsdk Node v24.19.0 and zlib (level 9,
+`mtime=0`), and compresses twice to assert byte identity. `runtime-input.json` records exact byte
+counts and SHA-256 values for all three runtime files plus the Node/zlib versions, options,
+command, and raw/compressed Wasm hashes. A sibling `$RUNTIME_INPUT.build-receipt.json` binds
+those outputs, the builder script hash, Blender revision, patch diff, bridge archive, selected
+Emscripten cache path, and pre-build verification receipt.
 
 ```sh
 web/runtime/build-blender.sh \

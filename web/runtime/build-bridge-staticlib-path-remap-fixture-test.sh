@@ -35,13 +35,13 @@ printf '%s\n' "${EM_CACHE:?}"
 SH
 cat > "$rust/bin/rustc" <<'SH'
 #!/usr/bin/env bash
-printf '%s\n' 'rustc 1.99.0-nightly (008fa22ce 2026-07-25)'
+printf '%s\n' 'rustc 1.101.0-nightly (19833af72 2026-10-20)'
 SH
 cat > "$rust/bin/cargo" <<'SH'
 #!/usr/bin/env bash
 set -euo pipefail
 if [[ "${1:-}" = --version ]]; then
-  printf '%s\n' 'cargo 1.99.0-nightly (3efb1f477 2026-07-17)'
+  printf '%s\n' 'cargo 1.101.0-nightly (3960fa69b 2026-10-12)'
 elif [[ "${1:-}" = build ]]; then
   printf '%s' "${CARGO_ENCODED_RUSTFLAGS:?}" > "${BLR_FIXTURE_ENCODED_FLAGS:?}"
   if [[ ${RUSTFLAGS+x} ]]; then

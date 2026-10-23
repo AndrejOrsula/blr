@@ -57,8 +57,8 @@ use crate::{
     runtime::{SessionAccess, current_document_epoch},
 };
 use pyo3::{intern, prelude::*};
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 /// Socket type of a bundle/closure/simulation/repeat item — the shared vocabulary for all eleven
@@ -504,11 +504,20 @@ pub(crate) struct NodeIdentity {
 
 /// RNA type witness paired with the node address locator. The pointer is never used without this
 /// witness and tree-membership proof because Blender may reuse an address after deletion.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone)]
 struct NodeLocator {
     node_pointer: u64,
     rna_identifier: String,
+    index_hint: Arc<AtomicUsize>,
 }
+
+impl PartialEq for NodeLocator {
+    fn eq(&self, other: &Self) -> bool {
+        self.node_pointer == other.node_pointer && self.rna_identifier == other.rna_identifier
+    }
+}
+
+impl Eq for NodeLocator {}
 
 /// Stable observable identity for one dynamic item within its collection.
 ///
@@ -575,16 +584,24 @@ impl CollectionGeneration {
     }
 }
 
-static COLLECTION_GENERATIONS: OnceLock<
-    Mutex<HashMap<CollectionIdentity, Weak<CollectionGeneration>>>,
-> = OnceLock::new();
+#[derive(Default)]
+struct CollectionGenerationCache {
+    generations: HashMap<CollectionIdentity, Weak<CollectionGeneration>>,
+    by_node: HashMap<NodeIdentity, Vec<CollectionIdentity>>,
+    misses_since_sweep: usize,
+    #[cfg(test)]
+    sweep_scans: usize,
+}
+
+static COLLECTION_GENERATIONS: OnceLock<Mutex<CollectionGenerationCache>> = OnceLock::new();
 
 fn collection_generation(identity: &CollectionIdentity) -> Arc<CollectionGeneration> {
-    let generations = COLLECTION_GENERATIONS.get_or_init(|| Mutex::new(HashMap::new()));
-    let mut generations = generations
+    let cache =
+        COLLECTION_GENERATIONS.get_or_init(|| Mutex::new(CollectionGenerationCache::default()));
+    let mut cache = cache
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some(generation) = generations.get(identity).and_then(Weak::upgrade)
+    if let Some(generation) = cache.generations.get(identity).and_then(Weak::upgrade)
         && !generation.is_retired()
     {
         return generation;
@@ -594,24 +611,44 @@ fn collection_generation(identity: &CollectionIdentity) -> Arc<CollectionGenerat
     // it as a miss: the insert below replaces the entry, while handles of the removed node keep
     // their retired cell.
     //
-    // Reclaim entries whose collections are gone. Without this the map keeps one entry per distinct
-    // (document epoch, tree UID, node locator, attribute) pair for the process lifetime. Dropping
-    // them is safe: every live key retains its Arc state, and a later identity miss starts a fresh
-    // generation. Only a miss pays for the sweep.
-    generations.retain(|_, weak| weak.strong_count() > 0);
+    // Sweep periodically, not on every miss. The interval grows with the map, so these full-map
+    // passes reclaim dead weak entries while keeping their scan work linear across insertions.
+    cache.misses_since_sweep += 1;
+    let sweep_interval = cache.generations.len().max(64);
+    if cache.misses_since_sweep >= sweep_interval {
+        #[cfg(test)]
+        {
+            cache.sweep_scans += cache.generations.len();
+        }
+        cache.generations.retain(|_, weak| weak.strong_count() > 0);
+        let live: HashSet<_> = cache.generations.keys().cloned().collect();
+        cache.by_node.retain(|_, identities| {
+            identities.retain(|identity| live.contains(identity));
+            !identities.is_empty()
+        });
+        cache.misses_since_sweep = 0;
+    }
 
     let generation = Arc::new(CollectionGeneration::default());
-    generations.insert(identity.clone(), Arc::downgrade(&generation));
+    cache
+        .generations
+        .insert(identity.clone(), Arc::downgrade(&generation));
+    let node_identities = cache.by_node.entry(identity.node.clone()).or_default();
+    if !node_identities.contains(identity) {
+        node_identities.push(identity.clone());
+    }
     generation
 }
 
 /// Clears every document-owned node-item generation before Blender replaces its data.
 pub(crate) fn clear_document_cache() {
-    if let Some(generations) = COLLECTION_GENERATIONS.get() {
-        generations
+    if let Some(cache) = COLLECTION_GENERATIONS.get() {
+        let mut cache = cache
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clear();
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        cache.generations.clear();
+        cache.by_node.clear();
+        cache.misses_since_sweep = 0;
     }
 }
 
@@ -700,6 +737,7 @@ fn stale_key_runtime_oracle_impl(py: Python<'_>) -> Result<()> {
         locator: NodeLocator {
             node_pointer: identity.node_pointer,
             rna_identifier: "NodeCombineBundle".into(),
+            index_hint: Arc::new(AtomicUsize::new(usize::MAX)),
         },
         collection_identity,
         generation: state.current(),
@@ -820,10 +858,11 @@ pub mod perf_probe {
 
     /// Current map size, including entries whose cells are already dead.
     pub fn map_len() -> usize {
-        COLLECTION_GENERATIONS.get().map_or(0, |generations| {
-            generations
+        COLLECTION_GENERATIONS.get().map_or(0, |cache| {
+            cache
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .generations
                 .len()
         })
     }
@@ -832,22 +871,37 @@ pub mod perf_probe {
 /// Invalidates and retires all item collections belonging to `node` before the node is removed
 /// from Blender. Retirement is permanent for the issued cells; see the module validity notes.
 pub(crate) fn invalidate_node_generations(identity: &NodeIdentity) -> Result<()> {
-    let Some(generations) = COLLECTION_GENERATIONS.get() else {
+    let Some(cache) = COLLECTION_GENERATIONS.get() else {
         return Ok(());
     };
-    let generations = generations
+    let cache = cache
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    for (collection_identity, generation) in generations.iter() {
-        if collection_identity.node == *identity
-            && let Some(generation) = generation.upgrade()
-        {
-            // Invalidation is deliberately conservative and happens before Python removal.
-            // Retire first so an overflow, which is returned without invoking Blender, still
-            // leaves no reusable cell for the removed node.
-            generation.retire();
-            generation.bump()?;
+    if let Some(collections) = cache.by_node.get(identity) {
+        let collections = collections.clone();
+        let mut active = Vec::new();
+        for collection_identity in collections {
+            if let Some(generation) = cache
+                .generations
+                .get(&collection_identity)
+                .and_then(Weak::upgrade)
+            {
+                // Invalidation is deliberately conservative and happens before Python removal.
+                // Retire first so an overflow, which is returned without invoking Blender, still
+                // leaves no reusable cell for the removed node.
+                generation.retire();
+                active.push(generation);
+            }
         }
+        let mut first_error = None;
+        for generation in active {
+            if let Err(error) = generation.bump()
+                && first_error.is_none()
+            {
+                first_error = Some(error);
+            }
+        }
+        return first_error.map_or(Ok(()), Err);
     }
     Ok(())
 }
@@ -880,62 +934,73 @@ fn capture_node_identity<'py>(
         NodeLocator {
             node_pointer,
             rna_identifier,
+            index_hint: Arc::new(AtomicUsize::new(usize::MAX)),
         },
         owner,
     ))
 }
 
-fn prove_node_membership(tree: &Bound<'_, PyAny>, locator: &NodeLocator) -> Result<()> {
+fn node_matches(candidate: &Bound<'_, PyAny>, locator: &NodeLocator) -> Result<bool> {
+    let py = candidate.py();
+    let pointer: u64 = candidate
+        .call_method0(intern!(py, "as_pointer"))?
+        .extract()?;
+    if pointer != locator.node_pointer {
+        return Ok(false);
+    }
+    let witness: String = candidate
+        .getattr(intern!(py, "bl_rna"))?
+        .getattr(intern!(py, "identifier"))?
+        .extract()?;
+    Ok(witness == locator.rna_identifier)
+}
+
+fn locate_node<'py>(
+    tree: &Bound<'py, PyAny>,
+    locator: &NodeLocator,
+) -> Result<(usize, Bound<'py, PyAny>)> {
     let py = tree.py();
     let nodes = tree.getattr(intern!(py, "nodes"))?;
-    for candidate in nodes.try_iter()? {
-        let candidate = candidate?;
-        let pointer: u64 = candidate
-            .call_method0(intern!(py, "as_pointer"))?
-            .extract()?;
-        if pointer != locator.node_pointer {
-            continue;
-        }
-        let witness: String = candidate
-            .getattr(intern!(py, "bl_rna"))?
-            .getattr(intern!(py, "identifier"))?
-            .extract()?;
-        if witness == locator.rna_identifier {
-            return Ok(());
+    let hint = locator.index_hint.load(Ordering::Acquire);
+    if hint != usize::MAX {
+        match nodes.get_item(hint) {
+            Ok(candidate) if node_matches(&candidate, locator)? => {
+                return Ok((hint, candidate));
+            }
+            Ok(_) => {}
+            Err(error) if error.is_instance_of::<pyo3::exceptions::PyIndexError>(py) => {}
+            Err(error)
+                if error.is_instance_of::<pyo3::exceptions::PyTypeError>(py)
+                    && error.to_string().contains("not subscriptable") => {}
+            Err(error) => return Err(error.into()),
         }
     }
-    Err(BlError::ValueError(format!(
-        "node '{}' is not a member of its owning node tree",
-        locator.rna_identifier
-    )))
+    for (index, candidate) in nodes.try_iter()?.enumerate() {
+        let candidate = candidate?;
+        if node_matches(&candidate, locator)? {
+            locator.index_hint.store(index, Ordering::Release);
+            return Ok((index, candidate));
+        }
+    }
+    Err(node_membership_error(locator))
+}
+
+fn prove_node_membership(tree: &Bound<'_, PyAny>, locator: &NodeLocator) -> Result<()> {
+    locate_node(tree, locator).map(|_| ())
 }
 
 fn reacquire_node<'py>(
     tree: &Bound<'py, PyAny>,
     locator: &NodeLocator,
 ) -> Result<Bound<'py, PyAny>> {
-    let py = tree.py();
-    let nodes = tree.getattr(intern!(py, "nodes"))?;
-    for candidate in nodes.try_iter()? {
-        let candidate = candidate?;
-        let pointer: u64 = candidate
-            .call_method0(intern!(py, "as_pointer"))?
-            .extract()?;
-        if pointer != locator.node_pointer {
-            continue;
-        }
-        let witness: String = candidate
-            .getattr(intern!(py, "bl_rna"))?
-            .getattr(intern!(py, "identifier"))?
-            .extract()?;
-        if witness == locator.rna_identifier {
-            return Ok(candidate);
-        }
-    }
-    Err(BlError::ValueError(format!(
+    locate_node(tree, locator).map(|(_, candidate)| candidate)
+}
+
+fn node_membership_error(locator: &NodeLocator) -> BlError {
+    BlError::ValueError(format!(
         "node '{}' is not a member of its owning node tree",
         locator.rna_identifier
-    )))
+    ))
 }
 
 fn capture_collection_identity(
@@ -2051,6 +2116,43 @@ fn checked_i64_index(index: usize, label: &str) -> Result<i64> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn cached_node_locator_avoids_repeated_tree_scans() -> Result<()> {
+        Python::initialize();
+        Python::attach(|py| -> Result<()> {
+            let module = PyModule::from_code(
+                py,
+                c"class RNA:\n    identifier = 'NodeType'\nclass Node:\n    def __init__(self, pointer, calls):\n        self.pointer = pointer\n        self.calls = calls\n        self.bl_rna = RNA()\n    def as_pointer(self):\n        self.calls[0] += 1\n        return self.pointer\nclass Tree:\n    def __init__(self, nodes):\n        self.nodes = nodes\n",
+                c"indexed_node_lookup.py",
+                c"indexed_node_lookup",
+            )?;
+            let calls = pyo3::types::PyList::new(py, [0])?;
+            let node_type = module.getattr(intern!(py, "Node"))?;
+            let nodes = pyo3::types::PyList::empty(py);
+            for pointer in 0..512_u64 {
+                nodes.append(node_type.call1((pointer, &calls))?)?;
+            }
+            let tree = module.getattr(intern!(py, "Tree"))?.call1((nodes,))?;
+            let locator = NodeLocator {
+                node_pointer: 511,
+                rna_identifier: "NodeType".into(),
+                index_hint: Arc::new(AtomicUsize::new(usize::MAX)),
+            };
+
+            let (index, _) = locate_node(&tree, &locator)?;
+            assert_eq!(index, 511);
+            let first_scan_calls = calls.get_item(0)?.extract::<usize>()?;
+            assert_eq!(first_scan_calls, 512);
+            locate_node(&tree, &locator)?;
+            assert_eq!(
+                calls.get_item(0)?.extract::<usize>()?,
+                first_scan_calls + 1,
+                "repeated key lookup should inspect the indexed node only"
+            );
+            Ok(())
+        })
+    }
+
     /// Pins [`SocketItemType`] to the generated schema: every variant must convert to each of the
     /// eleven generated enums such that `as_py_name` equals our token. A regeneration that adds,
     /// removes, or renames a variant fails here (host-only, no bpy needed).
@@ -2220,7 +2322,7 @@ mod tests {
         }
 
         // Distinct synthetic owners, far from any real pointer, released before the next lookup.
-        for owner in 0..32_usize {
+        for owner in 0..64_usize {
             let identity = CollectionIdentity {
                 node: NodeIdentity {
                     epoch: 1,
@@ -2232,7 +2334,7 @@ mod tests {
             drop(collection_generation(&identity));
         }
 
-        // The sweep runs on the next miss, so take one more identity and then measure.
+        // A sweep is due after 64 misses, including the 64th distinct collection.
         let live = collection_generation(&CollectionIdentity {
             node: NodeIdentity {
                 epoch: 1,
@@ -2241,17 +2343,24 @@ mod tests {
             },
             attribute: CollectionAttribute::State,
         });
-        let generations = COLLECTION_GENERATIONS
+        let cache = COLLECTION_GENERATIONS
             .get()
-            .expect("the map exists after the lookups above");
-        let dead = generations
+            .expect("the map exists after the lookups above")
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let dead = cache
+            .generations
             .values()
             .filter(|weak| weak.strong_count() == 0)
             .count();
 
-        assert_eq!(dead, 0, "released collections must not retain map entries");
+        // In this fresh process the sweep runs on the 64th miss, before that collection is
+        // inserted: it reclaims the 63 dead entries and their node index, leaving only the 64th
+        // (dropped after the sweep) and the live one.
+        assert_eq!(dead, 1, "the sweep left {dead} dead map entries");
+        assert_eq!(cache.generations.len(), 2);
+        assert_eq!(cache.by_node.len(), 2, "the node index follows the sweep");
+        drop(cache);
         assert_eq!(live.current(), 0);
     }
 
@@ -2598,6 +2707,7 @@ collection = FakeItems()
                 locator: NodeLocator {
                     node_pointer: identity.node_pointer,
                     rna_identifier: "NodeCombineBundle".into(),
+                    index_hint: Arc::new(AtomicUsize::new(usize::MAX)),
                 },
                 collection_identity,
                 generation: state.current(),
@@ -2678,6 +2788,7 @@ collection = FakeItems()
                 locator: NodeLocator {
                     node_pointer: identity.node_pointer,
                     rna_identifier: "NodeCombineBundle".into(),
+                    index_hint: Arc::new(AtomicUsize::new(usize::MAX)),
                 },
                 collection_identity,
                 generation,
@@ -2782,6 +2893,7 @@ collection = FakeItems()
                     locator: NodeLocator {
                         node_pointer: identity.node_pointer,
                         rna_identifier: rna_identifier.to_string(),
+                        index_hint: Arc::new(AtomicUsize::new(usize::MAX)),
                     },
                     collection_identity,
                     generation: state.current(),
@@ -2831,6 +2943,39 @@ collection = FakeItems()
         } else {
             Ok(())
         }
+    }
+
+    #[test]
+    fn collection_generation_sweeps_are_amortized() {
+        const SIZE: usize = 4096;
+        if !run_in_fresh_test_process(
+            "types::nodes::items::tests::collection_generation_sweeps_are_amortized",
+            "BLR_NODE_ITEM_SWEEP_COUNTER_CHILD",
+        ) {
+            return;
+        }
+
+        let mut handles = Vec::with_capacity(SIZE);
+        for pointer in 0..SIZE {
+            handles.push(collection_generation(&CollectionIdentity {
+                node: NodeIdentity {
+                    epoch: 400,
+                    owner_session_uid: 401,
+                    node_pointer: pointer as u64,
+                },
+                attribute: CollectionAttribute::Bundle,
+            }));
+        }
+        let cache = COLLECTION_GENERATIONS.get().unwrap().lock().unwrap();
+        let scan_budget = SIZE * 13;
+        assert!(
+            cache.sweep_scans < scan_budget,
+            "{} scans exceeded {scan_budget}",
+            cache.sweep_scans
+        );
+        assert_eq!(cache.generations.len(), SIZE);
+        drop(cache);
+        drop(handles);
     }
 
     fn contains_partial_mutation(error: &BlError) -> bool {
@@ -3112,7 +3257,7 @@ collection = FakeItems()
             let duplicate_message = duplicate.to_string();
             if should_invalidate {
                 assert!(
-                    duplicate_message.contains("uncertain after cleanup failure"),
+                    duplicate_message.contains("invalidated by a dependency-graph change"),
                     "failure position {failure:?} did not poison the reservation: {duplicate_message}"
                 );
             } else {
@@ -3176,6 +3321,40 @@ collection = FakeItems()
 
         assert_eq!(bundle_generation.current(), 1);
         assert_eq!(input_generation.current(), 1);
+    }
+
+    #[test]
+    fn node_invalidation_retires_all_collections_before_reporting_overflow() {
+        if !run_in_fresh_test_process(
+            "types::nodes::items::tests::node_invalidation_retires_all_collections_before_reporting_overflow",
+            "BLR_NODE_ITEM_OVERFLOW_RETIREMENT_CHILD",
+        ) {
+            return;
+        }
+        let node = NodeIdentity {
+            epoch: 501,
+            owner_session_uid: 502,
+            node_pointer: 503,
+        };
+        let overflow = collection_generation(&CollectionIdentity {
+            node: node.clone(),
+            attribute: CollectionAttribute::Bundle,
+        });
+        let bumpable = collection_generation(&CollectionIdentity {
+            node: node.clone(),
+            attribute: CollectionAttribute::Input,
+        });
+        overflow.current.store(u64::MAX, Ordering::Release);
+
+        let error = invalidate_node_generations(&node).expect_err("overflow must be reported");
+        assert!(matches!(error, BlError::ValueError(message) if message.contains("overflowed")));
+        assert!(overflow.is_retired());
+        assert!(bumpable.is_retired());
+        assert_eq!(
+            bumpable.current(),
+            1,
+            "other collections still bump after overflow"
+        );
     }
 
     #[test]

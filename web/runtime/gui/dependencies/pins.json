@@ -1,11 +1,11 @@
 {
   "schema": "blr-gui-shader-dependencies-v1",
-  "qualification": "fresh maintained exact-pin source acquisition and dependency build passed; unified Node shaderc-to-Tint semantic probe passed; Blender GUI link/build qualification remains open",
+  "qualification": "prior 6.0.1 source acquisition and dependency build passed; refreshed 6.0.13 SDK pin awaits dependency rebuild; Blender GUI link/build qualification remains open",
   "toolchain": {
-    "emsdk_source_commit": "1518bec61a0430aa5cfda576f5ce3191004c84d9",
-    "resolved_sdk_commit": "4857659ec65fbcf1f3e43c88499925475957b238",
-    "emcc_version": "6.0.1 (25e4e8d6550d392ba9e0c2936bce7cf41ee47cc0)",
-    "node_version": "v22.16.0",
+    "emsdk_source_commit": "35659964bc2762fffec0d257997fb61475f765b7",
+    "resolved_sdk_commit": "eb132757325583b787fe9414b09afea9442b72ad",
+    "emcc_version": "6.0.13 (e13ee988ce3d87a738dd8f3661d02223308c412a)",
+    "node_version": "v24.19.0",
     "cmake_version": "3.22.1",
     "generator": "Unix Makefiles"
   },

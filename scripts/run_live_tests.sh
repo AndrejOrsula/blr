@@ -153,7 +153,7 @@ run_bin() {
     # The shared invocation applies the deadline, private TMPDIR, measurements and
     # BLR_LIVE_TEST_JOBS scheduling; it returns the first failure's raw status.
     if blr_live_test "${pkg}" "${bin}" "${name}" -- \
-      cargo test --locked -p "${pkg}" --features python "${target[@]}" -- --ignored --exact "${name}"; then
+      cargo test --locked -p "${pkg}" --features python "${target[@]}" -- --ignored --exact "${name}" --nocapture; then
       :
     else
       return $?

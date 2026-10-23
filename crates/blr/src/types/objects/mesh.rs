@@ -448,19 +448,23 @@ impl MeshExt for Mesh {
         let Some(view_layer) = bpy::context::view_layer(py)? else {
             return Ok(None);
         };
-        let visible_objects = view_layer.objects(py)?;
-        // Search parents by RNA identity against the current view layer. This intentionally does
-        // not return the first bpy.data object: an earlier shared-mesh user may be unlinked or
-        // excluded while a later parent is the only valid mode receiver.
-        for parent in parents {
-            let parent_pointer = rna_pointer(parent.bind(py).as_any())?;
-            for visible in visible_objects.iter(py)? {
-                if rna_pointer(visible.bind(py).as_any())? == parent_pointer {
-                    return Ok(Some(parent));
-                }
-            }
-        }
-        Ok(None)
+        // Index visibility once, then preserve bpy.data.objects ordering when selecting among
+        // shared-mesh users. This is linear in the two collections instead of their product.
+        let visible_pointers: HashSet<usize> = view_layer
+            .objects(py)?
+            .iter(py)?
+            .into_iter()
+            .map(|visible| rna_pointer(visible.bind(py).as_any()))
+            .collect::<Result<_>>()?;
+        let parent_pointers = parents
+            .iter()
+            .map(|parent| rna_pointer(parent.bind(py).as_any()))
+            .collect::<Result<Vec<_>>>()?;
+        Ok(
+            first_visible_parent_index(&parent_pointers, &visible_pointers)
+                .0
+                .map(|index| parents[index].clone_ref(py)),
+        )
     }
 
     fn set_edit_mode(&self, access: SessionAccess<'_, '_>) -> Result<()> {
@@ -475,14 +479,50 @@ impl MeshExt for Mesh {
     }
 }
 
+fn first_visible_parent_index(
+    parents: &[usize],
+    visible: &HashSet<usize>,
+) -> (Option<usize>, usize) {
+    let mut probes = 0;
+    let index = parents.iter().position(|pointer| {
+        probes += 1;
+        visible.contains(pointer)
+    });
+    (index, probes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        MeshReceiverFacts, populate_mesh_from_data, populate_mesh_from_data_with_preflight,
-        validate_mesh_input,
+        MeshReceiverFacts, first_visible_parent_index, populate_mesh_from_data,
+        populate_mesh_from_data_with_preflight, validate_mesh_input,
     };
     use crate::error::BlError;
     use pyo3::{intern, prelude::*};
+    use std::collections::HashSet;
+
+    #[test]
+    fn first_visible_parent_keeps_parent_order_and_stops_at_the_first_hit() {
+        // Pure helper test: `find_parent_object` builds the visibility set once and then probes
+        // it once per parent, in `bpy.data.objects` order, until the first visible parent.
+        let size = 4096_usize;
+        let visible: HashSet<_> = (size..size * 2).collect();
+        let mut parents: Vec<_> = (0..size).collect();
+        parents.push(size + 17);
+        parents.push(size + 3);
+
+        let (found, parent_probes) = first_visible_parent_index(&parents, &visible);
+        assert_eq!(
+            found,
+            Some(size),
+            "the first visible parent in order, not the lowest pointer"
+        );
+        assert_eq!(parent_probes, size + 1);
+        assert_eq!(
+            first_visible_parent_index(&parents[..size], &visible),
+            (None, size)
+        );
+    }
 
     #[test]
     fn mesh_input_validation_accepts_well_shaped_geometry() {
