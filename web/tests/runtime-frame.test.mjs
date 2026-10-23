@@ -14,16 +14,17 @@ const FRAME_VALIDATOR_IMPORT = "import { sceneProtocolLimits, validateSceneComma
 const VALIDATOR_EXPORT = 'export { validateSceneCommands, LIMITS as sceneProtocolLimits };';
 const validatorSource = await readFile(new URL('../site/protocol/validate.js', import.meta.url), 'utf8');
 
-async function runtimeFrameSource() {
+async function runtimeFrameSource(maxSceneOutput = 32 * 1024 * 1024) {
   const frame = await readFile(new URL('../site/runtime-frame.js', import.meta.url), 'utf8');
   assert.equal(frame.split(FRAME_VALIDATOR_IMPORT).length, 2, 'runtime frame imports the shared validator exactly once');
   assert.equal(validatorSource.split(VALIDATOR_EXPORT).length, 2, 'validator exports its public bindings exactly once');
   const validator = validatorSource.replace(VALIDATOR_EXPORT, () => 'return { validateSceneCommands, sceneProtocolLimits: LIMITS };');
-  return frame.replace(FRAME_VALIDATOR_IMPORT, () => `const { sceneProtocolLimits, validateSceneCommands } = (() => {\n${validator}\n})();`);
+  return frame.replace(FRAME_VALIDATOR_IMPORT, () => `const { sceneProtocolLimits, validateSceneCommands } = (() => {\n${validator}\n})();`)
+    .replace('const MAX_SCENE_OUTPUT = 32 * 1024 * 1024;', `const MAX_SCENE_OUTPUT = ${maxSceneOutput};`);
 }
 
-async function startPythonRuntime(runId, query = '', expectRuntime = true, input = { language: 'python', source: 'pass' }) {
-  const source = await runtimeFrameSource();
+async function startPythonRuntime(runId, query = '', expectRuntime = true, input = { language: 'python', source: 'pass' }, maxSceneOutput) {
+  const source = await runtimeFrameSource(maxSceneOutput);
   const loader = new TextEncoder().encode('loader');
   const wasm = new TextEncoder().encode('verified wasm payload');
   const compressed = gzipSync(wasm);
@@ -151,6 +152,44 @@ test('headless Python success accepts a null token and forwards the result', asy
   assert.deepEqual(JSON.parse(JSON.stringify(result.scene)), { schema: 'blr-scene-v1', objects: [] });
   assert.equal(result.stdout, 'success');
   assert.equal(status.textContent, 'Blender demo complete');
+});
+
+test('headless runtime accepts only its own result prefix', async () => {
+  const cases = [
+    ['python', { language: 'python', source: 'pass' }, '', 'BLR_BROWSER_SCENE_RESULT ', {
+      scene: { schema: 'blr-scene-v1', objects: [] }, identity: pythonIdentity(),
+    }],
+    ['scene', { language: 'rust', commandText: '{"schema":"blr-scene-commands-v1","objects":[]}' }, '', 'BLR_BROWSER_PYTHON_RESULT ', {
+      schema: 'blr-python-scene-v1', ok: true, scene: { schema: 'blr-scene-v1', objects: [] },
+      lease_token: null, missing: [], stdout: '', stderr: '', traceback: null, identity: pythonIdentity(),
+    }],
+    ['cube', undefined, '&size=1', 'BLR_BROWSER_PYTHON_RESULT ', {
+      schema: 'blr-python-scene-v1', ok: true, scene: { schema: 'blr-scene-v1', objects: [] },
+      lease_token: null, missing: [], stdout: '', stderr: '', traceback: null, identity: pythonIdentity(),
+    }],
+  ];
+  for (const [kind, input, query, prefix, record] of cases) {
+    const { window, messages } = await startPythonRuntime(`wrong-result-prefix-${kind}`, query, true, input);
+    window.Module.print(`${prefix}${JSON.stringify(record)}`);
+    window.Module.onExit(0);
+    assert.equal(messages.some(message => message.type === 'result'), false, kind);
+    assert.deepEqual(messages.filter(message => message.type === 'error').map(message => message.message), [
+      'Blender emitted a result for the wrong runtime mode',
+    ], kind);
+  }
+});
+
+test('headless Python result line budget includes JSON escaping for byte-bounded diagnostics', async () => {
+  const { window, messages } = await startPythonRuntime('escaped-diagnostics', '', true, undefined, 1024);
+  window.Module.onRuntimeInitialized();
+  window.Module.print(`BLR_BROWSER_PYTHON_RESULT ${JSON.stringify({
+    schema: 'blr-python-scene-v1', ok: false, scene: null, lease_token: null, missing: [],
+    stdout: '\x01'.repeat(64 * 1024), stderr: '界'.repeat(21_845), traceback: null,
+    identity: pythonIdentity(),
+  })}`);
+  window.Module.onExit(0);
+  assert.deepEqual(messages.filter(message => message.type === 'error'), []);
+  assert.equal(messages.findLast(message => message.type === 'result')?.stdout, '\x01'.repeat(64 * 1024));
 });
 
 test('headless Python success rejects non-null, absent, or malformed lease results', async () => {

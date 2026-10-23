@@ -4,6 +4,7 @@ const MAX_OUTPUT_BYTES = 32 * 1024 * 1024;
 const MAX_ORDINARY_OUTPUT = 64 * 1024;
 const MAX_PYTHON_SOURCE_BYTES = 256 * 1024;
 const MAX_PYTHON_DIAGNOSTIC_BYTES = 64 * 1024;
+const MAX_PYTHON_RESULT_LINE_BYTES = MAX_OUTPUT_BYTES + 18 * MAX_PYTHON_DIAGNOSTIC_BYTES + 8192;
 // BEGIN GENERATED: protocol limits from web/protocol/spec.json (web/build/protocol-limits.mjs)
 const MAX_OBJECTS = 64;
 const MAX_VERTICES = 100_000;
@@ -210,6 +211,10 @@ async function runBlenderRuntime(mode, { signal, onStatus, onOutput, onProgress 
         frame.contentWindow.postMessage(message, location.origin);
         return;
       }
+      if (data.type === 'error') {
+        const detail = typeof data.message === 'string' ? data.message.slice(0, 512) : 'runtime failed';
+        return finish(protocolError(detail));
+      }
       if (!ready) return finish(protocolError('runtime sent data before the ready handshake'));
       if (data.type === 'status') {
         if (typeof data.status !== 'string' || data.status.length > 160) return finish(protocolError('runtime sent an invalid status'));
@@ -251,6 +256,9 @@ async function runBlenderRuntime(mode, { signal, onStatus, onOutput, onProgress 
             throw protocolError('Blender or built-in Rust identity was not proven');
           }
           if (mode.kind === 'python') {
+            if (bytesOf(JSON.stringify(data)) > MAX_PYTHON_RESULT_LINE_BYTES) {
+              throw protocolError('Python scene result exceeded the output limit');
+            }
             const expected = ['channel', 'runId', 'type', 'schema', 'ok', 'scene', 'lease_token', 'missing', 'stdout', 'stderr', 'traceback', 'identity'].sort().join(',');
             if (Object.keys(data).sort().join(',') !== expected || data.schema !== 'blr-python-scene-v1'
               || typeof data.ok !== 'boolean' || data.lease_token !== null || !Array.isArray(data.missing)
@@ -283,10 +291,6 @@ async function runBlenderRuntime(mode, { signal, onStatus, onOutput, onProgress 
         if (exitCode !== 0) return finish(protocolError(`Blender exited with status ${exitCode}`));
         if (result) finish(null, result);
         return;
-      }
-      if (data.type === 'error') {
-        const detail = typeof data.message === 'string' ? data.message.slice(0, 512) : 'runtime failed';
-        finish(protocolError(detail));
       }
     };
     window.addEventListener('message', onMessage);

@@ -189,14 +189,14 @@
     {
       "source": "site:app.js",
       "target": "app.js",
-      "size": 110458,
-      "sha256": "0a68a08af43e2e4a7b38c7f37ff164411703e9376ba569b3f8966e04c0b0b19d"
+      "size": 110424,
+      "sha256": "8b5bd460883f71465ea0a5e5ca8745d7bf58e12d4888adc9819ec16e8869dfde"
     },
     {
       "source": "site:blender-runner.js",
       "target": "blender-runner.js",
-      "size": 14597,
-      "sha256": "32a1c3f32f25287f6abb1081bfe726bb0f1dfc8c2395f90065472676fb318d7a"
+      "size": 14879,
+      "sha256": "ac8feda253c5eab368e3484450e13129a1717fd843cccb9eeb26aa41d3a85e70"
     },
     {
       "source": "guest:blr_demo.rs",
@@ -561,8 +561,8 @@
     {
       "source": "site:gui-transport.js",
       "target": "gui-transport.js",
-      "size": 33444,
-      "sha256": "3d3ae73f36914b5e1f9b6e7122a01b812ded8fa58a42902b0bbef7325f6268fb"
+      "size": 33638,
+      "sha256": "c862834e21e5767abced1a9f1221d277527fc9cc3ae5177731cca1b169cab71e"
     },
     {
       "source": "site:index.html",
@@ -603,8 +603,8 @@
     {
       "source": "site:runtime-frame.js",
       "target": "runtime-frame.js",
-      "size": 29994,
-      "sha256": "921a1a8200957e8ac26977e60407f00d656ae30d6bdb18f12c7999dc29a765d6"
+      "size": 30421,
+      "sha256": "d90d2d7720575f4c556fc9be7f8e5e9c8990a77a56eefb7a45ec4ad3d55292f9"
     },
     {
       "source": "notices:runtime-licenses/Apache-2.0.txt",

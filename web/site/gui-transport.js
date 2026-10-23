@@ -535,6 +535,14 @@ export function createBlenderGui({ host, onStatus, onOutput, onProgress, onState
     publish();
   }
 
+  function schedulePoll(delay) {
+    clearTimeout(pollTimer);
+    pollTimer = setTimeout(() => {
+      pollTimer = 0;
+      poll();
+    }, delay);
+  }
+
   function processEvents() {
     const fs = moduleFS();
     for (let count = 0; count < 16; count += 1) {
@@ -575,11 +583,13 @@ export function createBlenderGui({ host, onStatus, onOutput, onProgress, onState
         throw guiError(typeof event.message === 'string' ? event.message : 'runtime reported corruption');
       } else throw guiError('runtime sent an unknown lifecycle event');
     }
-    if (fs.analyzePath(`/blr_gui/events/${nextEventId}.json`).exists) setTimeout(poll, 0);
+    if (fs.analyzePath(`/blr_gui/events/${nextEventId}.json`).exists) schedulePoll(0);
   }
 
   function poll() {
     if (disposed || fatal || !frameInitialized) return;
+    clearTimeout(pollTimer);
+    pollTimer = 0;
     try {
       const fs = moduleFS();
       if (!initialized) {
@@ -605,7 +615,7 @@ export function createBlenderGui({ host, onStatus, onOutput, onProgress, onState
         processEvents();
         processResponse();
       }
-      if (!fatal) pollTimer = setTimeout(poll, POLL_MS);
+      if (!fatal && !pollTimer) schedulePoll(POLL_MS);
     } catch (error) {
       fail(error instanceof Error ? error : guiError('GUI transport polling failed'));
     }

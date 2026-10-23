@@ -129,6 +129,36 @@ test('GUI frame run query coexists with the application graph revision', async t
   assert.equal([...frameUrl.searchParams.keys()].length, 2);
 });
 
+test('queued GUI lifecycle events keep exactly one poll timer', async t => {
+  const browser = installBrowser(t);
+  const previousSetTimeout = globalThis.setTimeout;
+  const previousClearTimeout = globalThis.clearTimeout;
+  let nextTimer = 1;
+  const timers = new Map();
+  globalThis.setTimeout = callback => {
+    const id = nextTimer++;
+    timers.set(id, callback);
+    return id;
+  };
+  globalThis.clearTimeout = id => timers.delete(id);
+  t.after(() => {
+    globalThis.setTimeout = previousSetTimeout;
+    globalThis.clearTimeout = previousClearTimeout;
+    timers.clear();
+  });
+  const { createBlenderGui } = await loadTransport();
+  const host = { append(element) {
+    browser.fs.writeFile('/blr_gui/ready.json', JSON.stringify({ schema: 'blr-gui-transport-ready-v1', identity }));
+    browser.window.dispatchMessage({ source: element.contentWindow, origin: browser.location.origin,
+      data: { channel: 'blr-gui-transport-v1', runId: new URL(element.src).searchParams.get('run'), type: 'initialized' } });
+  } };
+  for (let id = 1; id <= 40; id += 1) browser.fs.writeFile(`/blr_gui/events/${id}.json`, JSON.stringify({ id, type: 'document-invalidated' }));
+  const controller = createBlenderGui({ host });
+  t.after(() => controller.dispose());
+  await controller.start();
+  assert.equal(timers.size, 1, 'event backlog has one scheduled poll');
+});
+
 function sceneResult(leaseToken = 'lease-1', relinquished = 0) {
   return {
     schema: 'blr-gui-scene-v2',

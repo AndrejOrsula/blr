@@ -151,8 +151,8 @@ const BLENDER_STREAM_PREFIX = /^\[(?:Blender UI )?(?:stdout|stderr)\] /;
 const NEVER_FOLD = /^\s*(?:(?:error|warning)(?:\[[A-Za-z0-9_-]+\])?:|aborting due to )/m;
 // The panel is updated in place. Entries are queued oldest first from `diagnosticHead`. A group
 // lists its runs, maximal sequences of consecutive entries in that group with the same fold, and
-// links its entries through `next`; a run keeps the exact text its <pre> shows. The cap evicts
-// the oldest entry, which is always the first entry of its group's first run.
+// links its entries through `next`; each run's <pre> contains one text node per entry. The cap
+// evicts the oldest entry, which is always the first child of its group's first run.
 let diagnosticEntries = [];
 let diagnosticHead = 0;
 let diagnosticChars = 0;
@@ -227,7 +227,7 @@ function evictOldestDiagnostic(dirty) {
       group.runHead = 0;
     }
   } else {
-    run.text = run.text.slice(entry.text.length + 1);
+    run.content.firstChild?.remove();
     dirty.runs.add(run);
   }
   if (group.count === 0) {
@@ -277,7 +277,7 @@ function appendDiagnostic(kind, text, stream = null) {
   let run = group.runs.length > group.runHead ? group.runs[group.runs.length - 1] : null;
   if (!run || run.fold !== entry.fold) {
     const content = document.createElement("pre");
-    run = { fold: entry.fold, element: content, content, label: null, count: 0, text: "" };
+    run = { fold: entry.fold, element: content, content, label: null, count: 0 };
     if (entry.fold) {
       const toggle = document.createElement("details");
       toggle.className = "diagnostic-fold";
@@ -291,7 +291,7 @@ function appendDiagnostic(kind, text, stream = null) {
     group.element.append(run.element);
   }
   run.count += 1;
-  run.text += `${entry.text}\n`;
+  run.content.append(document.createTextNode(`${entry.text}\n`));
   entry.run = run;
   if (group.last) group.last.next = entry;
   else group.first = entry;
@@ -302,7 +302,6 @@ function appendDiagnostic(kind, text, stream = null) {
   dirty.groups.add(group);
   for (const changed of dirty.runs) {
     if (changed.count === 0) continue;
-    changed.content.textContent = changed.text;
     if (changed.label) changed.label.textContent = diagnosticFoldLabel(changed);
   }
   for (const changed of dirty.groups) {

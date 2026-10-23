@@ -172,3 +172,21 @@ test('missing or unknown arguments fail before the builder runs', async (t) => {
   }
   assert.deepEqual(await calls(root), []);
 });
+
+test('authoring builder compiles and serves the captured bytes it hashes', async () => {
+  const source = await readFile(path.join(webRoot, 'guest/tools/build_authoring_library.mjs'), 'utf8');
+  const compileStart = source.indexOf('async function compileAndProbe(');
+  const compileEnd = source.indexOf('\nasync function main()', compileStart);
+  assert.notEqual(compileStart, -1);
+  assert.notEqual(compileEnd, -1);
+  const compile = source.slice(compileStart, compileEnd);
+  assert.match(compile, /sourceBytes\.get\("web\/guest\/blr_demo\.rs"\)/);
+  assert.match(compile, /harnessInputs\.buffers\.get\(`web\/site\/\$\{siteRelative\}`\)/);
+  assert.match(compile, /cacheAssets\.get\(cacheNames\[pathname\]\)/);
+  assert.doesNotMatch(compile, /fs\.readFile\(/);
+  assert.match(source, /currentInputs\(\)[\s\S]*?bytesByPath\.set\(relativePath, bytes\)/);
+  assert.match(source, /harnessModuleClosure\(\)[\s\S]*?discovered\.set\(relativePath, bytes\)/);
+  assert.match(source, /buffers\.set\(relativePath, bytes\)/);
+  assert.match(source, /buffers\.get\("web\/site\/compiler\/cache-manifest\.json"\)/);
+  assert.match(source, /compileAndProbe\(options, pinInfo, cacheAssets, inputs, capturedInputs\.bytesByPath, harnessInputs\)/);
+});

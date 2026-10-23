@@ -11,6 +11,9 @@ import path from 'node:path';
 export const MAX_ARTIFACT_FILE = 100 * 1024 * 1024;
 export const DOWNLOAD_TIMEOUT_MS = 5 * 60 * 1000;
 export const MAX_AUTHORING_LIBRARY = 16 * 1024 * 1024;
+
+export function compareText(left, right) { return left < right ? -1 : left > right ? 1 : 0; }
+
 const PRIVATE_PATH_PARTS = new Set(['.git', 'buildscripts', 'build', 'target', 'node_modules', 'docs', 'maps', 'libsource', '__pycache__']);
 const PRIVATE_PATH_SUFFIXES = new Set(['.map', '.pyc', '.rs', '.rlib', '.rmeta', '.crate', '.o', '.a']);
 const PRIVATE_PATH_NAMES = new Set([
@@ -421,7 +424,7 @@ export async function listRegularFiles(root, { ignorePythonCaches = false } = {}
   const result = [];
   async function visit(directory, prefix = '', insidePythonCache = false) {
     const entries = await readdir(directory, { withFileTypes: true });
-    entries.sort((a, b) => a.name.localeCompare(b.name, 'en'));
+    entries.sort((a, b) => compareText(a.name, b.name));
     for (const entry of entries) {
       const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
       const absolute = path.join(directory, entry.name);

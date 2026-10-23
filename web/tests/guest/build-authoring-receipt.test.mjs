@@ -40,29 +40,12 @@ async function copyInto(root, relativePath) {
   await copyFile(path.join(repoRoot, relativePath), destination);
 }
 
+// The committed receipt lists the builder's own closure; a second copy of the builder's import
+// scanner here drifted from it once. Completeness is checked separately in
+// web/tests/checks/authoring-harness-closure.test.mjs.
 async function harnessModuleClosure() {
-  const discovered = new Set();
-  const pending = harnessPaths.filter((name) => name.endsWith(".js"));
-  while (pending.length) {
-    const relativePath = pending.pop();
-    if (discovered.has(relativePath)) continue;
-    const source = await readFile(path.join(repoRoot, relativePath), "utf8");
-    discovered.add(relativePath);
-    const references = [
-      ...source.matchAll(/\b(?:import|export)\s+(?:[^'\";]*?\s+from\s*)?['\"]([^'\"]+)['\"]/g),
-      ...source.matchAll(/\bimport\s*\(\s*['\"]([^'\"]+)['\"]\s*\)/g),
-      ...source.matchAll(/\b(?:new\s+Worker|importScripts)\s*\(\s*(?:new\s+URL\s*\(\s*)?['\"]([^'\"]+\.js)['\"]/g),
-    ];
-    for (const [, specifier] of references) {
-      assert.ok(specifier.startsWith("."), `${relativePath} -> ${specifier}`);
-      const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(relativePath.slice("web/site/".length)), specifier));
-      assert.ok(!resolved.startsWith("../") && resolved.endsWith(".js"), `${relativePath} -> ${specifier}`);
-      const target = `web/site/${resolved}`;
-      await readFile(path.join(repoRoot, target));
-      if (!discovered.has(target)) pending.push(target);
-    }
-  }
-  return [...discovered].sort();
+  const receipt = JSON.parse(await readFile(path.join(repoRoot, "web/guest/libblr.build.json"), "utf8"));
+  return receipt.harness.files.map((file) => file.path).filter((name) => name.endsWith(".js")).sort();
 }
 
 async function fixture(t) {

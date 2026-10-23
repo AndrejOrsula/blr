@@ -11,6 +11,7 @@ import { pathToFileURL } from 'node:url';
 import {
   MAX_AUTHORING_LIBRARY, atomicDownload, createOwnedStage, publishDirectoryNoReplace, readPinnedAuthoringLibrary,
   readPinnedFile, recoverStaleStages, requireNewOutput, validatePublicArtifactPath, validatePublicSourcePath, verifyWasmRlib,
+  listRegularFiles,
 } from '../build/lib.mjs';
 
 const buildRoot = path.resolve(import.meta.dirname, '../build');
@@ -364,6 +365,45 @@ test('assembles pinned inputs into deterministic artifact and refuses dirty outp
   assert.equal((await readFile(path.join(f.output, 'leaf.js'), 'utf8')).toString(), f.content['site/leaf.js']);
 });
 
+test('private marker audit scans NUL-containing text files', async (t) => {
+  const f = await fixture();
+  t.after(() => rm(f.root, { recursive: true, force: true }));
+  const target = 'notices/NOTICE.txt';
+  const entry = f.lock.files.find((item) => item.target === target);
+  const bytes = Buffer.from('license\0AndrejOrsula/blr marker\n');
+  await writeFile(path.join(f.paths.notices, 'NOTICE.txt'), bytes);
+  entry.size = bytes.length;
+  entry.sha256 = sha(bytes);
+  await writeFile(f.lockPath, JSON.stringify(f.lock));
+
+  const rejected = f.run();
+  assert.notEqual(rejected.status, 0, rejected.stdout);
+  assert.match(rejected.stderr, /private marker in artifact: notices\/NOTICE\.txt/);
+});
+
+test('regular file inventory uses byte-order path sorting', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'blr-byte-order-inventory-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await writeFile(path.join(root, 'z.txt'), 'z');
+  await writeFile(path.join(root, 'ä.txt'), 'accent');
+
+  assert.deepEqual(await listRegularFiles(root), ['z.txt', 'ä.txt']);
+
+  const f = await fixture();
+  t.after(() => rm(f.root, { recursive: true, force: true }));
+  for (const name of ['z.txt', 'ä.txt']) {
+    const bytes = Buffer.from(name);
+    await writeFile(path.join(f.paths.notices, name), bytes);
+    f.lock.files.push({ source: `notices:${name}`, target: `notices/${name}`, size: bytes.length, sha256: sha(bytes) });
+  }
+  await writeFile(f.lockPath, JSON.stringify(f.lock));
+  const assembled = f.run();
+  assert.equal(assembled.status, 0, assembled.stderr);
+  const manifest = JSON.parse(await readFile(path.join(f.output, 'artifact-manifest.json'), 'utf8'));
+  const paths = manifest.files.map(entry => entry.path);
+  assert.ok(paths.indexOf('notices/z.txt') < paths.indexOf('notices/ä.txt'));
+});
+
 test('publishes only the exact pinned WASI authoring library and keeps its source inputs private', async (t) => {
   const f = await fixture();
   t.after(() => rm(f.root, { recursive: true, force: true }));
@@ -596,6 +636,19 @@ test('rejects a pinned gzip whose expanded bytes differ from raw Wasm', async (t
   await writeFile(path.join(f.paths.runtime, 'runtime-input.json'), JSON.stringify(receipt));
   await writeFile(f.lockPath, JSON.stringify(f.lock));
   assert.match(f.run().stderr, /gzip expansion pin mismatch/);
+});
+
+test('headless runtime input receipt is bounded and rejects unknown keys', async (t) => {
+  const f = await fixture();
+  t.after(() => rm(f.root, { recursive: true, force: true }));
+  const receiptPath = path.join(f.paths.runtime, 'runtime-input.json');
+  const receipt = JSON.parse(await readFile(receiptPath, 'utf8'));
+  await writeFile(receiptPath, `${' '.repeat(64 * 1024 + 1)}${JSON.stringify(receipt)}`);
+  assert.match(f.run().stderr, /runtime input receipt exceeds 65536-byte JSON limit/);
+
+  receipt.extra = true;
+  await writeFile(receiptPath, JSON.stringify(receipt));
+  assert.match(f.run().stderr, /invalid runtime input receipt schema or file inventory/);
 });
 
 test('assembles a separate GUI runtime without publishing its raw Wasm or receipt', async (t) => {

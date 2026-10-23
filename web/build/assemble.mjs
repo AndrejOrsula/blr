@@ -7,7 +7,7 @@ import { generatedPins } from './cache-pins.mjs';
 import { transformApplicationGraph } from './app-graph.mjs';
 import { validateLockDemoKit } from './demo-kit.mjs';
 import {
-  MAX_ARTIFACT_FILE, assertRealDirectory, createOwnedStage, digestFile, listRegularFiles, parseArgs, publishOwnedStage, readJson,
+  MAX_ARTIFACT_FILE, assertRealDirectory, compareText, createOwnedStage, digestFile, listRegularFiles, parseArgs, publishOwnedStage, readJson,
   readPinnedFile, recoverStaleStages, requireNewOutput, safeRelative, verifyFile, verifyGzipExpansion,
   readPinnedAuthoringLibrary, validateAuthoringLibraryEntry, validatePublicArtifactPath,
   validatePublicSourcePath, verifyWasmRlib,
@@ -16,6 +16,7 @@ import {
 const PRIVATE_REPO = /(?:github\.com|githubusercontent\.com)[/:](?:[^\s"']*\/sample_private)/i;
 const PRIVATE_PATH = /(?:^|[\s"'=:(])\/(?:tmp|home|root|mnt\/data|workspace|workspaces)\/[^\s"'<>]*/im;
 const PRIVATE_IDENTITY = /(?:source_identity|private[_-]?(?:source|repo|revision)|git[_-]?objects|example-org\/sample_private|sample_private\.git)/i;
+const BINARY_ARTIFACT_EXTENSIONS = new Set(['.br', '.gz', '.wasm', '.woff2']);
 
 async function sourcePath(base, value, entry) {
   const [kind, ...rest] = value.split(':');
@@ -46,7 +47,7 @@ async function auditArtifact(root, lock) {
       continue;
     }
     const bytes = await readFile(path.join(root, relative));
-    if (bytes.includes(0)) continue;
+    if (BINARY_ARTIFACT_EXTENSIONS.has(path.posix.extname(relative).toLowerCase())) continue;
     const text = bytes.toString('utf8');
     if (PRIVATE_REPO.test(text) || PRIVATE_IDENTITY.test(text)) throw new Error(`private marker in artifact: ${relative}`);
     if (PRIVATE_PATH.test(text)) {
@@ -177,6 +178,37 @@ async function readJsonBounded(file, maximumBytes, label) {
   catch (error) { throw new Error(`invalid JSON in ${label}: ${error.message}`); }
 }
 
+async function verifyRuntimeInput(runtimeRoot, runtimePins, label) {
+  const file = path.join(runtimeRoot, 'runtime-input.json');
+  const receipt = await readJsonBounded(file, GUI_RUNTIME_RECEIPT_MAX, `${label} runtime input receipt`);
+  if (receipt.schema !== 'blr-runtime-input-v1'
+    || JSON.stringify(Object.keys(receipt).sort()) !== JSON.stringify(['schema', 'files', 'compression'].sort())
+    || JSON.stringify(Object.keys(receipt.files ?? {}).sort()) !== JSON.stringify([...GUI_RUNTIME_FILES].sort())) {
+    throw new Error(`invalid ${label === 'GUI' ? 'GUI ' : ''}runtime input receipt schema or file inventory`);
+  }
+  for (const name of GUI_RUNTIME_FILES) {
+    const pin = runtimePins[name];
+    const runtimePin = receipt.files[name];
+    if (!pin || !runtimePin || JSON.stringify(Object.keys(runtimePin).sort()) !== JSON.stringify(['size', 'sha256'].sort())
+      || runtimePin.size !== pin.size || runtimePin.sha256 !== pin.sha256) {
+      throw new Error(`${label === 'GUI' ? 'GUI ' : ''}runtime receipt pin mismatch: ${name}`);
+    }
+    await verifyFile(path.join(runtimeRoot, name), pin, `${label === 'GUI' ? 'runtime/gui' : 'runtime'}/${name}`);
+  }
+  const compression = receipt.compression;
+  if (!compression || JSON.stringify(Object.keys(compression).sort()) !== JSON.stringify([...GUI_COMPRESSION_FIELDS].sort())
+    || GUI_COMPRESSION_FIELDS.some((field) => compression[field] !== runtimePins.compression?.[field])
+    || compression.tool !== 'node' || compression.level !== 9 || compression.mtime !== 0
+    || compression.command !== 'node zlib.gzipSync(level=9,mtime=0)'
+    || compression.raw_sha256 !== runtimePins['blender.wasm'].sha256
+    || compression.gzip_sha256 !== runtimePins['blender.wasm.gz'].sha256) {
+    throw new Error(`${label === 'GUI' ? 'GUI ' : ''}deterministic gzip receipt does not match lock pins`);
+  }
+  await verifyGzipExpansion(path.join(runtimeRoot, 'blender.wasm.gz'), runtimePins['blender.wasm'],
+    `${label === 'GUI' ? 'runtime/gui' : 'runtime'}/blender.wasm.gz`);
+  return receipt;
+}
+
 async function verifyGuiRuntime(guiRoot, buildReceiptPath, guiPins, stage, lock) {
   validateGuiPins(guiPins);
   await checkInventory(guiRoot, [...GUI_RUNTIME_FILES, 'runtime-input.json'], 'GUI runtime');
@@ -191,27 +223,7 @@ async function verifyGuiRuntime(guiRoot, buildReceiptPath, guiPins, stage, lock)
   const runtimeReceiptPin = { size: runtimeReceiptOutput.size_bytes, sha256: runtimeReceiptOutput.sha256 };
   validPin(runtimeReceiptPin, 'runtime-input.json', GUI_RUNTIME_RECEIPT_MAX);
   await verifyFile(runtimeReceiptFile, runtimeReceiptPin, 'GUI runtime input receipt');
-  const runtimeReceipt = await readJsonBounded(runtimeReceiptFile, GUI_RUNTIME_RECEIPT_MAX, 'GUI runtime input receipt');
-  if (runtimeReceipt.schema !== 'blr-runtime-input-v1'
-    || JSON.stringify(Object.keys(runtimeReceipt).sort()) !== JSON.stringify(['schema', 'files', 'compression'].sort())
-    || JSON.stringify(Object.keys(runtimeReceipt.files ?? {}).sort()) !== JSON.stringify([...GUI_RUNTIME_FILES].sort())) {
-    throw new Error('invalid GUI runtime input receipt schema or file inventory');
-  }
-  for (const name of GUI_RUNTIME_FILES) {
-    const pin = guiPins[name];
-    const runtimePin = runtimeReceipt.files[name];
-    if (!runtimePin || JSON.stringify(Object.keys(runtimePin).sort()) !== JSON.stringify(['size', 'sha256'].sort())
-      || runtimePin.size !== pin.size || runtimePin.sha256 !== pin.sha256) throw new Error(`GUI runtime receipt pin mismatch: ${name}`);
-    await verifyFile(path.join(guiRoot, name), pin, `GUI runtime/${name}`);
-  }
-  const compression = runtimeReceipt.compression;
-  if (!compression || JSON.stringify(Object.keys(compression).sort()) !== JSON.stringify([...GUI_COMPRESSION_FIELDS].sort())
-    || GUI_COMPRESSION_FIELDS.some((field) => compression[field] !== guiPins.compression[field])
-    || compression.raw_sha256 !== guiPins['blender.wasm'].sha256
-    || compression.gzip_sha256 !== guiPins['blender.wasm.gz'].sha256) {
-    throw new Error('GUI deterministic gzip receipt does not match lock pins');
-  }
-  await verifyGzipExpansion(path.join(guiRoot, 'blender.wasm.gz'), guiPins['blender.wasm'], 'runtime/gui/blender.wasm.gz');
+  await verifyRuntimeInput(guiRoot, guiPins, 'GUI');
   const guiFiles = {};
   for (const name of GUI_RUNTIME_FILES) guiFiles[name] = guiPins[name];
   for (const name of ['blender.js', 'blender.wasm.gz']) {
@@ -344,27 +356,7 @@ async function main() {
     }
 
     const runtimePin = lock.inputs.runtime;
-    const runtimeManifest = await readJson(path.join(inputs.runtime, 'runtime-input.json'));
-    if (runtimeManifest.schema !== 'blr-runtime-input-v1') throw new Error('invalid runtime input receipt schema');
-    for (const name of ['blender.js', 'blender.wasm', 'blender.wasm.gz']) {
-      const pin = runtimePin[name];
-      const receipt = runtimeManifest.files?.[name];
-      if (!pin || !receipt || receipt.size !== pin.size || receipt.sha256 !== pin.sha256) throw new Error(`runtime receipt pin mismatch: ${name}`);
-      await verifyFile(path.join(inputs.runtime, name), pin, `runtime/${name}`);
-    }
-    const compression = runtimeManifest.compression;
-    const compressionPin = runtimePin.compression;
-    const compressionFields = ['tool', 'node_version', 'zlib_version', 'level', 'mtime', 'command', 'raw_sha256', 'gzip_sha256'];
-    if (!compression || !compressionPin
-      || compressionFields.some((field) => compression[field] !== compressionPin[field])
-      || compressionFields.some((field) => !Object.hasOwn(compression, field))
-      || compression.tool !== 'node' || compression.level !== 9 || compression.mtime !== 0
-      || compression.command !== 'node zlib.gzipSync(level=9,mtime=0)'
-      || compression.raw_sha256 !== runtimePin['blender.wasm'].sha256
-      || compression.gzip_sha256 !== runtimePin['blender.wasm.gz'].sha256) {
-      throw new Error('runtime deterministic gzip receipt does not match lock pins');
-    }
-    await verifyGzipExpansion(path.join(inputs.runtime, 'blender.wasm.gz'), runtimePin['blender.wasm'], 'runtime/blender.wasm.gz');
+    await verifyRuntimeInput(inputs.runtime, runtimePin, 'headless');
     const compressedPin = runtimePin['blender.wasm.gz'];
     for (const name of ['blender.js', 'blender.wasm.gz']) {
       const target = path.join(stage, 'runtime', name);
@@ -418,7 +410,7 @@ async function main() {
       const info = await digestFile(path.join(stage, relative));
       artifactFiles.push({ path: relative, ...info });
     }
-    artifactFiles.sort((a, b) => a.path.localeCompare(b.path, 'en'));
+    artifactFiles.sort((a, b) => compareText(a.path, b.path));
     const artifactManifest = { schema: 'blr-web-artifact-v1', files: artifactFiles };
     const manifestPath = path.join(stage, 'artifact-manifest.json');
     await writeFile(manifestPath, `${JSON.stringify(artifactManifest, null, 2)}\n`, { flag: 'wx', mode: 0o644 });
