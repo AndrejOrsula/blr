@@ -34,17 +34,17 @@
     },
     {
       "path": "web/guest/tools/build_authoring_library.mjs",
-      "size": 28825,
-      "sha256": "728c480683d006c9e79f8162cb7b68f0f2742959eb010e9ad33c613c95b222e1"
+      "size": 29264,
+      "sha256": "14838a3114d61508769622464cc77c314cd73ac4087867ea2a0346322941223a"
     }
   ],
-  "sourceDigest": "39e5aafa771d37c4774ede4181291410281f7e307b8fca322a7976cfd9de269d",
+  "sourceDigest": "d25805f757a3e8442bc1b9e4472e67fae64cda39a0313b0e6bbf5b9d2e8190c1",
   "harness": {
     "files": [
       {
         "path": "web/assets.lock.json",
         "size": 73240,
-        "sha256": "038b2909421bc1acd39467da8b49b1f5dccd8b09de693bd28f2f2bb86eb64dd5"
+        "sha256": "4e4276a85c7cfcea1b1b2b587cd7b9c660061a695635607f71f0a9cbcdcf0013"
       },
       {
         "path": "web/site/compiler-inputs.js",
@@ -62,9 +62,44 @@
         "sha256": "5c51006e7bf046974a46f5da4f1dd4c81b2cace9ee93228a2207272bd7cee5f3"
       },
       {
+        "path": "web/site/compiler/browser-wasi-shim/dist/debug.js",
+        "size": 414,
+        "sha256": "a91848ee180529e2a60c05dfb9584cad19cd4e1c6f391fdb76a938bcae4c0328"
+      },
+      {
+        "path": "web/site/compiler/browser-wasi-shim/dist/fd.js",
+        "size": 1906,
+        "sha256": "9e82e1fc1bfd3e3573f64349dc42b4b624ed61d24e5c553f2bb4d041444f166c"
+      },
+      {
+        "path": "web/site/compiler/browser-wasi-shim/dist/fs_mem.js",
+        "size": 12206,
+        "sha256": "85dbc9e0ee784d9ff8b55452644e00bf7058e32355aab974f8b71d7d85772324"
+      },
+      {
+        "path": "web/site/compiler/browser-wasi-shim/dist/fs_opfs.js",
+        "size": 2280,
+        "sha256": "4b96aaeb5ac5986cf802cbf22b975c656682d22a38248160c96fc2ded5644869"
+      },
+      {
         "path": "web/site/compiler/browser-wasi-shim/dist/index.js",
         "size": 316,
         "sha256": "7e2fd52ee3f728bb0b1d6e449724e0f13e3d586bb25bde6e02a66366175b5605"
+      },
+      {
+        "path": "web/site/compiler/browser-wasi-shim/dist/strace.js",
+        "size": 318,
+        "sha256": "ece435d3784d928d02bff4d015b7cb686f8c06de8536ff9f8ebc38a8f403a3be"
+      },
+      {
+        "path": "web/site/compiler/browser-wasi-shim/dist/wasi.js",
+        "size": 16429,
+        "sha256": "168eb977a826f75ab0c39f9322f78cc58dbd5b233019ad1d6a7e940af8a7c4aa"
+      },
+      {
+        "path": "web/site/compiler/browser-wasi-shim/dist/wasi_defs.js",
+        "size": 9027,
+        "sha256": "0db0f42ba330749a7b05095ea1fd0ff63fd2b30e84cead30fe4c28359d15f194"
       },
       {
         "path": "web/site/compiler/cache-manifest.json",

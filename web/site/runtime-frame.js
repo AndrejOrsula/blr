@@ -8,6 +8,7 @@ import { sceneProtocolLimits, validateSceneCommands } from './protocol/validate.
   const MAX_SCENE_OUTPUT = 32 * 1024 * 1024;
   const MAX_PYTHON_SOURCE_BYTES = 256 * 1024;
   const MAX_PYTHON_DIAGNOSTIC_BYTES = 64 * 1024;
+  const MAX_PYTHON_RESULT_LINE_BYTES = MAX_SCENE_OUTPUT + 18 * MAX_PYTHON_DIAGNOSTIC_BYTES + 8192;
   const MAX_OBJECTS = sceneProtocolLimits.objects;
   const MAX_VERTICES = sceneProtocolLimits.vertices;
   const MAX_TRIANGLES = sceneProtocolLimits.triangles;
@@ -295,6 +296,7 @@ import { sceneProtocolLimits, validateSceneCommands } from './protocol/validate.
     const pythonPrefix = 'BLR_BROWSER_PYTHON_RESULT ';
     const cubePrefix = 'BLR_BROWSER_PROBE_RESULT ';
     if (line.startsWith(scenePrefix)) {
+      if (runtimeMode?.kind !== 'scene') return fail('Blender emitted a result for the wrong runtime mode');
       if (line.length > MAX_SCENE_OUTPUT + MAX_CAPTURED_OUTPUT) return fail('Blender scene result exceeded the output limit');
       if (resultRecord) return fail('Blender emitted more than one result record');
       try {
@@ -314,7 +316,8 @@ import { sceneProtocolLimits, validateSceneCommands } from './protocol/validate.
       return;
     }
     if (line.startsWith(pythonPrefix)) {
-      if (line.length > MAX_SCENE_OUTPUT + 3 * MAX_PYTHON_DIAGNOSTIC_BYTES + 8192) return fail('Python scene result exceeded the output limit');
+      if (runtimeMode?.kind !== 'python') return fail('Blender emitted a result for the wrong runtime mode');
+      if (new TextEncoder().encode(line).byteLength > MAX_PYTHON_RESULT_LINE_BYTES) return fail('Python scene result exceeded the output limit');
       if (resultRecord) return fail('Blender emitted more than one result record');
       try {
         const record = JSON.parse(line.slice(pythonPrefix.length));
@@ -349,6 +352,7 @@ import { sceneProtocolLimits, validateSceneCommands } from './protocol/validate.
       return;
     }
     if (line.startsWith(cubePrefix)) {
+      if (runtimeMode?.kind !== 'cube') return fail('Blender emitted a result for the wrong runtime mode');
       capturedOutput += line.length;
       if (capturedOutput > MAX_CAPTURED_OUTPUT) return fail('Blender output exceeded the 64 KiB limit');
       if (resultRecord) return fail('Blender emitted more than one result record');

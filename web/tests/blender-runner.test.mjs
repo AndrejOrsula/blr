@@ -111,6 +111,22 @@ test('runPythonScene rejects source above the UTF-8 byte bound', async () => {
   await assert.rejects(runPythonScene('x'.repeat(256 * 1024 + 1)), /exceeds 256 KiB/);
 });
 
+test('runPythonScene accepts byte-bounded controls and non-ASCII stderr', async t => {
+  const runtime = installRunner(t);
+  const { runPythonScene } = await import('../site/blender-runner.js');
+  const pending = runPythonScene('pass');
+  await settle(() => runtime.frame()?.sent.length === 1, 'Python run was not dispatched');
+  const stdout = '\x01'.repeat(64 * 1024);
+  const stderr = '界'.repeat(21_845);
+  runtime.send({ channel: CHANNEL, runId: runtime.runId(), type: 'result',
+    schema: 'blr-python-scene-v1', ok: true, scene: validScene, lease_token: null, missing: [],
+    stdout, stderr, traceback: null, identity });
+  runtime.send({ channel: CHANNEL, runId: runtime.runId(), type: 'exit', status: 0 });
+  const result = await pending;
+  assert.equal(result.stdout, stdout);
+  assert.equal(result.stderr, stderr);
+});
+
 const ORIGIN = 'https://blr.test';
 const CHANNEL = 'blr-scene-v1';
 const validCommands = '{"schema":"blr-scene-commands-v1","objects":[{"kind":"cube","name":"Cube"}]}';
@@ -314,6 +330,7 @@ test('runBlenderScene fails closed on protocol violations from its own runtime f
   const result = (values = {}) => message('result', { scene: validScene, identity, ...values });
   const cases = [
     ['data before ready', [() => message('status', { status: 'early' })], 'runtime sent data before the ready handshake'],
+    ['error before ready', [() => message('error', { message: 'runtime isolation failed' })], 'runtime isolation failed'],
     ['duplicate ready', [() => message('ready'), () => message('ready')], 'runtime sent duplicate ready messages'],
     ['second result', [() => message('ready'), () => result(), () => result()], 'runtime sent more than one scene result'],
     ['invalid exit', [() => message('ready'), () => message('exit', { status: 'zero' })], 'runtime sent an invalid exit status'],

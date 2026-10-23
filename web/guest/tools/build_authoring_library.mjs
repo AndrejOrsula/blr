@@ -109,24 +109,30 @@ async function compilerPins() {
 
 async function currentInputs() {
   const result = [];
+  const bytesByPath = new Map();
   for (const relativePath of sourcePaths) {
     const bytes = await fs.readFile(path.join(repoRoot, relativePath));
+    bytesByPath.set(relativePath, bytes);
     result.push({ path: relativePath, size: bytes.byteLength, sha256: sha256(bytes) });
   }
-  return result;
+  return { inputs: result, bytesByPath };
 }
 
 async function currentHarnessInputs(compilerCache) {
-  const modulePaths = await harnessModuleClosure();
+  const buffers = await harnessModuleClosure();
   const files = [];
-  for (const relativePath of [...harnessPaths.filter((name) => !name.endsWith(".js")), ...modulePaths].sort()) {
+  for (const relativePath of harnessPaths.filter((name) => !name.endsWith(".js"))) {
     const bytes = await fs.readFile(path.join(repoRoot, relativePath));
+    buffers.set(relativePath, bytes);
+  }
+  for (const relativePath of [...buffers.keys()].sort()) {
+    const bytes = buffers.get(relativePath);
     files.push({ path: relativePath, size: bytes.byteLength, sha256: sha256(bytes) });
   }
   const lock = JSON.parse(await fs.readFile(path.join(repoRoot, playwrightLockPath), "utf8"));
   const playwrightVersion = lock.packages?.["node_modules/playwright"]?.version;
   if (typeof playwrightVersion !== "string" || !playwrightVersion) fail("Playwright version is missing from its package lock");
-  const compilerManifest = JSON.parse(await fs.readFile(path.join(siteRoot, "compiler/cache-manifest.json"), "utf8"));
+  const compilerManifest = JSON.parse(buffers.get("web/site/compiler/cache-manifest.json").toString("utf8"));
   const decoder = compilerManifest.assets?.find((asset) => asset.file === "compiler/brotli-dec-wasm/pkg/brotli_dec_wasm_bg.wasm");
   if (!decoder || !Number.isSafeInteger(decoder.bytes) || !/^[a-f0-9]{64}$/.test(decoder.sha256 || "")) {
     fail("pinned compiler manifest is missing the decoder asset identity");
@@ -142,23 +148,26 @@ async function currentHarnessInputs(compilerCache) {
     decoderAsset.sha256 = sha256(bytes);
   }
   return {
-    files,
-    decoderAsset,
+    receipt: { files, decoderAsset, playwrightVersion },
+    buffers,
     playwrightVersion,
   };
 }
 
 async function harnessModuleClosure() {
-  const discovered = new Set();
+  const discovered = new Map();
   const pending = [...harnessModuleEntries];
   while (pending.length) {
     const relativePath = pending.pop();
     if (discovered.has(relativePath)) continue;
     const absolutePath = path.join(repoRoot, relativePath);
-    const source = await fs.readFile(absolutePath, "utf8");
-    discovered.add(relativePath);
+    const bytes = await fs.readFile(absolutePath);
+    const source = bytes.toString("utf8");
+    discovered.set(relativePath, bytes);
     const references = [
-      ...source.matchAll(/\b(?:import|export)\s+(?:[^'\";]*?\s+from\s*)?['\"]([^'\"]+)['\"]/g),
+      // A statement starts a line or follows `;`, `}` or a block comment; minified modules omit the whitespace
+      // around `from` (`}from"./fd.js"`).
+      ...source.matchAll(/(?:^|[;}]|\*\/)[ \t]*(?:import|export)\b\s*(?:[^'\";]*?\bfrom\s*)?['\"]([^'\"]+)['\"]/gm),
       ...source.matchAll(/\bimport\s*\(\s*['\"]([^'\"]+)['\"]\s*\)/g),
       ...source.matchAll(/\b(?:new\s+Worker|importScripts)\s*\(\s*(?:new\s+URL\s*\(\s*)?['\"]([^'\"]+\.js)['\"]/g),
     ];
@@ -172,7 +181,7 @@ async function harnessModuleClosure() {
       if (!discovered.has(siteRelative)) pending.push(siteRelative);
     }
   }
-  return [...discovered].sort();
+  return discovered;
 }
 
 function sourceDigest(inputs) {
@@ -185,8 +194,8 @@ async function verifyReceipt(outDir, compilerCache) {
   const receiptPath = path.join(outDir, receiptName);
   const libraryPath = path.join(outDir, libraryName);
   const receipt = JSON.parse(await fs.readFile(receiptPath, "utf8"));
-  const inputs = await currentInputs();
-  const harness = await currentHarnessInputs(compilerCache);
+  const { inputs } = await currentInputs();
+  const harness = (await currentHarnessInputs(compilerCache)).receipt;
   if (receipt.schema !== receiptSchema
     || receipt.compiler?.version !== toolchainVersion || receipt.compiler?.target !== target
     || receipt.compiler?.rustcAssetSha256 !== pins.get("assets/rustc_opt.wasm.br")?.sha256
@@ -225,7 +234,7 @@ async function validateCompilerCache(cacheDir, pins) {
   return bytesByAsset;
 }
 
-async function playwrightModule(options) {
+async function playwrightModule(options, pinnedVersion) {
   let resolved;
   if (process.env.PLAYWRIGHT_MODULE) {
     const requested = process.env.PLAYWRIGHT_MODULE;
@@ -254,7 +263,6 @@ async function playwrightModule(options) {
     if (parent === directory) break;
     directory = parent;
   }
-  const pinnedVersion = (await currentHarnessInputs()).playwrightVersion;
   if (installedVersion !== pinnedVersion) fail(`Playwright version ${installedVersion || "unknown"} does not match pinned ${pinnedVersion}`);
   return import(pathToFileURL(resolved).href);
 }
@@ -265,13 +273,11 @@ function safeSiteFile(pathname) {
   return filename === siteRoot || filename.startsWith(`${siteRoot}${path.sep}`) ? filename : undefined;
 }
 
-async function compileAndProbe(options, pinInfo, cacheAssets, inputs) {
-  const helperBytes = await fs.readFile(path.join(guestRoot, "blr_demo.rs"));
+async function compileAndProbe(options, pinInfo, cacheAssets, inputs, sourceBytes, harnessInputs) {
+  const helperBytes = sourceBytes.get("web/guest/blr_demo.rs");
   const dummyLibrary = Uint8Array.of(0);
   const dummyLibraryDigest = sha256(dummyLibrary);
   const helperDigest = sha256(helperBytes);
-  const sourceBytes = new Map();
-  for (const input of inputs) sourceBytes.set(input.path, await fs.readFile(path.join(repoRoot, input.path)));
   const serializedFiles = Object.fromEntries([...sourceBytes].map(([name, bytes]) => [name, bytes.toString("base64")]));
   const bootstrap = {
     manifest: {
@@ -334,27 +340,28 @@ async function compileAndProbe(options, pinInfo, cacheAssets, inputs) {
     if (pathname === "/favicon.ico") return response.writeHead(204).end();
     const filename = safeSiteFile(pathname);
     if (!filename) return response.writeHead(404).end("not found");
-    let onDisk = filename;
-    if (pathname === "/compiler/assets/rustc_opt.wasm.br") onDisk = path.join(options.compiler_cache, "assets/rustc_opt.wasm.br");
-    else if (pathname === "/compiler/assets/wasm32-wasip1.tar.br") onDisk = path.join(options.compiler_cache, "assets/wasm32-wasip1.tar.br");
-    else if (pathname === "/compiler/brotli-dec-wasm/pkg/brotli_dec_wasm_bg.wasm") onDisk = path.join(options.compiler_cache, "brotli-dec-wasm/pkg/brotli_dec_wasm_bg.wasm");
-    try {
-      const bytes = await fs.readFile(onDisk);
-      const contentType = onDisk.endsWith(".html") ? "text/html; charset=utf-8"
-        : onDisk.endsWith(".js") || onDisk.endsWith(".mjs") ? "text/javascript; charset=utf-8"
-          : onDisk.endsWith(".json") ? "application/json"
-            : onDisk.endsWith(".wasm") ? "application/wasm" : "application/octet-stream";
-      response.writeHead(200, { "Content-Type": contentType, "Content-Length": bytes.byteLength, "Cache-Control": "no-store" }).end(bytes);
-    } catch {
-      response.writeHead(404).end("not found");
-    }
+    const siteRelative = path.relative(siteRoot, filename).split(path.sep).join("/");
+    const cacheNames = {
+      "/compiler/assets/rustc_opt.wasm.br": "assets/rustc_opt.wasm.br",
+      "/compiler/assets/wasm32-wasip1.tar.br": "assets/wasm32-wasip1.tar.br",
+      "/compiler/brotli-dec-wasm/pkg/brotli_dec_wasm_bg.wasm": "brotli-dec-wasm/pkg/brotli_dec_wasm_bg.wasm",
+    };
+    const bytes = cacheNames[pathname]
+      ? cacheAssets.get(cacheNames[pathname])
+      : harnessInputs.buffers.get(`web/site/${siteRelative}`);
+    if (!bytes) return response.writeHead(404).end("not found");
+    const contentType = filename.endsWith(".html") ? "text/html; charset=utf-8"
+      : filename.endsWith(".js") || filename.endsWith(".mjs") ? "text/javascript; charset=utf-8"
+        : filename.endsWith(".json") ? "application/json"
+          : filename.endsWith(".wasm") ? "application/wasm" : "application/octet-stream";
+    response.writeHead(200, { "Content-Type": contentType, "Content-Length": bytes.byteLength, "Cache-Control": "no-store" }).end(bytes);
   });
   await new Promise((resolve, reject) => server.listen(0, "127.0.0.1", (error) => error ? reject(error) : resolve()));
 
   let browser;
   const browserErrors = [];
   try {
-    const playwright = await playwrightModule(options);
+    const playwright = await playwrightModule(options, harnessInputs.playwrightVersion);
     const chromium = playwright.chromium ?? playwright.default?.chromium;
     if (!chromium) fail("Playwright module does not export chromium");
     browser = await chromium.launch({
@@ -473,8 +480,10 @@ async function main() {
   const cacheAssets = await validateCompilerCache(options.compiler_cache, pinInfo.pins);
   const nodeModules = options.node_modules;
   if (!process.env.PLAYWRIGHT_MODULE && !nodeModules) fail("build requires --node-modules DIR or PLAYWRIGHT_MODULE");
-  const inputs = await currentInputs();
-  const { result, browserErrors } = await compileAndProbe(options, pinInfo, cacheAssets, inputs);
+  const capturedInputs = await currentInputs();
+  const harnessInputs = await currentHarnessInputs(options.compiler_cache);
+  const inputs = capturedInputs.inputs;
+  const { result, browserErrors } = await compileAndProbe(options, pinInfo, cacheAssets, inputs, capturedInputs.bytesByPath, harnessInputs);
   const library = Buffer.from(result.library);
   if (library.byteLength === 0 || library.byteLength > maxLibraryBytes) fail(`built rlib has invalid size; maximum is ${maxLibraryBytes} bytes`);
   const receipt = {
@@ -488,7 +497,7 @@ async function main() {
     output: { file: libraryName, bytes: library.byteLength, sha256: sha256(library) },
     inputs,
     sourceDigest: sourceDigest(inputs),
-    harness: await currentHarnessInputs(options.compiler_cache),
+    harness: harnessInputs.receipt,
     compilerRawSha256: result.rawCompilerSha256,
     args: result.apiArgs,
   };

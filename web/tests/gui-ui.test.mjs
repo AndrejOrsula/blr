@@ -39,6 +39,7 @@ class Element {
     this.selectionStart = 0;
     this.selectionEnd = 0;
   }
+  get firstChild() { return this.children[0] ?? null; }
   get textContent() { return this.children.length ? this.children.map(child => child.textContent).join("") : this._text ?? ""; }
   set textContent(value) { this.children = []; this._text = String(value); }
   append(...children) { for (const child of children) this.add(child); }
@@ -1598,7 +1599,7 @@ test("diagnostics group explicit classes in first appearance order and preserve 
     assert.equal(group.open, true);
     assert.equal(group.children[0].tagName, "summary");
     assert.equal(group.children[1].tagName, "pre");
-    assert.equal(group.children[1].children.length, 0, "output remains text-only");
+    assert.ok(group.children[1].children.every(child => child.tagName === "#text"), "output remains text-only");
     const count = Number(group.children[0].textContent.split(" · ")[1]);
     assert.ok(count > 0);
   }
@@ -1695,7 +1696,7 @@ test("benign Blender startup notices and the linker command fold behind closed c
   assert.match(guestText, /\[guest boundary\] /);
   assert.match(guestText, /\[guest boundary summary\] /);
   for (const pre of output.children.flatMap(group => [group, ...foldsOf(group)]).flatMap(node => node.children.filter(child => child.tagName === "pre"))) {
-    assert.equal(pre.children.length, 0, "output remains text-only");
+    assert.ok(pre.children.every(child => child.tagName === "#text"), "output remains text-only");
   }
   const lines = output.textContent.split("\n");
   for (const entry of [`[stdout] ${LINKER_START}`, `[stdout] ${LINKER_REST}`, "[stdout] Internal error: /assets/5.2/scripts/addons_core was not found!", "[compile] Success · test"]) {
@@ -1780,12 +1781,17 @@ test("streamed diagnostics append to the open run instead of rebuilding the pane
     const sourceGroup = groupNamed(output, "Source");
     const pre = compiler.children[1];
     const createElement = document.createElement;
+    const createTextNode = document.createTextNode;
     let created = 0;
+    let textNodes = 0;
     document.createElement = tag => { created += 1; return createElement.call(document, tag); };
+    document.createTextNode = text => { textNodes += 1; return createTextNode.call(document, text); };
     for (let index = 0; index < 50; index++) options.onOutput({ stream: "stdout", text: `line ${index}\n` });
     document.createElement = createElement;
+    document.createTextNode = createTextNode;
     Object.assign(observed, {
       created,
+      textNodes,
       compilerKept: groupNamed(output, "Compiler") === compiler,
       sourceKept: groupNamed(output, "Source") === sourceGroup,
       preKept: compiler.children[1] === pre,
@@ -1798,11 +1804,31 @@ test("streamed diagnostics append to the open run instead of rebuilding the pane
   app.setPreviewMode("glb");
   await app.run();
   assert.equal(observed.created, 0, "appending to the open run creates no elements");
+  assert.equal(observed.textNodes, 50, "each streamed entry gets one text node");
   assert.equal(observed.compilerKept, true, "the open group element is kept");
   assert.equal(observed.sourceKept, true, "other groups are not rebuilt");
   assert.equal(observed.preKept, true, "the open run element is kept");
   assert.equal(observed.summary, "Compiler · 51\n");
   assert.equal(observed.text, ["first", ...Array.from({ length: 50 }, (_, index) => `line ${index}`)].map(line => `[stdout] ${line}\n`).join(""));
+});
+
+test("diagnostics cap evicts the first text node from a long run", async () => {
+  let firstNode;
+  let run;
+  const { document, app } = await setup({ compile: async (_source, options) => {
+    options.onOutput({ stream: "stdout", text: "first\n" });
+    run = groupNamed(document.querySelector("#diagnostics"), "Compiler").children[1];
+    firstNode = run.children[0];
+    assert.ok(firstNode, "diagnostic entries are individual text nodes");
+    for (let index = 0; index < 520; index++) options.onOutput({ stream: "stdout", text: `line ${index} ${"x".repeat(100)}\n` });
+    return compiledResult();
+  } });
+  app.setPreviewMode("glb");
+  await app.run();
+  assert.ok(run.children.length < 521, "the capped history evicts old entry nodes");
+  assert.ok(!run.children.includes(firstNode), "the oldest entry node was removed from the first child");
+  assert.match(run.textContent, /line 519/);
+  assert.doesNotMatch(run.textContent, /first/);
 });
 
 // The panel rendering before streamed appends became incremental, kept as the oracle: every append
@@ -1842,7 +1868,7 @@ function referenceDiagnostics(document) {
           let end = start + 1;
           while (end < members.length && members[end].fold === runFold) end += 1;
           const content = new Element("pre", document);
-          content.textContent = members.slice(start, end).map(entry => entry.text).join("\n") + "\n";
+          for (const entry of members.slice(start, end)) content.append(document.createTextNode(`${entry.text}\n`));
           if (runFold) {
             const toggle = new Element("details", document);
             toggle.className = "diagnostic-fold";
