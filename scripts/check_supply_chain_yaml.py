@@ -187,6 +187,7 @@ RELEASE_CANDIDATE_JOBS = {
     "drift",
     "package",
     "live",
+    "live-wheel",
     "artifact",
     "publish",
 }

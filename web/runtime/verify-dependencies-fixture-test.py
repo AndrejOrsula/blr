@@ -203,6 +203,10 @@ with tempfile.TemporaryDirectory(prefix="blr-runtime-verifier-fixture-") as temp
     # An installed SDK hashes the same whatever the installing umask was and whichever bytecode
     # caches `emcc` has written, but content, executability and world-writable entries count.
     sdk = base / "sdk"
+    (sdk / "upstream").mkdir(parents=True)
+    (sdk / "node/22.16.0_64bit").mkdir(parents=True)
+    (sdk / "upstream/fixture").write_text("emsdk\n", encoding="utf-8")
+    (sdk / "node/22.16.0_64bit/node").write_text("node\n", encoding="utf-8")
     (sdk / "tools").mkdir(parents=True)
     (sdk / "tools/shared.py").write_text("x = 1\n", encoding="utf-8")
     (sdk / "tools/clang").write_bytes(b"binary")
@@ -210,6 +214,27 @@ with tempfile.TemporaryDirectory(prefix="blr-runtime-verifier-fixture-") as temp
     (sdk / "tools").chmod(0o755)
     (sdk / "tools/shared.py").chmod(0o644)
     pristine = verifier.tree_sha256(sdk, distribution=True)
+    foreign_sdk = base / "foreign-sdk"
+    (foreign_sdk / "upstream").mkdir(parents=True)
+    (foreign_sdk / "node/22.16.0_64bit").mkdir(parents=True)
+    (foreign_sdk / "upstream/fixture").write_text("foreign\n", encoding="utf-8")
+    (foreign_sdk / "node/22.16.0_64bit/node").write_text(
+        "foreign node\n", encoding="utf-8"
+    )
+    observed_rust = base / "observed-rust"
+    (observed_rust / "lib/rustlib/src/rust/library").mkdir(parents=True)
+    (observed_rust / "lib/fixture").write_text("rust\n", encoding="utf-8")
+    (observed_rust / "lib/rustlib/fixture").write_text("rustlib\n", encoding="utf-8")
+    identity_receipt = {
+        "toolchain": verifier.observed_bridge_toolchain(sdk, observed_rust)
+    }
+    verifier.verify_observed_bridge_toolchain(identity_receipt, sdk, observed_rust)
+    rejected(
+        lambda: verifier.verify_observed_bridge_toolchain(
+            identity_receipt, foreign_sdk, observed_rust
+        ),
+        "bridge staticlib receipt emsdk path mismatch",
+    )
     (sdk / "tools/__pycache__").mkdir()
     (sdk / "tools/__pycache__/shared.cpython-310.pyc").write_bytes(b"bytecode")
     (sdk / "tools/clang").chmod(0o700)

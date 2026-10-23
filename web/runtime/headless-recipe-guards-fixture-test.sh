@@ -51,6 +51,43 @@ for entrypoint in \
 done
 printf 'COMPILER_ENTRYPOINTS_USE_CACHE_VERIFIED_ACTIVATION\n'
 
+# The Blender builder must bind its absent output with mkdir, verify inputs
+# again after compilation, and keep the build log in the owned cache.
+# shellcheck disable=SC2016 # the pattern is the recipe's literal text
+if ! grep -Fq '[[ ! -e "$requested_output_dir" && ! -L "$requested_output_dir" ]]' "$SCRIPT_DIR/build-blender.sh"; then
+  printf 'Blender output guard does not reject a dangling symlink\n' >&2
+  exit 1
+fi
+# shellcheck disable=SC2016 # the pattern is the recipe's literal text
+if ! grep -Fq 'mkdir "$output_dir"' "$SCRIPT_DIR/build-blender.sh"; then
+  printf 'Blender output is not claimed with plain mkdir\n' >&2
+  exit 1
+fi
+# shellcheck disable=SC2016 # the pattern is the recipe's literal text
+if ! grep -Fq 'cmp -s "$prebuild_receipt" "$postbuild_receipt"' "$SCRIPT_DIR/build-blender.sh"; then
+  printf 'Blender builder does not compare pre-build and final dependency receipts\n' >&2
+  exit 1
+fi
+# shellcheck disable=SC2016 # the pattern is the recipe's literal text
+if grep -Fq 'log="$(dirname "$output_dir")/build.log"' "$SCRIPT_DIR/build-blender.sh"; then
+  printf 'Blender build log is outside the owned output/cache roots\n' >&2
+  exit 1
+fi
+printf 'BLENDER_BUILD_OUTPUT_AND_RECEIPT_GUARDS_PRESENT\n'
+fake_blender_build="$tmp/fake-blender-build"
+dangling_output="$tmp/dangling-blender-output"
+mkdir -p "$fake_blender_build"
+ln -s "$tmp/not-created-output" "$dangling_output"
+if EM_CACHE="$private_em_cache" "$SCRIPT_DIR/build-blender.sh" \
+  --build-dir "$fake_blender_build" --output-dir "$dangling_output" --emsdk "$sdk" \
+  >"$tmp/dangling-output.log" 2>&1; then
+  printf 'Blender builder accepted a dangling output symlink\n' >&2
+  exit 1
+fi
+[[ "$(cat "$tmp/dangling-output.log")" = *'output-dir must not already exist'* ]]
+[[ ! -e "$tmp/not-created-output" ]]
+printf 'BLENDER_DANGLING_OUTPUT_SYMLINK_REJECTED\n'
+
 # Dependency recipes reject a cache alias before SDK activation or cache writes.
 bad_dep_cache="$tmp/dependency-cache"
 mkdir -p "$bad_dep_cache/inside"
@@ -235,4 +272,10 @@ fi
 [[ "$(cat "$tmp/bridge-alias.log")" = *'sysroot must resolve inside the explicitly owned cache root'* ]]
 printf 'BRIDGE_EXTERNAL_SYSROOT_REJECTED\n'
 [[ "$(cat "$sdk_cache/sentinel")" = fixture-sdk-cache ]]
+# The bridge receipt records the Rust trees the build observed; a pinned value written
+# after the observation would overwrite it and make a foreign tree indistinguishable.
+if grep -Eq 'p\["rust"\]\["(rust_lib_tree|rustlib_tree)_sha256"\]' "$SCRIPT_DIR/build-bridge-staticlib.sh"; then
+  printf 'bridge receipt copies a pinned Rust tree hash instead of the observed one\n' >&2
+  exit 1
+fi
 printf 'HEADLESS_RECIPE_GUARDS_OK\n'

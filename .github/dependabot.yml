@@ -8,6 +8,9 @@ updates:
     # recognizes that form and updates both pieces in one reviewable pull request;
     # scripts/check_supply_chain.sh rejects a tag/branch fallback.
     open-pull-requests-limit: 10
+    groups:
+      github-actions:
+        patterns: ["*"]
 
   - package-ecosystem: "cargo"
     directory: "/"

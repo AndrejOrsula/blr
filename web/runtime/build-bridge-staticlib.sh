@@ -137,18 +137,26 @@ symbols="$cache_root/bridge-staticlib-symbols$suffix.txt"
 "$llvm_nm" --defined-only "$archive" > "$symbols"
 grep -Eq ' T blr_browser_probe_register$' "$symbols"
 grep -Eq ' T PyInit__blr_browser_probe$' "$symbols"
-python3 - "$archive" "$manifest" "$cache_root/bridge-staticlib-receipt$suffix.json" "$SCRIPT_DIR/pins.json" "$rust_root" <<'PY'
+python3 - "$archive" "$manifest" "$cache_root/bridge-staticlib-receipt$suffix.json" "$SCRIPT_DIR/pins.json" "$rust_root" "$emsdk" <<'PY'
 import hashlib
+import importlib.util
 import json
 import pathlib
 import subprocess
 import sys
 
-archive, manifest, output, pin_path, rust_root = map(pathlib.Path, sys.argv[1:])
+archive, manifest, output, pin_path, rust_root, emsdk = map(pathlib.Path, sys.argv[1:])
 lock = manifest.with_name("Cargo.lock")
 lib = manifest.parent / "src/lib.rs"
 rust_library_lock = rust_root / "lib/rustlib/src/rust/library/Cargo.lock"
 p = json.loads(pin_path.read_text())
+spec = importlib.util.spec_from_file_location(
+    "runtime_verifier", pin_path.parent / "verify-dependencies.py"
+)
+if not (spec and spec.loader):
+    raise SystemExit("cannot load runtime dependency identity helpers")
+verifier = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(verifier)
 source_closure = subprocess.check_output(
     [sys.executable, str(pin_path.parent / "verify-dependencies.py"), "--source-closure-sha256"],
     text=True,
@@ -167,12 +175,13 @@ payload = {
         "workspace_production_sources_sha256": source_closure,
     },
     "toolchain": {
+        # Tree hashes and the SDK path are observed from the trees this build used; the
+        # verifier compares them with its own observation and with the pins.
+        **verifier.observed_bridge_toolchain(emsdk, rust_root),
         "rustc_commit": p["rust"]["rustc_commit"],
         "emsdk_source_commit": p["emscripten"]["emsdk_source_commit"],
         "resolved_sdk_commit": p["emscripten"]["resolved_sdk_commit"],
         "llvm_commit": p["emscripten"]["llvm_commit"],
-        "rust_lib_tree_sha256": p["rust"]["rust_lib_tree_sha256"],
-        "rustlib_tree_sha256": p["rust"]["rustlib_tree_sha256"],
     },
 }
 with output.open("x", encoding="utf-8") as stream:
