@@ -38,8 +38,9 @@ change increments the minor version.
   were generated from, so the guard, the generated provenance and the pinned RNA schema can no
   longer disagree. `blr_sys` is regenerated from the 5.2.2 schema. The source-built image builds
   Blender `v5.2.2` with library bundle `ecbd06cf` (bundled CPython 3.13.13), and the wheel image
-  installs `bpy` 5.2.2 on CPython 3.13.16. Both images move to the current Ubuntu 24.04 and
-  `python:3.13.16-slim-bookworm` base digests and to apt snapshots of 2026-10-19.
+  installs `bpy` 5.2.2 on CPython 3.13.17. Both images move to the current Ubuntu 24.04 and
+  `python:3.13.17-slim-bookworm` base digests and to apt snapshots of 2026-10-19; CI and the
+  wheel workflows set up CPython 3.13.17.
 - The locked and tested PyO3 release, re-exported as `blr::pyo3`, is 0.29.3 (was 0.29.2), for
   the workspace, the browser bridge and the binding generator. The requirement stays `0.29`.
   PyO3 0.29.3 keeps the supported Python range; its only removals are two FFI definitions that no
