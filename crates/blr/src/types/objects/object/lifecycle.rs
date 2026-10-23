@@ -212,14 +212,14 @@ pub(super) fn delete(object: Object, access: SessionAccess<'_, '_>) -> Result<()
     // removed the ID, so classify both dispatch and postcondition failures structurally.
     let removal = transaction::run("object.delete", |runner| {
         runner.irreversible_step(|| {
-            let result = objects.bind(py).call_method(
-                intern!(py, "remove"),
-                (object.bind(py),),
-                Some(&kwargs),
-            );
-            crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)
-                .map(|_| ())
-                .map_err(Into::into)
+            let result = crate::types::objects::mesh_geometry::fenced(|| {
+                objects.bind(py).call_method(
+                    intern!(py, "remove"),
+                    (object.bind(py),),
+                    Some(&kwargs),
+                )
+            });
+            result.map(|_| ()).map_err(Into::into)
         })?;
         // Deletion is also used with an attached Session-owned document. Preserve the exact
         // epoch check while allowing either Ready ownership kind; `ensure_document_epoch` is

@@ -36,13 +36,14 @@ fn datablock_identity(value: &Bound<'_, PyAny>) -> Result<DatablockIdentity> {
     })
 }
 
-fn checked_after_dispatch<T>(
+/// Runs one fenced dispatch, then checks that the plan's document survived it.
+fn checked_dispatch<T>(
     access: SessionAccess<'_, '_>,
     document_epoch: u64,
-    result: PyResult<T>,
+    dispatch: impl FnOnce() -> PyResult<T>,
 ) -> Result<T> {
-    let primary = crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)
-        .map_err(crate::error::BlError::from);
+    let primary =
+        crate::types::objects::mesh_geometry::fenced(dispatch).map_err(crate::error::BlError::from);
     finish_with_cleanup(primary, access.ensure_document_epoch(document_epoch))
 }
 
@@ -101,8 +102,9 @@ fn remove_owned_datablock_with_check(
     };
     let kwargs = PyDict::new(py);
     kwargs.set_item(intern!(py, "do_unlink"), true)?;
-    let result = collection.call_method(intern!(py, "remove"), (value.bind(py),), Some(&kwargs));
-    crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+    crate::types::objects::mesh_geometry::fenced(|| {
+        collection.call_method(intern!(py, "remove"), (value.bind(py),), Some(&kwargs))
+    })?;
     check()?;
     let after = datablock_identities(collection)?;
     let mut expected_after = before;
@@ -282,11 +284,9 @@ pub(crate) fn collection_instance(
     })?;
     transaction::run("create collection instance", |runner| {
         let raw_object = runner.non_restorable_step(|| {
-            checked_after_dispatch(
-                access,
-                document_epoch,
-                objects.call_method1(intern!(py, "new"), ("Collection Instance", py.None())),
-            )
+            checked_dispatch(access, document_epoch, || {
+                objects.call_method1(intern!(py, "new"), ("Collection Instance", py.None()))
+            })
         })?;
         // Register the exact raw ID before any fallible identity proof or generated-wrapper
         // extraction. Those failures must still attempt cleanup of this constructor's object.
@@ -301,29 +301,27 @@ pub(crate) fn collection_instance(
         let object: Object = runner.non_restorable_step(|| Ok(raw_object.extract()?))?;
         let bound = object.bind(py);
         runner.non_restorable_step(|| {
-            let result = bound.setattr(intern!(py, "instance_type"), "COLLECTION");
-            checked_after_dispatch(access, document_epoch, result)
+            checked_dispatch(access, document_epoch, || {
+                bound.setattr(intern!(py, "instance_type"), "COLLECTION")
+            })
         })?;
         runner.non_restorable_step(|| {
-            let result = bound.setattr(intern!(py, "instance_collection"), collection.bind(py));
-            checked_after_dispatch(access, document_epoch, result)
+            checked_dispatch(access, document_epoch, || {
+                bound.setattr(intern!(py, "instance_collection"), collection.bind(py))
+            })
         })?;
         runner.non_restorable_step(|| {
-            let result = bound.setattr(intern!(py, "location"), location);
-            checked_after_dispatch(access, document_epoch, result)
+            checked_dispatch(access, document_epoch, || {
+                bound.setattr(intern!(py, "location"), location)
+            })
         })?;
         runner.non_restorable_step(|| {
-            let result = scene_objects.call_method1(intern!(py, "link"), (bound,));
-            checked_after_dispatch(access, document_epoch, result)
+            checked_dispatch(access, document_epoch, || {
+                scene_objects.call_method1(intern!(py, "link"), (bound,))
+            })
         })?;
         runner.irreversible_step(|| {
-            checked_after_dispatch(
-                access,
-                document_epoch,
-                crate::types::objects::mesh_geometry::invalidate_before_dispatch(|| {
-                    view_layer.update(py)
-                }),
-            )
+            checked_dispatch(access, document_epoch, || view_layer.update(py))
         })?;
         Ok(object)
     })
@@ -350,11 +348,9 @@ pub(crate) fn armature_object(
     })?;
     transaction::run("create armature object", |runner| {
         let raw_armature = runner.non_restorable_step(|| {
-            checked_after_dispatch(
-                access,
-                document_epoch,
-                armatures.call_method1(intern!(py, "new"), ("Armature",)),
-            )
+            checked_dispatch(access, document_epoch, || {
+                armatures.call_method1(intern!(py, "new"), ("Armature",))
+            })
         })?;
         // Keep the raw returned ID as the rollback witness before identity proof or extraction can
         // fail.
@@ -369,11 +365,9 @@ pub(crate) fn armature_object(
         let armature: Armature = runner.non_restorable_step(|| Ok(raw_armature.extract()?))?;
 
         let raw_object = runner.non_restorable_step(|| {
-            checked_after_dispatch(
-                access,
-                document_epoch,
-                objects.call_method1(intern!(py, "new"), ("Armature", armature.bind(py))),
-            )
+            checked_dispatch(access, document_epoch, || {
+                objects.call_method1(intern!(py, "new"), ("Armature", armature.bind(py)))
+            })
         })?;
         register_datablock_rollback_for_access(
             runner,
@@ -386,27 +380,24 @@ pub(crate) fn armature_object(
         let object: Object = runner.non_restorable_step(|| Ok(raw_object.extract()?))?;
         let bound = object.bind(py);
         runner.non_restorable_step(|| {
-            let result = bound.setattr(intern!(py, "location"), location);
-            checked_after_dispatch(access, document_epoch, result)
+            checked_dispatch(access, document_epoch, || {
+                bound.setattr(intern!(py, "location"), location)
+            })
         })?;
         runner.non_restorable_step(|| {
-            let result = bound.setattr(intern!(py, "rotation_euler"), rotation);
-            checked_after_dispatch(access, document_epoch, result)
+            checked_dispatch(access, document_epoch, || {
+                bound.setattr(intern!(py, "rotation_euler"), rotation)
+            })
         })?;
         runner.non_restorable_step(|| {
-            let result = scene_objects.call_method1(intern!(py, "link"), (bound,));
-            checked_after_dispatch(access, document_epoch, result)
+            checked_dispatch(access, document_epoch, || {
+                scene_objects.call_method1(intern!(py, "link"), (bound,))
+            })
         })?;
         // A direct collection link leaves the active view layer's object collection stale until
         // explicitly synchronized. Context-scoped mode operations resolve receivers there.
         runner.irreversible_step(|| {
-            checked_after_dispatch(
-                access,
-                document_epoch,
-                crate::types::objects::mesh_geometry::invalidate_before_dispatch(|| {
-                    view_layer.update(py)
-                }),
-            )
+            checked_dispatch(access, document_epoch, || view_layer.update(py))
         })?;
         Ok(object)
     })

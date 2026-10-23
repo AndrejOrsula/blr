@@ -240,13 +240,11 @@ fn call_resolved_operator<'py>(
     function: &Bound<'py, PyAny>,
     kwargs: &Bound<'py, PyDict>,
 ) -> OperatorResult<Bound<'py, PyAny>> {
-    // A resolved call is about to cross the invocation boundary. Invalidate evaluated-mesh
-    // reservations before entering Python so reentrant operator callbacks cannot observe handles
-    // whose dependency-graph stability is no longer guaranteed. This also covers calls that
-    // raise before returning a status.
-    crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
-    function
-        .call((), Some(kwargs))
+    // A resolved call is about to cross the invocation boundary. Fence it so reentrant operator
+    // callbacks cannot observe evaluated-mesh reservations whose dependency-graph stability is no
+    // longer guaranteed, and so a reservation such a callback creates is poisoned on return. This
+    // also covers calls that raise before returning a status.
+    crate::types::objects::mesh_geometry::fenced(|| function.call((), Some(kwargs)))
         .map_err(OperatorExecutionError::dispatched_adapter)
 }
 

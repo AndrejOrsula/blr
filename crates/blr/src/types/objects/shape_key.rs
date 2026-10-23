@@ -106,8 +106,10 @@ impl ShapeKeyExt for ShapeKey {
         let flat = flatten(positions);
         debug_assert_eq!(flat.len(), flat_len);
         let flat = crate::utils::pyx::native_f32_array(py, &flat)?;
-        let result = data.call_method1(intern!(py, "foreach_set"), ("co", flat));
-        crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+        let result = crate::types::objects::mesh_geometry::fenced(|| {
+            data.call_method1(intern!(py, "foreach_set"), ("co", flat))
+        });
+        result?;
         Ok(())
     }
 

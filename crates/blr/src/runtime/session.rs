@@ -215,9 +215,7 @@ impl ProcessRuntime {
             let mut lifecycle = lock(&self.lifecycle);
             Self::invalidate_document_locked(&mut lifecycle);
         }
-        if self.clear_document_caches_safely() {
-            self.terminally_invalidate();
-        }
+        self.clear_document_caches_or_terminate();
     }
 
     fn terminally_invalidate(&self) -> bool {
@@ -235,7 +233,7 @@ impl ProcessRuntime {
     /// contained against panics. A callback must never unwind through the Python FFI boundary.
     fn invalidate(&self) {
         let was_valid = self.terminally_invalidate();
-        self.clear_document_caches_safely();
+        self.clear_document_caches_or_terminate();
 
         if was_valid {
             let _ = std::panic::catch_unwind(AssertUnwindSafe(|| {
@@ -296,12 +294,12 @@ impl ProcessRuntime {
                 false
             }
         };
-        if should_clear && self.clear_document_caches_safely() {
+        if should_clear {
             // Blender may have changed native context state before the persistent callback ran.
             // An external load therefore cannot certify a fresh safe runtime while an override was
-            // live; keep the process terminally invalidated instead of allowing a later load_post
-            // to make the raw document look safe again.
-            self.terminally_invalidate();
+            // live; the clear keeps the process terminally invalidated instead of allowing a later
+            // load_post to make the raw document look safe again.
+            self.clear_document_caches_or_terminate();
         }
     }
 
@@ -339,8 +337,8 @@ impl ProcessRuntime {
                 DocumentState::Ready { .. } | DocumentState::Invalidated => return,
             }
         };
-        if needs_cache_clear && self.clear_document_caches_safely() {
-            self.terminally_invalidate();
+        if needs_cache_clear {
+            self.clear_document_caches_or_terminate();
         }
     }
 
@@ -359,9 +357,7 @@ impl ProcessRuntime {
                 }
             };
             if project_transition {
-                if self.clear_document_caches_safely() {
-                    self.terminally_invalidate();
-                }
+                self.clear_document_caches_or_terminate();
             } else {
                 self.invalidate_document();
             }
@@ -385,7 +381,7 @@ impl ProcessRuntime {
         lifecycle.document = DocumentState::Transitioning(TransitionOrigin::Project);
         lifecycle.project_callback_phase = Some(ProjectCallbackPhase::AwaitingPre);
         drop(lifecycle);
-        self.clear_document_caches_safely();
+        self.clear_document_caches_or_terminate();
         Ok(())
     }
 
@@ -408,9 +404,7 @@ impl ProcessRuntime {
                     Err(error) => {
                         Self::invalidate_document_locked(&mut lifecycle);
                         drop(lifecycle);
-                        if self.clear_document_caches_safely() {
-                            self.terminally_invalidate();
-                        }
+                        self.clear_document_caches_or_terminate();
                         return Err(error);
                     }
                 };
@@ -437,9 +431,7 @@ impl ProcessRuntime {
                 Some(error)
             }
         };
-        if self.clear_document_caches_safely() {
-            self.terminally_invalidate();
-        }
+        self.clear_document_caches_or_terminate();
         failure.map_or(Ok(()), Err)
     }
 
@@ -475,9 +467,15 @@ impl ProcessRuntime {
         }
     }
 
-    fn clear_document_caches_safely(&self) -> bool {
-        // Poison before releasing any Python context managers. Their destructors can execute
-        // arbitrary Python and reenter safe APIs while the registry borrow is released.
+    /// Clears every document-owned cache, terminally invalidating the runtime when an override
+    /// was live: clearing then cannot certify the document, because Blender may have changed
+    /// native context state under it.
+    ///
+    /// This is the one clear-then-terminate transition every document boundary uses. Poisoning
+    /// happens before releasing any Python context manager, whose destructor can execute arbitrary
+    /// Python and reenter safe APIs while the registry borrow is released, and again after the
+    /// clear when it found an override the first check did not.
+    fn clear_document_caches_or_terminate(&self) {
         let mut had_overrides = crate::types::temp_override::has_active_overrides();
         if had_overrides {
             self.terminally_invalidate();
@@ -488,7 +486,6 @@ impl ProcessRuntime {
         if had_overrides {
             self.terminally_invalidate();
         }
-        had_overrides
     }
 }
 
@@ -524,6 +521,25 @@ pub(crate) fn current_document_epoch() -> BlResult<u64> {
             })
         }
     }
+}
+
+/// The document a mutation plan started against: its epoch while a document is ready.
+///
+/// Epochs are allocated monotonically and never reused, so any load, failed load or transition
+/// between two observations makes them compare unequal. An ownership change of one loaded
+/// document (a project attaching an externally loaded epoch) keeps the binding.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct DocumentBinding(Option<u64>);
+
+/// Observes the current document without touching Python, or `None` before any process runtime
+/// exists, when rollback is Rust-only and has no document to bind.
+pub(crate) fn document_binding_if_initialized() -> Option<DocumentBinding> {
+    PROCESS_RUNTIME
+        .get()
+        .map(|process| match process.document() {
+            DocumentState::Ready { epoch, .. } => DocumentBinding(Some(epoch)),
+            DocumentState::Transitioning(_) | DocumentState::Invalidated => DocumentBinding(None),
+        })
 }
 
 /// Complete process-runtime policy behind the public session facade.
@@ -1552,6 +1568,19 @@ impl BlenderSession {
             Arc::new(ProcessRuntime::active_for_test(std::thread::current().id()))
         }));
         move || process.state() == SessionState::Invalidated
+    }
+
+    /// Drives the installed process runtime through Blender's persistent load callbacks, as a
+    /// user handler that loads a file with no override open does. The runtime stays active and
+    /// the document moves to a fresh externally owned epoch. Only an isolated child test process
+    /// that called [`Self::install_process_runtime_for_test`] may call this.
+    #[cfg(test)]
+    pub(crate) fn load_external_document_for_test() {
+        let process = PROCESS_RUNTIME
+            .get()
+            .expect("an installed test process runtime");
+        process.load_pre();
+        process.load_post();
     }
 }
 

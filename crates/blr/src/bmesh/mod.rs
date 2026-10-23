@@ -353,9 +353,8 @@ impl BMesh {
     pub fn to_mesh(&self, access: SessionAccess<'_, '_>, mesh: &Mesh) -> Result<()> {
         let py = self.checked_python(access)?;
         let callable = self.live_object(py)?.getattr(intern!(py, "to_mesh"))?;
-        let result = crate::types::objects::mesh_geometry::invalidate_after_dispatch(
-            callable.call1((mesh.bind(py),)),
-        );
+        let result =
+            crate::types::objects::mesh_geometry::fenced(|| callable.call1((mesh.bind(py),)));
         result.map_err(|source| BlError::PartialMutation {
             operation: "BMesh::to_mesh",
             completed_steps: 0,

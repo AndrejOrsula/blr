@@ -1104,7 +1104,7 @@ fn dispatch_item_property<F>(set: F) -> Result<()>
 where
     F: FnOnce() -> Result<()>,
 {
-    crate::types::objects::mesh_geometry::invalidate_after_dispatch(set())
+    crate::types::objects::mesh_geometry::fenced(set)
 }
 
 fn register_item_property_rollback<'a, Restore, VerifyRestore>(
@@ -1705,8 +1705,9 @@ fn remove_created_item(
         &returned_identity,
         returned_pointer,
     )?;
-    let result = collection.call_method1(intern!(py, "remove"), (&target,));
-    crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
+    let result = crate::types::objects::mesh_geometry::fenced(|| {
+        collection.call_method1(intern!(py, "remove"), (&target,))
+    });
     finish_with_cleanup(result.map_err(Into::into), integrity())?;
 
     let after = collection_item_identities(collection)?;
@@ -1817,10 +1818,11 @@ pub(crate) fn items_new(
         // fails, then invalidate them immediately before the potentially mutating dispatch.
         let generation = state.bump()?;
         let created = runner.irreversible_step(|| {
-            let result = collection.call_method1(intern!(py, "new"), (socket_type.token(), name));
             // `new` is a graph mutation even when Blender reports an error after committing it.
-            // Poison every outstanding evaluated-mesh reservation at this dispatch boundary.
-            crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
+            // Fence this dispatch boundary against every outstanding evaluated-mesh reservation.
+            let result = crate::types::objects::mesh_geometry::fenced(|| {
+                collection.call_method1(intern!(py, "new"), (socket_type.token(), name))
+            });
             finish_with_cleanup(result.map_err(Into::into), access.ensure_live())
         })?;
         if created.is_none() {
@@ -1921,8 +1923,9 @@ pub(crate) fn items_remove(
     state.bump()?;
     transaction::run("remove node item", |runner| {
         runner.irreversible_step(|| {
-            let result = collection.call_method1(intern!(py, "remove"), (current_item,));
-            crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
+            let result = crate::types::objects::mesh_geometry::fenced(|| {
+                collection.call_method1(intern!(py, "remove"), (current_item,))
+            });
             finish_with_cleanup(result.map_err(Into::into), access.ensure_live())
         })?;
         let after = runner.non_restorable_step(|| collection_item_identities(&collection))?;
@@ -1945,8 +1948,9 @@ pub(crate) fn items_clear(
     state.bump()?;
     transaction::run("clear node items", |runner| {
         runner.irreversible_step(|| {
-            let result = collection.call_method0(intern!(py, "clear"));
-            crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
+            let result = crate::types::objects::mesh_geometry::fenced(|| {
+                collection.call_method0(intern!(py, "clear"))
+            });
             finish_with_cleanup(result.map_err(Into::into), access.ensure_live())
         })?;
         let after = runner.non_restorable_step(|| collection_item_identities(&collection))?;
@@ -1993,8 +1997,9 @@ pub(crate) fn items_move(
     state.bump()?;
     transaction::run("move node item", |runner| {
         runner.irreversible_step(|| {
-            let result = collection.call_method1(intern!(py, "move"), (from_index, to_index));
-            crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
+            let result = crate::types::objects::mesh_geometry::fenced(|| {
+                collection.call_method1(intern!(py, "move"), (from_index, to_index))
+            });
             finish_with_cleanup(result.map_err(Into::into), access.ensure_live())
         })?;
         let after = runner.non_restorable_step(|| collection_item_identities(&collection))?;
@@ -2024,8 +2029,9 @@ pub(crate) fn items_remove_at(
     state.bump()?;
     transaction::run("remove node item", |runner| {
         runner.irreversible_step(|| {
-            let result = collection.call_method1(intern!(py, "remove"), (item,));
-            crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
+            let result = crate::types::objects::mesh_geometry::fenced(|| {
+                collection.call_method1(intern!(py, "remove"), (item,))
+            });
             finish_with_cleanup(result.map_err(Into::into), access.ensure_live())
         })?;
         let after = runner.non_restorable_step(|| collection_item_identities(&collection))?;

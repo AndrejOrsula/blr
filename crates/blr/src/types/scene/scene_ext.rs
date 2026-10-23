@@ -88,8 +88,9 @@ fn remove_rigidbody_world(py: Python<'_>, scene: &Scene, expected_pointer: usize
             "refusing to remove a different rigid-body world during rollback".to_owned(),
         ));
     }
-    let operator = bpy::ops_call(py, "rigidbody", "world_remove", &PyDict::new(py)).map(|_| ());
-    crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
+    let operator = crate::types::objects::mesh_geometry::fenced(|| {
+        bpy::ops_call(py, "rigidbody", "world_remove", &PyDict::new(py)).map(|_| ())
+    });
     let after = rigidbody_world_pointer(scene, py);
     match (operator, after) {
         (Err(source), Err(probe)) => Err(BlError::PartialMutation {
@@ -227,20 +228,24 @@ fn execute_scene_property_write<T>(
     setter: impl FnOnce() -> Result<()>,
     readback: impl FnOnce() -> Result<T>,
 ) -> Result<T> {
-    execute_scene_property_write_with_invalidator(
+    execute_scene_property_write_with_fence(
         setter,
         readback,
-        crate::types::objects::mesh_geometry::invalidate_after_dispatch,
+        crate::types::objects::mesh_geometry::fenced,
     )
 }
 
-fn execute_scene_property_write_with_invalidator<T>(
-    setter: impl FnOnce() -> Result<()>,
+/// Runs `setter` through `fence`, which must invalidate evaluated-mesh reservations around it,
+/// and reads the property back only after the fenced dispatch returned.
+fn execute_scene_property_write_with_fence<T, Setter>(
+    setter: Setter,
     readback: impl FnOnce() -> Result<T>,
-    invalidate: impl FnOnce(Result<()>) -> Result<()>,
-) -> Result<T> {
-    let result = setter();
-    invalidate(result)?;
+    fence: impl FnOnce(Setter) -> Result<()>,
+) -> Result<T>
+where
+    Setter: FnOnce() -> Result<()>,
+{
+    fence(setter)?;
     readback()
 }
 
@@ -894,11 +899,10 @@ impl SceneExt for Scene {
         // Bypass the generated `frame_set`: Blender 5.2 made `subframe` keyword-only, so the
         // generated 2-positional-arg call raises `TypeError`. Omitting it entirely lets Python
         // default it to `0.0` (the value this used to pass explicitly), so behavior is unchanged.
-        let result = crate::types::objects::mesh_geometry::invalidate_before_dispatch(|| {
+        let result = crate::types::objects::mesh_geometry::fenced(|| {
             self.bind(py)
                 .call_method1(intern!(py, "frame_set"), (i64::from(frame),))
         });
-        let result = crate::types::objects::mesh_geometry::invalidate_after_dispatch(result);
         finish_with_cleanup(
             result.map(|_| ()).map_err(BlError::from),
             access.ensure_live(),
@@ -1157,9 +1161,9 @@ impl SceneExt for Scene {
             let primary: Result<RigidBodyWorld> = transaction::run(
                 "ensure rigid-body world",
                 |runner| {
-                    let operator =
-                        bpy::ops_call(py, "rigidbody", "world_add", &PyDict::new(py)).map(|_| ());
-                    crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
+                    let operator = crate::types::objects::mesh_geometry::fenced(|| {
+                        bpy::ops_call(py, "rigidbody", "world_add", &PyDict::new(py)).map(|_| ())
+                    });
                     let current = scene.getattr(intern!(py, "rigidbody_world"));
                     let after = match &current {
                         Ok(current) if current.is_none() => Ok(None),
@@ -1400,10 +1404,12 @@ mod tests {
         invalidations: usize,
     }
 
-    fn fake_camera_invalidate_after_dispatch(
+    fn fake_camera_fence(
         state: &Rc<RefCell<FakeSceneCamera>>,
-        result: Result<()>,
+        setter: impl FnOnce() -> Result<()>,
     ) -> Result<()> {
+        state.borrow_mut().reservation_live = false;
+        let result = setter();
         let mut state = state.borrow_mut();
         state.invalidations += 1;
         state.reservation_live = false;
@@ -1440,7 +1446,7 @@ mod tests {
                 let setter_state = Rc::clone(&apply_state);
                 let invalidate_state = Rc::clone(&apply_state);
                 let readback_state = Rc::clone(&apply_state);
-                execute_scene_property_write_with_invalidator(
+                execute_scene_property_write_with_fence(
                     move || {
                         let mut state = setter_state.borrow_mut();
                         state.dispatches += 1;
@@ -1453,14 +1459,14 @@ mod tests {
                         Ok(())
                     },
                     move || fake_camera_readback(&readback_state, expected),
-                    move |result| fake_camera_invalidate_after_dispatch(&invalidate_state, result),
+                    move |setter| fake_camera_fence(&invalidate_state, setter),
                 )
             },
             move || {
                 let setter_state = Rc::clone(&restore_state);
                 let invalidate_state = Rc::clone(&restore_state);
                 let readback_state = Rc::clone(&restore_state);
-                execute_scene_property_write_with_invalidator(
+                execute_scene_property_write_with_fence(
                     move || {
                         let mut state = setter_state.borrow_mut();
                         state.dispatches += 1;
@@ -1473,7 +1479,7 @@ mod tests {
                         Ok(())
                     },
                     move || fake_camera_readback(&readback_state, previous),
-                    move |result| fake_camera_invalidate_after_dispatch(&invalidate_state, result),
+                    move |setter| fake_camera_fence(&invalidate_state, setter),
                 )
             },
         )

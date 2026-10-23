@@ -6,7 +6,7 @@
 //! [`ObjectExt::camera_data`](super::object::ObjectExt::camera_data).
 use crate::result::Result;
 use crate::runtime::SessionAccess;
-use crate::utils::{pyx::finish_with_cleanup, transaction::RollbackRunner};
+use crate::utils::{pyx::finish_with_cleanup, transaction};
 use crate::{error::BlError, runtime, types::Object, types::Scene};
 use blr_sys::PyObjectBase;
 use pyo3::{intern, prelude::*, types::PyDict};
@@ -43,38 +43,32 @@ pub trait CameraExt: Sized {
 impl CameraExt for Camera {
     fn set_clip(&self, access: SessionAccess<'_, '_>, start: f64, end: f64) -> Result<()> {
         let py = access.checked_python()?;
-        let mut runner = RollbackRunner::new("Camera::set_clip");
-        runner.non_restorable_step(|| {
-            crate::types::objects::mesh_geometry::invalidate_after_dispatch(
-                self.set_clip_start(py, start),
-            )
-            .map_err(Into::into)
-        })?;
-        runner.non_restorable_step(|| {
-            crate::types::objects::mesh_geometry::invalidate_after_dispatch(
-                self.set_clip_end(py, end),
-            )
-            .map_err(Into::into)
-        })?;
-        Ok(())
+        transaction::run("Camera::set_clip", |runner| {
+            runner.non_restorable_step(|| {
+                crate::types::objects::mesh_geometry::fenced(|| self.set_clip_start(py, start))
+                    .map_err(Into::into)
+            })?;
+            runner.non_restorable_step(|| {
+                crate::types::objects::mesh_geometry::fenced(|| self.set_clip_end(py, end))
+                    .map_err(Into::into)
+            })?;
+            Ok(())
+        })
     }
 
     fn set_sensor(&self, access: SessionAccess<'_, '_>, width: f64, height: f64) -> Result<()> {
         let py = access.checked_python()?;
-        let mut runner = RollbackRunner::new("Camera::set_sensor");
-        runner.non_restorable_step(|| {
-            crate::types::objects::mesh_geometry::invalidate_after_dispatch(
-                self.set_sensor_width(py, width),
-            )
-            .map_err(Into::into)
-        })?;
-        runner.non_restorable_step(|| {
-            crate::types::objects::mesh_geometry::invalidate_after_dispatch(
-                self.set_sensor_height(py, height),
-            )
-            .map_err(Into::into)
-        })?;
-        Ok(())
+        transaction::run("Camera::set_sensor", |runner| {
+            runner.non_restorable_step(|| {
+                crate::types::objects::mesh_geometry::fenced(|| self.set_sensor_width(py, width))
+                    .map_err(Into::into)
+            })?;
+            runner.non_restorable_step(|| {
+                crate::types::objects::mesh_geometry::fenced(|| self.set_sensor_height(py, height))
+                    .map_err(Into::into)
+            })?;
+            Ok(())
+        })
     }
 }
 
@@ -299,22 +293,20 @@ impl CameraCalibration {
                 .import(intern!(py, "bpy"))?
                 .getattr(intern!(py, "context"))?;
             let view_layer = context.getattr(intern!(py, "view_layer"))?;
-            crate::types::objects::mesh_geometry::invalidate_before_dispatch(|| {
+            crate::types::objects::mesh_geometry::fenced(|| {
                 view_layer.call_method0(intern!(py, "update"))
             })
         };
-        crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
         let update = update.map_err(Into::into);
         let integrity = access.ensure_document_epoch(epoch);
         finish_with_cleanup(update, integrity)?;
 
-        let context = py
-            .import(intern!(py, "bpy"))?
-            .getattr(intern!(py, "context"))?;
         let scene_value = scene.bind(py);
         let object_value = object.bind(py);
-        let depsgraph = context.call_method0(intern!(py, "evaluated_depsgraph_get"))?;
-        let evaluated = object_value.call_method1(intern!(py, "evaluated_get"), (depsgraph,))?;
+        // Re-evaluation can run depsgraph handlers; the raw-tier helper fences it.
+        let depsgraph = crate::bpy::evaluated_depsgraph_get(py)?;
+        let evaluated =
+            object_value.call_method1(intern!(py, "evaluated_get"), (depsgraph.bind(py),))?;
         let camera_data = evaluated.getattr(intern!(py, "data"))?;
         let camera_type: String = camera_data.getattr(intern!(py, "type"))?.extract()?;
         let camera_name: String = camera_data.getattr(intern!(py, "name"))?.extract()?;

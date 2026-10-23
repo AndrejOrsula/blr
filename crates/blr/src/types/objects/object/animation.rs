@@ -26,10 +26,12 @@ pub(super) fn insert_keyframe(
     if let Some(frame) = frame {
         kwargs.set_item(intern!(py, "frame"), frame)?;
     }
-    let inserted = object
-        .bind(py)
-        .call_method(intern!(py, "keyframe_insert"), (), Some(&kwargs));
-    let inserted = crate::types::objects::mesh_geometry::invalidate_after_dispatch(inserted)?;
+    let inserted = crate::types::objects::mesh_geometry::fenced(|| {
+        object
+            .bind(py)
+            .call_method(intern!(py, "keyframe_insert"), (), Some(&kwargs))
+    });
+    let inserted = inserted?;
     access.ensure_live()?;
     Ok(inserted.extract()?)
 }
@@ -46,10 +48,12 @@ pub(super) fn delete_keyframe(
     if let Some(frame) = frame {
         kwargs.set_item(intern!(py, "frame"), frame)?;
     }
-    let deleted = object
-        .bind(py)
-        .call_method(intern!(py, "keyframe_delete"), (), Some(&kwargs));
-    let deleted = crate::types::objects::mesh_geometry::invalidate_after_dispatch(deleted)?;
+    let deleted = crate::types::objects::mesh_geometry::fenced(|| {
+        object
+            .bind(py)
+            .call_method(intern!(py, "keyframe_delete"), (), Some(&kwargs))
+    });
+    let deleted = deleted?;
     access.ensure_live()?;
     Ok(deleted.extract()?)
 }

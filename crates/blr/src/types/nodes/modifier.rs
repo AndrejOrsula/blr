@@ -764,12 +764,12 @@ fn tag_owner(modifier: &Bound<'_, PyAny>) -> Result<()> {
     // `update_tag` is the explicit geometry-nodes dependency-graph mutation. Invalidate after
     // dispatch, including an error path, and before the caller can perform a stale evaluated
     // read. Resolving `id_data` is pre-dispatch and intentionally does not invalidate anything.
-    let result = owner
-        .call_method0(intern!(py, "update_tag"))
-        .map(|_| ())
-        .map_err(Into::into);
-    crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
-    result
+    crate::types::objects::mesh_geometry::fenced(|| {
+        owner
+            .call_method0(intern!(py, "update_tag"))
+            .map(|_| ())
+            .map_err(Into::into)
+    })
 }
 
 /// Snapshot of every modifier-input field the setters below can change.
@@ -1006,10 +1006,7 @@ fn sync_bakes(py: Python<'_>) -> Result<()> {
         .getattr(intern!(py, "context"))?
         .getattr(intern!(py, "view_layer"))?;
     let update = view_layer.getattr(intern!(py, "update"))?;
-    let result = crate::types::objects::mesh_geometry::invalidate_before_dispatch(|| {
-        update.call0().map(|_| ()).map_err(Into::into)
-    });
-    crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)
+    crate::types::objects::mesh_geometry::fenced(|| update.call0().map(|_| ()).map_err(Into::into))
 }
 
 /// Builds the operator context override (`object`/`active_object`/`selected_objects`) for the

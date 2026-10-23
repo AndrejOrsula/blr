@@ -193,10 +193,11 @@ pub(super) fn add_modifier(
     let primary = (|| {
         let kwargs = PyDict::new(py);
         kwargs.set_item(intern!(py, "type"), modifier_type.as_py_name())?;
-        let operator = bpy::ops_call(py, "object", "modifier_add", &kwargs).map(|_| ());
         // A dispatched stack mutation can invalidate every evaluated temporary, even when the
         // operator reports an error before its exact post-state is observable.
-        crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
+        let operator = crate::types::objects::mesh_geometry::fenced(|| {
+            bpy::ops_call(py, "object", "modifier_add", &kwargs).map(|_| ())
+        });
         if let Err(integrity) = access.ensure_live() {
             return Err(partial(
                 "add modifier",
@@ -341,8 +342,9 @@ pub(super) fn remove_modifier(
     let primary = (|| {
         let kwargs = PyDict::new(py);
         kwargs.set_item(intern!(py, "modifier"), modifier.name(py)?)?;
-        let operator = bpy::ops_call(py, "object", "modifier_remove", &kwargs).map(|_| ());
-        crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
+        let operator = crate::types::objects::mesh_geometry::fenced(|| {
+            bpy::ops_call(py, "object", "modifier_remove", &kwargs).map(|_| ())
+        });
         let after = match access.ensure_live() {
             Ok(()) => modifier_pointers(object, py),
             Err(integrity) => Err(integrity),

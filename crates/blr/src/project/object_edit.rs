@@ -8,7 +8,7 @@ use pyo3::prelude::*;
 
 use crate::{
     bpy, error::BlError, result::Result, runtime::SessionAccess,
-    types::objects::mesh_geometry::invalidate_after_dispatch,
+    types::objects::mesh_geometry::fenced,
 };
 
 use super::BlendProject;
@@ -685,21 +685,17 @@ fn apply_transform(
     let py = access.checked_python()?;
     let mut completed = 0;
     if observed.rotation_mode != target.rotation_mode {
-        completed = dispatch_setter(
-            project,
-            completed,
-            object.set_rotation_mode(py, &target.rotation_mode),
-        )?;
+        completed = dispatch_setter(project, completed, || {
+            object.set_rotation_mode(py, &target.rotation_mode)
+        })?;
     }
     if observed.location != target.location {
-        completed = dispatch_setter(
-            project,
-            completed,
-            object.set_location(py, &target.location),
-        )?;
+        completed = dispatch_setter(project, completed, || {
+            object.set_location(py, &target.location)
+        })?;
     }
     if observed.rotation_mode != target.rotation_mode || observed.rotation != target.rotation {
-        let result = match target.rotation {
+        let set_rotation = || match target.rotation {
             ObjectRotation::EulerXyz(value)
             | ObjectRotation::EulerXzy(value)
             | ObjectRotation::EulerYxz(value)
@@ -709,10 +705,10 @@ fn apply_transform(
             ObjectRotation::QuaternionWxyz(value) => object.set_rotation_quaternion(py, &value),
             ObjectRotation::AxisAngle(value) => object.set_rotation_axis_angle(py, &value),
         };
-        completed = dispatch_setter(project, completed, result)?;
+        completed = dispatch_setter(project, completed, set_rotation)?;
     }
     if observed.scale != target.scale {
-        completed = dispatch_setter(project, completed, object.set_scale(py, &target.scale))?;
+        completed = dispatch_setter(project, completed, || object.set_scale(py, &target.scale))?;
     }
     Ok(completed)
 }
@@ -720,9 +716,9 @@ fn apply_transform(
 fn dispatch_setter(
     project: &BlendProject,
     completed: usize,
-    result: PyResult<()>,
+    setter: impl FnOnce() -> PyResult<()>,
 ) -> Result<usize> {
-    let dispatched = invalidate_after_dispatch(result).map_err(BlError::from);
+    let dispatched = fenced(setter).map_err(BlError::from);
     classify_setter_result(completed, dispatched, project.ensure_current())
 }
 

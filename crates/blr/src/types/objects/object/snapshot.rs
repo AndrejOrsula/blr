@@ -93,10 +93,10 @@ fn synchronized_original_world_matrix(
         .import(intern!(py, "bpy"))?
         .getattr(intern!(py, "context"))?;
     let view_layer = context.getattr(intern!(py, "view_layer"))?;
-    let update = crate::types::objects::mesh_geometry::invalidate_before_dispatch(|| {
+    let update = crate::types::objects::mesh_geometry::fenced(|| {
         view_layer.call_method0(intern!(py, "update")).map(|_| ())
     });
-    crate::types::objects::mesh_geometry::invalidate_after_dispatch(update)?;
+    update?;
     ensure_document_epoch(access, expected_epoch)?;
 
     let depsgraph = crate::bpy::evaluated_depsgraph_get(py)?;
@@ -112,13 +112,13 @@ fn updated_evaluated_world_matrix(
     expected_epoch: u64,
 ) -> Result<[[f64; 4]; 4]> {
     let py = access.checked_python()?;
-    let update = crate::types::objects::mesh_geometry::invalidate_before_dispatch(|| {
+    let update = crate::types::objects::mesh_geometry::fenced(|| {
         depsgraph
             .bind(py)
             .call_method0(intern!(py, "update"))
             .map(|_| ())
     });
-    crate::types::objects::mesh_geometry::invalidate_after_dispatch(update)?;
+    update?;
     ensure_document_epoch(access, expected_epoch)?;
 
     let matrix = evaluated_world_matrix(object, access, depsgraph)?;
@@ -175,14 +175,13 @@ pub(super) fn mesh_snapshot(
                 )?)
             } else {
                 let py = access.checked_python()?;
-                let update =
-                    crate::types::objects::mesh_geometry::invalidate_before_dispatch(|| {
-                        depsgraph
-                            .bind(py)
-                            .call_method0(intern!(py, "update"))
-                            .map(|_| ())
-                    });
-                crate::types::objects::mesh_geometry::invalidate_after_dispatch(update)?;
+                let update = crate::types::objects::mesh_geometry::fenced(|| {
+                    depsgraph
+                        .bind(py)
+                        .call_method0(intern!(py, "update"))
+                        .map(|_| ())
+                });
+                update?;
                 ensure_document_epoch(access, expected_epoch)?;
                 None
             };

@@ -67,8 +67,10 @@ fn object_from_data<'py>(
     })?;
     transaction::run("create linked curve object", |runner| {
         let raw_object = runner.non_restorable_step(|| {
-            let result = objects.call_method1(intern!(py, "new"), (name, data));
-            let result = crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+            let result = crate::types::objects::mesh_geometry::fenced(|| {
+                objects.call_method1(intern!(py, "new"), (name, data))
+            });
+            let result = result?;
             Ok(result)
         })?;
         // Register the exact raw ID before any fallible identity proof or generated-wrapper
@@ -76,15 +78,16 @@ fn object_from_data<'py>(
         register_datablock_rollback(runner, py, &objects, &raw_object)?;
         let object: Object = runner.non_restorable_step(|| Ok(raw_object.extract()?))?;
         runner.non_restorable_step(|| {
-            let result = scene_objects.call_method1(intern!(py, "link"), (object.bind(py),));
-            crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+            let result = crate::types::objects::mesh_geometry::fenced(|| {
+                scene_objects.call_method1(intern!(py, "link"), (object.bind(py),))
+            });
+            result?;
             Ok(())
         })?;
         runner.irreversible_step(|| {
-            let result = crate::types::objects::mesh_geometry::invalidate_before_dispatch(|| {
+            crate::types::objects::mesh_geometry::fenced(|| {
                 view_layer.update(py).map_err(Into::into)
-            });
-            crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)
+            })
         })?;
         Ok(object)
     })
@@ -332,12 +335,13 @@ impl SplineMutationBackend for BlenderSplineBackend<'_, '_> {
     type Spline = Py<PyAny>;
 
     fn create(&self, kind: &str) -> Result<Self::Spline> {
-        let result = self
-            .curve
-            .bind(self.py)
-            .getattr(intern!(self.py, "splines"))?
-            .call_method1(intern!(self.py, "new"), (kind,));
-        let result = crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+        let result = crate::types::objects::mesh_geometry::fenced(|| {
+            self.curve
+                .bind(self.py)
+                .getattr(intern!(self.py, "splines"))?
+                .call_method1(intern!(self.py, "new"), (kind,))
+        });
+        let result = result?;
         Ok(result.unbind())
     }
 
@@ -346,12 +350,13 @@ impl SplineMutationBackend for BlenderSplineBackend<'_, '_> {
     }
 
     fn remove(&self, spline: &Self::Spline) -> Result<()> {
-        let result = self
-            .curve
-            .bind(self.py)
-            .getattr(intern!(self.py, "splines"))?
-            .call_method1(intern!(self.py, "remove"), (spline.bind(self.py),));
-        crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+        let result = crate::types::objects::mesh_geometry::fenced(|| {
+            self.curve
+                .bind(self.py)
+                .getattr(intern!(self.py, "splines"))?
+                .call_method1(intern!(self.py, "remove"), (spline.bind(self.py),))
+        });
+        result?;
         Ok(())
     }
 
@@ -364,51 +369,61 @@ impl SplineMutationBackend for BlenderSplineBackend<'_, '_> {
         let spline = spline.bind(self.py);
         match step {
             SplineStep::AddPoints(count) => {
-                let result = spline
-                    .getattr(points_collection)?
-                    .call_method1(intern!(self.py, "add"), (*count,));
-                crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+                let result = crate::types::objects::mesh_geometry::fenced(|| {
+                    spline
+                        .getattr(points_collection)?
+                        .call_method1(intern!(self.py, "add"), (*count,))
+                });
+                result?;
             }
             SplineStep::PointString {
                 index,
                 field,
                 value,
             } => {
-                let result = spline
-                    .getattr(points_collection)?
-                    .get_item(*index)?
-                    .setattr(*field, *value);
-                crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+                let result = crate::types::objects::mesh_geometry::fenced(|| {
+                    spline
+                        .getattr(points_collection)?
+                        .get_item(*index)?
+                        .setattr(*field, *value)
+                });
+                result?;
             }
             SplineStep::PointVec3 {
                 index,
                 field,
                 value,
             } => {
-                let result = spline
-                    .getattr(points_collection)?
-                    .get_item(*index)?
-                    .setattr(*field, *value);
-                crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+                let result = crate::types::objects::mesh_geometry::fenced(|| {
+                    spline
+                        .getattr(points_collection)?
+                        .get_item(*index)?
+                        .setattr(*field, *value)
+                });
+                result?;
             }
             SplineStep::PointVec4 {
                 index,
                 field,
                 value,
             } => {
-                let result = spline
-                    .getattr(points_collection)?
-                    .get_item(*index)?
-                    .setattr(*field, *value);
-                crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+                let result = crate::types::objects::mesh_geometry::fenced(|| {
+                    spline
+                        .getattr(points_collection)?
+                        .get_item(*index)?
+                        .setattr(*field, *value)
+                });
+                result?;
             }
             SplineStep::SplineBool { field, value } => {
-                let result = spline.setattr(*field, *value);
-                crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+                let result =
+                    crate::types::objects::mesh_geometry::fenced(|| spline.setattr(*field, *value));
+                result?;
             }
             SplineStep::SplineI32 { field, value } => {
-                let result = spline.setattr(*field, *value);
-                crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+                let result =
+                    crate::types::objects::mesh_geometry::fenced(|| spline.setattr(*field, *value));
+                result?;
             }
         }
         Ok(())
@@ -538,9 +553,10 @@ impl CurveExt for Curve {
             .getattr(intern!(py, "curves"))?;
         transaction::run("create curve datablock", |runner| {
             let raw_curve = runner.non_restorable_step(|| {
-                let result = curves.call_method1(intern!(py, "new"), (name, "CURVE"));
-                let result =
-                    crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+                let result = crate::types::objects::mesh_geometry::fenced(|| {
+                    curves.call_method1(intern!(py, "new"), (name, "CURVE"))
+                });
+                let result = result?;
                 Ok(result)
             })?;
             // Keep the exact raw returned ID as the rollback witness before identity proof or
@@ -644,9 +660,10 @@ impl TextCurveExt for TextCurve {
             .getattr(intern!(py, "curves"))?;
         transaction::run("create text datablock", |runner| {
             let raw_curve = runner.non_restorable_step(|| {
-                let result = curves.call_method1(intern!(py, "new"), (name, "FONT"));
-                let result =
-                    crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+                let result = crate::types::objects::mesh_geometry::fenced(|| {
+                    curves.call_method1(intern!(py, "new"), (name, "FONT"))
+                });
+                let result = result?;
                 Ok(result)
             })?;
             register_datablock_rollback(runner, py, &curves, &raw_curve)?;

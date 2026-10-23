@@ -24,7 +24,10 @@ use blr::{
 };
 use nalgebra::UnitQuaternion;
 use pyo3::prelude::*;
-use std::{path::PathBuf, process::Command};
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+};
 use tempfile::tempdir;
 
 mod common;
@@ -679,24 +682,36 @@ fn recording_adapter_errors_reach_import_facade_without_stringification() {
     ));
 }
 
-#[test]
-fn domain_operator_and_executor_compile_without_external_crates() {
-    let temporary = tempdir().unwrap();
-    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let operator_path = manifest_dir.join("src/domain/operator.rs");
-    let executor_path = manifest_dir.join("src/runtime/executor.rs");
-    let operator_path = format!("{:?}", operator_path.to_string_lossy());
-    let executor_path = format!("{:?}", executor_path.to_string_lossy());
-    let fixture = temporary.path().join("operator_seam_oracle.rs");
-    let output = temporary.path().join("operator_seam_oracle.rlib");
+/// Every `domain/*.rs` file except `mod.rs`, by module name, read from the directory itself.
+fn domain_module_names(domain: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(domain)
+        .expect("the domain directory must be readable")
+        .map(|entry| entry.expect("a domain entry must be readable").path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "rs"))
+        .map(|path| {
+            path.file_stem()
+                .expect("a .rs file has a stem")
+                .to_string_lossy()
+                .into_owned()
+        })
+        .filter(|name| name != "mod")
+        .collect();
+    names.sort();
+    names
+}
+
+/// Compiles the domain module tree in `domain` and the operator executor as one standalone
+/// library with no external crates, returning the compiler output.
+fn compile_domain_oracle(domain: &Path, executor: &Path, scratch: &Path) -> std::process::Output {
+    let domain_path = format!("{:?}", domain.join("mod.rs").to_string_lossy());
+    let executor_path = format!("{:?}", executor.to_string_lossy());
+    let fixture = scratch.join("domain_purity_oracle.rs");
+    let output = scratch.join("domain_purity_oracle.rlib");
+    // `domain/mod.rs` is the module root, so every `mod` it declares compiles from its directory.
     let source = format!(
         r"
-#[path = {operator_path}]
-mod operator;
-
-mod domain {{
-    pub use super::operator::*;
-}}
+#[path = {domain_path}]
+mod domain;
 
 #[path = {executor_path}]
 mod runtime;
@@ -713,26 +728,78 @@ fn _keep_contract_in_use() {{
 }}
 "
     );
-    std::fs::write(&fixture, source).unwrap();
+    std::fs::write(&fixture, source).expect("the purity oracle fixture must be writable");
 
     let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
-    let rustc_output = Command::new(rustc)
-        .arg("--edition=2021")
+    Command::new(rustc)
+        .arg("--edition=2024")
         .arg("--crate-name")
-        .arg("blr_operator_seam_oracle")
+        .arg("blr_domain_purity_oracle")
         .arg("--crate-type=lib")
         .arg(&fixture)
         .arg("-o")
         .arg(&output)
         .output()
-        .expect("rustc must be available for the operator seam oracle");
+        .expect("rustc must be available for the domain purity oracle")
+}
 
+/// Copies `domain/*.rs` into a fresh directory so a negative control can edit one file.
+fn copy_domain(domain: &Path, target: &Path) {
+    std::fs::create_dir_all(target).expect("the domain copy directory must be creatable");
+    for entry in std::fs::read_dir(domain).expect("the domain directory must be readable") {
+        let path = entry.expect("a domain entry must be readable").path();
+        if path.extension().is_some_and(|extension| extension == "rs") {
+            let name = path.file_name().expect("a domain entry has a file name");
+            std::fs::copy(&path, target.join(name)).expect("a domain file must be copyable");
+        }
+    }
+}
+
+#[test]
+fn every_domain_module_and_the_executor_compile_without_external_crates() {
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let domain = manifest_dir.join("src/domain");
+    let executor = manifest_dir.join("src/runtime/executor.rs");
+    let modules = domain_module_names(&domain);
     assert!(
-        rustc_output.status.success(),
-        "standalone operator seam compile oracle failed:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&rustc_output.stdout),
-        String::from_utf8_lossy(&rustc_output.stderr)
+        modules.len() >= 3,
+        "the domain directory must still hold its modules: {modules:?}"
     );
+
+    // Every file in the directory is part of the module tree the oracle compiles.
+    let root = std::fs::read_to_string(domain.join("mod.rs")).unwrap();
+    for module in &modules {
+        assert!(
+            root.lines()
+                .any(|line| line.trim() == format!("mod {module};")),
+            "domain/mod.rs must declare `mod {module};` so the purity oracle compiles it"
+        );
+    }
+
+    let temporary = tempdir().unwrap();
+    let pure = compile_domain_oracle(&domain, &executor, temporary.path());
+    assert!(
+        pure.status.success(),
+        "standalone domain purity oracle failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&pure.stdout),
+        String::from_utf8_lossy(&pure.stderr)
+    );
+
+    // Negative control: an external crate in any one domain file must fail the oracle.
+    for file in modules.iter().map(String::as_str).chain(["mod"]) {
+        let scratch = temporary.path().join(format!("impure_{file}"));
+        let copy = scratch.join("domain");
+        copy_domain(&domain, &copy);
+        let path = copy.join(format!("{file}.rs"));
+        let mut source = std::fs::read_to_string(&path).unwrap();
+        source.push_str("\nuse pyo3 as _;\n");
+        std::fs::write(&path, source).unwrap();
+        let impure = compile_domain_oracle(&copy, &executor, &scratch);
+        assert!(
+            !impure.status.success(),
+            "the purity oracle must reject an external crate in domain/{file}.rs"
+        );
+    }
 }
 
 #[test]

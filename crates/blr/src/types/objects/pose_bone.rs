@@ -41,7 +41,7 @@
 use nalgebra::{Unit, UnitQuaternion, Vector3};
 
 use crate::runtime::SessionAccess;
-use crate::utils::transaction::RollbackRunner;
+use crate::utils::transaction;
 use crate::{error::BlError, math, result::Result};
 
 // Re-exported (publicly) so callers can name the pose types and use the generated pose methods;
@@ -156,20 +156,21 @@ impl PoseBoneExt for PoseBone {
     ) -> Result<()> {
         let rotation_wxyz = checked_rotation_wxyz(&rotation)?;
         let py = access.checked_python()?;
-        let mut runner = RollbackRunner::new("PoseBone::set_rotation");
-        runner.non_restorable_step(|| {
-            crate::types::objects::mesh_geometry::invalidate_after_dispatch(
-                self.set_rotation_mode(py, &PoseBone_rotation_mode::Quaternion),
-            )
-            .map_err(Into::into)
-        })?;
-        runner.non_restorable_step(|| {
-            crate::types::objects::mesh_geometry::invalidate_after_dispatch(
-                self.set_rotation_quaternion(py, &rotation_wxyz),
-            )
-            .map_err(Into::into)
-        })?;
-        Ok(())
+        transaction::run("PoseBone::set_rotation", |runner| {
+            runner.non_restorable_step(|| {
+                crate::types::objects::mesh_geometry::fenced(|| {
+                    self.set_rotation_mode(py, &PoseBone_rotation_mode::Quaternion)
+                })
+                .map_err(Into::into)
+            })?;
+            runner.non_restorable_step(|| {
+                crate::types::objects::mesh_geometry::fenced(|| {
+                    self.set_rotation_quaternion(py, &rotation_wxyz)
+                })
+                .map_err(Into::into)
+            })?;
+            Ok(())
+        })
     }
 
     fn rotation(&self, access: SessionAccess<'_, '_>) -> Result<UnitQuaternion<f64>> {

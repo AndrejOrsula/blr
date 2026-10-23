@@ -550,7 +550,7 @@ impl TextureMutationBackend for BlenderTextureBackend<'_, '_, '_> {
 pub(crate) fn dispatch_and_invalidate<T, E>(
     dispatch: impl FnOnce() -> std::result::Result<T, E>,
 ) -> std::result::Result<T, E> {
-    crate::types::objects::mesh_geometry::invalidate_after_dispatch(dispatch())
+    crate::types::objects::mesh_geometry::fenced(dispatch)
 }
 
 /// A shader socket whose unlinked default value can be assigned and read back.
@@ -1612,6 +1612,10 @@ class Controller:
         self.fail_restore = fail_restore
         self.clamp = clamp
         self.silent_restore = silent_restore
+        self.probe = None
+    def observe(self):
+        if self.probe is not None:
+            self.probe()
 class ColorSocket:
     def __init__(self, controller):
         self.controller = controller
@@ -1622,6 +1626,7 @@ class ColorSocket:
         return list(self.value)
     @default_value.setter
     def default_value(self, value):
+        self.controller.observe()
         candidate = list(value)
         if self.controller.fail_restore and candidate == self.initial:
             raise RuntimeError('restore setter failed')
@@ -1642,6 +1647,7 @@ class FloatFactorSocket:
         return self.value
     @default_value.setter
     def default_value(self, value):
+        self.controller.observe()
         if self.controller.fail_restore and value == self.initial:
             raise RuntimeError('restore setter failed')
         if self.controller.silent_restore and value == self.initial:
@@ -2002,6 +2008,56 @@ sys.modules['bpy.types'] = fake_types
             "reservation {slot} must start outstanding"
         );
         reservation
+    }
+
+    /// A socket setter is a Python callback (`update=` in Blender), so it must already observe
+    /// every outstanding reservation as stale while the write runs, not only afterwards.
+    #[test]
+    fn shader_socket_setter_callbacks_observe_invalidated_reservations() {
+        use pyo3::types::PyCFunction;
+        use std::sync::{Arc, Mutex};
+
+        with_fake_shader_sockets(|py, make_sockets| {
+            let sockets = make_sockets.call1((99_usize, false))?;
+            let color_socket = sockets.get_item(0)?;
+            let color: NodeSocketColor = color_socket.extract()?;
+            let reservation = Arc::new(outstanding_reservation(7));
+            let observed = Arc::new(Mutex::new(Vec::new()));
+            let probe = {
+                let reservation = Arc::clone(&reservation);
+                let observed = Arc::clone(&observed);
+                PyCFunction::new_closure(py, None, None, move |_args, _kwargs| {
+                    observed
+                        .lock()
+                        .expect("probe record lock")
+                        .push(reservation.is_active());
+                })?
+            };
+            color_socket
+                .getattr("controller")?
+                .setattr("probe", probe)?;
+
+            let previous = color.default_value(py)?;
+            execute_shader_writes(
+                "set material base color",
+                [ShaderInputWrite::socket(
+                    py,
+                    &color,
+                    "set material base color",
+                    "restore material base color",
+                    "Base Color",
+                    [0.9, 0.8, 0.7, 1.0],
+                    previous,
+                )],
+            )?;
+            assert_eq!(
+                *observed.lock().expect("probe record lock"),
+                [false],
+                "the setter callback must run after the reservation was invalidated"
+            );
+            assert!(!reservation.is_active());
+            Ok(())
+        });
     }
 
     /// Builds `set_pbr`'s three socket writes against the fake Principled BSDF sockets.

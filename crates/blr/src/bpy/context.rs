@@ -87,12 +87,10 @@ tier1!(mode, Context_mode);
 /// Propagates Python exceptions from reading `bpy.context` or from calling
 /// `bpy.context.evaluated_depsgraph_get()`.
 pub fn evaluated_depsgraph_get(py: Python<'_>) -> Result<Depsgraph> {
-    use crate::types::objects::mesh_geometry::{
-        invalidate_after_dispatch, invalidate_before_dispatch,
-    };
     let context = blr_sys::bpy::context(py)?;
-    let depsgraph = invalidate_before_dispatch(|| context.evaluated_depsgraph_get(py));
-    Ok(invalidate_after_dispatch(depsgraph)?)
+    Ok(crate::types::objects::mesh_geometry::fenced(|| {
+        context.evaluated_depsgraph_get(py)
+    })?)
 }
 
 /// Returns the bound `bpy.context.temp_override` callable (a Python method, not an RNA property).

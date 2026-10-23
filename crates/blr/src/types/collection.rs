@@ -283,10 +283,10 @@ impl CollectionExt for Collection {
 
         transaction::run("collection.objects.link", |runner| {
             let link_result = runner.irreversible_step(|| {
-                let result = objects.call_method1(intern!(py, "link"), (obj.bind(py),));
-                crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)
-                    .map(|_| ())
-                    .map_err(Into::into)
+                let result = crate::types::objects::mesh_geometry::fenced(|| {
+                    objects.call_method1(intern!(py, "link"), (obj.bind(py),))
+                });
+                result.map(|_| ()).map_err(Into::into)
             });
             link_result?;
             if !contains_rna_identity_and_uid(&objects, requested_pointer, requested_uid)? {
@@ -300,11 +300,9 @@ impl CollectionExt for Collection {
             // APIs, and a background context may legitimately have no layer to update.
             if let Some(view_layer) = crate::bpy::context::view_layer(py)? {
                 runner.irreversible_step(|| {
-                    let result =
-                        crate::types::objects::mesh_geometry::invalidate_before_dispatch(|| {
-                            view_layer.update(py).map(|_| ()).map_err(Into::into)
-                        });
-                    crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)
+                    crate::types::objects::mesh_geometry::fenced(|| {
+                        view_layer.update(py).map(|_| ()).map_err(Into::into)
+                    })
                 })?;
             }
             Ok(())
@@ -328,10 +326,10 @@ impl CollectionExt for Collection {
         // truthful and turns a readback failure into structural PartialMutation.
         transaction::run("collection.objects.unlink", |runner| {
             let unlink_result = runner.irreversible_step(|| {
-                let result = objects.call_method1(intern!(py, "unlink"), (obj.bind(py),));
-                crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)
-                    .map(|_| ())
-                    .map_err(Into::into)
+                let result = crate::types::objects::mesh_geometry::fenced(|| {
+                    objects.call_method1(intern!(py, "unlink"), (obj.bind(py),))
+                });
+                result.map(|_| ()).map_err(Into::into)
             });
             // Dispatch was attempted after the membership preflight, regardless of whether
             // Blender returned success. Use the captured identity; do not query a possibly
@@ -362,10 +360,10 @@ impl CollectionExt for Collection {
 
         transaction::run("collection.children.link", |runner| {
             let link_result = runner.irreversible_step(|| {
-                let result = children.call_method1(intern!(py, "link"), (child.bind(py),));
-                crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)
-                    .map(|_| ())
-                    .map_err(Into::into)
+                let result = crate::types::objects::mesh_geometry::fenced(|| {
+                    children.call_method1(intern!(py, "link"), (child.bind(py),))
+                });
+                result.map(|_| ()).map_err(Into::into)
             });
             link_result?;
             if !contains_rna_identity_and_uid(&children, requested_pointer, requested_uid)? {
@@ -390,10 +388,10 @@ impl CollectionExt for Collection {
 
         transaction::run("collection.children.unlink", |runner| {
             let unlink_result = runner.irreversible_step(|| {
-                let result = children.call_method1(intern!(py, "unlink"), (child.bind(py),));
-                crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)
-                    .map(|_| ())
-                    .map_err(Into::into)
+                let result = crate::types::objects::mesh_geometry::fenced(|| {
+                    children.call_method1(intern!(py, "unlink"), (child.bind(py),))
+                });
+                result.map(|_| ()).map_err(Into::into)
             });
             crate::types::objects::object::clear_mode_contexts_only();
             unlink_result?;
@@ -417,10 +415,10 @@ impl CollectionExt for Collection {
 
         transaction::run("collection.scene.link", |runner| {
             let link_result = runner.irreversible_step(|| {
-                let result = children.call_method1(intern!(py, "link"), (self.bind(py),));
-                crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)
-                    .map(|_| ())
-                    .map_err(Into::into)
+                let result = crate::types::objects::mesh_geometry::fenced(|| {
+                    children.call_method1(intern!(py, "link"), (self.bind(py),))
+                });
+                result.map(|_| ()).map_err(Into::into)
             });
             link_result?;
             if !contains_rna_identity_and_uid(&children, requested_pointer, requested_uid)? {
@@ -462,12 +460,11 @@ impl CollectionExt for Collection {
         transaction::run("collection.set_excluded", |runner| {
             for node in &nodes {
                 let setter_result = runner.irreversible_step(|| {
-                    let result = node
-                        .bind(py)
-                        .setattr(intern!(py, "exclude"), excluded)
-                        .map_err(Into::into);
-                    crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
-                    result
+                    crate::types::objects::mesh_geometry::fenced(|| {
+                        node.bind(py)
+                            .setattr(intern!(py, "exclude"), excluded)
+                            .map_err(Into::into)
+                    })
                 });
                 crate::types::objects::object::clear_mode_contexts_only();
                 setter_result?;
