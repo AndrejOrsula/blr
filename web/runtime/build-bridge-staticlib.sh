@@ -57,8 +57,8 @@ blr_runtime_require_disjoint "$rust_root" rust-root "$em_cache" em-cache
 }
 rustc_version="$("$rust_root/bin/rustc" --version)"
 cargo_version="$("$rust_root/bin/cargo" --version)"
-[[ "$rustc_version" = 'rustc 1.99.0-nightly (008fa22ce 2026-07-25)' ]] || { printf 'unexpected rustc: %s\n' "$rustc_version" >&2; exit 1; }
-[[ "$cargo_version" = 'cargo 1.99.0-nightly (3efb1f477 2026-07-17)' ]] || { printf 'unexpected cargo: %s\n' "$cargo_version" >&2; exit 1; }
+[[ "$rustc_version" = 'rustc 1.101.0-nightly (19833af72 2026-10-20)' ]] || { printf 'unexpected rustc: %s\n' "$rustc_version" >&2; exit 1; }
+[[ "$cargo_version" = 'cargo 1.101.0-nightly (3960fa69b 2026-10-12)' ]] || { printf 'unexpected cargo: %s\n' "$cargo_version" >&2; exit 1; }
 export EMSDK_QUIET=1
 # shellcheck source=web/runtime/activate-emsdk.sh
 source "$SCRIPT_DIR/activate-emsdk.sh"
@@ -177,7 +177,7 @@ payload = {
     "toolchain": {
         # Tree hashes and the SDK path are observed from the trees this build used; the
         # verifier compares them with its own observation and with the pins.
-        **verifier.observed_bridge_toolchain(emsdk, rust_root),
+        **verifier.observed_bridge_toolchain(emsdk, rust_root, p),
         "rustc_commit": p["rust"]["rustc_commit"],
         "emsdk_source_commit": p["emscripten"]["emsdk_source_commit"],
         "resolved_sdk_commit": p["emscripten"]["resolved_sdk_commit"],

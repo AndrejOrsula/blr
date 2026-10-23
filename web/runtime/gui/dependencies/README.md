@@ -14,7 +14,7 @@ building uncombined shaderc/glslang archives. Exact source and toolchain revisio
 investigation as a build output.
 
 The scripts require a new absolute dependency root outside this checkout and an existing exact-pin
-Emscripten 6.0.1 checkout. They do not install or mutate a global toolchain. Before building,
+Emscripten 6.0.13 checkout. They do not install or mutate a global toolchain. Before building,
 `verify_sdk.py` checks the exact headless Emscripten source revision, resolved SDK, activation file,
 compiler tools, and distribution tree hashes without changing them. `acquire.sh` refuses an existing
 root, fetches the six exact source revisions, applies the reviewed source transforms, checks the
@@ -33,7 +33,7 @@ root for another attempt. Scripts reject pre-existing build outputs and do not c
 
 ```sh
 DEPS=/absolute/path/to/new-private-shader-dependencies
-EMSDK=/absolute/path/to/pinned-emsdk-6.0.1
+EMSDK=/absolute/path/to/pinned-emsdk-6.0.13
 web/runtime/gui/dependencies/acquire.sh --dependencies-root "$DEPS"
 web/runtime/gui/dependencies/build.sh --dependencies-root "$DEPS" --emsdk "$EMSDK" --jobs 2
 ```

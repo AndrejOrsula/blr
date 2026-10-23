@@ -221,8 +221,9 @@ source "$emsdk/emsdk_env.sh" >/dev/null
 export EM_CONFIG="$emsdk/.emscripten"
 export EM_CACHE="$em_cache"
 [[ "$(realpath -e -- "$(em-config CACHE)")" = "$em_cache" ]] || { echo 'effective Emscripten cache is not the isolated GUI cache' >&2; exit 1; }
-expected_node="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["emscripten"]["node_version"])' "$TOOLS_DIR/pins.json")"
-node="$emsdk/node/22.16.0_64bit/bin/node"
+expected_node="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["emscripten"]["node_version"])' "$TOOLS_DIR/../pins.json")"
+node_dir="${expected_node#v}_64bit"
+node="$emsdk/node/$node_dir/bin/node"
 [[ -x "$node" && "$($node --version)" = "$expected_node" ]] || { echo 'pinned Emscripten Node is unavailable or has the wrong version' >&2; exit 1; }
 if cmake --build "$build_dir" --target blender --parallel "$jobs" > "$log" 2>&1; then
   :
@@ -248,7 +249,7 @@ const digest = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex'
 process.stdout.write(JSON.stringify({tool:'node',node_version:process.version,zlib_version:process.versions.zlib,level:9,mtime:0,command:'node zlib.gzipSync(level=9,mtime=0)',raw_sha256:digest(raw),gzip_sha256:digest(first)})+'\n');
 NODE
 )"
-python3 - "$output_dir" "$compression_json" <<'PY'
+python3 - "$output_dir" "$compression_json" "$expected_node" <<'PY'
 import gzip
 import hashlib
 import json
@@ -256,6 +257,7 @@ from pathlib import Path
 import sys
 root = Path(sys.argv[1])
 compression = json.loads(sys.argv[2])
+expected_node = sys.argv[3]
 files = {}
 for name in ("blender.js", "blender.wasm", "blender.wasm.gz"):
     data = (root / name).read_bytes()
@@ -268,8 +270,8 @@ if gzip.decompress((root / "blender.wasm.gz").read_bytes()) != (root / "blender.
     raise SystemExit("GUI gzip does not expand to the exact raw Wasm bytes")
 if compression["raw_sha256"] != files["blender.wasm"]["sha256"] or compression["gzip_sha256"] != files["blender.wasm.gz"]["sha256"]:
     raise SystemExit("pinned Node compression attestation differs from output hashes")
-if compression["node_version"] != "v22.16.0":
-    raise SystemExit("gzip did not use pinned Emscripten Node v22.16.0")
+if compression["node_version"] != expected_node:
+    raise SystemExit(f"gzip did not use pinned Emscripten Node {expected_node}")
 payload = {"schema":"blr-runtime-input-v1", "files":files, "compression":compression}
 with (root / "runtime-input.json").open("x", encoding="utf-8") as stream:
     json.dump(payload, stream, indent=2, sort_keys=True)

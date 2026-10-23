@@ -12,36 +12,36 @@
   },
   "emscripten": {
     "emsdk_repository": "https://github.com/emscripten-core/emsdk.git",
-    "emsdk_tag": "6.0.1",
-    "emsdk_source_commit": "1518bec61a0430aa5cfda576f5ce3191004c84d9",
-    "resolved_sdk_commit": "4857659ec65fbcf1f3e43c88499925475957b238",
-    "emcc_version": "6.0.1 (25e4e8d6550d392ba9e0c2936bce7cf41ee47cc0)",
-    "llvm_commit": "d0734df2c434c15815b2a9086102f3329dbd0a2a",
-    "node_version": "v22.16.0",
+    "emsdk_tag": "6.0.13",
+    "emsdk_source_commit": "35659964bc2762fffec0d257997fb61475f765b7",
+    "resolved_sdk_commit": "eb132757325583b787fe9414b09afea9442b72ad",
+    "emcc_version": "6.0.13 (e13ee988ce3d87a738dd8f3661d02223308c412a)",
+    "llvm_commit": "83ee07799c341b60965f07892f7bb3d175da05be",
+    "node_version": "v24.19.0",
     "distribution_tree_sha256": {
-      "upstream": "521d5c56de9d411f7e659b7c3463f3bab0204429720d570d73383d38bd0e0a99",
-      "node": "1d462e8c09488f15b91a81998a7f40b0dccae64ddba69517858b5ee5df92e50b"
+      "upstream": "010037cf4a89857245684631f607f90ea21ee0da331847f30ddb362bf3b15f47",
+      "node": "083ec07e9582fa926c84f538d59f213106ef188f85ff872db4110af073ebab50"
     },
-    "activation_config_sha256": "37c9112b5e4491d5c6bd1895a5938fe05b38fb7e7f09138deeab1b3dc9ac452d",
+    "activation_config_sha256": "001c6ae86c1ec65b8a41d0db23c239f7e2348bd5fb68c98fbc628cd86a7c3f65",
     "tool_sha256": {
       "emsdk_driver": "b25a2b0afc1e2c37fda624dddce9d1fc6c06fc15775accda3f8909352632e8b2",
       "emsdk_env": "946b9f4201d86ceeeb8f4ae2deb34e5240d5207e9fd89901f2c1e036c2283dde",
-      "emcc_py": "fd7a5e096f45ac06d8be5ab2b023ed0e3bd21899b131d6e104b24b5c00bd8e02",
-      "clang": "f2fc27d4b5e9915c1ced1dae19193d69c563dc2e97c62932aa8c0436054455a2",
-      "wasm_ld": "233cff76edc4d35b8c521c30307e0430d86b850e0c44bdd4aa6a97f2a001d63a",
-      "node": "8142d37c6f2f372ef040419e7a111a6baf17df89f8078d02447d6c639ae20c1d"
+      "emcc_py": "5ccd3b66c9433389b0338706182197340bfdf241777cc8985821e7d150818e46",
+      "clang": "34e40f7033074b19c6c9ea5f4571097d948b4bb33e5a4c3a51fc6b73815baa1e",
+      "wasm_ld": "99c4b3007de7fec14fd05c4f2aa76761b55e8522c625cb1fb1f4ef201834659b",
+      "node": "bc17c508ffeed0ec622934f9b7fa72f8e78da65350e63c3eceb56fa688aa5e12"
     }
   },
   "rust": {
-    "toolchain": "nightly-2026-07-26",
-    "rustc_version": "1.99.0-nightly (008fa22ce 2026-07-25)",
-    "rustc_commit": "008fa22ce3f8d3c8dfaca2e6486043c2b21851eb",
-    "cargo_version": "1.99.0-nightly (3efb1f477 2026-07-17)",
-    "rustlib_tree_sha256": "054b2ca1e04d284c5ae2fc3ce07bf115d5d89d4bfa4909ba12a8dd549036db52",
-    "rust_lib_tree_sha256": "6ba3b6410ef6db63fa46230aaac98ddafe19cce8e494e33beaa7e8975dff32af",
+    "toolchain": "nightly-2026-10-21",
+    "rustc_version": "1.101.0-nightly (19833af72 2026-10-20)",
+    "rustc_commit": "19833af7224424e8b53e288097d56b6af43d5bcf",
+    "cargo_version": "1.101.0-nightly (3960fa69b 2026-10-12)",
+    "rustlib_tree_sha256": "7e1733f5c0826a2cd821e6509d9b710313ecf8a3b5c12a0b0a79029ed69ddf7e",
+    "rust_lib_tree_sha256": "d5f0411942999c8d36ba47fc135348acba3ebe935ca0f5e68173162ac43f25e3",
     "tool_sha256": {
-      "rustc": "5e46a6a8ff71779af2ecd9c5e134f8b333c040f93e2ccece7756afbb2d6e541d",
-      "cargo": "097739aa8dfaa6fa9a9bafb3590587250d62f2d7f3a2141935bc7c7fb0809e5e"
+      "rustc": "75ca8a306a2b6432be10b6fe5074e59655e3440f3555cde69e57a0c52592bd38",
+      "cargo": "35e8d8f0947c257822595f81fd7e9fcfd2a26379e099c2ed3836ad9df4d30d46"
     },
     "target": "wasm32-unknown-emscripten",
     "build_std": [
@@ -50,26 +50,26 @@
     ]
   },
   "cpython": {
-    "version": "3.13.16",
-    "archive_url": "https://www.python.org/ftp/python/3.13.16/Python-3.13.16.tar.xz",
-    "archive_sha256": "f4b1bfb3c79b5bb11b8d228a12504163b4c0dab4d679828d8f5f26b6cb6ab35d",
-    "source_date_epoch": 1790794640,
+    "version": "3.13.17",
+    "archive_url": "https://www.python.org/ftp/python/3.13.17/Python-3.13.17.tar.xz",
+    "archive_sha256": "6020bd10aff3bf4821be16f088ebb1591beb7b811dcd8fab1da8f7c22a7b27e7",
+    "source_date_epoch": 1792590500,
     "wasm_target": "wasm32-unknown-emscripten",
     "pointer_width": 32,
     "static": true,
     "pthread_abi": true,
     "system_expat": true,
-    "sysroot_tree_sha256": "b5f605a4c0dad13758ed62fdc3502f49fa1044d672682a2424481a17f8a2f402",
+    "sysroot_tree_sha256": "aa1adb627dc6add1fd85064ab37d11dce3756a0af81eab856c7f21166540dd0a",
     "verified_wasm_inputs": {
-      "libpython3.13.a": "039666bd283359c2f759b4cdf5fe0acb50eab76ca760c91b6d7ceb6f87a026f1",
-      "libexpat.a": "8c141d09ad48c66e94b83e820e3f9f1b2c427ea3aaa06ea3755d0fe1b03e136b",
-      "pyconfig.h": "420f02005f80d449e20f155b4d207120e3e9ec9f68dacec61a22ee4e6be8b91a"
+      "libpython3.13.a": "249377a0b68c396713360522c5c67fe6c0a6475c77eb8517a91aa7008cf66a3c",
+      "libexpat.a": "4366c3a749fe16382b3458db7e5ef175733afcbde1737e2dfd5f930b9979ed81",
+      "pyconfig.h": "ab547c49728722034b0aa1df5b1baddb002d5e4e8f4ae56de98a046e368294ad"
     }
   },
   "runtime_assets": {
     "embed": "--embed-file root@/assets",
-    "manifest_sha256": "fc332348f93978289879769838a1b3a8596c02fa16aa2dab1722fa13e3c2db17",
-    "lock_sha256": "f97f3f2f2417a7dc3b9caac7fe790b38cff1b51b5d598eaf9268b2fb541a0132"
+    "manifest_sha256": "60f1c1a7b8b52a94ba92ac4d9c3e3ab3dadd5f72055a2b699fd532e28ff43cd3",
+    "lock_sha256": "4e0636c13cdfd69f56548e0889458e97e378ed082fffedbd795c3fbd58d9dd29"
   },
   "dependency_manifest_sha256": "20c72d6fe9c173d9b280e7c504d699c8d8ca50b3ba73e1937de253a670436511",
   "host_tools": {

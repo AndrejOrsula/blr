@@ -146,9 +146,10 @@ done
 if [[ -n "$em_cache" ]]; then
   blr_runtime_require_disjoint "$effective_em_cache" effective-em-cache "$emsdk" emsdk
 fi
-emcc --version | head -n 1
-[[ "$(emcc --version | head -n 1)" = 'emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) 6.0.1 (25e4e8d6550d392ba9e0c2936bce7cf41ee47cc0)' ]] || {
-  echo 'expected Emscripten 6.0.1' >&2
+expected_emcc_version="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["emscripten"]["emcc_version"])' "$SCRIPT_DIR/pins.json")"
+actual_emcc_version="$(emcc --version | head -n 1)"
+[[ "$actual_emcc_version" = "emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) $expected_emcc_version" ]] || {
+  printf 'expected pinned Emscripten %s; got %s\n' "$expected_emcc_version" "$actual_emcc_version" >&2
   exit 1
 }
 if (( reconfigure )); then
@@ -171,7 +172,7 @@ if cmake \
   -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=ONLY \
   -DCMAKE_C_FLAGS='-pthread -fexceptions -msimd128 -msse4.2' \
   -DCMAKE_CXX_FLAGS='-pthread -fexceptions -msimd128 -msse4.2' \
-  -DCMAKE_EXE_LINKER_FLAGS='-pthread -fexceptions -sERROR_ON_UNDEFINED_SYMBOLS=1 -sEXIT_RUNTIME=1' \
+  -DCMAKE_EXE_LINKER_FLAGS='-pthread -fexceptions -sERROR_ON_UNDEFINED_SYMBOLS=1 -sEXIT_RUNTIME=1 -sINCOMING_MODULE_JS_API=arguments,locateFile,onAbort,onExit,onRuntimeInitialized,preRun,print,printErr,wasmBinary' \
   -DPYTHON_EXECUTABLE="$python_native" \
   -DPYTHON_INCLUDE_DIR="$sysroot/include/python3.13" \
   -DPYTHON_INCLUDE_CONFIG_DIR:PATH="$sysroot/include/python3.13" \

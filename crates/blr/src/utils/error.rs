@@ -280,52 +280,88 @@ impl From<OperatorExecutionError> for BlError {
     }
 }
 
-impl From<BlError> for pyo3::PyErr {
-    fn from(e: BlError) -> Self {
-        match e {
-            BlError::BuilderUninitializedFieldError(e) => {
+impl BlError {
+    /// The Python exception for this error, without consuming it.
+    ///
+    /// This is the one mapping for every Python-facing path: [`From<BlError> for PyErr`] and the
+    /// exception a Rust-owned context-manager body passes to `__exit__`. A `PyError` keeps its
+    /// original type, value and traceback. A composite error whose primary failure is a Python
+    /// exception chains that exception as `__cause__`; a cleanup failure is reported in the
+    /// message only, because it is not what caused the primary failure.
+    pub(crate) fn to_py_err(&self) -> pyo3::PyErr {
+        match self {
+            Self::BuilderUninitializedFieldError(e) => {
                 pyo3::exceptions::PyValueError::new_err(e.to_string())
             }
-            BlError::DependencyError(e) => pyo3::exceptions::PyImportError::new_err(e),
-            BlError::IoError(e) => pyo3::exceptions::PyIOError::new_err(e),
-            BlError::PyError(e) => e,
-            BlError::TypeError(e) => pyo3::exceptions::PyTypeError::new_err(e),
-            BlError::ResourceClosed { resource } => pyo3::exceptions::PyRuntimeError::new_err(
+            Self::DependencyError(e) => pyo3::exceptions::PyRuntimeError::new_err(e.clone()),
+            Self::IoError(e) => pyo3::exceptions::PyIOError::new_err(e.to_string()),
+            Self::PyError(e) => pyo3::Python::attach(|py| e.clone_ref(py)),
+            Self::TypeError(e) => pyo3::exceptions::PyTypeError::new_err(e.clone()),
+            Self::ResourceClosed { resource } => pyo3::exceptions::PyRuntimeError::new_err(
                 format!("Resource `{resource}` is already closed"),
             ),
-            BlError::WrongOwner {
+            Self::WrongOwner {
                 resource,
                 owner,
                 current,
             } => pyo3::exceptions::PyRuntimeError::new_err(format!(
                 "Resource `{resource}` belongs to thread {owner:?}, but the current thread is {current:?}"
             )),
-            BlError::StaleDocument {
+            Self::StaleDocument {
                 expected_epoch,
                 actual_epoch,
             } => pyo3::exceptions::PyRuntimeError::new_err(format!(
                 "stale Blender document handle: expected epoch {expected_epoch}, current epoch {actual_epoch:?}"
             )),
-            BlError::PrimaryAndCleanup { primary, cleanup } => {
+            Self::PrimaryAndCleanup { primary, cleanup } => with_python_cause(
                 pyo3::exceptions::PyRuntimeError::new_err(format!(
                     "primary operation failed: {primary}; cleanup also failed: {cleanup}"
-                ))
-            }
-            BlError::PrimaryAndValidation {
+                )),
+                nested_python_error(primary),
+            ),
+            Self::PrimaryAndValidation {
                 primary,
                 validation,
             } => pyo3::exceptions::PyRuntimeError::new_err(format!(
                 "operation failed: {primary}; state validation failed: {validation}"
             )),
-            BlError::PartialMutation {
+            Self::PartialMutation {
                 operation,
                 completed_steps,
                 source,
-            } => pyo3::exceptions::PyRuntimeError::new_err(format!(
-                "{operation} failed after {completed_steps} completed mutation step(s): {source}"
-            )),
-            BlError::OperatorOutcome(e) => pyo3::exceptions::PyValueError::new_err(e.to_string()),
-            BlError::ValueError(e) => pyo3::exceptions::PyValueError::new_err(e),
+            } => with_python_cause(
+                pyo3::exceptions::PyRuntimeError::new_err(format!(
+                    "{operation} failed after {completed_steps} completed mutation step(s): {source}"
+                )),
+                nested_python_error(source),
+            ),
+            Self::OperatorOutcome(e) => pyo3::exceptions::PyValueError::new_err(e.to_string()),
+            Self::ValueError(e) => pyo3::exceptions::PyValueError::new_err(e.clone()),
         }
     }
+}
+
+impl From<BlError> for pyo3::PyErr {
+    fn from(e: BlError) -> Self {
+        match e {
+            BlError::PyError(e) => e,
+            other => other.to_py_err(),
+        }
+    }
+}
+
+fn nested_python_error(error: &BlError) -> Option<&pyo3::PyErr> {
+    match error {
+        BlError::PyError(error) => Some(error),
+        BlError::PrimaryAndCleanup { primary, .. } => nested_python_error(primary),
+        BlError::PartialMutation { source, .. } => nested_python_error(source),
+        _ => None,
+    }
+}
+
+fn with_python_cause(error: pyo3::PyErr, cause: Option<&pyo3::PyErr>) -> pyo3::PyErr {
+    if let Some(cause) = cause {
+        pyo3::Python::attach(|py| error.set_cause(py, Some(cause.clone_ref(py))));
+    }
+    error
 }

@@ -94,6 +94,11 @@ def main() -> None:
                 ](),
             },
             "toolchain": {
+                "emsdk_path": str(emsdk),
+                "emsdk_upstream_tree_sha256": em["distribution_tree_sha256"][
+                    "upstream"
+                ],
+                "emsdk_node_tree_sha256": em["distribution_tree_sha256"]["node"],
                 "rustc_commit": rust_pins["rustc_commit"],
                 "emsdk_source_commit": em["emsdk_source_commit"],
                 "resolved_sdk_commit": em["resolved_sdk_commit"],

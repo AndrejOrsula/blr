@@ -232,7 +232,7 @@ jobs:
     needs: rustfmt
     runs-on: ${{ github.repository == 'AndrejOrsula/blr' && github.event.repository.private == true && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && fromJSON('["self-hosted","Linux","X64","ubuntu-latest"]') || fromJSON('["ubuntu-24.04"]') }}
     env:
-      RUSTUP_TOOLCHAIN: nightly-2026-07-26
+      RUSTUP_TOOLCHAIN: nightly-2026-10-21
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -258,7 +258,7 @@ jobs:
           echo "RUSTUP_TOOLCHAIN=$RUSTUP_TOOLCHAIN" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, pinned 2026-10-21
         with:
-          toolchain: nightly-2026-07-26
+          toolchain: nightly-2026-10-21
       - name: Verify Rustup proxies
         run: |
           set -euo pipefail
@@ -302,7 +302,7 @@ jobs:
       - name: docs.rs outcome → step summary
         if: ${{ always() }}
         run: |
-          echo "docs.rs (nightly-2026-07-26): **${{ job.status == 'success' && 'PASS' || 'FAIL' }}** — both crate metadata configurations with --cfg docsrs and warnings denied" >> "$GITHUB_STEP_SUMMARY"
+          echo "docs.rs (nightly-2026-10-21): **${{ job.status == 'success' && 'PASS' || 'FAIL' }}** — both crate metadata configurations with --cfg docsrs and warnings denied" >> "$GITHUB_STEP_SUMMARY"
 
   coverage-line:
     needs: rustfmt
@@ -460,7 +460,7 @@ jobs:
           "${RUNNER_TEMP}/blr-python-link-probe"
       - name: Select Cargo installation directory
         env:
-          SELECTED_TOOLCHAIN: nightly-2026-07-26
+          SELECTED_TOOLCHAIN: nightly-2026-10-21
         run: |
           set -euo pipefail
           rust_root="$(mktemp -d "${RUNNER_TEMP:?}/blr-rust.XXXXXX")"
@@ -481,7 +481,7 @@ jobs:
           echo "RUSTUP_TOOLCHAIN=$SELECTED_TOOLCHAIN" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, pinned 2026-10-21
         with:
-          toolchain: nightly-2026-07-26
+          toolchain: nightly-2026-10-21
           components: llvm-tools
       - name: Verify Rustup proxies
         run: |
@@ -545,7 +545,7 @@ jobs:
           test -s coverage/rustc.version
           test -s coverage/rust-toolchain.version
           grep -Fq 'cargo-llvm-cov 0.9.0' coverage/cargo-llvm-cov.version
-          grep -Fq 'nightly-2026-07-26' coverage/rust-toolchain.version
+          grep -Fq 'nightly-2026-10-21' coverage/rust-toolchain.version
           test -s coverage/branch.json
           test -s coverage/branch.txt
           python scripts/validate_coverage_json.py branch coverage/branch.json

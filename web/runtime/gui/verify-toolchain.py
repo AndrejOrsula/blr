@@ -105,7 +105,7 @@ def verify_gui_profile(
         "CMAKE_BUILD_TYPE": "Release",
         "CMAKE_C_FLAGS_RELEASE": "-O2 -DNDEBUG",
         "CMAKE_CXX_FLAGS_RELEASE": "-O2 -DNDEBUG",
-        "CMAKE_EXE_LINKER_FLAGS": "-pthread -fexceptions -msimd128 -msse4.2 --use-port=emdawnwebgpu -sERROR_ON_UNDEFINED_SYMBOLS=1 -sEXIT_RUNTIME=0",
+        "CMAKE_EXE_LINKER_FLAGS": "-pthread -fexceptions -msimd128 -msse4.2 --use-port=emdawnwebgpu -sERROR_ON_UNDEFINED_SYMBOLS=1 -sEXIT_RUNTIME=0 -sDEFAULT_TO_CXX -sINCOMING_MODULE_JS_API=arguments,canvas,locateFile,onAbort,onExit,onRuntimeInitialized,preRun,printErr,wasmBinary",
         "CMAKE_EXE_LINKER_FLAGS_RELEASE": "",
         "CMAKE_GENERATOR": "Unix Makefiles",
         "PYTHON_VERSION": "3.13",
@@ -201,9 +201,22 @@ def verify_bridge_receipt(
         "llvm_commit": em["llvm_commit"],
         "rust_lib_tree_sha256": rust["rust_lib_tree_sha256"],
         "rustlib_tree_sha256": rust["rustlib_tree_sha256"],
+        "emsdk_upstream_tree_sha256": em["distribution_tree_sha256"]["upstream"],
+        "emsdk_node_tree_sha256": em["distribution_tree_sha256"]["node"],
     }
-    if receipt.get("toolchain") != expected_toolchain:
+    # The build records the SDK path and the tree hashes it observed. The trees must
+    # equal the pins, which the GUI entrypoint also checks against the selected trees, and the
+    # path must name the selected SDK.
+    toolchain = receipt.get("toolchain")
+    if not isinstance(toolchain, dict) or set(toolchain) != {
+        *expected_toolchain,
+        "emsdk_path",
+    }:
         fail("bridge receipt toolchain identity differs from maintained pins")
+    if any(toolchain[key] != value for key, value in expected_toolchain.items()):
+        fail("bridge receipt toolchain identity differs from maintained pins")
+    if toolchain["emsdk_path"] != str(emsdk.resolve(strict=True)):
+        fail("bridge staticlib receipt emsdk path mismatch")
     if (
         not (rust_root / "bin/rustc").is_file()
         or not (emsdk / "emsdk_env.sh").is_file()
@@ -353,6 +366,7 @@ def main():
         )
     )
     em = PINS["emscripten"]
+    node_dir = Path("node") / f"{em['node_version'].removeprefix('v')}_64bit"
     if (
         subprocess.check_output(
             ["git", "-C", str(emsdk), "rev-parse", "HEAD"], text=True
@@ -367,7 +381,7 @@ def main():
         or sha(emsdk / "upstream/bin/wasm-ld") != em["tool_sha256"]["wasm_ld"]
     ):
         fail("Emscripten LLVM/LLD bytes differ from exact pins")
-    if sha(emsdk / "node/22.16.0_64bit/bin/node") != em["tool_sha256"]["node"]:
+    if sha(emsdk / node_dir / "bin/node") != em["tool_sha256"]["node"]:
         fail("Emscripten Node bytes differ from exact pins")
     if sha(emsdk / ".emscripten") != em["activation_config_sha256"]:
         fail("Emscripten activation configuration differs from exact pins")
@@ -377,7 +391,7 @@ def main():
         fail("resolved Emscripten SDK release differs from exact pins")
     if (
         subprocess.check_output(
-            [str(emsdk / "node/22.16.0_64bit/bin/node"), "--version"], text=True
+            [str(emsdk / node_dir / "bin/node"), "--version"], text=True
         ).strip()
         != em["node_version"]
     ):
@@ -391,7 +405,7 @@ def main():
         ).splitlines()[0]
         if em["llvm_commit"] not in version:
             fail(f"Emscripten {tool} commit differs from exact pins")
-    for name, relative in (("upstream", "upstream"), ("node", "node/22.16.0_64bit")):
+    for name, relative in (("upstream", "upstream"), ("node", str(node_dir))):
         actual = HELPERS["tree_sha256"](emsdk / relative, distribution=True)
         if actual != em["distribution_tree_sha256"][name]:
             fail(f"Emscripten {name} tree differs from exact pins")

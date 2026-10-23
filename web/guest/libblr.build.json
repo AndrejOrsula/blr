@@ -43,8 +43,8 @@
     "files": [
       {
         "path": "web/assets.lock.json",
-        "size": 73240,
-        "sha256": "4e4276a85c7cfcea1b1b2b587cd7b9c660061a695635607f71f0a9cbcdcf0013"
+        "size": 73242,
+        "sha256": "720e081e17e8f43debe10229f6f96aef99bd830905dd381f7de8fe315facb16b"
       },
       {
         "path": "web/site/compiler-inputs.js",

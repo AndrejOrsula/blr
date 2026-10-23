@@ -138,7 +138,10 @@ fn raw_python_signature_allowed(relative_file: &Path, name: &str) -> bool {
 fn runtime_policy_call_allowed(relative_file: &Path, call: RuntimePolicyCall) -> bool {
     let file = relative_file.to_string_lossy();
     match call {
-        RuntimePolicyCall::PythonAttach => file.starts_with("bpy/") || file == "runtime/session.rs",
+        RuntimePolicyCall::PythonAttach => {
+            file.starts_with("bpy/")
+                || matches!(file.as_ref(), "runtime/session.rs" | "utils/error.rs")
+        }
         RuntimePolicyCall::PythonInitialize => {
             file.starts_with("bpy/") || file == "runtime/session.rs"
         }

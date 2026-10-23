@@ -533,14 +533,20 @@ pub trait ObjectExt: Sized {
         options: &MeshSnapshotOptions,
     ) -> Result<MeshSnapshot>;
 
-    /// Parents this object to `parent`. With `keep_transform`, the child's world matrix is copied
-    /// before the parent change and restored afterward.
+    /// Parents this object to `parent`. With `keep_transform`, the view layer is evaluated so the
+    /// child's world matrix includes pending transform edits, that matrix is copied, and after the
+    /// parent change the view layer is evaluated again and the matrix restored, so the child keeps
+    /// its world placement even when either object was moved without an evaluation.
     ///
     /// # Errors
     ///
-    /// Propagates the Python error if `keep_transform` is set and `matrix_world` cannot be copied,
-    /// before mutation. A failed `parent` write, or a failed `matrix_world` restore, is
-    /// [`crate::BlError::PartialMutation`] with the count of preceding successful writes.
+    /// Returns [`crate::BlError::ValueError`] before mutation if `parent` is this object or one of
+    /// its descendants (Blender would silently clear such a parent). Propagates the Python error if
+    /// `keep_transform` is set and the evaluation or the `matrix_world` copy fails, and
+    /// [`crate::BlError::StaleDocument`] if an evaluation replaced the document, before mutation.
+    /// A failed `parent` write, a parent that Blender did not keep, or a failed evaluation or
+    /// `matrix_world` restore after it, is [`crate::BlError::PartialMutation`] with the count of
+    /// preceding successful writes.
     fn parent_to(
         &self,
         access: SessionAccess<'_, '_>,

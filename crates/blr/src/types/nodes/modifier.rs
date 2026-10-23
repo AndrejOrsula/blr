@@ -1721,7 +1721,7 @@ class Modifier:
                     EvaluatedMeshReservation::reserve(0xba6e_0001, success_key.0, success_key.1)?;
                 sync_bakes(py)?;
                 let error = reserve_error(0xba6e_0001, success_key.0, success_key.1);
-                assert!(matches!(error, BlError::ValueError(message) if message.contains("uncertain")));
+                assert!(matches!(error, BlError::ValueError(message) if message.contains("invalidated by a dependency-graph change")));
                 drop(successful_reservation);
 
                 view_layer.setattr(intern!(py, "fail"), true)?;
@@ -1731,7 +1731,7 @@ class Modifier:
                 let error = sync_bakes(py).expect_err("the fake update must fail");
                 assert!(matches!(error, BlError::PyError(error) if error.to_string().contains("view-layer update failed")));
                 let error = reserve_error(0xba6e_0002, failure_key.0, failure_key.1);
-                assert!(matches!(error, BlError::ValueError(message) if message.contains("uncertain")));
+                assert!(matches!(error, BlError::ValueError(message) if message.contains("invalidated by a dependency-graph change")));
                 drop(failed_reservation);
 
                 context.delattr(intern!(py, "view_layer"))?;

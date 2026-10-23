@@ -1651,7 +1651,7 @@ mod tests {
                         assert!(matches!(
                             still_reserved,
                             BlError::ValueError(message)
-                                if message.contains("uncertain after cleanup failure")
+                                if message.contains("invalidated by a dependency-graph change")
                         ));
                         assert_eq!(events.extract::<Vec<String>>()?, ["called"]);
                     }
@@ -1660,7 +1660,7 @@ mod tests {
                         assert!(matches!(
                             still_reserved,
                             BlError::ValueError(message)
-                                if message.contains("uncertain after cleanup failure")
+                                if message.contains("invalidated by a dependency-graph change")
                         ));
                         assert_eq!(events.extract::<Vec<String>>()?, ["called"]);
                     }

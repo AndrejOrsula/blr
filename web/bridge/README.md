@@ -123,10 +123,10 @@ The `blr` dependency is a relative path to `../../crates/blr`, so the checkout c
 rewriting a developer-specific path.
 
 Native development and Blender 5.2.2 qualification use Rust 1.92. The browser runtime uses a
-separate `wasm32-unknown-emscripten` build with Rust `nightly-2026-07-26` and Emscripten SDK 6.0.1
-(commit `25e4e8d6550d392ba9e0c2936bce7cf41ee47cc0`). That nightly toolchain is specific to the
-Emscripten runtime build; it does not change the crate's native Rust version requirement. Run the
-browser build from the isolated runtime recipe that supplies the matching PyO3 cross configuration,
+separate `wasm32-unknown-emscripten` build with Rust `nightly-2026-10-21` and Emscripten SDK
+6.0.13. That nightly toolchain is specific to the Emscripten runtime build; it does not change
+the crate's native Rust version requirement. Run the browser build from the isolated runtime
+recipe that supplies the matching PyO3 cross configuration,
 Emscripten environment, and pthread/atomic flags.
 
 Standalone native checks:

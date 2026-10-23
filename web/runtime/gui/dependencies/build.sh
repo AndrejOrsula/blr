@@ -48,11 +48,13 @@ export EM_CACHE="$ROOT/EM_CACHE"
 SELECTED_CACHE="$(realpath -e -- "$(em-config CACHE)")"
 [[ "$SELECTED_CACHE" = "$(realpath -e -- "$EM_CACHE")" ]] || { printf 'Emscripten did not select the private EM_CACHE\n' >&2; exit 1; }
 EMCC_VERSION="$(emcc --version | head -n 1)"
-NODE="$EMSDK/node/22.16.0_64bit/bin/node"
+NODE_VERSION_PIN="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["toolchain"]["node_version"])' "$PINS")"
+NODE="$EMSDK/node/${NODE_VERSION_PIN#v}_64bit/bin/node"
 NODE_VERSION="$("$NODE" --version)"
 CMAKE_VERSION="$(cmake --version | head -n 1 | awk '{print $3}')"
-[[ "$EMCC_VERSION" == *"6.0.1 (25e4e8d6550d392ba9e0c2936bce7cf41ee47cc0)"* ]] || { printf 'emcc version differs from exact pins: %s\n' "$EMCC_VERSION" >&2; exit 1; }
-[[ "$NODE_VERSION" = v22.16.0 && "$CMAKE_VERSION" = 3.22.1 ]] || { printf 'Node or CMake version differs from exact pins\n' >&2; exit 1; }
+EMCC_VERSION_PIN="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["toolchain"]["emcc_version"])' "$PINS")"
+[[ "$EMCC_VERSION" == *"$EMCC_VERSION_PIN"* ]] || { printf 'emcc version differs from exact pins: %s\n' "$EMCC_VERSION" >&2; exit 1; }
+[[ "$NODE_VERSION" = "$NODE_VERSION_PIN" && "$CMAKE_VERSION" = 3.22.1 ]] || { printf 'Node or CMake version differs from exact pins\n' >&2; exit 1; }
 # CMake's FindPython takes the first versioned interpreter name on PATH, so an unrelated older
 # interpreter can capture Dawn's generators; pass the system interpreter to every configure.
 PYTHON=/usr/bin/python3

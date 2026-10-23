@@ -9,6 +9,7 @@ import tempfile
 from pathlib import Path
 
 VERIFY = runpy.run_path(str(Path(__file__).with_name("verify-toolchain.py")))
+PINS = json.loads((Path(__file__).parents[1] / "pins.json").read_text(encoding="utf-8"))
 
 
 def check_direct_activation_sites(root: Path) -> None:
@@ -73,10 +74,79 @@ def check_direct_activation_sites(root: Path) -> None:
             )
 
 
+def check_bridge_receipt_identity(root: Path) -> None:
+    """The receipt's pinned toolchain subset and its observed SDK identity are both checked."""
+    rust_root = root / "bridge-rust"
+    (rust_root / "bin").mkdir(parents=True)
+    (rust_root / "bin/rustc").write_text("rustc\n", encoding="utf-8")
+    library_lock = rust_root / "lib/rustlib/src/rust/library/Cargo.lock"
+    library_lock.parent.mkdir(parents=True)
+    library_lock.write_text("# library lock\n", encoding="utf-8")
+    emsdk = root / "bridge-sdk"
+    emsdk.mkdir()
+    (emsdk / "emsdk_env.sh").write_text("# env\n", encoding="utf-8")
+    archive = root / "libblr_browser_scene_bridge.a"
+    archive.write_bytes(b"!<arch>\n")
+    runtime = Path(__file__).resolve().parents[1]
+    rust, em = PINS["rust"], PINS["emscripten"]
+    observed = {
+        "emsdk_path": str(emsdk.resolve()),
+        "emsdk_upstream_tree_sha256": em["distribution_tree_sha256"]["upstream"],
+        "emsdk_node_tree_sha256": em["distribution_tree_sha256"]["node"],
+    }
+    receipt = {
+        "schema": "blr-bridge-staticlib-v1",
+        "archive": {"size": archive.stat().st_size, "sha256": VERIFY["sha"](archive)},
+        "inputs": {
+            "build_script_sha256": VERIFY["sha"](runtime / "build-bridge-staticlib.sh"),
+            "bridge_cargo_toml_sha256": VERIFY["sha"](
+                runtime.parent / "bridge/Cargo.toml"
+            ),
+            "bridge_cargo_lock_sha256": VERIFY["sha"](
+                runtime.parent / "bridge/Cargo.lock"
+            ),
+            "bridge_lib_rs_sha256": VERIFY["sha"](runtime.parent / "bridge/src/lib.rs"),
+            "rust_library_cargo_lock_sha256": VERIFY["sha"](library_lock),
+            "workspace_production_sources_sha256": VERIFY["HELPERS"][
+                "production_source_closure_sha256"
+            ](),
+        },
+        "toolchain": {
+            **observed,
+            "rust_lib_tree_sha256": rust["rust_lib_tree_sha256"],
+            "rustlib_tree_sha256": rust["rustlib_tree_sha256"],
+            "rustc_commit": rust["rustc_commit"],
+            "emsdk_source_commit": em["emsdk_source_commit"],
+            "resolved_sdk_commit": em["resolved_sdk_commit"],
+            "llvm_commit": em["llvm_commit"],
+        },
+    }
+    receipt_path = root / "bridge-staticlib-receipt.json"
+    receipt_path.write_text(json.dumps(receipt), encoding="utf-8")
+    VERIFY["verify_bridge_receipt"](archive, receipt_path, rust_root, emsdk)
+    changes = [
+        ("rustc_commit", "f" * 40),
+        ("llvm_commit", "e" * 40),
+        ("emsdk_upstream_tree_sha256", "0" * 64),
+        ("emsdk_path", str(root / "other-sdk")),
+        ("unexpected", "value"),
+    ]
+    for key, value in changes:
+        changed = json.loads(json.dumps(receipt))
+        changed["toolchain"][key] = value
+        receipt_path.write_text(json.dumps(changed), encoding="utf-8")
+        try:
+            VERIFY["verify_bridge_receipt"](archive, receipt_path, rust_root, emsdk)
+        except SystemExit:
+            continue
+        raise AssertionError(f"bridge receipt with a changed {key} was accepted")
+
+
 def main() -> None:
     with tempfile.TemporaryDirectory(prefix="blr-gui-toolchain-cache-") as temporary:
         root = Path(temporary)
         check_direct_activation_sites(root)
+        check_bridge_receipt_identity(root)
         sdk = root / "selected-sdk"
         sdk.mkdir()
         selected_cache = root / "selected-cache"
@@ -87,7 +157,7 @@ def main() -> None:
             "#!/usr/bin/env python3\n"
             "import json, os, pathlib, sys\n"
             f"pathlib.Path({str(observed)!r}).write_text(json.dumps({{'EM_CACHE': os.environ.get('EM_CACHE'), 'EM_CONFIG': os.environ.get('EM_CONFIG')}}))\n"
-            "print('emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) 6.0.1 (fixture)')\n",
+            "print('emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) 6.0.13 (fixture)')\n",
             encoding="utf-8",
         )
         fake_emcc.chmod(0o755)
@@ -104,7 +174,7 @@ def main() -> None:
                 observed.unlink(missing_ok=True)
                 actual = VERIFY["emcc_version"](fake_emcc, sdk, selected_cache)
                 environment = json.loads(observed.read_text(encoding="utf-8"))
-                assert "6.0.1" in actual, actual
+                assert "6.0.13" in actual, actual
                 assert environment == {
                     "EM_CACHE": str(selected_cache),
                     "EM_CONFIG": str(sdk / ".emscripten"),

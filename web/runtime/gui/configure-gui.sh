@@ -199,7 +199,8 @@ source "$emsdk/emsdk_env.sh" >/dev/null
 export EM_CONFIG="$emsdk/.emscripten"
 export EM_CACHE="$em_cache"
 [[ "$(realpath -e -- "$(em-config CACHE)")" = "$em_cache" ]] || { echo 'effective Emscripten cache is not the isolated GUI cache' >&2; exit 1; }
-[[ "$(emcc --version | head -n 1)" = 'emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) 6.0.1 (25e4e8d6550d392ba9e0c2936bce7cf41ee47cc0)' ]] || { echo 'expected pinned Emscripten 6.0.1' >&2; exit 1; }
+expected_emcc="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["emscripten"]["emcc_version"])' "$TOOLS_DIR/../pins.json")"
+[[ "$(emcc --version | head -n 1)" = "emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) $expected_emcc" ]] || { echo "expected pinned Emscripten $expected_emcc" >&2; exit 1; }
 port_version="$(python3 -c 'import runpy,sys; print(runpy.run_path(sys.argv[1])["_VERSION"])' "$emsdk/upstream/emscripten/tools/ports/emdawnwebgpu.py")"
 [[ "$port_version" = v20260423.175430 ]] || { echo "unexpected emdawnwebgpu port pin: $port_version" >&2; exit 1; }
 port_package_sha512="$(python3 -c 'import runpy,sys; print(runpy.run_path(sys.argv[1])["SHA512"])' "$emsdk/upstream/emscripten/tools/ports/emdawnwebgpu.py")"
@@ -214,7 +215,7 @@ shader_path_remap_flag() {
 }
 SHADER_PATH_REMAP_FLAG="$(shader_path_remap_flag)"
 c_flags="-pthread -fexceptions -msimd128 -msse4.2 --use-port=emdawnwebgpu $SHADER_PATH_REMAP_FLAG"
-link_flags='-pthread -fexceptions -msimd128 -msse4.2 --use-port=emdawnwebgpu -sERROR_ON_UNDEFINED_SYMBOLS=1 -sEXIT_RUNTIME=0'
+link_flags='-pthread -fexceptions -msimd128 -msse4.2 --use-port=emdawnwebgpu -sERROR_ON_UNDEFINED_SYMBOLS=1 -sEXIT_RUNTIME=0 -sDEFAULT_TO_CXX -sINCOMING_MODULE_JS_API=arguments,canvas,locateFile,onAbort,onExit,onRuntimeInitialized,preRun,printErr,wasmBinary'
 if cmake \
   -S "$source_dir" -B "$build_dir" -G 'Unix Makefiles' \
   -C "$TOOLS_DIR/blender-wasm-gui.cmake" \
@@ -385,7 +386,7 @@ if Path(recipe_receipt.get("path", "")).resolve() != bridge_path.resolve() or re
 bridge_source_sha = sha(repo / "web/bridge/src/lib.rs")
 if receipt.get("inputs", {}).get("bridge_lib_rs_sha256") != bridge_source_sha:
     raise SystemExit("GUI bridge archive was built from stale bridge Rust source")
-if attestation.get("emsdk", {}).get("source_commit") != "1518bec61a0430aa5cfda576f5ce3191004c84d9" or Path(attestation.get("emsdk", {}).get("path", "")).resolve() != emsdk.resolve():
+if attestation.get("emsdk", {}).get("source_commit") != json.loads((repo / "web/runtime/pins.json").read_text(encoding="utf-8"))["emscripten"]["emsdk_source_commit"] or Path(attestation.get("emsdk", {}).get("path", "")).resolve() != emsdk.resolve():
     raise SystemExit("GUI bridge attestation does not bind the selected exact SDK")
 PY
 GUI_SOURCE_FREEZE_RECEIPT="$source_freeze_receipt" GUI_RUST_ROOT="$rust_root" GUI_DEPENDENCIES_ROOT="$dependencies_root" python3 - "$TOOLS_DIR/blender-wasm-gui.cmake" "$source_dir" "$build_dir" "$log" "$em_cache" "$runtime_assets" "$rust_staticlib" "$bridge_receipt" "$host_shader_tool" "$shaderc_include" "$shaderc_libraries" "$tint_include" "$tint_libraries" "$dawn_include" "$spirv_include" "$spirv_libraries" "$abseil_include" "$abseil_libraries" "$port_version" "$port_package_sha512" "$port_script_sha512" "$source_inventory" "$source_draft_receipt" "$source_acquisition_receipt" "$shaderc_receipt" "$tint_receipt" "$python_native_receipt" "$bridge_attestation" "$hydration_receipt" <<'PY'

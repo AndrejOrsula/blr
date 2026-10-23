@@ -21,11 +21,12 @@
 #   --kill-after=2s <deadline>s <command...>` with TMPDIR set to a fresh private
 #   directory that is removed after the process exits. Every test produces one line
 #     == live result: <pkg>::<bin>::<name> outcome=<o> status=<s> wall_time=<t>s peak_rss=<r>
-#   where outcome is passed, failed, deadline, setup-failed, result-invalid or
-#   cleanup-failed; status is the raw command status (a passing command whose
-#   bookkeeping failed reports 1); wall_time is the elapsed wall clock in seconds; and
-#   peak_rss is the largest resident set size of the waited process tree in KiB.
-#   peak_rss is `unavailable` when PYO3_PYTHON cannot run the helper below, and is
+#   where outcome is passed, failed, inconclusive, deadline, setup-failed, result-invalid or
+#   cleanup-failed; output containing BLR_LIVE_INCONCLUSIVE is reported as inconclusive and
+#   fails the run even if the test process exits successfully; status is the raw command
+#   status (a passing command whose bookkeeping failed reports 1); wall_time is the elapsed
+#   wall clock in seconds; and peak_rss is the largest resident set size of the waited
+#   process tree in KiB. peak_rss is `unavailable` when PYO3_PYTHON cannot run the helper below, and is
 #   suffixed `(lower-bound)` after a deadline or signal, because killed descendants
 #   that were never reaped are not counted. Exceeding the deadline (status 124, or 137
 #   after the kill grace) additionally prints, before the result line:
@@ -212,21 +213,34 @@ blr__live_record() {
 blr__live_execute() {
   local ctl="$1" label="$2"
   shift 2
-  local started finished status elapsed tenths wall rss outcome peak=''
+  local started finished status elapsed tenths wall rss outcome peak='' inconclusive=false
   started="${EPOCHREALTIME//[!0-9]/}"
   if [[ -n "${BLR__LIVE_RSS_PYTHON}" ]]; then
     if TMPDIR="${ctl}/tmp" "${BLR__LIVE_RSS_PYTHON}" "${BLR__LIVE_RSS_FLAGS[@]}" -c "${BLR__LIVE_RSS_HELPER}" \
       "${ctl}/rss" timeout --verbose --signal=TERM --kill-after=2s \
-      "${BLR_LIVE_TEST_TIMEOUT_SECONDS}s" "$@"; then
+      "${BLR_LIVE_TEST_TIMEOUT_SECONDS}s" "$@" >"${ctl}/out" 2>&1; then
       status=0
     else
       status=$?
     fi
   elif TMPDIR="${ctl}/tmp" timeout --verbose --signal=TERM --kill-after=2s \
-    "${BLR_LIVE_TEST_TIMEOUT_SECONDS}s" "$@"; then
+    "${BLR_LIVE_TEST_TIMEOUT_SECONDS}s" "$@" >"${ctl}/out" 2>&1; then
     status=0
   else
     status=$?
+  fi
+  # The test's output goes to its own file so it can be scanned; the caller's stdout is the
+  # terminal (one job) or the job's log (parallel), which this then receives in full.
+  if ! cat -- "${ctl}/out"; then
+    echo "!! live suite: ${label} — captured output could not be printed" >&2
+    [[ "${status}" -ne 0 ]] || status=1
+  fi
+  if grep -Fq -- 'BLR_LIVE_INCONCLUSIVE' "${ctl}/out"; then
+    inconclusive=true
+    if [[ "${status}" -eq 0 ]]; then
+      status=1
+    fi
+    echo "!! live suite: ${label} — test output contains BLR_LIVE_INCONCLUSIVE" >&2
   fi
   finished="${EPOCHREALTIME//[!0-9]/}"
   # EPOCHREALTIME is seconds plus six microsecond digits around a locale-specific
@@ -246,7 +260,9 @@ blr__live_execute() {
   # timeout reports 124 (TERM) or 137 (KILL after the grace period), but a test can exit
   # with either status on its own (an OOM kill is 137); only a run that reached its
   # deadline is a deadline failure.
-  case "${status}" in
+  if [[ "${inconclusive}" == true ]]; then
+    outcome=inconclusive
+  else case "${status}" in
     0) outcome=passed ;;
     124|137)
       if (( elapsed >= BLR_LIVE_TEST_TIMEOUT_SECONDS * 1000000 )); then
@@ -258,6 +274,7 @@ blr__live_execute() {
       ;;
     *) outcome=failed ;;
   esac
+  fi
   if ! printf '%s %s %s %s\n' "${status}" "${outcome}" "${wall}" "${rss}" >"${ctl}/result"; then
     echo "!! live suite: ${label} — cannot write the result record" >&2
   fi

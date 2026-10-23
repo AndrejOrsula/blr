@@ -128,17 +128,17 @@ run_runner pass 30 0 "${pass_log}" "${FIXTURE_ROOT}/pass.pids" >/dev/null
 assert_call_once "${pass_log}" 'test --locked -p blr --features python --no-run'
 assert_call_once "${pass_log}" 'test --locked -p blr_sys --features python --no-run'
 assert_call_once "${pass_log}" 'test --locked -p blr --features python --test smoke -- --ignored --list'
-assert_call_once "${pass_log}" 'test --locked -p blr --features python --test smoke -- --ignored --exact tests::fixture'
+assert_call_once "${pass_log}" 'test --locked -p blr --features python --test smoke -- --ignored --exact tests::fixture --nocapture'
 
 failure_log="${FIXTURE_ROOT}/failure.calls"
 : >"${failure_log}"
 run_runner fail 30 37 "${failure_log}" "${FIXTURE_ROOT}/failure.pids" >/dev/null
-assert_call_once "${failure_log}" 'test --locked -p blr --features python --test smoke -- --ignored --exact tests::fixture'
+assert_call_once "${failure_log}" 'test --locked -p blr --features python --test smoke -- --ignored --exact tests::fixture --nocapture'
 
 signal_log="${FIXTURE_ROOT}/signal.calls"
 : >"${signal_log}"
 run_runner signal 30 143 "${signal_log}" "${FIXTURE_ROOT}/signal.pids" >/dev/null
-assert_call_once "${signal_log}" 'test --locked -p blr --features python --test smoke -- --ignored --exact tests::fixture'
+assert_call_once "${signal_log}" 'test --locked -p blr --features python --test smoke -- --ignored --exact tests::fixture --nocapture'
 
 # A test that exits 124 or 137 on its own (an OOM kill is 137) well before its deadline
 # is an ordinary failure with that status, not a deadline failure, in both runners and
@@ -155,7 +155,7 @@ for runner in run_live_tests.sh collect_live_tests.sh; do
         || fail "${runner} BLR_LIVE_TEST_JOBS=${jobs}: own exit ${own_status} was reported as a deadline"$'\n'"${own_output}"
       [[ "${own_output}" == *"== live result: blr::smoke::tests::fixture outcome=failed status=${own_status} wall_time="* ]] \
         || fail "${runner} BLR_LIVE_TEST_JOBS=${jobs}: own exit ${own_status} result line missing"$'\n'"${own_output}"
-      assert_call_once "${own_log}" 'test --locked -p blr --features python --test smoke -- --ignored --exact tests::fixture'
+      assert_call_once "${own_log}" 'test --locked -p blr --features python --test smoke -- --ignored --exact tests::fixture --nocapture'
     done
   done
 done
@@ -198,7 +198,7 @@ done <<<"${group_rows}"
 [[ "${running_members}" -eq 0 ]] \
   || fail "timeout left ${running_members} running process-group member(s)"
 echo "timeout cleanup: no running process-group members; defunct=${defunct_members}"
-assert_call_once "${hang_log}" 'test --locked -p blr --features python --test smoke -- --ignored --exact tests::fixture'
+assert_call_once "${hang_log}" 'test --locked -p blr --features python --test smoke -- --ignored --exact tests::fixture --nocapture'
 
 # The deadline result line carries wall time and peak RSS next to the deadline message.
 grep -Eqx -- '== live result: blr::smoke::tests::fixture outcome=deadline status=137 wall_time=[0-9]+[.][0-9]s peak_rss=([1-9][0-9]*KiB\(lower-bound\)|unavailable)' <<<"${hang_output}" \
@@ -249,8 +249,8 @@ for jobs in 1 2; do
     || fail "collector summary does not record the deadline failure"
   [[ "${collector_output}" == *'FAILED: blr::smoke::tests::fixture (deadline exceeded after 1s)'* ]] \
     || fail "collector failure list does not name the deadline"
-  assert_call_once "${collector_log}" 'test --locked -p blr --features python --test smoke -- --ignored --exact tests::fixture'
-  assert_call_once "${collector_log}" 'test --locked -p blr --features python --test smoke -- --ignored --exact tests::after'
+  assert_call_once "${collector_log}" 'test --locked -p blr --features python --test smoke -- --ignored --exact tests::fixture --nocapture'
+  assert_call_once "${collector_log}" 'test --locked -p blr --features python --test smoke -- --ignored --exact tests::after --nocapture'
 done
 
 # The fail-fast gate keeps the deadline with BLR_LIVE_TEST_JOBS>1: the concurrently
@@ -262,7 +262,7 @@ parallel_output="$(FIXTURE_JOBS=2 run_runner hang-then-pass 1 137 "${parallel_lo
   || fail "parallel gate did not report the deadline"
 [[ "${parallel_output}" == *'== live result: blr::smoke::tests::after outcome=passed status=0'* ]] \
   || fail "parallel gate did not report the concurrently started test"
-assert_call_once "${parallel_log}" 'test --locked -p blr --features python --test smoke -- --ignored --exact tests::after'
+assert_call_once "${parallel_log}" 'test --locked -p blr --features python --test smoke -- --ignored --exact tests::after --nocapture'
 
 # Empty discovery cannot masquerade as a successful no-op gate.
 empty_log="${FIXTURE_ROOT}/empty.calls"

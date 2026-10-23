@@ -829,8 +829,11 @@ Before override managers are released, uncertain context cleanup makes the runti
 Managers are released outside the registry borrow, so destructor re-entry observes invalidation.
 The remaining caches hold Rust identities only and clear without Python calls. Evaluated slots
 are removed after a successful owned clear or at a document lifecycle boundary. Graph invalidation
-and cleanup failure both leave a blocking tombstone; reservation age and wrapper destruction do
-not prove that an uncertain native temporary has been released.
+leaves a tombstone because the old evaluated object cannot safely clear its slot after a
+dependency-graph resync; its Blender-owned temporary may remain leaked until document replacement.
+Cleanup failure leaves a distinct blocking tombstone because Blender may have freed the temporary
+before reporting the failure. Reservation age and wrapper destruction do not prove that an
+uncertain native temporary has been released.
 
 Temporary context overrides close in LIFO order. Out-of-order explicit close rejects without
 consuming the guard; out-of-order Drop defers cleanup. Close every override before safe document

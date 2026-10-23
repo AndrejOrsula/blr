@@ -192,7 +192,16 @@ pub(super) fn parent_to(
 ) -> Result<()> {
     let py = access.checked_python()?;
     let child = object.bind(py);
+    let parent_value = parent.bind(py);
+    reject_parent_cycle(py, child.as_any(), parent_value.as_any())?;
+    let epoch = crate::runtime::current_document_epoch()?;
+    // Blender refreshes an original object's `matrix_world` only when the depsgraph is
+    // evaluated, and assigning it derives the local transform from the parent's *stored* world
+    // matrix. Evaluate before copying, so the copy includes pending transform edits, and again
+    // before the restore, so the new parent's world matrix is current.
     let world_before = if keep_transform {
+        update_view_layer(py)?;
+        access.ensure_document_epoch(epoch)?;
         Some(
             child
                 .getattr(intern!(py, "matrix_world"))?
@@ -204,12 +213,20 @@ pub(super) fn parent_to(
     transaction::run("Object::parent_to", |runner| {
         runner.non_restorable_step(|| {
             crate::types::objects::mesh_geometry::fenced(|| {
-                child.setattr(intern!(py, "parent"), parent.bind(py))
-            })
-            .map_err(Into::into)
+                child.setattr(intern!(py, "parent"), parent_value)
+            })?;
+            // Blender may decline the assignment without raising; report what it kept.
+            if !child.getattr(intern!(py, "parent"))?.eq(parent_value)? {
+                return Err(BlError::ValueError(
+                    "Object::parent_to: Blender did not keep the requested parent".to_owned(),
+                ));
+            }
+            Ok(())
         })?;
         if let Some(world_before) = world_before {
             runner.non_restorable_step(|| {
+                update_view_layer(py)?;
+                access.ensure_document_epoch(epoch)?;
                 crate::types::objects::mesh_geometry::fenced(|| {
                     child.setattr(intern!(py, "matrix_world"), world_before)
                 })
@@ -218,6 +235,38 @@ pub(super) fn parent_to(
         }
         Ok(())
     })
+}
+
+/// Rejects a parent that is the object itself or one of its descendants. Blender clears such a
+/// parent instead of raising, which would leave the object unparented behind an `Ok`.
+fn reject_parent_cycle(
+    py: Python<'_>,
+    child: &Bound<'_, PyAny>,
+    parent: &Bound<'_, PyAny>,
+) -> Result<()> {
+    let mut ancestor = parent.clone();
+    while !ancestor.is_none() {
+        if ancestor.eq(child)? {
+            return Err(BlError::ValueError(
+                "Object::parent_to: the parent is the object itself or one of its descendants"
+                    .to_owned(),
+            ));
+        }
+        ancestor = ancestor.getattr(intern!(py, "parent"))?;
+    }
+    Ok(())
+}
+
+/// Evaluates the context view layer inside the evaluated-mesh fence.
+fn update_view_layer(py: Python<'_>) -> Result<()> {
+    let view_layer = py
+        .import(intern!(py, "bpy"))?
+        .getattr(intern!(py, "context"))?
+        .getattr(intern!(py, "view_layer"))?;
+    crate::types::objects::mesh_geometry::fenced(|| {
+        view_layer.call_method0(intern!(py, "update")).map(|_| ())
+    })?;
+    Ok(())
 }
 
 pub(super) fn clear_parent(object: &Object, access: SessionAccess<'_, '_>) -> Result<()> {

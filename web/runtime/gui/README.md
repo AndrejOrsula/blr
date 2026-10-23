@@ -2,10 +2,11 @@
 
 This is a separate, draft recipe for the long-lived browser editor. The maintained headless
 recipe in `web/runtime/` remains the source of the geometry fallback. The GUI profile is based on
-Blender 5.2.2 at `d13f752e3b9c4f8c261cda552b1021f8bcc0382c`, Emscripten 6.0.1, CPython 3.13.16,
-shaderc v2024.4 and Dawn/Tint commit `31e25af254ab572c77054edec4946d2244e184dd`. The Blender
-revision and CPython version come from the headless `../pins.json`, which the GUI scripts read;
-the GUI `pins.json` holds only the GUI-specific SDK, port and shader pins.
+Blender 5.2.2 at `d13f752e3b9c4f8c261cda552b1021f8bcc0382c`, Emscripten 6.0.13, CPython 3.13.17,
+Rust `nightly-2026-10-21`, Node v24.19.0, shaderc v2024.4 and Dawn/Tint commit
+`31e25af254ab572c77054edec4946d2244e184dd`. The Blender revision, CPython version and the exact
+Emscripten SDK identity come from the headless `../pins.json`, which the GUI scripts read; the GUI
+`pins.json` holds only the GUI-specific port, shader and compression pins.
 
 Historical build record: the earlier freeze `private-source/af3d7898266872584359b7f9a7c9f29377830fa7fce8e8ee01f0e9369f06dca7/` passed its maintained cold build with `[100%] Built target blender`; its source inventory, output, receipt and 63 ordered WebGPU archives remain evidence for those exact inputs only. The previous freeze `private-source/c59cde7cd70acd15a6071434a55d406c4e822771babda286456303b2c2a4b74d/` is preserved as failed build history. The current browser revision changes the bridge, runtime assets and GUI source, so neither earlier freeze nor output represents its build inputs. The recipe below documents the repeatable process; regenerate its source, bridge, asset and build receipts for the current revision before use. `prepare-gui-source.py` takes a candidate Blender checkout at the exact base revision and writes a private binary patch, deterministic changed-source inventory, and draft receipt into a new external directory. Pass an external `blr-blender-gui-source-allowlist-v1` JSON file with byte-sorted `paths` for reviewed untracked source files, plus the staged GUI asset manifest. The packager combines tracked changes with deterministic no-index new-file patches, excludes hydrated LFS payload bytes, verifies their OIDs and sizes from the asset manifest, and rejects every unlisted untracked path. The receipt binds the allowlist, asset manifest, and stable source inventory, and explicitly says source freeze and root review are pending. The patch is the complete candidate delta from the pinned Blender `HEAD`, including the maintained headless patch. Apply it once to a clean checkout of that revision; do not apply the headless patch a second time. `acquire-gui-source.sh` fetches that exact base, applies the draft patch, and records acquisition provenance. Preserve both source trees and all failed build trees for review.
 
@@ -117,11 +118,17 @@ The preset enables `WITH_GHOST_WEB` and `WITH_WEBGPU_BACKEND`; headless, SDL, X1
 OpenGL, and Vulkan are disabled. The GUI source link settings keep pthreads, `PROXY_TO_PTHREAD`,
 16 MiB main and 4 MiB worker stacks, `EXIT_RUNTIME=0`, OffscreenCanvas transfer to `#canvas`,
 strict undefined symbols, and legacy MEMFS. `FS`, `ccall`, `cwrap`, and `ENV` remain exported.
+The configure-level linker flags also pass `-sDEFAULT_TO_CXX`: from Emscripten 6.0.13 the
+emdawnwebgpu port rejects a link driven by `emcc`, and CMake's C `check_symbol_exists` probes
+(Blender's Freetype Brotli check among them) link that way with the configure-level port flag.
+They also pass `-sINCOMING_MODULE_JS_API` with exactly the `Module` keys `gui-frame.js` supplies;
+Emscripten 6.0.13 no longer reads `wasmBinary` by default, and
+`web/tests/runtime-module-api.test.mjs` keeps the frame and both recipe checks in step.
 Startup selects WebGPU and the staged system datafiles, scripts, and GUI session driver.
 
 The external output directory contains exactly `blender.js`, `blender.wasm`, `blender.wasm.gz`,
 and `runtime-input.json`. The runtime input keeps the established `blr-runtime-input-v1` shape,
-including size and SHA-256 for raw Wasm and a pinned Node 22.16.0/zlib gzip attestation. Gzip uses
+including size and SHA-256 for raw Wasm and a pinned Node v24.19.0/zlib gzip attestation. Gzip uses
 level 9 and `mtime=0`, is recomputed twice for byte equality, and must stay below 100 MiB for the
 artifact branch. The sibling `<output-dir>.build-receipt.json` binds the source draft and
 acquisition receipts, source inventory, current bridge and attestation, staged assets, all ordered
