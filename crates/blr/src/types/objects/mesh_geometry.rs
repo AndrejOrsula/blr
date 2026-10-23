@@ -380,7 +380,7 @@ pub(crate) fn document_cache_probe_for_test() -> impl FnOnce() {
 /// unrelated cache state; once `from_data` starts its `clear/from_pydata` replacement dispatch,
 /// success and every later failure poison every outstanding reservation before post-dispatch
 /// readback.
-pub(crate) fn invalidate_all_evaluated_mesh_slots() {
+fn invalidate_all_evaluated_mesh_slots() {
     if let Some(slots) = EVALUATED_MESH_SLOTS.get() {
         let mut slots = slots
             .lock()
@@ -393,24 +393,30 @@ pub(crate) fn invalidate_all_evaluated_mesh_slots() {
     }
 }
 
-/// Poison evaluated-mesh reservations before a Python dispatch that can run Python handlers
-/// (`scene.frame_set`, `view_layer.update`, `depsgraph.update`), so a frame-change or
-/// depsgraph handler cannot read a reservation the call is about to make stale. Callers still
-/// invalidate after the dispatch, which also poisons a reservation a handler created during it.
-pub(crate) fn invalidate_before_dispatch<T>(dispatch: impl FnOnce() -> T) -> T {
+/// Runs one call that can run Python or change Blender's dependency graph, fenced by evaluated-mesh
+/// invalidation on both sides.
+///
+/// Every outstanding reservation is poisoned before the call, so a handler or callback it runs
+/// synchronously (a custom node's `init`/`free`, a property `update=` callback, a frame-change or
+/// depsgraph handler) never observes a reservation the call is about to make stale, and again after
+/// it, so a reservation such a callback created is poisoned too. The second poisoning happens on
+/// success and on error alike, because Blender may apply a change and still report a failure; the
+/// result is returned unchanged for the caller to handle, including any readback, only after
+/// stale evaluated temporaries can no longer be used. No cache lock is held across the call.
+///
+/// This is the only invalidation entry point outside this module: the
+/// `mutation_fencing_contract` test rejects direct after-only or before-only invalidation.
+pub(crate) fn fenced<T>(dispatch: impl FnOnce() -> T) -> T {
+    /// Poisons again when `dispatch` unwinds, so a panic cannot skip the trailing fence.
+    struct TrailingFence;
+    impl Drop for TrailingFence {
+        fn drop(&mut self) {
+            invalidate_all_evaluated_mesh_slots();
+        }
+    }
     invalidate_all_evaluated_mesh_slots();
+    let _trailing = TrailingFence;
     dispatch()
-}
-
-/// Poison evaluated-mesh reservations after a Python dispatch that may have changed Blender's
-/// dependency graph. The dispatch result is returned unchanged so callers can invalidate before
-/// any post-dispatch readback on both success and error paths without holding a cache lock across
-/// Python.
-pub(crate) fn invalidate_after_dispatch<T, E>(
-    result: std::result::Result<T, E>,
-) -> std::result::Result<T, E> {
-    invalidate_all_evaluated_mesh_slots();
-    result
 }
 
 /// An owned evaluated mesh temporary.
@@ -2130,16 +2136,59 @@ mod tests {
         let reservation =
             EvaluatedMeshReservation::reserve(epoch, 0x5e0b, usize::MAX - 0x5e09_0004)
                 .expect("reservation");
-        let error = invalidate_after_dispatch::<(), _>(Err(BlError::ValueError(
-            "dispatch failed".to_owned(),
-        )))
-        .expect_err("failed dispatch must remain an error");
+        let error = fenced(|| Err::<(), _>(BlError::ValueError("dispatch failed".to_owned())))
+            .expect_err("failed dispatch must remain an error");
         assert!(matches!(error, BlError::ValueError(message) if message == "dispatch failed"));
         assert!(
             !reservation.is_active(),
             "a failed dispatch can still have resynchronized Blender's graph"
         );
         drop(reservation);
+    }
+
+    #[test]
+    fn fenced_dispatch_invalidates_before_and_after_the_call() {
+        let _python = crate::utils::test_tracing::python_test_lock();
+        let epoch = 0x5e09_0000_0000_0005;
+        let held = EvaluatedMeshReservation::reserve(epoch, 0x5e0c, usize::MAX - 0x5e09_0005)
+            .expect("held reservation");
+        let created = fenced(|| {
+            assert!(
+                !held.is_active(),
+                "a callback inside the call must see the held reservation already stale"
+            );
+            EvaluatedMeshReservation::reserve(epoch, 0x5e0d, usize::MAX - 0x5e09_0006)
+                .expect("reservation created by a callback")
+        });
+        assert!(
+            !created.is_active(),
+            "a reservation created during the call must be poisoned after it"
+        );
+        drop((held, created));
+    }
+
+    #[test]
+    fn fenced_dispatch_still_invalidates_after_an_unwind() {
+        let _python = crate::utils::test_tracing::python_test_lock();
+        let epoch = 0x5e09_0000_0000_0007;
+        let created = std::cell::RefCell::new(None);
+        let unwound = catch_unwind(AssertUnwindSafe(|| {
+            fenced(|| {
+                *created.borrow_mut() = Some(
+                    EvaluatedMeshReservation::reserve(epoch, 0x5e0e, usize::MAX - 0x5e09_0007)
+                        .expect("reservation created before the panic"),
+                );
+                panic!("dispatch unwound");
+            })
+        }));
+        assert!(unwound.is_err());
+        let created = created
+            .into_inner()
+            .expect("the call created a reservation");
+        assert!(
+            !created.is_active(),
+            "an unwinding call must not skip the trailing fence"
+        );
     }
 
     #[test]

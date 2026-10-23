@@ -11,7 +11,11 @@
 //! This guarantee holds only while unwinding: a `panic = "abort"` build, or a second panic that
 //! escapes a destructor during an unwind, aborts the process before the remaining inverses run.
 
-use crate::{error::BlError, result::Result, runtime::BlenderSession};
+use crate::{
+    error::BlError,
+    result::Result,
+    runtime::{BlenderSession, DocumentBinding},
+};
 use std::{
     any::Any,
     cell::Cell,
@@ -127,12 +131,11 @@ impl Drop for RunScope {
     }
 }
 
-/// Marks the runtime for terminal invalidation, then resumes `payload`.
+/// Marks the runtime for terminal invalidation when the outermost [`run`] exits.
 ///
-/// Called only after a rollback loop has finished. A panic can interrupt a step after Blender
-/// changed but before its inverse was registered, and the unwind drops the paired error which
-/// would report a failed or partial rollback, so the runtime cannot stay valid over that outcome.
-fn resume_uncertain(payload: PanicPayload) -> ! {
+/// Deferring keeps every enclosing rollback loop running against a live runtime; without a
+/// thread-local scope the runtime is invalidated at once.
+fn mark_uncertain() {
     let marked = RUN_SCOPE.try_with(|scope| {
         let (depth, _) = scope.get();
         scope.set((depth, true));
@@ -140,6 +143,15 @@ fn resume_uncertain(payload: PanicPayload) -> ! {
     if marked.is_err() {
         invalidate_runtime();
     }
+}
+
+/// Marks the runtime for terminal invalidation, then resumes `payload`.
+///
+/// Called only after a rollback loop has finished. A panic can interrupt a step after Blender
+/// changed but before its inverse was registered, and the unwind drops the paired error which
+/// would report a failed or partial rollback, so the runtime cannot stay valid over that outcome.
+fn resume_uncertain(payload: PanicPayload) -> ! {
+    mark_uncertain();
     resume_unwind(payload)
 }
 
@@ -165,21 +177,34 @@ fn panic_message(payload: &(dyn Any + Send)) -> &str {
 }
 
 /// Fallible rollback runner used by bounded domain mutation plans.
+///
+/// Only [`run`] builds a runner, so every plan has its unwind containment and run scope.
 pub(crate) struct RollbackRunner<'a> {
     operation: &'static str,
     completed_steps: usize,
     irreversible_steps: usize,
     rollback_actions: Vec<RollbackAction<'a>>,
+    /// The document the plan started against, or `None` when no process runtime existed then.
+    document: Option<DocumentBinding>,
 }
 
 impl<'a> RollbackRunner<'a> {
-    pub(crate) fn new(operation: &'static str) -> Self {
+    /// Binds the plan to the current document. Inverses hold handles from that document, so
+    /// rollback refuses to run them once the document epoch has changed.
+    fn new(operation: &'static str) -> Self {
         Self {
             operation,
             completed_steps: 0,
             irreversible_steps: 0,
             rollback_actions: Vec::new(),
+            document: crate::runtime::document_binding_if_initialized(),
         }
+    }
+
+    /// Whether the runtime now exposes a different document than the plan started against.
+    fn document_changed(&self) -> bool {
+        self.document
+            .is_some_and(|start| crate::runtime::document_binding_if_initialized() != Some(start))
     }
 
     /// Applies one reversible step.  The caller must register its inverse only after this returns
@@ -228,12 +253,10 @@ impl<'a> RollbackRunner<'a> {
         self.rollback_actions.push(Box::new(rollback));
     }
 
-    fn rollback(mut self, primary: Abort) -> BlError {
-        let mut primary = match primary {
-            Abort::Error(primary)
-                if self.irreversible_steps > 0
-                    && !matches!(primary, BlError::PartialMutation { .. }) =>
-            {
+    /// Wraps a returned primary error as a partial mutation once; a panic stays a panic.
+    fn partial(&self, primary: Abort) -> Abort {
+        match primary {
+            Abort::Error(primary) if !matches!(primary, BlError::PartialMutation { .. }) => {
                 Abort::Error(BlError::PartialMutation {
                     operation: self.operation,
                     completed_steps: self.completed_steps,
@@ -241,6 +264,14 @@ impl<'a> RollbackRunner<'a> {
                 })
             }
             primary => primary,
+        }
+    }
+
+    fn rollback(mut self, primary: Abort) -> BlError {
+        let mut primary = if self.irreversible_steps > 0 {
+            self.partial(primary)
+        } else {
+            primary
         };
         // Each diagnostic and each inverse is its own unwind boundary; a caught panic is deferred
         // until the loop below has run every remaining inverse in LIFO order.
@@ -264,34 +295,40 @@ impl<'a> RollbackRunner<'a> {
         let mut rollback_action_index = 0_usize;
         let mut failed_rollback_count = 0_usize;
         while !self.rollback_actions.is_empty() {
-            if let Err(liveness) = crate::runtime::ensure_live_if_initialized() {
+            // An invalidated runtime, or a document replaced since the plan started (a step or an
+            // inverse ran a handler that loaded a file), leaves every remaining inverse holding
+            // handles it must not write through. Both skips report partial state.
+            let skip = match crate::runtime::ensure_live_if_initialized() {
+                Err(liveness) => Some(RollbackSkip::NotLive(liveness)),
+                Ok(()) if self.document_changed() => Some(RollbackSkip::DocumentChanged),
+                Ok(()) => None,
+            };
+            if let Some(skip) = skip {
                 let skipped_count = self.rollback_actions.len();
-                let skipped = BlError::DependencyError(format!(
-                    "rollback skipped {skipped_count} remaining action(s) because the Blender runtime is not live: {liveness}"
-                ));
-                unwind.contain(|| {
-                    tracing::warn!(
+                let skipped = skip.error(skipped_count);
+                unwind.contain(|| match skip {
+                    RollbackSkip::NotLive(_) => tracing::warn!(
                         operation = self.operation,
                         rollback_action_index,
                         skipped_rollback_action_count = skipped_count,
                         cleanup_category = skipped.tracing_category(),
                         "rollback actions skipped because Blender runtime is not live"
-                    );
+                    ),
+                    RollbackSkip::DocumentChanged => tracing::warn!(
+                        operation = self.operation,
+                        rollback_action_index,
+                        skipped_rollback_action_count = skipped_count,
+                        cleanup_category = skipped.tracing_category(),
+                        "rollback actions skipped because the Blender document changed"
+                    ),
                 });
+                if matches!(skip, RollbackSkip::DocumentChanged) {
+                    // The runtime stays active over a load, so nothing else stops later safe calls
+                    // from building on the half-applied plan.
+                    mark_uncertain();
+                }
                 cleanup_errors.push(skipped);
                 failed_rollback_count += skipped_count;
-                primary = match primary {
-                    Abort::Error(primary)
-                        if !matches!(primary, BlError::PartialMutation { .. }) =>
-                    {
-                        Abort::Error(BlError::PartialMutation {
-                            operation: self.operation,
-                            completed_steps: self.completed_steps,
-                            source: Box::new(primary),
-                        })
-                    }
-                    other => other,
-                };
                 break;
             }
             let rollback = self
@@ -311,6 +348,10 @@ impl<'a> RollbackRunner<'a> {
                 failed_rollback_count += 1;
             }
             rollback_action_index += 1;
+        }
+        // A skipped or failed inverse leaves the plan half restored, whatever made it fail.
+        if failed_rollback_count > 0 {
+            primary = self.partial(primary);
         }
         unwind.contain(|| {
             tracing::debug!(
@@ -342,10 +383,16 @@ impl<'a> RollbackRunner<'a> {
 
 /// Runs a domain-specific mutation plan and rolls back every committed step when the plan fails.
 ///
+/// The plan is bound to the document current when it starts. Rollback runs the registered
+/// inverses in LIFO order and stops before the next one once the runtime is no longer live or the
+/// document epoch has changed; a document change also terminally invalidates the runtime when the
+/// outermost run exits. A returned primary error is wrapped as [`BlError::PartialMutation`] once
+/// an irreversible step completed or any inverse failed or was skipped, and every cleanup error is
+/// paired with it in execution order.
+///
 /// A panic from the plan is contained only long enough to run the registered inverses, then the
 /// original panic resumes. A panic during rollback resumes after the remaining inverses ran. Either
-/// way the outermost run terminally invalidates the runtime as it exits. Returned errors are
-/// unchanged.
+/// way the outermost run terminally invalidates the runtime as it exits.
 pub(crate) fn run<'a, T, F>(operation: &'static str, plan: F) -> Result<T>
 where
     F: FnOnce(&mut RollbackRunner<'a>) -> Result<T>,
@@ -359,6 +406,25 @@ where
         Err(payload) => Abort::Panic(payload),
     };
     Err(runner.rollback(primary))
+}
+
+/// Why rollback stopped before running every remaining inverse.
+enum RollbackSkip {
+    NotLive(BlError),
+    DocumentChanged,
+}
+
+impl RollbackSkip {
+    fn error(&self, skipped_count: usize) -> BlError {
+        BlError::DependencyError(match self {
+            Self::NotLive(liveness) => format!(
+                "rollback skipped {skipped_count} remaining action(s) because the Blender runtime is not live: {liveness}"
+            ),
+            Self::DocumentChanged => format!(
+                "rollback skipped {skipped_count} remaining action(s) because the Blender document changed since the mutation started"
+            ),
+        })
+    }
 }
 
 /// Retains every diagnostic in execution order by nesting the existing binary error shape.
@@ -1150,6 +1216,233 @@ mod tests {
                 .to_string()
                 .contains("rollback skipped 1 remaining action")
         );
+    }
+
+    /// Builds the recording zone with reversible steps: the pairing fails, so both registered
+    /// inverses run in LIFO order and `fail_rollbacks` decides which of them fail.
+    fn reversible_recording_zone(fail_rollbacks: &[&'static str]) -> (Result<()>, RecordingGraph) {
+        let graph = Rc::new(RefCell::new(RecordingGraph {
+            fail_step: Some(2),
+            fail_rollbacks: fail_rollbacks.to_vec(),
+            ..RecordingGraph::default()
+        }));
+        let result = run("reversible zone", |runner| {
+            runner.step(|| graph.borrow_mut().apply_node("input"))?;
+            let graph_for_rollback = Rc::clone(&graph);
+            runner
+                .register_rollback(move || graph_for_rollback.borrow_mut().rollback_node("input"));
+            runner.step(|| graph.borrow_mut().apply_node("output"))?;
+            let graph_for_rollback = Rc::clone(&graph);
+            runner
+                .register_rollback(move || graph_for_rollback.borrow_mut().rollback_node("output"));
+            runner.step(|| graph.borrow_mut().apply_pair())?;
+            Ok(())
+        });
+        let graph = Rc::try_unwrap(graph)
+            .expect("the plan released every graph handle")
+            .into_inner();
+        (result, graph)
+    }
+
+    #[test]
+    fn failed_reversible_inverse_wraps_the_primary_as_partial_mutation() {
+        let (result, graph) = reversible_recording_zone(&["input"]);
+
+        assert_eq!(graph.rollback_order, ["output", "input"]);
+        assert_eq!(graph.nodes, ["input"], "the failed inverse left its node");
+        let Err(BlError::PrimaryAndCleanup { primary, cleanup }) = result else {
+            panic!("a failed inverse must keep both errors: {result:?}");
+        };
+        assert!(
+            matches!(
+                &*primary,
+                BlError::PartialMutation {
+                    operation: "reversible zone",
+                    completed_steps: 2,
+                    source,
+                } if matches!(&**source, BlError::ValueError(message) if message == "step pair failed")
+            ),
+            "half-restored state must be reported as a partial mutation: {primary:?}"
+        );
+        assert_eq!(primary.kind(), crate::error::BlErrorKind::PartialMutation);
+        assert!(
+            matches!(&*cleanup, BlError::ValueError(message) if message == "rollback input failed")
+        );
+    }
+
+    #[test]
+    fn every_failed_reversible_inverse_is_retained_behind_one_partial_primary() {
+        let (result, graph) = reversible_recording_zone(&["input", "output"]);
+
+        assert_eq!(graph.rollback_order, ["output", "input"]);
+        assert_eq!(graph.nodes, ["input", "output"]);
+        let error = result.expect_err("the pairing failure must be returned");
+        let mut messages = Vec::new();
+        diagnostic_messages(&error, &mut messages);
+        assert_eq!(messages.len(), 3, "{messages:?}");
+        assert!(
+            messages[0].starts_with("reversible zone failed after 2 completed mutation step(s)")
+        );
+        assert!(messages[1].contains("rollback output failed"));
+        assert!(messages[2].contains("rollback input failed"));
+    }
+
+    #[test]
+    fn fully_restored_reversible_plan_keeps_its_primary_error() {
+        let (result, graph) = reversible_recording_zone(&[]);
+
+        assert_eq!(graph.rollback_order, ["output", "input"]);
+        assert_eq!(graph.nodes, [] as [&str; 0]);
+        assert!(
+            matches!(&result, Err(BlError::ValueError(message)) if message == "step pair failed"),
+            "an exact rollback is not a partial mutation: {result:?}"
+        );
+    }
+
+    #[test]
+    fn document_change_in_a_plan_step_skips_every_inverse_and_invalidates() {
+        if !in_unwind_child("document_change_in_a_plan_step_skips_every_inverse_and_invalidates") {
+            return;
+        }
+        let invalidated = BlenderSession::install_process_runtime_for_test();
+        let epoch_before = crate::runtime::current_document_epoch().expect("a ready document");
+        let calls = Cell::new(0);
+        let (result, log) = crate::utils::test_tracing::with_capture(|| {
+            run("replaced document", |runner| {
+                runner.step(|| Ok(()))?;
+                let calls = &calls;
+                runner.register_rollback(move || {
+                    calls.set(calls.get() + 1);
+                    Ok(())
+                });
+                // A user handler loads a file while the step's operator runs.
+                runner.step(|| {
+                    BlenderSession::load_external_document_for_test();
+                    Ok(())
+                })?;
+                Err::<(), _>(BlError::ValueError("plan failed after a load".to_owned()))
+            })
+        });
+
+        assert_ne!(
+            crate::runtime::current_document_epoch().ok(),
+            Some(epoch_before),
+            "the fake load must move the document epoch"
+        );
+        assert_eq!(
+            calls.get(),
+            0,
+            "no inverse may write through handles from the replaced document"
+        );
+        let Err(BlError::PrimaryAndCleanup { primary, cleanup }) = result else {
+            panic!("a skipped rollback must retain primary and cleanup errors: {result:?}");
+        };
+        assert!(
+            matches!(
+                &*primary,
+                BlError::PartialMutation {
+                    operation: "replaced document",
+                    completed_steps: 2,
+                    source,
+                } if matches!(&**source, BlError::ValueError(message) if message == "plan failed after a load")
+            ),
+            "{primary:?}"
+        );
+        assert!(
+            cleanup.to_string().contains(
+                "rollback skipped 1 remaining action(s) because the Blender document changed"
+            ),
+            "{cleanup}"
+        );
+        assert!(
+            invalidated(),
+            "a skipped rollback leaves uncertain state, so the runtime must be invalidated"
+        );
+        assert_eq!(
+            log.event_messages(),
+            [
+                "mutation rollback started",
+                "rollback actions skipped because the Blender document changed",
+                "mutation rollback completed",
+                "blender session invalidated",
+            ]
+        );
+        let skipped =
+            log.events_named("rollback actions skipped because the Blender document changed")[0];
+        assert_eq!(skipped.level, tracing::Level::WARN);
+        assert_eq!(
+            skipped.field_keys(),
+            [
+                "operation",
+                "rollback_action_index",
+                "skipped_rollback_action_count",
+                "cleanup_category",
+            ]
+        );
+        assert_eq!(skipped.field("rollback_action_index"), Some("0"));
+        assert_eq!(skipped.field("skipped_rollback_action_count"), Some("1"));
+    }
+
+    #[test]
+    fn document_change_in_an_inverse_skips_the_remaining_inverses() {
+        if !in_unwind_child("document_change_in_an_inverse_skips_the_remaining_inverses") {
+            return;
+        }
+        let invalidated: Rc<dyn Fn() -> bool> =
+            Rc::new(BlenderSession::install_process_runtime_for_test());
+        let observed = Observed::default();
+        let result = run("reloading inverse", |runner| {
+            runner.register_rollback(observe(&observed, &invalidated, "first"));
+            runner.register_rollback(observe(&observed, &invalidated, "second"));
+            let loading = observe(&observed, &invalidated, "loading");
+            runner.register_rollback(move || {
+                BlenderSession::load_external_document_for_test();
+                loading()
+            });
+            Err::<(), _>(BlError::ValueError("plan failed".to_owned()))
+        });
+
+        assert_eq!(
+            *observed.borrow(),
+            [("loading", false)],
+            "only the inverse that ran before the load may run"
+        );
+        let Err(BlError::PrimaryAndCleanup { primary, cleanup }) = result else {
+            panic!("a skipped rollback must retain primary and cleanup errors: {result:?}");
+        };
+        assert!(matches!(
+            *primary,
+            BlError::PartialMutation {
+                operation: "reloading inverse",
+                completed_steps: 0,
+                ..
+            }
+        ));
+        assert!(
+            cleanup.to_string().contains(
+                "rollback skipped 2 remaining action(s) because the Blender document changed"
+            ),
+            "{cleanup}"
+        );
+        assert!(invalidated(), "the outermost run must invalidate on exit");
+    }
+
+    #[test]
+    fn unchanged_document_runs_every_inverse_and_keeps_the_runtime() {
+        if !in_unwind_child("unchanged_document_runs_every_inverse_and_keeps_the_runtime") {
+            return;
+        }
+        let invalidated = BlenderSession::install_process_runtime_for_test();
+        let order = Order::default();
+        let result = run("same document", |runner| {
+            runner.register_rollback(record(&order, "first"));
+            runner.register_rollback(record(&order, "second"));
+            Err::<(), _>(BlError::ValueError("plan failed".to_owned()))
+        });
+
+        assert_eq!(*order.borrow(), ["second", "first"]);
+        assert!(matches!(result, Err(BlError::ValueError(_))));
+        assert!(!invalidated(), "an exact rollback keeps the runtime live");
     }
 
     #[test]

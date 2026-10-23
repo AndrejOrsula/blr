@@ -118,8 +118,9 @@ fn remove_created_tree(
             "node tree rollback target identity {created_identity:?} was not the sole addition (expected {expected_before:?}, got {before:?})"
         )));
     }
-    let result = node_groups.call_method1(intern!(py, "remove"), (created.bind(py),));
-    crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
+    let result = crate::types::objects::mesh_geometry::fenced(|| {
+        node_groups.call_method1(intern!(py, "remove"), (created.bind(py),))
+    });
     result?;
     let after = tree_collection_identities(node_groups)?;
     if after.contains(&created_identity) {
@@ -148,11 +149,10 @@ macro_rules! impl_node_tree_new {
                 let before = tree_collection_identities(&node_groups)?;
                 transaction::run("create node tree", |runner| {
                     let created = runner.irreversible_step(|| {
-                        let result = node_groups.call_method1(
+                        let result = crate::types::objects::mesh_geometry::fenced(|| node_groups.call_method1(
                             intern!(py, "new"),
                             (name, expected_identifier),
-                        );
-                        crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
+                        ));
                         let primary = result.map(|created| created.unbind()).map_err(Into::into);
                         finish_with_cleanup(primary, access.ensure_live())
                     })?;
@@ -332,8 +332,9 @@ pub trait NodeTreeExt: NodeTreeMethods {
         let nodes = tree.getattr(intern!(py, "nodes"))?;
         transaction::run("remove node", |runner| {
             runner.irreversible_step(|| {
-                let result = nodes.call_method1(intern!(py, "remove"), (node,));
-                crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
+                let result = crate::types::objects::mesh_geometry::fenced(|| {
+                    nodes.call_method1(intern!(py, "remove"), (node,))
+                });
                 finish_with_cleanup(result.map_err(Into::into), access.ensure_live())
             })?;
             runner.non_restorable_step(|| {
@@ -446,14 +447,15 @@ pub trait NodeTreeExt: NodeTreeMethods {
             // Blender's API is `new(input, output, ...)`, despite the hand-layer names `from`
             // and `to`; passing the sockets in this order is part of the postcondition below.
             let link = runner.irreversible_step(|| {
-                let result = links.call_method(
-                    intern!(py, "new"),
-                    (to.bind(py), from.bind(py)),
-                    Some(&kwargs),
-                );
-                // Link insertion can retag existing links before returning an error. Invalidate
-                // evaluated meshes at the dispatch boundary, including uncertain failures.
-                crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
+                // Link insertion can retag existing links before returning an error. Fence the
+                // dispatch boundary against evaluated meshes, including uncertain failures.
+                let result = crate::types::objects::mesh_geometry::fenced(|| {
+                    links.call_method(
+                        intern!(py, "new"),
+                        (to.bind(py), from.bind(py)),
+                        Some(&kwargs),
+                    )
+                });
                 finish_with_cleanup(result.map_err(Into::into), access.ensure_live())
             })?;
             let (returned_pointer, actual) =
@@ -733,8 +735,9 @@ fn validate_group_tree_family<G: NodeGroupInstance>(
 fn add_node_raw(tree: &Bound<'_, PyAny>, bl_idname: &str) -> Result<Py<PyAny>> {
     let py = tree.py();
     let nodes = tree.getattr(intern!(py, "nodes"))?;
-    let result = nodes.call_method1(intern!(py, "new"), (bl_idname,));
-    crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
+    let result = crate::types::objects::mesh_geometry::fenced(|| {
+        nodes.call_method1(intern!(py, "new"), (bl_idname,))
+    });
     Ok(result?.unbind())
 }
 
@@ -773,8 +776,9 @@ fn remove_node_raw(
     let identity = node_identity_for_tree(tree, node.bind(py))?;
     invalidate_node_generations(&identity)?;
     let nodes = tree.getattr(intern!(py, "nodes"))?;
-    let result = nodes.call_method1(intern!(py, "remove"), (node.bind(py),));
-    crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
+    let result = crate::types::objects::mesh_geometry::fenced(|| {
+        nodes.call_method1(intern!(py, "remove"), (node.bind(py),))
+    });
     result?;
     let after = node_collection_pointers(tree)?;
     if after.contains(&pointer) {
@@ -893,6 +897,46 @@ fn validate_node_removal(before: &[u64], after: &[u64], removed_pointer: u64) ->
 }
 
 impl<T: NodeTreeMethods> NodeTreeExt for T {}
+
+/// Adds a zone's input and output nodes, then pairs them, as one mutation plan.
+///
+/// The repeat, closure and simulation zone builders share this transaction. Each created node is
+/// removed in LIFO order when a later step fails. A failure while adding a node or dispatching
+/// `pair` is a [`BlError::PartialMutation`]; a declined pairing (`pair` returning `false`) is a
+/// [`BlError::ValueError`] with the `declined` message, returned after both nodes are rolled back.
+/// The pairing dispatch is fenced like every other node-tree mutation.
+pub(super) fn add_paired_zone<'py, Tree, Input, Output>(
+    tree: &Tree,
+    access: SessionAccess<'_, 'py>,
+    operation: &'static str,
+    declined: &'static str,
+    pair: impl FnOnce(Python<'py>, &Input, &Output) -> PyResult<bool>,
+) -> Result<(Input, Output)>
+where
+    Tree: NodeTreeMethods,
+    Input: NodeMethods + PyTypeMarker + AsRef<Node>,
+    Output: NodeMethods + PyTypeMarker + AsRef<Node>,
+{
+    let py = access.checked_python()?;
+    transaction::run(operation, |runner| {
+        let input: Input = runner.non_restorable_step(|| tree.add_node(access))?;
+        let rollback_input = input.clone_ref(py);
+        runner.register_rollback(move || tree.remove_node(access, rollback_input.as_ref()));
+
+        let output: Output = runner.non_restorable_step(|| tree.add_node(access))?;
+        let rollback_output = output.clone_ref(py);
+        runner.register_rollback(move || tree.remove_node(access, rollback_output.as_ref()));
+
+        let paired = runner.non_restorable_step(|| {
+            crate::types::objects::mesh_geometry::fenced(|| pair(py, &input, &output))
+                .map_err(Into::into)
+        })?;
+        if !paired {
+            return Err(BlError::ValueError(declined.to_owned()));
+        }
+        Ok((input, output))
+    })
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct LinkEndpoint {
@@ -1303,8 +1347,9 @@ fn remove_new_links(
             "node link rollback could not find returned link {returned_pointer}"
         )));
     };
-    let result = links.call_method1(intern!(py, "remove"), (&created,));
-    crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
+    let result = crate::types::objects::mesh_geometry::fenced(|| {
+        links.call_method1(intern!(py, "remove"), (&created,))
+    });
     result.map_err(|error| {
         link_rollback_partial(format!(
             "node link rollback could not remove returned link {returned_pointer}: {error}"

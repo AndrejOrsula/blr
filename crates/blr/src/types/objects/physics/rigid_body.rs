@@ -699,8 +699,9 @@ fn rigidbody_operator(
     let overrides = single_object_override(py, object.bind(py).as_any())?;
     let mut guard = TempOverride::new(access, &overrides)?;
     let py = access.checked_python()?;
-    let primary = bpy::ops_call(py, "rigidbody", operator, &PyDict::new(py)).map(|_| ());
-    crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
+    let primary = crate::types::objects::mesh_geometry::fenced(|| {
+        bpy::ops_call(py, "rigidbody", operator, &PyDict::new(py)).map(|_| ())
+    });
     finish_with_mutation_cleanup(operation, primary, guard.close(access))
 }
 

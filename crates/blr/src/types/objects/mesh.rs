@@ -231,12 +231,13 @@ fn populate_mesh_from_data_with_preflight(
     faces: &[Vec<usize>],
 ) -> Result<()> {
     preflight_mesh_receiver(py, bound, name, receiver_facts)?;
-    // The first clear is the replacement boundary. Invalidate immediately after all preflight
-    // checks and before entering Blender, so a clear/from_pydata/validate exception cannot leave
-    // an evaluated temporary available for a stale read. Rejected receivers return above without
+    // The first clear is the replacement boundary. Fence the replacement immediately after all
+    // preflight checks, so a clear/from_pydata/validate exception or callback cannot leave an
+    // evaluated temporary available for a stale read. Rejected receivers return above without
     // touching unrelated reservations.
-    crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
-    populate_mesh_from_data(py, bound, name, vertices, edges, faces)
+    crate::types::objects::mesh_geometry::fenced(|| {
+        populate_mesh_from_data(py, bound, name, vertices, edges, faces)
+    })
 }
 
 // Re-exported so callers get the generated RNA accessors (vertices, polygons, ...) in scope.

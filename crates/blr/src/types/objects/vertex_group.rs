@@ -127,10 +127,11 @@ impl VertexGroupExt for VertexGroup {
         dispatch_assignment(weight, || {
             let py = access.checked_python()?;
             let index_list: Vec<i64> = indices.iter().copied().map(i64::from).collect();
-            let result = self
-                .bind(py)
-                .call_method1(intern!(py, "add"), (index_list, weight, mode.as_py_name()));
-            crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+            let result = crate::types::objects::mesh_geometry::fenced(|| {
+                self.bind(py)
+                    .call_method1(intern!(py, "add"), (index_list, weight, mode.as_py_name()))
+            });
+            result?;
             Ok(())
         })
     }
@@ -138,10 +139,11 @@ impl VertexGroupExt for VertexGroup {
     fn remove_vertices(&self, access: SessionAccess<'_, '_>, indices: &[u32]) -> Result<()> {
         let py = access.checked_python()?;
         let index_list: Vec<i64> = indices.iter().copied().map(i64::from).collect();
-        let result = self
-            .bind(py)
-            .call_method1(intern!(py, "remove"), (index_list,));
-        crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+        let result = crate::types::objects::mesh_geometry::fenced(|| {
+            self.bind(py)
+                .call_method1(intern!(py, "remove"), (index_list,))
+        });
+        result?;
         Ok(())
     }
 

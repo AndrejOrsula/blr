@@ -604,6 +604,18 @@ worktree, not release benchmarks.
   `dtolnay/rust-toolchain` commit replace their pins. A contract requires every crate shared by
   the root and bridge lockfiles to resolve to the same versions; the bridge lock was refreshed to
   match, with no recorded exceptions.
+- Transaction rollback reports `BlError::PartialMutation` whenever a reversible inverse fails, not
+  only when an irreversible step ran; the primary error is wrapped once and every inverse failure
+  stays paired in `PrimaryAndCleanup`. A plan whose inverses all succeed keeps its primary error.
+- Transaction rollback binds the Blender document epoch at plan start. If a load or document
+  transition replaces the document before an inverse runs, the remaining inverses are skipped,
+  the error reports `PartialMutation` with the skipped count, the
+  `rollback actions skipped because the Blender document changed` warning is emitted, and the
+  runtime is invalidated when the outermost transaction finishes, as a non-live runtime skip does.
+- Every Blender dispatch that can re-evaluate the dependency graph invalidates held evaluated-mesh
+  reservations both before and after the call, including on an error or unwind, so a depsgraph
+  handler or socket-update callback run during the call can no longer read a stale reservation.
+  Camera frame evaluation obtains its depsgraph through the same fenced helper.
 
 ### Added
 

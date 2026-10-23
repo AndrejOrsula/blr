@@ -45,15 +45,14 @@ use super::items::{
     ItemKind, NodeItemCollection, NodeItemKey, SocketItemType, items_clear, items_collection,
     items_move, items_new, items_remove, items_remove_at,
 };
-use super::tree::NodeTreeExt;
-use crate::utils::transaction;
+use super::tree::add_paired_zone;
 use crate::{error::BlError, result::Result, runtime::SessionAccess};
+use blr_sys::PyObjectBase;
 use blr_sys::bpy::types::{
     GeometryNodeClosureToListMethods, NodeClosureInputMethods, NodeClosureOutputMethods,
     NodeEvaluateClosureMethods, NodeTreeMethods,
 };
 use blr_sys::bpy::types::{GeometryNodeTree, NodeTree, ShaderNodeTree};
-use blr_sys::{PyObjectBase, PyTypeMarker};
 
 // Re-exported (publicly) so callers can name the node/item types via `blr::types::...`.
 pub use blr_sys::bpy::types::{
@@ -82,28 +81,15 @@ fn add_closure_zone<T: NodeTreeMethods>(
     tree: &T,
     access: SessionAccess<'_, '_>,
 ) -> Result<(NodeClosureInput, NodeClosureOutput)> {
-    let py = access.checked_python()?;
-    transaction::run("add closure zone", |runner| {
-        let input: NodeClosureInput = runner.non_restorable_step(|| tree.add_node(access))?;
-        let rollback_input = input.clone_ref(py);
-        runner.register_rollback(move || tree.remove_node(access, rollback_input.as_ref()));
-
-        let output: NodeClosureOutput = runner.non_restorable_step(|| tree.add_node(access))?;
-        let rollback_output = output.clone_ref(py);
-        runner.register_rollback(move || tree.remove_node(access, rollback_output.as_ref()));
-
-        let paired = runner.non_restorable_step(|| {
-            let result = input.pair_with_output(py, output.as_ref());
-            crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
-            result.map_err(Into::into)
-        })?;
-        if !paired {
-            return Err(BlError::ValueError(
-                "pairing NodeClosureInput with NodeClosureOutput was declined".to_string(),
-            ));
-        }
-        Ok((input, output))
-    })
+    add_paired_zone(
+        tree,
+        access,
+        "add closure zone",
+        "pairing NodeClosureInput with NodeClosureOutput was declined",
+        |py, input: &NodeClosureInput, output: &NodeClosureOutput| {
+            input.pair_with_output(py, output.as_ref())
+        },
+    )
 }
 
 macro_rules! impl_closure_zone {

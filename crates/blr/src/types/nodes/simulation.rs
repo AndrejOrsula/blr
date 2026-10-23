@@ -41,14 +41,13 @@ use super::items::{
     ItemKind, NodeItemCollection, NodeItemKey, SocketItemType, items_clear, items_collection,
     items_move, items_new, items_remove, items_remove_at,
 };
-use super::tree::NodeTreeExt;
-use crate::utils::transaction;
+use super::tree::add_paired_zone;
 use crate::{error::BlError, result::Result, runtime::SessionAccess};
+use blr_sys::PyObjectBase;
 use blr_sys::bpy::types::{
     GeometryNodeSimulationInputMethods, GeometryNodeSimulationOutputMethods, NodeTreeMethods,
 };
 use blr_sys::bpy::types::{GeometryNodeTree, NodeTree};
-use blr_sys::{PyObjectBase, PyTypeMarker};
 
 // Re-exported (publicly) so callers can name the node/item types via `blr::types::...`.
 pub use blr_sys::bpy::types::{
@@ -80,31 +79,15 @@ fn add_simulation_zone<T: NodeTreeMethods>(
     tree: &T,
     access: SessionAccess<'_, '_>,
 ) -> Result<(GeometryNodeSimulationInput, GeometryNodeSimulationOutput)> {
-    let py = access.checked_python()?;
-    transaction::run("add simulation zone", |runner| {
-        let input: GeometryNodeSimulationInput =
-            runner.non_restorable_step(|| tree.add_node(access))?;
-        let rollback_input = input.clone_ref(py);
-        runner.register_rollback(move || tree.remove_node(access, rollback_input.as_ref()));
-
-        let output: GeometryNodeSimulationOutput =
-            runner.non_restorable_step(|| tree.add_node(access))?;
-        let rollback_output = output.clone_ref(py);
-        runner.register_rollback(move || tree.remove_node(access, rollback_output.as_ref()));
-
-        let paired = runner.non_restorable_step(|| {
-            let result = input.pair_with_output(py, output.as_ref());
-            crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
-            result.map_err(Into::into)
-        })?;
-        if !paired {
-            return Err(BlError::ValueError(
-                "pairing GeometryNodeSimulationInput with GeometryNodeSimulationOutput was declined"
-                    .to_string(),
-            ));
-        }
-        Ok((input, output))
-    })
+    add_paired_zone(
+        tree,
+        access,
+        "add simulation zone",
+        "pairing GeometryNodeSimulationInput with GeometryNodeSimulationOutput was declined",
+        |py, input: &GeometryNodeSimulationInput, output: &GeometryNodeSimulationOutput| {
+            input.pair_with_output(py, output.as_ref())
+        },
+    )
 }
 
 macro_rules! impl_simulation_zone {

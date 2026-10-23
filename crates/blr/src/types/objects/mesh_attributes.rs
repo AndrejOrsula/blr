@@ -376,16 +376,20 @@ fn upsert_in_group<'py>(
         // generated `Attribute` wrapper is fallible, while the raw RNA handle is enough to
         // remove this specific attribute if extraction or a later write fails.
         let created = runner.non_restorable_step(|| {
-            let result = group.call_method1(
-                intern!(py, "new"),
-                (name, data_type.as_py_name(), domain.as_py_name()),
-            );
-            Ok(crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?)
+            let result = crate::types::objects::mesh_geometry::fenced(|| {
+                group.call_method1(
+                    intern!(py, "new"),
+                    (name, data_type.as_py_name(), domain.as_py_name()),
+                )
+            });
+            Ok(result?)
         })?;
         let rollback_attribute = created.clone().unbind();
         runner.register_rollback(move || {
-            let result = group.call_method1(intern!(py, "remove"), (rollback_attribute.bind(py),));
-            crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+            let result = crate::types::objects::mesh_geometry::fenced(|| {
+                group.call_method1(intern!(py, "remove"), (rollback_attribute.bind(py),))
+            });
+            result?;
             Ok(())
         });
         Ok(runner.non_restorable_step(|| Ok(created.extract()?))?)
@@ -555,8 +559,10 @@ fn write_foreach_data<'py, V>(
 where
     V: IntoPyObject<'py>,
 {
-    let result = data.call_method1(intern!(py, "foreach_set"), (elem, flat));
-    crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+    let result = crate::types::objects::mesh_geometry::fenced(|| {
+        data.call_method1(intern!(py, "foreach_set"), (elem, flat))
+    });
+    result?;
     match readback {
         ForeachReadback::F32(expected) => {
             let actual = foreach_get_f32(data, py, Some(elem), expected.len())?;
@@ -1320,17 +1326,20 @@ impl MeshAttributeExt for Mesh {
         let attributes = self.bind(py).getattr(intern!(py, "attributes"))?;
         transaction::run("add mesh attribute", |runner| {
             let created = runner.non_restorable_step(|| {
-                let result = attributes.call_method1(
-                    intern!(py, "new"),
-                    (name, data_type.as_py_name(), domain.as_py_name()),
-                );
-                Ok(crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?)
+                let result = crate::types::objects::mesh_geometry::fenced(|| {
+                    attributes.call_method1(
+                        intern!(py, "new"),
+                        (name, data_type.as_py_name(), domain.as_py_name()),
+                    )
+                });
+                Ok(result?)
             })?;
             let rollback_attribute = created.clone().unbind();
             runner.register_rollback(move || {
-                let result =
-                    attributes.call_method1(intern!(py, "remove"), (rollback_attribute.bind(py),));
-                crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+                let result = crate::types::objects::mesh_geometry::fenced(|| {
+                    attributes.call_method1(intern!(py, "remove"), (rollback_attribute.bind(py),))
+                });
+                result?;
                 Ok(())
             });
             runner.non_restorable_step(|| Ok(created.extract()?))
@@ -1348,10 +1357,12 @@ impl MeshAttributeExt for Mesh {
                     // may be arbitrarily large). If Blender reports an error after this call has
                     // started, preserve that uncertainty as structural PartialMutation.
                     runner.non_restorable_step(|| {
-                        let result = group
-                            .bind(py)
-                            .call_method1(intern!(py, "remove"), (existing.bind(py),));
-                        crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+                        let result = crate::types::objects::mesh_geometry::fenced(|| {
+                            group
+                                .bind(py)
+                                .call_method1(intern!(py, "remove"), (existing.bind(py),))
+                        });
+                        result?;
                         Ok(())
                     })?;
                     Ok(true)
@@ -1525,8 +1536,10 @@ impl MeshAttributeExt for Mesh {
             })?;
 
             runner.non_restorable_step(|| {
-                let result = color_attributes.setattr(intern!(py, "active_color"), attr.bind(py));
-                crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+                let result = crate::types::objects::mesh_geometry::fenced(|| {
+                    color_attributes.setattr(intern!(py, "active_color"), attr.bind(py))
+                });
+                result?;
                 Ok(())
             })?;
             let flat = flatten(values);
@@ -1637,17 +1650,21 @@ impl MeshAttributeExt for Mesh {
                 let kwargs = PyDict::new(py);
                 kwargs.set_item(intern!(py, "name"), name)?;
                 let created = runner.non_restorable_step(|| {
-                    let result = uv_layers.call_method(intern!(py, "new"), (), Some(&kwargs));
-                    Ok(crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?)
+                    let result = crate::types::objects::mesh_geometry::fenced(|| {
+                        uv_layers.call_method(intern!(py, "new"), (), Some(&kwargs))
+                    });
+                    Ok(result?)
                 })?;
                 let rollback_layer = created.clone().unbind();
                 let rollback_layers = &uv_layers;
                 // Register the inverse from the actual returned layer, not from `name` (which
                 // Blender is free to uniquify).
                 register_uv_remove(runner, move || {
-                    let result = rollback_layers
-                        .call_method1(intern!(py, "remove"), (rollback_layer.bind(py),));
-                    crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+                    let result = crate::types::objects::mesh_geometry::fenced(|| {
+                        rollback_layers
+                            .call_method1(intern!(py, "remove"), (rollback_layer.bind(py),))
+                    });
+                    result?;
                     Ok(())
                 });
                 created
@@ -1656,8 +1673,10 @@ impl MeshAttributeExt for Mesh {
             };
 
             runner.non_restorable_step(|| {
-                let result = layer.setattr(intern!(py, "active_render"), true);
-                crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+                let result = crate::types::objects::mesh_geometry::fenced(|| {
+                    layer.setattr(intern!(py, "active_render"), true)
+                });
+                result?;
                 Ok(())
             })?;
             let flat = flatten(uvs);

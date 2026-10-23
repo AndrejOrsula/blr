@@ -101,8 +101,7 @@ fn restore_group_assignment(
         Some(previous) => group.setattr(intern!(py, "node_tree"), previous.bind(py)),
         None => group.setattr(intern!(py, "node_tree"), py.None()),
     };
-    let primary =
-        crate::types::objects::mesh_geometry::invalidate_after_dispatch(result.map_err(Into::into));
+    let primary = crate::types::objects::mesh_geometry::fenced(|| result.map_err(Into::into));
     finish_with_cleanup(primary, integrity())?;
     if verify_group_assignment_identity(group, previous_identity)? {
         Ok(())
@@ -178,7 +177,7 @@ where
 
     transaction::run(GROUP_ASSIGNMENT_OPERATION, |runner| {
         let dispatch = || {
-            let primary = crate::types::objects::mesh_geometry::invalidate_after_dispatch(set());
+            let primary = crate::types::objects::mesh_geometry::fenced(set);
             finish_with_cleanup(primary, integrity())
         };
         match dispatch() {

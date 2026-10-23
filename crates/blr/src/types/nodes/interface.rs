@@ -40,10 +40,11 @@ fn new_socket<'py>(
     let kwargs = PyDict::new(py);
     kwargs.set_item(intern!(py, "in_out"), in_out)?;
     kwargs.set_item(intern!(py, "socket_type"), socket_type)?;
-    let result = interface
-        .bind(py)
-        .call_method(intern!(py, "new_socket"), (name,), Some(&kwargs));
-    crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
+    let result = crate::types::objects::mesh_geometry::fenced(|| {
+        interface
+            .bind(py)
+            .call_method(intern!(py, "new_socket"), (name,), Some(&kwargs))
+    });
     Ok(result?)
 }
 
@@ -171,8 +172,9 @@ fn remove_added_sockets(
     let py = interface.py();
     for pointer in added_pointers.iter().rev().copied() {
         if let Some(item) = find_socket_by_pointer(interface, pointer)? {
-            let result = interface.call_method1(intern!(py, "remove"), (item, false));
-            crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
+            let result = crate::types::objects::mesh_geometry::fenced(|| {
+                interface.call_method1(intern!(py, "remove"), (item, false))
+            });
             result?;
         }
     }
@@ -514,8 +516,8 @@ fn set_attribute_domain_checked(
     py: Python<'_>,
     expected: NodeTreeInterfaceSocket_attribute_domain,
 ) -> Result<()> {
-    let result = socket.set_attribute_domain(py, &expected);
-    crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
+    let result =
+        crate::types::objects::mesh_geometry::fenced(|| socket.set_attribute_domain(py, &expected));
     finish_with_cleanup(result.map_err(Into::into), access.ensure_live())?;
     let actual = socket.attribute_domain(py)?;
     validate_attribute_domain_readback(expected, actual)
@@ -527,8 +529,9 @@ fn set_default_attribute_name_checked(
     py: Python<'_>,
     expected: &str,
 ) -> Result<()> {
-    let result = socket.set_default_attribute_name(py, expected);
-    crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
+    let result = crate::types::objects::mesh_geometry::fenced(|| {
+        socket.set_default_attribute_name(py, expected)
+    });
     finish_with_cleanup(result.map_err(Into::into), access.ensure_live())?;
     let actual = socket.default_attribute_name(py)?;
     validate_default_attribute_name_readback(expected, &actual)

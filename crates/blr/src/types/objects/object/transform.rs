@@ -6,7 +6,7 @@ use nalgebra::UnitQuaternion;
 use pyo3::{intern, prelude::*};
 
 use crate::utils::numeric::is_finite_blender_float;
-use crate::utils::transaction::RollbackRunner;
+use crate::utils::transaction;
 use crate::{BlError, math, result::Result, runtime::SessionAccess};
 
 fn require_finite(values: &[f64], operation: &str) -> Result<()> {
@@ -38,8 +38,9 @@ pub(super) fn translate(
     let py = access.checked_python()?;
     let location = math::vec3_from(object.location(py)?) + math::vec3_from(translation);
     let location = checked_result(math::vec3_to(&location), "Object::translate")?;
-    let result = object.set_location(py, &location);
-    crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+    let result =
+        crate::types::objects::mesh_geometry::fenced(|| object.set_location(py, &location));
+    result?;
     Ok(())
 }
 
@@ -58,22 +59,21 @@ pub(super) fn rotate_euler(
     current[2] += rotation[2];
     let current = checked_result(current, "Object::rotate_euler")?;
 
-    let mut runner = RollbackRunner::new("Object::rotate_euler");
-    if mode != Object_rotation_mode::Xyz {
+    transaction::run("Object::rotate_euler", |runner| {
+        if mode != Object_rotation_mode::Xyz {
+            runner.non_restorable_step(|| {
+                crate::types::objects::mesh_geometry::fenced(|| {
+                    object.set_rotation_mode(py, &Object_rotation_mode::Xyz)
+                })
+                .map_err(Into::into)
+            })?;
+        }
         runner.non_restorable_step(|| {
-            crate::types::objects::mesh_geometry::invalidate_after_dispatch(
-                object.set_rotation_mode(py, &Object_rotation_mode::Xyz),
-            )
-            .map_err(Into::into)
+            crate::types::objects::mesh_geometry::fenced(|| object.set_rotation_euler(py, &current))
+                .map_err(Into::into)
         })?;
-    }
-    runner.non_restorable_step(|| {
-        crate::types::objects::mesh_geometry::invalidate_after_dispatch(
-            object.set_rotation_euler(py, &current),
-        )
-        .map_err(Into::into)
-    })?;
-    Ok(())
+        Ok(())
+    })
 }
 
 fn current_rotation_xyz(
@@ -157,20 +157,21 @@ pub(super) fn rotate_quaternion(
         ));
     }
 
-    let mut runner = RollbackRunner::new("Object::rotate_quaternion");
-    runner.non_restorable_step(|| {
-        crate::types::objects::mesh_geometry::invalidate_after_dispatch(
-            object.set_rotation_mode(py, &Object_rotation_mode::Quaternion),
-        )
-        .map_err(Into::into)
-    })?;
-    runner.non_restorable_step(|| {
-        crate::types::objects::mesh_geometry::invalidate_after_dispatch(
-            object.set_rotation_quaternion(py, &composed),
-        )
-        .map_err(Into::into)
-    })?;
-    Ok(())
+    transaction::run("Object::rotate_quaternion", |runner| {
+        runner.non_restorable_step(|| {
+            crate::types::objects::mesh_geometry::fenced(|| {
+                object.set_rotation_mode(py, &Object_rotation_mode::Quaternion)
+            })
+            .map_err(Into::into)
+        })?;
+        runner.non_restorable_step(|| {
+            crate::types::objects::mesh_geometry::fenced(|| {
+                object.set_rotation_quaternion(py, &composed)
+            })
+            .map_err(Into::into)
+        })?;
+        Ok(())
+    })
 }
 
 pub(super) fn resize(object: &Object, access: SessionAccess<'_, '_>, size: [f64; 3]) -> Result<()> {
@@ -178,8 +179,8 @@ pub(super) fn resize(object: &Object, access: SessionAccess<'_, '_>, size: [f64;
     let py = access.checked_python()?;
     let scale = math::vec3_from(object.scale(py)?).component_mul(&math::vec3_from(size));
     let scale = checked_result(math::vec3_to(&scale), "Object::resize")?;
-    let result = object.set_scale(py, &scale);
-    crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+    let result = crate::types::objects::mesh_geometry::fenced(|| object.set_scale(py, &scale));
+    result?;
     Ok(())
 }
 
@@ -200,27 +201,30 @@ pub(super) fn parent_to(
     } else {
         None
     };
-    let mut runner = RollbackRunner::new("Object::parent_to");
-    runner.non_restorable_step(|| {
-        crate::types::objects::mesh_geometry::invalidate_after_dispatch(
-            child.setattr(intern!(py, "parent"), parent.bind(py)),
-        )
-        .map_err(Into::into)
-    })?;
-    if let Some(world_before) = world_before {
+    transaction::run("Object::parent_to", |runner| {
         runner.non_restorable_step(|| {
-            crate::types::objects::mesh_geometry::invalidate_after_dispatch(
-                child.setattr(intern!(py, "matrix_world"), world_before),
-            )
+            crate::types::objects::mesh_geometry::fenced(|| {
+                child.setattr(intern!(py, "parent"), parent.bind(py))
+            })
             .map_err(Into::into)
         })?;
-    }
-    Ok(())
+        if let Some(world_before) = world_before {
+            runner.non_restorable_step(|| {
+                crate::types::objects::mesh_geometry::fenced(|| {
+                    child.setattr(intern!(py, "matrix_world"), world_before)
+                })
+                .map_err(Into::into)
+            })?;
+        }
+        Ok(())
+    })
 }
 
 pub(super) fn clear_parent(object: &Object, access: SessionAccess<'_, '_>) -> Result<()> {
     let py = access.checked_python()?;
-    let result = object.bind(py).setattr(intern!(py, "parent"), py.None());
-    crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+    let result = crate::types::objects::mesh_geometry::fenced(|| {
+        object.bind(py).setattr(intern!(py, "parent"), py.None())
+    });
+    result?;
     Ok(())
 }

@@ -67,8 +67,9 @@ fn dispatch_socket_default_value<'py, V: IntoPyObject<'py>>(
     value: V,
 ) -> Result<()> {
     let value = value.into_bound_py_any(py)?;
-    let result = socket.bind(py).setattr(intern!(py, "default_value"), value);
-    crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
+    let result = crate::types::objects::mesh_geometry::fenced(|| {
+        socket.bind(py).setattr(intern!(py, "default_value"), value)
+    });
     result.map_err(|source| BlError::PartialMutation {
         operation: "set node input default",
         completed_steps: 0,

@@ -83,11 +83,11 @@ fn configure_recipe_object(
         return Err(error);
     }
     let py = access.checked_python()?;
-    let renamed = crate::types::objects::mesh_geometry::invalidate_after_dispatch(
+    let renamed = crate::types::objects::mesh_geometry::fenced(|| {
         object
             .bind(py)
-            .setattr(intern!(py, "name"), recipe.name.as_str()),
-    )
+            .setattr(intern!(py, "name"), recipe.name.as_str())
+    })
     .map_err(Into::into);
     let integrity = access.ensure_document_epoch(document_epoch);
     if integrity.is_err() {
@@ -95,9 +95,9 @@ fn configure_recipe_object(
     }
     crate::utils::pyx::finish_with_cleanup(renamed, integrity)?;
 
-    let recolored = crate::types::objects::mesh_geometry::invalidate_after_dispatch(
-        object.bind(py).setattr(intern!(py, "color"), recipe.color),
-    )
+    let recolored = crate::types::objects::mesh_geometry::fenced(|| {
+        object.bind(py).setattr(intern!(py, "color"), recipe.color)
+    })
     .map_err(Into::into);
     let integrity = access.ensure_document_epoch(document_epoch);
     if integrity.is_err() {

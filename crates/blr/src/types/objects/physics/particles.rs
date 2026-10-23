@@ -329,8 +329,9 @@ fn particle_operator(object: &Object, access: SessionAccess<'_, '_>, operator: &
     let overrides = single_object_override(py, object.bind(py).as_any())?;
     let mut guard = TempOverride::new(access, &overrides)?;
     let py = access.checked_python()?;
-    let primary = bpy::ops_call(py, "object", operator, &PyDict::new(py)).map(|_| ());
-    crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
+    let primary = crate::types::objects::mesh_geometry::fenced(|| {
+        bpy::ops_call(py, "object", operator, &PyDict::new(py)).map(|_| ())
+    });
     finish_with_mutation_cleanup("particle operator", 1, primary, guard.close(access))
 }
 
@@ -552,10 +553,11 @@ pub(crate) fn remove_particle_system(
             Ok(())
         })?;
 
-        let operator = access.checked_python().and_then(|py| {
-            bpy::ops_call(py, "object", "particle_system_remove", &PyDict::new(py)).map(|_| ())
+        let operator = crate::types::objects::mesh_geometry::fenced(|| {
+            access.checked_python().and_then(|py| {
+                bpy::ops_call(py, "object", "particle_system_remove", &PyDict::new(py)).map(|_| ())
+            })
         });
-        crate::types::objects::mesh_geometry::invalidate_all_evaluated_mesh_slots();
         let after = access
             .checked_python()
             .and_then(|py| particle_pointers(object, py));

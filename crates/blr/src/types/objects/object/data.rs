@@ -36,11 +36,13 @@ pub(super) fn add_constraint(
     constraint_type: Constraint_type,
 ) -> Result<Constraint> {
     let py = access.checked_python()?;
-    let result = object
-        .bind(py)
-        .getattr(intern!(py, "constraints"))?
-        .call_method1(intern!(py, "new"), (constraint_type.as_py_name(),));
-    let constraint = crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+    let result = crate::types::objects::mesh_geometry::fenced(|| {
+        object
+            .bind(py)
+            .getattr(intern!(py, "constraints"))?
+            .call_method1(intern!(py, "new"), (constraint_type.as_py_name(),))
+    });
+    let constraint = result?;
     access.ensure_live()?;
     Ok(constraint.extract()?)
 }
@@ -54,18 +56,22 @@ pub(super) fn remove_constraint(
     let constraints = object.bind(py).getattr(intern!(py, "constraints"))?;
     let requested = constraint.bind(py).as_any();
     ensure_collection_member(&constraints, requested, "constraint")?;
-    let result = constraints.call_method1(intern!(py, "remove"), (requested,));
-    crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+    let result = crate::types::objects::mesh_geometry::fenced(|| {
+        constraints.call_method1(intern!(py, "remove"), (requested,))
+    });
+    result?;
     Ok(())
 }
 
 pub(super) fn clear_constraints(object: &Object, access: SessionAccess<'_, '_>) -> Result<()> {
     let py = access.checked_python()?;
-    let result = object
-        .bind(py)
-        .getattr(intern!(py, "constraints"))?
-        .call_method0(intern!(py, "clear"));
-    crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+    let result = crate::types::objects::mesh_geometry::fenced(|| {
+        object
+            .bind(py)
+            .getattr(intern!(py, "constraints"))?
+            .call_method0(intern!(py, "clear"))
+    });
+    result?;
     Ok(())
 }
 
@@ -77,11 +83,13 @@ pub(super) fn add_vertex_group(
     let py = access.checked_python()?;
     let kwargs = PyDict::new(py);
     kwargs.set_item(intern!(py, "name"), name)?;
-    let result = object
-        .bind(py)
-        .getattr(intern!(py, "vertex_groups"))?
-        .call_method(intern!(py, "new"), (), Some(&kwargs));
-    let group = crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+    let result = crate::types::objects::mesh_geometry::fenced(|| {
+        object
+            .bind(py)
+            .getattr(intern!(py, "vertex_groups"))?
+            .call_method(intern!(py, "new"), (), Some(&kwargs))
+    });
+    let group = result?;
     access.ensure_live()?;
     Ok(group.extract()?)
 }
@@ -108,18 +116,22 @@ pub(super) fn remove_vertex_group(
     let groups = object.bind(py).getattr(intern!(py, "vertex_groups"))?;
     let requested = group.bind(py).as_any();
     ensure_collection_member(&groups, requested, "vertex group")?;
-    let result = groups.call_method1(intern!(py, "remove"), (requested,));
-    crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+    let result = crate::types::objects::mesh_geometry::fenced(|| {
+        groups.call_method1(intern!(py, "remove"), (requested,))
+    });
+    result?;
     Ok(())
 }
 
 pub(super) fn clear_vertex_groups(object: &Object, access: SessionAccess<'_, '_>) -> Result<()> {
     let py = access.checked_python()?;
-    let result = object
-        .bind(py)
-        .getattr(intern!(py, "vertex_groups"))?
-        .call_method0(intern!(py, "clear"));
-    crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+    let result = crate::types::objects::mesh_geometry::fenced(|| {
+        object
+            .bind(py)
+            .getattr(intern!(py, "vertex_groups"))?
+            .call_method0(intern!(py, "clear"))
+    });
+    result?;
     Ok(())
 }
 
@@ -146,10 +158,12 @@ pub(super) fn add_shape_key(
     let kwargs = PyDict::new(py);
     kwargs.set_item(intern!(py, "name"), name)?;
     kwargs.set_item(intern!(py, "from_mix"), from_mix)?;
-    let result = object
-        .bind(py)
-        .call_method(intern!(py, "shape_key_add"), (), Some(&kwargs));
-    let key = crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+    let result = crate::types::objects::mesh_geometry::fenced(|| {
+        object
+            .bind(py)
+            .call_method(intern!(py, "shape_key_add"), (), Some(&kwargs))
+    });
+    let key = result?;
     access.ensure_live()?;
     Ok(key.extract()?)
 }
@@ -188,14 +202,18 @@ pub(super) fn remove_shape_key(
     let key_blocks = shape_keys.getattr(intern!(py, "key_blocks"))?;
     let requested = key.bind(py).as_any();
     ensure_collection_member(&key_blocks, requested, "shape key")?;
-    let result = object.shape_key_remove(access.checked_python()?, key);
-    crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+    let result = crate::types::objects::mesh_geometry::fenced(|| {
+        object.shape_key_remove(access.checked_python()?, key)
+    });
+    result?;
     Ok(())
 }
 
 pub(super) fn clear_shape_keys(object: &Object, access: SessionAccess<'_, '_>) -> Result<()> {
-    let result = object.shape_key_clear(access.checked_python()?);
-    crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+    let result = crate::types::objects::mesh_geometry::fenced(|| {
+        object.shape_key_clear(access.checked_python()?)
+    });
+    result?;
     Ok(())
 }
 
@@ -221,12 +239,14 @@ pub(super) fn add_material(
     material: &Material,
 ) -> Result<()> {
     let py = access.checked_python()?;
-    let result = object
-        .bind(py)
-        .getattr(intern!(py, "data"))?
-        .getattr(intern!(py, "materials"))?
-        .call_method1(intern!(py, "append"), (material.bind(py),));
-    crate::types::objects::mesh_geometry::invalidate_after_dispatch(result)?;
+    let result = crate::types::objects::mesh_geometry::fenced(|| {
+        object
+            .bind(py)
+            .getattr(intern!(py, "data"))?
+            .getattr(intern!(py, "materials"))?
+            .call_method1(intern!(py, "append"), (material.bind(py),))
+    });
+    result?;
     Ok(())
 }
 
