@@ -27,7 +27,7 @@ env:
   BETA_TOOLCHAIN: "1.100.0-beta.7"
   # Any interpreter >= 3.10 satisfies the pyo3 `abi3-py310` build. 3.13 mirrors the
   # CPython bundled with Blender 5.2.
-  PYTHON_VERSION: "3.13.16"
+  PYTHON_VERSION: "3.13.17"
   CARGO_TERM_COLOR: always
   LIB_PACKAGE_NAME: blr
   # Single source of truth consumed by scripts/check_deny.sh as well as this workflow.

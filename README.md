@@ -940,7 +940,7 @@ fn main() -> BlResult<()> {
 ## Docker
 
 An optional [wheel recipe](.docker/Dockerfile.wheel) uses the official Blender 5.2.2 wheel with
-shared CPython 3.13.16 on Linux/amd64 (Debian 12). The Python image, Debian snapshot, Rust
+shared CPython 3.13.17 on Linux/amd64 (Debian 12). The Python image, Debian snapshot, Rust
 toolchain and [wheel dependency hashes](scripts/bpy_wheel_requirements.txt) are pinned. It builds
 the examples and runs the same host and isolated native gates as the source recipe:
 
@@ -1137,7 +1137,7 @@ inputs and output. Normal host tests alone do not prove generated freshness.
 
 ## Status
 
-This project is in early development: the API is not yet stable. The reduced generated surface and hand layer are validated against live Blender 5.2.2 `bpy`: source-built Blender 5.2.2 with its bundled CPython 3.13.13, and the official 5.2.2 wheel on CPython 3.13.16 and Debian 12, each pass 247 isolated live cases on Linux/amd64, with `physics_fluid` quarantined.
+This project is in early development: the API is not yet stable. The reduced generated surface and hand layer are validated against live Blender 5.2.2 `bpy`: source-built Blender 5.2.2 with its bundled CPython 3.13.13, and the official 5.2.2 wheel on CPython 3.13.17 and Debian 12, each pass 247 isolated live cases on Linux/amd64, with `physics_fluid` quarantined.
 
 The hand layer currently covers project lifecycle; import/export; `.blend` library linking and appending; dynamic context/app/utils access; BMesh editing; objects, meshes, curves/text, materials, images, scenes and collections; mesh-attribute discovery, typed reads and bulk writes; owned original/evaluated geometry snapshots; camera calibration and Cycles CPU observations; rotation-aware keyframing and observed GLB conversion; armatures, pose bones, shape keys and vertex groups; modifiers, constraints and physics settings; and typed geometry/shader/compositor/texture node graphs including bake, closure, simulation and repeat-zone helpers.
 
